@@ -348,6 +348,8 @@ def test_a_job_done_ends_its_watch_and_an_overflow_wakes_every_watcher(
     # only the overflow (no event of a watch) and the end of a watch nobody knows: both watchers run
     jobs.inotify.read = lambda: [(-1, ticker.IN_Q_OVERFLOW), (12345, ticker.IN_IGNORED)]  # type: ignore[method-assign]
     jobs._events()
+    with jobs._lock:  # the ticker's thread reads its events itself; called from here, it must be woken to see them
+        jobs._poke()
     wait_for(lambda: len(first.runs) >= 1 and len(second.runs) >= 1)
 
 
