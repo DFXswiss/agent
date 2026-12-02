@@ -4,7 +4,10 @@
 //    the user (`revokedAgents`), or revoked or expired at the hub (`GET /v1/me/agents`; the hub can only make a client
 //    remove an agent, never keep one) – is removed: `remove{subject: agent}` by its user, with the rotations of R and
 //    the wraps of the new epochs for every remaining reader (`buildBatch`). The credential-key rotation follows in the
-//    job `credential-rewrap` (it runs after this one: the verified logs now owe it);
+//    job `credential-rewrap` (it runs after this one: the verified logs now owe it). An agent that is only superseded
+//    (never removed by its owner in a verified log, not revoked at the hub for another reason than `replaced`) is
+//    replaced by the `agent_add` of step 2 instead when that can be built: a removal counts as a revocation and ends
+//    the consent of an org the agent joined (ADR-082 section 9.1 as amended);
 // 2. otherwise the user's own-identity agent the hub lists as active is added where it is missing (an org the user
 //    joined later, a log where an earlier confirmation could not add it): `agent_add` by the user with the same
 //    generation and certificate as an `agent_add`/`agent` member of a verified log of the user (the certificate is the

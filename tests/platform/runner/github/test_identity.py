@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -262,6 +263,10 @@ def test_without_an_own_connection_only_a_credential_reader_waits_any_other_devi
         assert await failure(ZED, connection) == held
 
     run(store_dsn, body)
+
+
+def test_a_device_that_is_not_enrolled_refreshes_nothing_and_keeps_the_operation_waiting() -> None:
+    assert asyncio.run(identity._refreshed(SimpleNamespace(identity=None))) is False
 
 
 def test_a_foreign_humans_instruction_never_acts_with_the_owners_personal_account(store_dsn: str) -> None:

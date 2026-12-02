@@ -24,7 +24,7 @@ from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
-from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from agent_runner.crypto.log.verify import VerifiedLog, append_entries, verify_log
 
 ALICE = v.pid("alice")
 Json = dict[str, Any]
@@ -166,6 +166,90 @@ def test_cleanup_removes_revoked_agents_the_logs_or_the_hub_name_and_keeps_the_o
     assert seen[-1] == (org, None)
 
 
+def test_a_superseded_agent_is_replaced_not_removed_and_a_revoked_one_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-082 section 9.1 as amended: a removal counts as a revocation, so the clean-up leaves an agent that is only
+    superseded to the self-add, whose `agent_add` replaces it; a revoked agent is removed as before."""
+    seen = removals(monkeypatch)
+    org, bot = v.ORG, v.pid("bot")
+    replaced = [{"agent_id": bot, "state": "revoked", "revoked_reason": "replaced"}]
+    stub = Stub({org: two_agents(), v.ORG_B: superseding()}, v.pid("bot6"), listed=replaced, state={"gen": 2})
+    logs = list(stub.logs.values())
+    assert selfadd.replaceable(stub, logs) == {bot}  # type: ignore[arg-type]
+    assert revoke.cleanup(stub) == []  # type: ignore[arg-type]
+    assert seen == []
+    assert selfadd.missing(stub, two_agents(), frozenset({bot}))  # type: ignore[arg-type]
+    assert not selfadd.missing(stub, two_agents())  # type: ignore[arg-type]
+    # an explicit `agents revoke` removes it in any case
+    assert [item["agent_id"] for item in revoke.cleanup(stub, {bot})] == [bot]  # type: ignore[arg-type]
+    # revoked at the hub for another reason (a revocation, an ended session, an expired pairing): removed
+    for row in ({"state": "revoked", "revoked_reason": "revoked"}, {"state": "expired"}, {"state": "revoked"}):
+        stub.listed = [{"agent_id": bot, **row}, {"state": "revoked"}]
+        assert selfadd.replaceable(stub, logs) == frozenset()  # type: ignore[arg-type]
+        assert [item["agent_id"] for item in revoke.cleanup(stub)] == [bot]  # type: ignore[arg-type]
+    # removed by its owner in another verified log: removed
+    cut = v.LogBuilder(v.ORG_C)
+    cut.genesis(default_wg=v.pid("wg/c"))
+    cut.agent_add("alice", "bot", "alice", 1)
+    cut.add("remove", "alice", subject=bot)
+    stub.listed = replaced
+    assert selfadd.replaceable(stub, [*logs, verified(cut)]) == frozenset()  # type: ignore[arg-type]
+    # nothing older than this agent, another mode or no generation: nothing is replaced and the hub is not asked
+    calls = len(stub.calls)
+    assert selfadd.replaceable(stub, [superseding()]) == frozenset()  # type: ignore[arg-type]
+    for mode, state in (("user", {"gen": 2}), ("own", {})):
+        assert selfadd.replaceable(Stub(stub.logs, v.pid("bot6"), mode=mode, state=state), logs) == frozenset()  # type: ignore[arg-type]
+    assert len(stub.calls) == calls
+    # the self-add replaces it (and a hub that cannot answer makes it replace nothing)
+    asked: list[frozenset[str]] = []
+
+    def planned(account: Any, org: str, replace: frozenset[str] = frozenset()) -> Json | None:
+        asked.append(replace)
+        return {"org_id": org} if org != "None" else None  # nothing appended in the unreadable one
+
+    monkeypatch.setattr(selfadd, "add", planned)
+    stub = Stub({org: two_agents(), v.ORG_B: superseding()}, v.pid("bot6"), listed=replaced, state={"gen": 2})
+    assert len(selfadd.add_everywhere(stub)[0]) == 2  # type: ignore[arg-type]
+    assert selfadd.add_everywhere(Stub(stub.logs, v.pid("bot6"), mode="user")) == ([], [])  # type: ignore[arg-type]
+    assert revoke.cleanup(Stub({v.ORG_B: superseding()}, v.pid("bot6"))) == []  # type: ignore[arg-type]
+    assert asked[0] == {bot}
+
+    def unreachable(method: str, path: str, body: object = None) -> Json:
+        raise PlatformError("hub_unreachable")
+
+    stub.call = unreachable  # type: ignore[method-assign]
+    asked.clear()
+    selfadd.add_everywhere(stub)  # type: ignore[arg-type]
+    assert asked[0] == frozenset()
+
+
+def test_a_self_add_replaces_a_superseded_agent_with_the_owed_rotations() -> None:
+    log = two_agents()
+    account = SimpleNamespace(
+        agent_id=v.pid("bot6"),
+        user_id=ALICE,
+        agent=v.identity("bot6"),
+        state={"gen": 2},
+        cert=v.certificate("bot6", "alice", 2),
+        org_log=lambda org: log,
+        keys=lambda org: {},
+    )
+    sent: list[Json] = []
+
+    def call(method: str, path: str, body: Json) -> Json:
+        sent.append(body)
+        return {"head": append_entries(log, body["entries"], founder=log.state.founder).head.to_json()}
+
+    account.call = call
+    account.remember = lambda org, built: None
+    assert selfadd.add(account, v.ORG, frozenset({v.pid("bot")})) == {"org_id": v.ORG, "seq": 4}  # type: ignore[arg-type]
+    types = [entry["body"]["type"] for entry in sent[0]["entries"]]
+    assert types[0] == "agent_add"
+    assert set(types[1:]) == {"rotate"}
+    assert selfadd.add(account, v.ORG) is None  # type: ignore[arg-type]  # not replaced: nothing is sent
+
+
 def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkeypatch: pytest.MonkeyPatch) -> None:
     removals(monkeypatch)
     monkeypatch.setattr(revoke, "remove", lambda account, org, agent: {"org_id": org, "changed": True})
@@ -296,7 +380,7 @@ def test_a_newly_entitled_agent_gets_exactly_its_users_epochs() -> None:
 
 
 def test_the_self_add_reports_refusals_and_skips_without_an_org_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refused(account: Any, org: str) -> Json:
+    def refused(account: Any, org: str, replace: frozenset[str] = frozenset()) -> Json:
         raise PlatformError("hub_refused", hub_error="log_agent")
 
     monkeypatch.setattr(selfadd, "add", refused)

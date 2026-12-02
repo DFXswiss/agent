@@ -7,31 +7,69 @@ every organization of `GET /v1/me` whose verified log has the user as an active 
 user, the tool appends `agent_add{by: itself}` with its certificate and generation (signed with its own key, L5). The
 agent holds no key of that organization yet: the keys follow by catch-up from their holders; the batch wraps only
 what the agent already holds (`agent_history`, the keys it learned). A log in which another active agent of the user
-is, is left alone; a refusal (for example a generation that log does not allow any more) is reported per org.
+is, is left alone - unless that agent is only **superseded** (`replaceable`: a lower generation than this agent's, never
+removed by its owner in a verified log, and not revoked at the hub for another reason than `replaced`, `GET
+/v1/me/agents`, read only when such an agent exists): this agent's `agent_add` then replaces it, so the user's
+membership there stays anchored (ADR-082 section 9.1 as amended); a removal (`revoke.cleanup`, which leaves such an
+agent to this step) would count as a revocation and end the consent of an org that agent joined. A refusal (for
+example a generation that log does not allow any more) is reported per org.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from agent_platform.account import OWN, Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.membership import platform_for
 from agent_platform.orgs import crypto_refusal, now_text, require_head, with_retry
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.verify import VerifiedLog
+from agent_runner.crypto.log.wraps import removed_by_owner
+
+REPLACED = "replaced"
 
 
-def missing(account: Account, log: VerifiedLog) -> bool:
-    """The user is an active member and has no active agent in the log."""
+def _ended(account: Account) -> set[str]:
+    """Agents the hub revoked for another reason than a replacement (a revocation, an ended session) or let expire."""
+    rows = rows_of(account.call("GET", "/v1/me/agents"), "agents")
+    return {
+        str(row["agent_id"])
+        for row in rows
+        if isinstance(row.get("agent_id"), str)
+        and (row.get("state") == "expired" or (row.get("state") == "revoked" and row.get("revoked_reason") != REPLACED))
+    }
+
+
+def replaceable(account: Account, logs: list[VerifiedLog]) -> frozenset[str]:
+    """The user's active agents in `logs` that this agent replaces instead of removing them (module docstring)."""
+    gen = account.state.get("gen")
+    if account.mode != OWN or not isinstance(gen, int):
+        return frozenset()
+    states = [log.state for log in logs]
+    revoked = removed_by_owner(states)
+    found = {
+        p.id
+        for state in states
+        for p in state.principals.values()
+        if p.parent == account.user_id and p.active and p.id != account.agent_id and cast(int, p.gen) < gen
+    } - revoked
+    return frozenset(found - _ended(account)) if found else frozenset()
+
+
+def missing(account: Account, log: VerifiedLog, replace: frozenset[str] = frozenset()) -> bool:
+    """The user is an active member and has no active agent in the log, or only one this agent replaces."""
     state = log.state
-    return state.member(account.user_id) is not None and state.agent_of(account.user_id) is None
+    active = state.agent_of(account.user_id)
+    return state.member(account.user_id) is not None and (active is None or active.id in replace)
 
 
-def add(account: Account, org: str) -> dict[str, Any] | None:
-    """`agent_add{by: itself}` in `org` while it is missing there; None when nothing was appended."""
+def add(account: Account, org: str, replace: frozenset[str] = frozenset()) -> dict[str, Any] | None:
+    """`agent_add{by: itself}` in `org` while it is missing there (or replaces `replace`); None when nothing was
+    appended."""
     entry = {
         "type": "agent_add",
         "subject": account.agent_id,
@@ -43,7 +81,7 @@ def add(account: Account, org: str) -> dict[str, Any] | None:
 
     def attempt() -> dict[str, Any] | None:
         log = account.org_log(org)
-        if not missing(account, log):
+        if not missing(account, log, replace):
             return None
         try:
             built = build_batch(
@@ -78,10 +116,20 @@ def add_everywhere(account: Account) -> tuple[list[dict[str, Any]], list[tuple[s
         listed = account.me().get("orgs", [])
     except PlatformError:
         return [], []  # the org list is reported by the other steps; the next run adds
-    for item in listed:
-        org = str(item.get("org_id")) if isinstance(item, dict) else ""
+    orgs = [str(item.get("org_id")) if isinstance(item, dict) else "" for item in listed]
+    logs = []
+    for org in orgs:
         try:
-            done = add(account, org)
+            logs.append(account.org_log(org))
+        except (PlatformError, KeyError, TypeError):
+            continue  # an org whose log cannot be read now replaces nothing; `add` reports it
+    try:
+        replace = replaceable(account, logs)
+    except PlatformError:
+        replace = frozenset()  # nothing is replaced while a log or the hub's list cannot be read; the next run does
+    for org in orgs:
+        try:
+            done = add(account, org, replace)
         except PlatformError as error:
             failed.append((org, error))
             continue

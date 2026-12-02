@@ -1967,7 +1967,8 @@ Pipeline for every `request_operation`:
    version (`held_credential`): the pre-check asks GitHub again only when a new version arrives. A fourth held
    operation of a session is rejected at once with a fixed text saying that the person is already being asked.
    `github.request_connection` has no other check: its pre-check asks `GET /user` once; held while the acting user is not
-   connected or the token is refused, else answered with `{login}` from the credential. The session's context and the harness state the owner's GitHub connection
+   connected (on a device that may receive the connection, `github.identity.waiting_helps`; on any other device
+   `identity_unavailable` at once) or the token is refused, else answered with `{login}` from the credential. The session's context and the harness state the owner's GitHub connection
    (connected as `<login>` / not connected) and the rule: if the task needs GitHub, request the operation even
    without a connection; the platform obtains the connection from the user; do not explain what is missing and do
    not offer workarounds.

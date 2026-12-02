@@ -222,9 +222,12 @@ ADR-071 §3; the recovering agent then holds the identity again.
    instead: the user, or an agent that is not revoked. A re-pairing (the successor is added to each of the user's logs
    by the user's clients) therefore keeps the devices of every org the former agent joined as credential readers;
    before, it silently dropped them, and the user's own GitHub connection stopped reaching every task device of such an
-   org that is in no other org of the user (E-50). An org whose join agent was **removed by its owner** (the user, an
-   agent of the user or itself: "Disconnect", `agents revoke`, the clean-up of §4) never consents again, whoever adds
-   an agent there later - also the mandatory `agent_add` batch of a re-pairing or the agent tool's own `agent_add`,
+   org that is in no other org of the user (E-50). The user's clients therefore no longer remove a merely superseded
+   agent (one never removed by its owner in a verified log and not revoked at the hub for another reason than
+   `replaced`): the agent tool's self-add and the browser's `agents` job add the current agent there instead, which
+   replaces it (`selfadd.replaceable`, `agents/sync.ts`); the clean-up removes only agents that are revoked otherwise.
+   An org whose join agent was **removed by its owner** (the user, an agent of the user or itself: "Disconnect",
+   `agents revoke`, the clean-up of a revoked agent) never consents again, whoever adds an agent there later - also the mandatory `agent_add` batch of a re-pairing or the agent tool's own `agent_add`,
    which are automatic and no decision of the user about that org: a revocation is how a user answers an agent that
    may have joined an org the user never wanted. The user restores the consent of such an org only by a deliberate
    act, a rejoin with an own invitation. Nothing else changes: a superseded agent cannot add itself again (generation

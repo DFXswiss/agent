@@ -13,7 +13,9 @@ clean-up).
 - `cleanup`, an upkeep step before every writing command (`upkeep.prepare`): every agent of the user other than this
   one that is still active in a verified log but revoked - superseded or removed in any verified log
   (`revoked_agents`), or revoked at the hub (`GET /v1/me/agents`, read only when such an agent exists) - is removed
-  from that log with its R, as the browser's background job does.
+  from that log with its R, as the browser's background job does; except an agent this one replaces instead
+  (`selfadd.replaceable`: only superseded, the next upkeep step adds this agent there), since a removal counts as a
+  revocation (ADR-082 section 9.1 as amended). `agents revoke` removes its agents in any case.
 
 An account that holds the user's identity (mode "user") is no principal of the logs: revoking itself only revokes it
 at the hub.
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import credkey, membership
+from agent_platform import credkey, membership, selfadd
 from agent_platform.account import OWN, Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
@@ -88,6 +90,8 @@ def cleanup(account: Account, only: set[str] | None = None) -> list[dict[str, An
     revoked = set(revoked_agents(log.state for log in logs)) | (only or set())
     if any(agent not in revoked for agents in others.values() for agent in agents):
         revoked |= _hub_revoked(account)
+    if only is None:
+        revoked -= selfadd.replaceable(account, logs)
     return [
         {**remove(account, org, agent), "agent_id": agent}
         for org, agents in sorted(others.items())

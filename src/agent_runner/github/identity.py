@@ -63,7 +63,7 @@ import functools
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
 from psycopg import AsyncConnection
 
@@ -78,7 +78,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.sync.runtime import SyncRuntime, runtime
+from agent_runner.sync.runtime import runtime
 
 FORBIDDEN = (
     "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
@@ -157,7 +157,10 @@ async def waiting_helps(context: Any, user: str) -> bool:
 
 async def _refreshed(context: Any) -> bool:
     """The desired state and the logs up to the hub's heads (the steps of `quota.subscription`'s refresh)."""
-    run = Run(context=context, sync=cast(SyncRuntime, runtime(context)), book=book_for(context))
+    sync = runtime(context)
+    if sync is None:  # not enrolled: no hub to ask, the operation keeps waiting
+        return False
+    run = Run(context=context, sync=sync, book=book_for(context))
     try:
         await state.fetch_state(run)
         if run.halted is None:
