@@ -177,8 +177,10 @@ def problem(error: PlatformError) -> str:
     shown = error.to_json()  # the next step for the code and, where one is written, for its reason
     hub_error = shown.get("hub_error") or shown.get("reason")
     named = f" ({hub_error})" if isinstance(hub_error, str) else ""
-    # an error of this computer happened before anything reached the hub: it is no refusal of the hub
-    who = "This computer stopped it" if error.code in ON_THIS_COMPUTER else f"{HUB} refused it"
+    # an error of this computer happened before anything reached the hub: it is no refusal of the hub; an error that
+    # carries the hub's own code (`hub_error`, for example `not_paired` for a key the hub does not know) is the hub's
+    local = error.code in ON_THIS_COMPUTER and "hub_error" not in error.fields
+    who = "This computer stopped it" if local else f"{HUB} refused it"
     return f"{who}: {error.code}{named}. {shown['next']}"
 
 

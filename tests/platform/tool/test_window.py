@@ -530,6 +530,9 @@ def test_problem_words() -> None:
     # an error of this computer is no refusal of the hub
     assert window.problem(PlatformError("state_damaged")).startswith("This computer stopped it: state_damaged. ")
     assert window.problem(PlatformError("invalid_argument")).startswith("This computer stopped it: invalid_argument.")
+    # the hub's own code makes it the hub's refusal, also for a code the tool raises itself otherwise
+    unknown_key = window.problem(PlatformError("not_paired", hub_error="key_unknown"))
+    assert unknown_key.startswith("agent.dfx.swiss refused it: not_paired (key_unknown). ")
 
 
 # --- the prompt line ---

@@ -426,7 +426,8 @@ create`, and the task runs on the platform like every other. The window is a tmu
 panes: the task's text log from its beginning and live (above) and a prompt line (below; Enter sends, a line ending in
 `\` goes on, a paste is one prompt, `/approve` and `/decline` answer an approval). It says in words when the hub is not
 reachable, when the task waits for a place to run and why, and when the session works, waits for an answer, its pull
-request waits for the merge, it waits for model quota, finished its turn, failed or the task closed. Closing the
+request waits for the merge, it waits for model quota, nobody started it yet, finished its turn, failed or the task
+closed; a text longer than a prompt may be (65,536 characters) is refused at once. Closing the
 window, sleep or a switched-off computer do not touch the task; `window open <task_id>` shows it again, also for a task
 created elsewhere. `local …` is the other way: your user's own Claude Code on this
 computer (ADR-308).
