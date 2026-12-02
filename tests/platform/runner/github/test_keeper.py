@@ -348,7 +348,7 @@ def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
 def test_a_notice_handed_over_later_names_the_collision_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
 
@@ -375,13 +375,13 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         assert "did not merge" in text
         assert "rename it to 0003_mine.sql" in text
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_work_not_on_the_branch_with_a_collision_is_never_renamed_over(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
@@ -396,7 +396,7 @@ def test_work_not_on_the_branch_with_a_collision_is_never_renamed_over(
         assert "did not merge" in text
         assert "db 0002_mine.sql: 0002 is taken on main; rename it to 0003_mine.sql" in text
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_merge_notice_that_failed_is_handed_over_with_its_renames(
@@ -669,7 +669,7 @@ def test_the_merge_into_the_workspace_keeps_the_execute_bits(store_dsn: str, sta
 
 
 def test_a_chmod_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -681,7 +681,7 @@ def test_a_chmod_not_on_the_branch_is_never_merged_over(store_dsn: str, start_gi
         assert repo(github).refs["refs/heads/feature"] == head
         assert stat.S_IMODE((root_of(r, sid) / "tool.sh").stat().st_mode) == 0o600
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 @pytest.mark.parametrize("case", ["prepared", "export_fails", "skipped"])
@@ -690,7 +690,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
 ) -> None:
     """`workspace_is_head`: a pending merge preparation, an export that fails and a workspace entry the export skipped
     each keep the keeper from merging (`behind`)."""
-    github = start_github(world=world())
+    github = start_github(world=keyed_world())
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -714,7 +714,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
         assert repo(github).refs["refs/heads/feature"] == head
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_an_import_that_fails_after_the_merge_is_stale(
