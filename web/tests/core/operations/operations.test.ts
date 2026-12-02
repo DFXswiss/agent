@@ -318,9 +318,18 @@ describe('operationView', () => {
       type: 'github.comment',
       state: 'failed',
       errorCode: 'repo_not_allowed',
+      errorMessage: 'no',
       subject: 'dfx/agent#3',
       facts: [],
     });
+    // the sentence belongs to the result's failure: a row that names another code shows none
+    expect(operationView([p, r], OP, row(t, { state: 'failed', error_code: 'timeout' }))).toMatchObject({
+      errorCode: 'timeout',
+      errorMessage: null,
+    });
+    expect(operationView([p, r], OP, row(t, { state: 'failed', error_code: 'repo_not_allowed' })).errorMessage).toBe(
+      'no',
+    );
     expect(view.result).toMatchObject({
       status: 'verified',
       value: { error: { code: 'repo_not_allowed', message: 'no', retryable: false } },
@@ -462,6 +471,8 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('github.get_pull_request', { repo: 'a/b', number: 2 })).toBe('a/b#2');
     expect(subjectOf('workvm.request', {})).toBe('standard');
     expect(subjectOf('workvm.request', { size: 'large' })).toBe('large');
+    // ADR-390: the script decides the size of a request for a command
+    expect(subjectOf('workvm.request', { command: 'bash ci.sh', size: 'standard' })).toBe('bash ci.sh');
     expect(subjectOf('workvm.release', {})).toBe('task');
     expect(subjectOf('workvm.release', { scope: 'session' })).toBe('session');
     expect(subjectOf('mac.request', { purpose: 'Build the iOS app' })).toBe('Build the iOS app');

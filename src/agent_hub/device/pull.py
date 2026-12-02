@@ -17,25 +17,54 @@ answer holds at most `limit` events (default 200, max 1000) and, like a page of 
 scope that left events behind ends the page. The scopes come in the order of the cursors (sorted by scope ID without
 cursors), each ascending by `scope_seq`, as `{scope_id, scope_seq, received_at, event}`; `more` is true while further
 matching events exist after the returned ones.
+
+Events the device can never open are not returned (05-runner.md section 2.4): per scope only the events sealed with
+an epoch of at least `held_epoch`, the lowest of
+
+- the first epoch the device held by the hub's verified log, by the rule of the runner's `epoch_holders`
+  (`agent_runner.crypto.log.verify`): the epoch of every log state in which the device could read the scope (also
+  through an assignment that ended since) and every epoch the device created;
+- the epochs of the keys of an invitation package the device accepted (`package_epochs`): the inviting client seals
+  the keys of the org scope and of the invited workgroups at its log head, just before the `invite` entry
+  (`agent_platform.devices.device_invite`), and the runner keeps every one of them that is not newer than the scope's
+  epoch at its `accept` (`agent_runner.enroll.org.entitled_keys`) - also when the scope rotated in between, so that
+  the device holds an epoch older than the first one of its `accept`;
+- the lowest epoch of a wrap stored for the device (`hub.key_wrap`; older epochs may be wrapped on request,
+  04-crypto.md section 4.2 W2), because the runner opens every event whose key it has.
+
+The runner skips an event of an older epoch anyway (no key, not a holder: `key_missing`); an event it would open or
+wait for (`key_waiting`) is at or above `held_epoch` and always returned. The first such event after the cursor is
+found by `agent_hub.events.read.first_seq`, so the first page after a skipped range costs one index probe per epoch
+however many events of older epochs the scope holds, and the runner's cursor moves past them with that page.
+
+`pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones
+(a scope after the one that ended the page is not). For a pull in the runner's form (cursors, no `kinds`) the route
+stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
+the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
+list (`agent_hub.stream.presence.connect`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.device.access import DeviceView
+from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
 from agent_hub.events import watched
-from agent_hub.events.read import PAGE_BYTES, read_events
+from agent_hub.events.read import PAGE_BYTES, EventPage, first_seq, read_events
 from agent_hub.log.events import KIND_RULES
 from agent_hub.log.state import ORG
+from agent_hub.log.verify import VerifiedLog
+from agent_hub.orgs.logs import LogCache
 
 Connection = psycopg.Connection[Any]
+HELD = LogCache(4096)
+"""`log_held_epoch` per `(org, log head seq, log head hash, device, scope, scope_id)`: a head fixes the log."""
 PAGE_DEFAULT = 200
 PAGE_MAX = 1000
 WG_KINDS = frozenset(rule.kind for rule in KIND_RULES if rule.scope != ORG) - watched.KINDS - {"support.info"}
@@ -88,39 +117,115 @@ def check_kinds(kinds: Collection[str] | None) -> None:
         raise HubError("request_invalid", detail={"pointers": ["/kinds"]})
 
 
-def pull(
+def package_epochs(log: VerifiedLog, device: str, scope: str, scope_id: str) -> set[int]:
+    """The epochs of the scope whose keys came in an invitation package the device accepted (module docstring): the
+    epoch current just before each `invite` entry it accepted, for the org scope and the invited workgroups."""
+    return {
+        log.states[invite.seq - 1].epoch(scope, scope_id)
+        for invite in log.state.invites.values()
+        if invite.accepted_seq is not None
+        and cast(dict[str, object], log.entries[invite.accepted_seq]["body"])["subject"] == device
+        and (scope == ORG or scope_id in invite.wgs)
+    }
+
+
+def log_held_epoch(log: VerifiedLog, device: str, scope: str, scope_id: str) -> int:
+    """The first epoch of the scope the device held by the log (module docstring: the epochs of
+    `VerifiedLog.epoch_holders` that name the device and those of its invitation packages), cached per log head; 1
+    when it held none."""
+    key = (log.state.org, log.head.seq, log.head.hash, device, scope, scope_id)
+    cached = HELD.get(key)
+    if cached is not None:
+        return cast(int, cached)
+    found = {state.epoch(scope, scope_id) for state in log.states if state.can_read(device, scope, scope_id)}
+    authors = log.state.epoch_authors.items()
+    found |= {epoch for (s, i, epoch), by in authors if (s, i, by) == (scope, scope_id, device)}
+    found |= package_epochs(log, device, scope, scope_id)
+    held = max(min(found, default=1), 1)
+    HELD.put(key, held)
+    return held
+
+
+def held_epoch(connection: Connection, view: DeviceView, scope_id: UUID) -> int:
+    """`held_epoch` of a scope the device reads (module docstring): the log's first held epoch, lowered to the lowest
+    epoch of a wrap stored for the device."""
+    scope, org_id = cast(tuple[str, str], view.scope(scope_id))
+    org = cast(OrgView, view.org(org_id))
+    held = log_held_epoch(org.log, view.device_id, scope, str(scope_id))
+    row = connection.execute(
+        "SELECT min(epoch) FROM hub.key_wrap WHERE scope = %s AND scope_id = %s AND recipient_id = %s",
+        (scope, scope_id, view.device_id),
+    ).fetchone()
+    wrapped = None if row is None else row[0]
+    return held if wrapped is None else min(held, int(wrapped))
+
+
+def _read(
+    connection: Connection, view: DeviceView, cursor: Cursor, *, limit: int, kinds: list[str], max_bytes: int
+) -> EventPage:
+    """The events of one scope for the device: from the first event of a held epoch on (module docstring)."""
+    after, min_epoch = cursor.after, held_epoch(connection, view, cursor.scope_id)
+    if min_epoch > 1:
+        start = first_seq(connection, cursor.scope_id, after=after, min_epoch=min_epoch)
+        if start is None:
+            return EventPage([], None, 0)
+        after = max(after, start - 1)
+    return read_events(
+        connection, cursor.scope_id, after=after, limit=limit, kinds=kinds, max_bytes=max_bytes, min_epoch=min_epoch
+    )
+
+
+@dataclass(frozen=True)
+class PullPage:
+    """The pull answer and the scopes of the request it drained (module docstring)."""
+
+    answer: dict[str, Any]
+    drained: tuple[str, ...]
+
+
+def pull_page(
     connection: Connection,
     view: DeviceView,
     cursors: Sequence[Cursor],
     *,
     kinds: Collection[str] | None = None,
     limit: int = PAGE_DEFAULT,
-) -> dict[str, Any]:
-    """The pull answer (module docstring)."""
+) -> PullPage:
+    """The pull answer and the drained scopes (module docstring)."""
     check_kinds(kinds)
     events: list[dict[str, Any]] = []
+    drained: list[str] = []
     more = False
     size = 0
     for cursor, scope in scope_cursors(view, cursors):
         selected = allowed_kinds(scope, kinds)
         if not selected:
+            drained.append(str(cursor.scope_id))
             continue
         # a scope that left events behind (the count or the byte bound) ends the page: later scopes are only probed
         remaining = 0 if more else limit - len(events)
-        page = read_events(
-            connection,
-            cursor.scope_id,
-            after=cursor.after,
-            limit=max(remaining, 1),
-            kinds=selected,
-            max_bytes=max(PAGE_BYTES - size, 0),
+        page = _read(
+            connection, view, cursor, limit=max(remaining, 1), kinds=selected, max_bytes=max(PAGE_BYTES - size, 0)
         )
         if remaining == 0:
             if page.events:
                 more = True
                 break
+            drained.append(str(cursor.scope_id))
             continue
         events.extend({"scope_id": str(cursor.scope_id), **item} for item in page.events)
         size += page.size
+        if page.next_after is None:
+            drained.append(str(cursor.scope_id))
         more = more or page.next_after is not None
-    return {"events": events, "more": more}
+    return PullPage({"events": events, "more": more}, tuple(drained))
+
+
+def record_drained(connection: Connection, device_id: UUID | str, drained: Sequence[str]) -> None:
+    """Store the drained scopes of the device's last pull (module docstring); no write when they are unchanged."""
+    found = sorted(drained)
+    connection.execute(
+        "UPDATE hub.device_presence SET inbox_drained = %s::uuid[]"
+        " WHERE device_id = %s AND inbox_drained IS DISTINCT FROM %s::uuid[]",
+        (found, device_id, found),
+    )

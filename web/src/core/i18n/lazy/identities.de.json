@@ -1,5 +1,4 @@
 {
-  "nav": "GitHub",
   "loading": "GitHub-Konten werden geladen …",
   "load-failed": "Die GitHub-Konten konnten nicht geladen werden: {reason}",
   "unverified": "Die Organisation wird geprüft …",
@@ -36,7 +35,7 @@
   "saving": "Das Konto wird verschlüsselt für die Geräte der Organisation gespeichert …",
   "save-failed": "Das Konto konnte nicht gespeichert werden: {reason}",
   "company.title": "GitHub-Firmenkonten",
-  "company.intro": "Firmenkonten gehören der Organisation. Aufgaben können eines in den Arbeitsgruppen nutzen, für die ein Admin es freischaltet; es committet und eröffnet Pull Requests und nennt die Person, die die Anweisung gab, als Co-Autor. Ohne Wahl arbeitet jede Person mit ihrem eigenen GitHub-Konto. Den Zugang und den Signaturschlüssel lesen nur die Ausführungsgeräte der Organisation, kein Browser – auch deiner nicht.",
+  "company.intro": "Firmenkonten gehören der Organisation. Aufgaben können eines in den Arbeitsgruppen nutzen, für die ein Admin es freischaltet; es committet und eröffnet Pull Requests und nennt die Person, die die Anweisung gab, als Co-Autor, wenn sie ein eigenes GitHub-Konto hat. Ohne Wahl arbeitet jede Person mit ihrem eigenen GitHub-Konto. Den Zugang und den Signaturschlüssel lesen nur die Ausführungsgeräte der Organisation, kein Browser – auch deiner nicht.",
   "company.private": "Dies ist eine private Organisation: Jede GitHub-Aktion nutzt das eigene GitHub-Konto der Person, die die Anweisung gibt. Firmenkonten sind hier nicht nutzbar.",
   "company.workgroups": "Freigeschaltet für",
   "company.workgroups.none": "Noch für keine Arbeitsgruppe freigeschaltet.",
@@ -58,7 +57,7 @@
   "task.automatic": "Automatisch",
   "task.own": "das eigene GitHub-Konto der Person, die die Anweisung gibt",
   "task.private": "Private Organisation: Commits, Pushes, Pull Requests und Kommentare nutzen immer das eigene GitHub-Konto der Person, die die Anweisung gibt.",
-  "task.company": "Das Firmenkonto committet, signiert und eröffnet die Pull Requests; die Person, die die Anweisung gab, steht als Co-Autor im Commit.",
+  "task.company": "Das Firmenkonto committet, signiert und eröffnet die Pull Requests; die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat.",
   "task.current": "GitHub-Konto:",
   "task.change": "Ändern",
   "task.save": "Speichern"

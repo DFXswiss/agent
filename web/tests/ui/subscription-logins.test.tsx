@@ -296,11 +296,13 @@ describe('the page My subscriptions', () => {
     const d = device(t);
     setPhase(t.store, 'unlocked');
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    fireEvent.click(await screen.findByTestId('subscriptions.row.login'));
+    // its category's line opens the list of its subscriptions
+    fireEvent.click(await screen.findByTestId('subscriptions.section.toggle'));
+    fireEvent.click(await screen.findByTestId('subscriptions.account.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     await hub.add(A, body({ name: 'Out' }));
     await d.respond(0, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('subscriptions.row.login')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('subscriptions.account.login')).toBeNull());
     fireEvent.click(screen.getByTestId('subscriptions.add'));
     fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'New' } });
     fireEvent.click(screen.getByTestId('subadd.start'));

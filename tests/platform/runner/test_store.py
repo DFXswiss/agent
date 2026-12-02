@@ -365,6 +365,7 @@ TABLES = {
         "started_at",
         "ended_at",
         "result",
+        "resources",  # 0056 (ADR-390): the size the run got and why
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [

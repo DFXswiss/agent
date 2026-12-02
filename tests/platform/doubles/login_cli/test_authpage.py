@@ -519,6 +519,30 @@ def test_the_check_for_humans_passes_only_with_its_box(start_login: Callable[...
     assert login.browser().open(url).kind == "challenge"  # another browser has no clearance
 
 
+def test_the_turnstile_of_the_email_page_sends_the_mail_only_with_its_answer(start_login: Callable[..., Login]) -> None:
+    login = start_login(scenario=Scenario(fault="turnstile"))
+    browser = login.browser()
+    page = browser.open(authorize_url(login.auth.page_url, "s", email=USER))
+    assert page.kind == "email"
+    assert f'value="{USER}"' in page.text  # the address of login_hint
+    answer = page.text.split('data-answer="', 1)[1].split('"', 1)[0]
+    assert page.forms.fields["cf-turnstile-response"] == ""  # not solved yet
+    form = {"email": USER, **page.forms.fields}
+    assert browser.open(login.auth.page_url + "/login", form).forms.error == "challenge_missing"
+    assert login.mail.store.counts()[USER] == {"INBOX": 0, "Junk": 0}
+    sent = browser.open(login.auth.page_url + "/login", {**form, "cf-turnstile-response": answer})
+    assert sent.kind == "check-email"
+    assert f"To continue, click the link sent to <strong>{USER}</strong>" in sent.text
+    assert sent.forms.fields["cf-turnstile-response"] == answer  # the solved widget stays in the page
+    assert login.mail.store.counts()[USER] == {"INBOX": 1, "Junk": 0}
+    again = browser.open(login.auth.page_url + "/login", {**form, "cf-turnstile-response": answer})
+    assert again.forms.error == "challenge_missing"  # an answer is good for one mail
+    assert login.browser().open(authorize_url(login.auth.page_url, "t")).text.count('value=""') == 2  # no hint
+    state = login.auth.state()
+    assert state["milestones"].count("challenge_passed") == 1
+    assert len(state["failures"]) == 2
+
+
 def test_the_code_of_a_mail_whose_link_was_used_is_refused(start_login: Callable[..., Login]) -> None:
     login = start_login()
     browser, _next = _to_check_email(login)

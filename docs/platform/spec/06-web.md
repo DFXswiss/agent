@@ -345,21 +345,31 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
-  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
-  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
+  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
+  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
+  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
+  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
+  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
-  with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
-  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
-  figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
-  reset (its time),
-  measuring device, checked (time of the
-  reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
-  page.
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
+  with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
+  The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
+  (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
+  level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
+  "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
+  release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
+  one with several lists a provider line each. The third level of the page adds what the former table showed and the
+  levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
+  (time of the record), and the way to the settings section where a subscription is renamed, noted, its use set,
+  logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line. The table
+  is gone. Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
+  sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
+  (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
+  less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
+  the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
+  (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
-  be measured, or soon will not be, shows on the card, the page and in the table what is to be done, with its button
+  be measured, or soon will not be, shows on the card and the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
   being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
   platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
@@ -371,11 +381,13 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
   they are no task) as long as the hub names the need; a `subscription.attention`
-  notification arriving live (the stream is opened with `account=1`) loads them again at once.
+  notification arriving live (the stream is opened with `account=1`) loads them again at once. The page has its own
+  navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
+  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`); the settings keep their link to it.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
-  `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
+  `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
-  its name as in the table, another person's as "Subscription of <name>"), the span, the measured use of the window
+  its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
   with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
   "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
   the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
@@ -1072,8 +1084,14 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.3 Devices (`/o/:org/devices`)
 
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
-  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, capacity bar,
-  **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2), and the details CPUs, memory, free disk, running
+  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
+  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
+  load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
+  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
+  that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
+  (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
+  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold,
+  and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1427,7 +1445,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 ### 12.1 Layout
 
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
+  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring and Subscriptions ("Abos", the
+  page "My subscriptions" of ADR-091, its own entry in every navigation) under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
   (orgs, workgroups) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -1466,7 +1485,8 @@ chunk after the first load.
 
 
 The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` (`core/i18n/lazy/pulls.ts`); only its
-navigation label and tab title are in the first load, as the area `pullnav`. The areas `terminal` (terminal and Claude
+navigation label and tab title are in the first load, as the area `pullnav`; the page "My subscriptions" likewise
+keeps only its navigation label in the first load, as the area `subscriptionsnav`, and its screen stays lazy. The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
@@ -1506,6 +1526,20 @@ Work sidebar with medium neutral links and an active entry in `blue-800` on `blu
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
 VM or session start indicator prohibited by principle 5.
+
+### 12.3b One presentation per piece of information
+
+Every piece of information is shown only once on a page, in one clean, professionally ordered presentation (rule of
+2026-12-02). A page never renders the same data a second time in another form: not a card list and a table of the
+same rows, not a second list, table or panel that repeats the fields of items the page already shows. The levels of one
+presentation (a total, a click its items, a click an item's details) are not a second rendering: a level summarises
+the level it opens (the total of its items, an item's one figure and when it resets – a total over one item may equal
+that item's figure and stays its own figure), and each field of an item stands on one level only. A field that only a
+second rendering offered moves into the one presentation, so removing the second rendering loses nothing. What a page shows only to explain another value (the (i) of a figure:
+how it is computed, with the numbers it is computed from) is not a second rendering. Another page may show the same
+information in its own context (the card "My subscriptions" of the home page and the page `/subscriptions`).
+Reviews check this rule for every change of a page of the web client: a second rendering of the same data is a
+defect.
 
 ### 12.4 Lists and time
 

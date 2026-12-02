@@ -118,6 +118,7 @@ class Sampler:
             net_rx_bytes=host.net_rx_bytes if host is not None else None,
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
+            guest_services=dict(guest.services) if guest is not None else {},
         )
 
     async def snapshot(self) -> Snapshot:

@@ -21,10 +21,14 @@ dependencies = [
   "uvicorn[standard]>=0.32.0",
   "itsdangerous>=2.2.0",
   "cbor2>=5.6,<6",
+  # httpcore asks sniffio which event loop runs on every request and, without it, tries the import again each time
+  # (HOT-63: 14 % of the runner's loop thread in importlib). Here and not in the `platform` extra: the extras of
+  # develop keep their values (tests/platform/test_legacy_untouched.py), and every install of the runner has these.
+  "sniffio>=1.3",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.3.0", "coverage>=7.10.7"]
+test = ["pytest>=8.3.0", "coverage>=7.10.7", "playwright>=1.65"]
 # Platform runner stack (src/agent_runner, docs/platform/spec/00-overview.md section 4); agent_guest and
 # agent_doubles use the standard library only.
 platform = [
