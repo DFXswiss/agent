@@ -77,7 +77,8 @@ class GrowingPool(Executor):
     for `idle_s` (module docstring).
 
     Under `lock`: a submit takes the thread that waits the shortest (`waiting` is a stack) and hands it the step, or
-    starts a new thread with the step when none waits. A thread that ended a step puts itself on the stack and waits
+    starts a new thread with the step when none waits (handed in a `_Waiter` as well, never as the thread's argument
+    itself, which the thread keeps for its whole life). A thread that ended a step puts itself on the stack and waits
     for its own wake-up; when its wait times out it takes the lock and ends unless a step was handed to it meanwhile.
     The threads at the bottom of the stack are the ones a smaller load no longer reaches. A step handed to a thread
     that has not started it yet is in `handed` (`shutdown(cancel_futures=True)` cancels it). A failure to start a
@@ -111,14 +112,19 @@ class GrowingPool(Executor):
                 self.handed.add(waiter)
                 waiter.woken.set()
                 return future
+            first = _Waiter()
+            first.item = item
             thread = threading.Thread(
-                target=self._work, args=(item,), name=f"{self.prefix}_{next(self.numbers)}", daemon=True
+                target=self._work, args=(first,), name=f"{self.prefix}_{next(self.numbers)}", daemon=True
             )
             thread.start()
             self.threads.add(thread)
         return future
 
-    def _work(self, item: _Item | None) -> None:
+    def _work(self, first: _Waiter) -> None:
+        # the thread's arguments keep `first` for its whole life, so the step is taken out of it (review 2 of this
+        # change: a step passed as the argument itself stayed referenced - its arguments, its result - while idle)
+        item, first.item = first.item, None
         while item is not None:
             _run(item)
             del item  # no reference to the finished step while waiting (its result, its arguments)

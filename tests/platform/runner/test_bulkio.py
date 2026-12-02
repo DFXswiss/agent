@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import BinaryIO
 
@@ -124,7 +126,8 @@ def test_thousands_of_steps_keep_the_threads_bounded_and_they_return_to_the_base
     module (then a `ThreadPoolExecutor` with a ceiling of 2^20) started a thread for many submits although idle threads
     waited, and kept every thread. Here the leaking path runs at the daemon's own shape - streams that each await one
     small step at a time (`FileSink` writes of `VmShell` output files, `read_chunks`, `run`) - about 38 000 steps from
-    eight streams at once: the pool never holds more than a few threads per stream, and once the steps are done the idle
+    eight streams at once: after each round the process holds at most four threads per stream more than before (not
+    a peak within a round: the leak showed in the count after each round), and once the steps are done the idle
     threads end by themselves (no shutdown) and the process is back at its thread count from before. With the
     `ThreadPoolExecutor` of 2^20 this test failed at its first round with thousands of threads."""
     bulkio.shutdown()  # a pool of an earlier test (with the daemon's idle time) ends first
@@ -183,6 +186,28 @@ def test_a_step_is_handed_to_a_waiting_thread_and_an_idle_thread_ends() -> None:
     pool.shutdown()
     with pytest.raises(RuntimeError, match="after shutdown"):
         pool.submit(int)
+
+
+class Payload:
+    """An argument or a result of a step that can be watched with a weak reference."""
+
+
+def test_a_waiting_thread_keeps_no_step_it_ran() -> None:
+    """Review 2 of this change: the first step of a thread was its `Thread` argument, which the thread keeps for its
+    whole life - with the step's arguments and result (a 1 MiB piece of a `FileSink`). Neither the first step of a
+    thread nor a later one stays referenced while the thread waits."""
+    pool = bulkio.GrowingPool("test-pool", idle_s=60.0)
+    refs = []
+    for _ in range(2):  # the step that starts the thread, then a step handed to the waiting thread
+        argument, result = Payload(), Payload()
+        refs += [weakref.ref(argument), weakref.ref(result)]
+        assert pool.submit(lambda given, kept=result: (given, kept), argument).result(timeout=5)[0] is argument
+        del argument, result
+        _waiting(pool, 1)
+        gc.collect()
+    assert len(pool.threads) == 1
+    assert [ref() for ref in refs] == [None, None, None, None]
+    pool.shutdown()
 
 
 def _waiting(pool: bulkio.GrowingPool, count: int) -> None:
