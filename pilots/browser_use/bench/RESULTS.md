@@ -77,5 +77,9 @@ Notes on the columns:
 2. **Browser VM start under load**: attempt 1 (`runs-2026-12-02-attempt1.json`) failed in both arms because the
    browser VM came up only after 643 s (`ready_ms` 643329; ADR-085 targets 10 s) while the capacity queue was full;
    every browser call timed out first. The runs of attempt 2 open the browser explicitly and wait for it.
+   A single sequential probe at 12:56 UTC (one explicit `browser.open` of the main session, no parallel run) came up
+   after `ready_ms` 318977 (5.3 min); once open, `browser_navigate` answered at once (`ok: true`, seq 2). The
+   timeouts of `browser_snapshot`/`browser_navigate` therefore come from the VM start in the capacity queue, not from
+   the browser or from parallel starts.
 3. One `browser_evaluate` refused by a hook before it ran, one dropped connection, and one lost browser VM
    (`vm_lost` restart) during attempt 2; all recovered by repeating the call.

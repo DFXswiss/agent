@@ -90,13 +90,14 @@ async (a) => {
 // @helper text uses=clip,root,shown,limit
 // {url, title, chars, truncated, text}: the visible text of `selector` (default main/article/body) as compact markdown
 // lines: headings with #, list items with -, table rows with |; at most max_chars (default 6000, at most 16000).
+// script, style, noscript, template, svg and math are skipped (svg and math elements have no innerText).
 async (a) => {
   const max = Math.min(Number(a.max_chars) || 6000, 16000);
   const out = [];
   const block = /^(P|DIV|SECTION|ARTICLE|LI|TR|H[1-6]|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|CAPTION|HEADER|FOOTER|NAV)$/;
   const inner = 'p,div,section,article,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre,dt,dd,figcaption,caption,header,footer,nav,table,ul,ol';
   const walk = (n) => {
-    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) || !shown(n)) return;
+    if (/^(script|style|noscript|template|svg|math)$/i.test(n.tagName) || !shown(n)) return;
     if (n.tagName === 'TR') {
       out.push('| ' + [...n.cells].map((c) => clip(c.innerText, 80)).join(' | ') + ' |');
       return;
@@ -148,7 +149,8 @@ async (a) => {
 // @helper tables uses=clip,root,shown,limit,fit
 // {tables: [{index, id, caption, headers, rows, total_rows}], truncated}: the visible tables under `selector` (or
 // table number `index`) with their visible rows, header cells from thead or the first row of th, at most max_rows rows
-// each (default 200, at most 1000); total_rows counts all visible body rows.
+// each (default 200, at most 1000); total_rows counts all visible body rows. Within LIMIT, tables are kept in page
+// order while their own fields fit and rows are cut where the room ends; truncated says rows or tables were left out.
 async (a) => {
   const max = Math.min(Number(a.max_rows) || 200, 1000);
   const all = [...root(a.selector).querySelectorAll('table')].filter(shown);
@@ -168,13 +170,24 @@ async (a) => {
       headers, rows: body.slice(0, max), total_rows: body.length,
     };
   });
-  let room = LIMIT - JSON.stringify(tables.map((t) => ({ ...t, rows: [] }))).length;
+  let room = LIMIT;
   let truncated = false;
+  const kept = [];
   for (const t of tables) {
-    if (fit(t.rows, room)) truncated = true;
-    room -= JSON.stringify(t.rows).length;
+    const rows = t.rows;
+    t.rows = [];
+    const base = JSON.stringify(t).length + 1;
+    if (base > room) {
+      truncated = true;
+      break;
+    }
+    room -= base;
+    if (fit(rows, room)) truncated = true;
+    room -= JSON.stringify(rows).length - 2;
+    t.rows = rows;
+    kept.push(t);
   }
-  return { tables, truncated };
+  return { tables: kept, truncated };
 }
 // @end
 

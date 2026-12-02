@@ -49,6 +49,7 @@ PAGES = {
   <script>var x = 1;</script>
   <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
   <span>loose span</span>
+  <svg width="10" height="10"><text>icon</text></svg><math><mi>x</mi></math>
   <a href="/a">Alpha</a> <a href="/a">Alpha</a> <a href="https://other.test/x">Other site</a>
   <a href="/hidden" style="display:none">Hidden link</a>
   <a href="/b" aria-label="Bravo label"></a>
@@ -75,6 +76,12 @@ PAGES = {
 </body>""",
     "/big-table": f"<!doctype html><title>Big</title><body><table><tr><th>C</th><th>N</th></tr>{BIG_ROWS}</table>"
     f"<table><tr><td>second</td></tr></table></body>",
+    "/many-tables": "<!doctype html><title>Tables</title><body>"
+    + "".join(
+        "<table><thead><tr>" + "".join(f"<th>{'h' * 40} {i}.{j}</th>" for j in range(6)) + "</tr></thead></table>"
+        for i in range(150)
+    )
+    + "</body>",
     "/items": """<!doctype html><title>Items</title><body><div id="list">
 <div class="q"><span class="t">To be</span><a class="by" href="/author/1">Ann</a>
 <a class="tag">x</a><a class="tag">y</a></div>
@@ -186,6 +193,8 @@ def test_text(page: Any, build: ModuleType) -> None:
     assert "| A | B |" in lines
     assert "| 1 | 2 |" in lines
     assert "loose span" in lines
+    assert "undefined" not in result["text"]
+    assert "icon" not in result["text"]
     assert "Bravo label" not in result["text"]
     assert "hidden text" not in result["text"]
     assert "var x" not in result["text"]
@@ -267,12 +276,17 @@ def test_tables(page: Any, build: ModuleType) -> None:
 def test_tables_keep_their_json_within_the_limit(page: Any, build: ModuleType) -> None:
     big = run(page, build, "/big-table", "tables", {"max_rows": 1000})
     assert big["truncated"] is True
-    first, second = big["tables"]
+    first = big["tables"][0]
     assert first["total_rows"] == 300
     assert 20 < len(first["rows"]) < 300
     assert first["rows"][0][0].endswith("…")
-    assert second["total_rows"] == 1
+    assert len(big["tables"]) in (1, 2)
     assert len(json.dumps(big, separators=(",", ":"), ensure_ascii=False)) <= 20000 + 100
+    many = run(page, build, "/many-tables", "tables")
+    assert many["truncated"] is True
+    assert 10 < len(many["tables"]) < 150
+    assert [t["index"] for t in many["tables"]] == list(range(len(many["tables"])))
+    assert len(json.dumps(many, separators=(",", ":"), ensure_ascii=False)) <= 20000 + 100
 
 
 def test_items(page: Any, build: ModuleType) -> None:
@@ -375,6 +389,7 @@ COVERAGE_CALLS: list[Call] = [
     ("/tables", "tables", {"selector": "#nope"}),
     ("/tables", "tables", {"index": 1, "max_rows": 1}),
     ("/big-table", "tables", {"max_rows": 1000}),
+    ("/many-tables", "tables", None),
     ("/items", "items", {"item": ".q", "fields": {"t": ".t", "a": ".by", "l": ".by@href", "g": ".tag*", "s": "*"}}),
     ("/items", "items", {"item": ".pic", "fields": {"src": "@src", "cls": "@class", "x": "@alt", "self": ""}}),
     ("/items", "items", {"item": ".q", "limit": 1, "selector": "#list"}),

@@ -230,7 +230,7 @@ const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächst
 const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
 return { next, prev, next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
-tables: /*dfx-bu:tables@c5eebb1d*/(async()=>{
+tables: /*dfx-bu:tables@5907b847*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -277,15 +277,26 @@ index: all.indexOf(t), id: t.id || null, caption: t.caption ? clip(t.caption.inn
 headers, rows: body.slice(0, max), total_rows: body.length,
 };
 });
-let room = LIMIT - JSON.stringify(tables.map((t) => ({ ...t, rows: [] }))).length;
+let room = LIMIT;
 let truncated = false;
+const kept = [];
 for (const t of tables) {
-if (fit(t.rows, room)) truncated = true;
-room -= JSON.stringify(t.rows).length;
+const rows = t.rows;
+t.rows = [];
+const base = JSON.stringify(t).length + 1;
+if (base > room) {
+truncated = true;
+break;
 }
-return { tables, truncated };
+room -= base;
+if (fit(rows, room)) truncated = true;
+room -= JSON.stringify(rows).length - 2;
+t.rows = rows;
+kept.push(t);
+}
+return { tables: kept, truncated };
 })(__ARGS__)})()
-text: /*dfx-bu:text@3170c46f*/(async()=>{
+text: /*dfx-bu:text@95f53427*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -307,7 +318,7 @@ const out = [];
 const block = /^(P|DIV|SECTION|ARTICLE|LI|TR|H[1-6]|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|CAPTION|HEADER|FOOTER|NAV)$/;
 const inner = 'p,div,section,article,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre,dt,dd,figcaption,caption,header,footer,nav,table,ul,ol';
 const walk = (n) => {
-if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) || !shown(n)) return;
+if (/^(script|style|noscript|template|svg|math)$/i.test(n.tagName) || !shown(n)) return;
 if (n.tagName === 'TR') {
 out.push('| ' + [...n.cells].map((c) => clip(c.innerText, 80)).join(' | ') + ' |');
 return;
