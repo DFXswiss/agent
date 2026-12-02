@@ -16,10 +16,13 @@ The file work runs in a thread pool of its own instead:
 - `scratch_dir` makes a scratch directory and removes it with its content (archives of 100 MB and more) in the pool;
 - `run` runs any other blocking file step (sealing, archive checks, removing a scratch directory) there.
 
-The pool has `WORKERS` threads: a bounded number of such steps run at once, and they never occupy the default
-executor that short blocking calls of session requests use (`asyncio.to_thread`). The steps are system calls,
-`zlib` and `hashlib` (which release the interpreter lock) or the archive walks of the work VM push. The archive walks
-of a checkpoint run in worker processes (`contexts.offload`, HOT-40).
+The pool grows with the load (review of HOT-43, the owner's rule "Warten auf Platz ist immer ein Fehler"): a step
+that finds no idle thread gets a new one, so no step waits for a free place, and idle threads are reused. `GROWTH` is
+the interpreter's ceiling of the executor, not a number of places anybody waits for. The steps never occupy the
+default executor that short blocking calls of session requests use (`asyncio.to_thread`). They are system calls,
+`zlib` and `hashlib` (which release the interpreter lock), the archive walks of the work VM push and the whole-
+repository walks of the GitHub operations (tarball rewrite, merge, import tar). The archive walks of a checkpoint run
+in worker processes (`contexts.offload`, HOT-40).
 """
 
 from __future__ import annotations
@@ -35,7 +38,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, BinaryIO
 
-WORKERS = 8
+GROWTH = 1 << 20
+"""The executor's ceiling: far above any number of steps at once, so a new step always gets a thread."""
 PIECE_BYTES = 1024 * 1024
 """Size of one write of a `FileSink` and of one read of `read_chunks`."""
 
@@ -45,7 +49,7 @@ _pool: ThreadPoolExecutor | None = None
 def pool() -> ThreadPoolExecutor:
     global _pool  # noqa: PLW0603 - one pool per daemon process
     if _pool is None:
-        _pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="bulk-io")
+        _pool = ThreadPoolExecutor(max_workers=GROWTH, thread_name_prefix="bulk-io")
     return _pool
 
 

@@ -158,7 +158,7 @@ export function WhyAccount({
       {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also the one a
           record of its name is measured by (it brings its windows for Fable, `fileFable`), also without a window –
           names its one fullest window */}
-      {row.source === 'operator' || row.fableWindows !== null ? (
+      {byFile(row) ? (
         <p data-testid="subscriptions.why.file">
           {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
         </p>
@@ -223,6 +223,14 @@ export function WhyWindow({
 const LEFT: readonly LeftOut[] = ['category', 'unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
 
 /**
+ * Measured by a token file – the file itself or a record of its name (it brings the file's windows for Fable,
+ * `fileFable`): its figure is the one fullest window the file names, never a product of windows.
+ */
+function byFile(row: SubscriptionRow): boolean {
+  return row.source === 'operator' || row.fableWindows !== null;
+}
+
+/**
  * The (i) of "net x% free" of a total – a category of the page or a provider (`headlineOf`): the mean of the figures of
  * the subscriptions it counts, each weighted equally, with every figure, the sum and the count, and the subscriptions
  * left out and why (`headlineParts`). `view`: the total of the subscriptions only to look at.
@@ -251,11 +259,22 @@ export function WhyTotal({
   const counted = parts.flatMap((part) => (part.left === null ? [part] : []));
   const left = (reason: LeftOut): HeadlinePart[] => parts.filter((part) => part.left === reason);
   const shown = netText(free);
+  // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
+  // rule named only for the figures it made (a total stands only when it counts a figure, `headlineOf`)
+  const files = counted.some((part) => byFile(part.row));
+  const readings = counted.some((part) => !byFile(part.row));
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
-      <p data-testid="subscriptions.why.mode">
-        {t(fable ? 'subscriptions.why.mode.fable' : 'subscriptions.why.mode.general')}
-      </p>
+      {readings && (
+        <p data-testid="subscriptions.why.mode">
+          {t(fable ? 'subscriptions.why.mode.fable' : 'subscriptions.why.mode.general')}
+        </p>
+      )}
+      {files && (
+        <p data-testid="subscriptions.why.mode.file">
+          {t(fable ? 'subscriptions.why.mode.file.fable' : 'subscriptions.why.mode.file')}
+        </p>
+      )}
       <p>{t('subscriptions.why.mean')}</p>
       <ul className="list-disc pl-5">
         {counted.map((part) => (

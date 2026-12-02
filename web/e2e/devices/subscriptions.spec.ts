@@ -261,8 +261,9 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
   await page.getByTestId('subscriptions.section.why').click();
   await expect(page.getByTestId('subscriptions.why.mode')).toContainText(
-    'the fuller of the week and the week of Fable',
+    'from a reading with “Fable only”: 5 hours × the fuller of the week and the week of Fable',
   );
+  await expect(page.getByTestId('subscriptions.why.mode.file')).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
 
