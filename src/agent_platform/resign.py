@@ -117,7 +117,9 @@ def hub_replaced(account: Account) -> frozenset[str]:
     return frozenset(
         str(row["agent_id"])
         for row in rows
-        if row.get("state") == "revoked" and row.get("revoked_reason") == "replaced" and isinstance(row.get("agent_id"), str)
+        if row.get("state") == "revoked"
+        and row.get("revoked_reason") == "replaced"
+        and isinstance(row.get("agent_id"), str)
     )
 
 
