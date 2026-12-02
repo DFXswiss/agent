@@ -35,11 +35,10 @@
   "memory.title": "Speicher des Laufs",
   "memory.none": "Für diesen Lauf gibt es (noch) keinen Speicherverlauf: er kommt einige Sekunden nach dem Ende.",
   "memory.failed": "Der Speicherverlauf konnte nicht geladen werden: {reason}",
-  "memory.peak": "Spitze {bytes}",
+  "peak": "Spitze {value}",
   "memory.oom": "Vom OOM-Killer beendet",
   "memory.job": "Lauf",
   "pressure.peak": "Höchster Druck {value}",
   "cpu.title": "CPU des Laufs",
-  "cpu.peak": "Spitze {cores}",
   "cpu.job": "Genutzte Kerne"
 }

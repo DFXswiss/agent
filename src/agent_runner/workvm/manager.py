@@ -2116,7 +2116,7 @@ class WorkVms:
             return False
         if statuses is None:
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={vm.state} instance=unknown")
-            if vm.state == "running":
+            if vm.state in ("running", "stopping"):  # a stop the restart cut off may have left its commands running
                 self.unsure |= {vm.id}
             return True
         status = statuses.get(vm.lima_name)

@@ -943,15 +943,21 @@ def test_the_slot_pass_ends_unsure_for_a_vm_whose_instance_stopped(world: World)
     assert world.run(body) == (True, False, "stopped")
 
 
-def test_a_vm_taken_up_while_its_slot_cannot_be_listed_is_unsure_when_it_ran(world: World) -> None:
+@pytest.mark.parametrize(("state", "unsure"), [("running", True), ("stopping", True), ("stopped", False)])
+def test_a_vm_taken_up_while_its_slot_cannot_be_listed_is_unsure_when_it_may_run(
+    world: World, state: str, unsure: bool
+) -> None:
+    """A stop the restart cut off (`stopping`) may have left the old daemon's commands running, like `running`."""
+
     async def body(vms: WorkVms) -> bool:
         first = await request(vms)
+        await records.update(vms.deps.db, first["workvm_id"], state=state)
         world.fail_list = {0}
         fresh = WorkVms(vms.deps)
         await fresh.reconcile()
         return first["workvm_id"] in fresh.unsure
 
-    assert world.run(body) is True
+    assert world.run(body) is unsure
 
 
 async def _call(vms: WorkVms, *, tool: str, arguments: dict[str, Any]) -> Any:

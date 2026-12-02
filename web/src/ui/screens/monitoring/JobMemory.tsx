@@ -36,7 +36,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm" data-testid="job.memory.peak">
-          {t('testrun.memory.peak', { bytes: peak === null ? '–' : units.bytes(peak) })}
+          {t('testrun.peak', { value: peak === null ? '–' : units.bytes(peak) })}
         </span>
         {timeline.oom_killed && (
           <span className="rounded bg-red-100 px-2 text-sm font-medium text-red-900" data-testid="job.memory.oom">
@@ -66,7 +66,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         formatTick={units.tick}
       />
       <span className="text-sm" data-testid="job.cpu.peak">
-        {t('testrun.cpu.peak', { cores: peakCores === null ? '–' : units.cores(peakCores) })}
+        {t('testrun.peak', { value: peakCores === null ? '–' : units.cores(peakCores) })}
       </span>
       <Chart
         id="job-cpu"

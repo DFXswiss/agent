@@ -185,8 +185,11 @@ describe('what runs in a work VM', () => {
     expect(runningJob(workvm({ job_kind: 'ci' }), T0 + 61_000)).toBeUndefined();
     expect(runningJob(workvm({ job_kind: null }), T0 + 61_000)).toBeUndefined();
     expect(runningJob(workvm({}, { latest: null }), T0)).toBeUndefined();
-    // the runner restarted while the VM ran and has not yet seen whether a command of before still runs
+    // no job the runner knows (a browser or login VM, a VM taken up after a restart)
     expect(runningJob(workvm({ job_kind: 'unknown' }), T0)).toBeUndefined();
+    // the hub's null for a runner older than DEVICE-LOAD: no mem_probe beside it, so not "nothing runs"
+    expect(runningJob(workvm({ job_kind: null, mem_probe: null }), T0)).toBeUndefined();
+    expect(runningJob(workvm({ job_kind: null, mem_probe: 'unavailable' }), T0)).toBeNull();
   });
 });
 

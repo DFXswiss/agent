@@ -158,15 +158,17 @@ export interface RunningJob {
 
 /**
  * What runs in a work VM now, from its fresh sample: null when nothing runs, undefined when it is not known (no fresh
- * sample, a sample of an older runner without `job_kind`, or `unknown`: no job the runner knows) -
- * "unavailable", never "nothing runs".
+ * sample, a sample of an older runner, or `unknown`: no job the runner knows) - "unavailable", never "nothing runs".
+ * The hub returns `job_kind` null also for a sample of a runner older than DEVICE-LOAD, which sends none; such a sample
+ * carries no `mem_probe` either (a runner of DEVICE-LOAD sets it for every running work VM it samples), so null counts
+ * as "nothing runs" only beside a `mem_probe`.
  */
 export function runningJob(item: MonitoredWorkvm, now: number): RunningJob | null | undefined {
   const sample = item.latest;
   if (sample === null || !isFresh(item, now) || sample.job_kind === undefined || sample.job_kind === 'unknown') {
     return undefined;
   }
-  if (sample.job_kind === null) return null;
+  if (sample.job_kind === null) return sample.mem_probe === undefined || sample.mem_probe === null ? undefined : null;
   return { id: sample.job_id ?? null, kind: sample.job_kind, since: sample.job_started_at ?? null };
 }
 

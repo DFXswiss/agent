@@ -35,11 +35,10 @@
   "memory.title": "Memory of the run",
   "memory.none": "No memory timeline for this run (yet: it arrives a few seconds after the end).",
   "memory.failed": "The memory timeline could not be loaded: {reason}",
-  "memory.peak": "Peak {bytes}",
+  "peak": "Peak {value}",
   "memory.oom": "Killed by the OOM killer",
   "memory.job": "Run",
   "pressure.peak": "Highest pressure {value}",
   "cpu.title": "CPU of the run",
-  "cpu.peak": "Peak {cores}",
   "cpu.job": "Cores used"
 }
