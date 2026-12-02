@@ -10,7 +10,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
    (`snapshot.take`);
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
-   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. **Modes** (HOT-62):
+   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. A build or test
+   artefact the parent does not track (`artefacts.untracked`: `__pycache__/`, `*.pyc`, `node_modules/`, `.venv/`, …;
+   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. **Modes** (HOT-62):
    a file gets the mode it has in the workspace (the export names git's `100644` or `100755` for each file), and a
    change of the mode alone is a change - a session sets or removes the execute bit with `chmod` in the workspace or
    in its work VM. For a file the parent already has, this holds while the directory holds git's modes
@@ -84,13 +86,13 @@ after a retryable failure for the next attempt; the snapshot never leaves the de
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
@@ -102,7 +104,6 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
-    heavy,
     identity,
     merge3,
     merge_base,
@@ -307,7 +308,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest, heavy.slot(request.context, "commit_export"):
+        async with guest:
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -517,7 +518,7 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
 async def _marked(
     github: GitHubClient, repo: str, scratch: Any, merged: merge_commit.MergePlan, *, prep: merge_prep.Prep, sides: Any
 ) -> None:
-    bad, suspects = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep)
+    bad, suspects = await bulkio.run(merge_commit.marked, scratch, merged, prep)
     merge_commit.refuse_marked(bad)
     if not suspects:
         return
@@ -528,7 +529,7 @@ async def _marked(
             if path in files:
                 lines |= merge3.marker_lines(await merge_base.blob(github, repo, files[path][1]))
         known[path] = frozenset(lines)
-    bad, _ = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep, known)
+    bad, _ = await bulkio.run(merge_commit.marked, scratch, merged, prep, known)
     merge_commit.refuse_marked(bad)
 
 
@@ -553,13 +554,11 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             snap = await _snapshot(request, repo, scratch)
             kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
-                found = await asyncio.to_thread(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
+                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await asyncio.to_thread(
-                    lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept)
-                )
+                merged = await bulkio.run(lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept))
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
@@ -570,11 +569,12 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 )
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
-            await asyncio.to_thread(scan, scratch, uploaded)
+            await bulkio.run(scan, scratch, uploaded)
             snapshot.trim(scratch, set(upload))
         except BaseException:
             snapshot.remove(context, op_id)
             raise
+    tracked = {**theirs, **base}
     data: dict[str, Any] = {
         "parent_sha": parent,
         "parent_tree": parent_tree,
@@ -582,11 +582,14 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        # with the execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`), with the
+        # execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
         "workspace_digest": merge_prep.digest(
             ((path, item.blob) for path, item in snap.files.items()),
+            tracked,
             {path for path, item in snap.files.items() if item.mode == gitobj.EXEC_MODE} if kept else frozenset(),
         ),
+        "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
     if routed is not None:
         data["fork"] = routed
@@ -636,7 +639,8 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         digest = data.get("workspace_digest")
         directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
-            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
+            tracked = tuple(str(path) for path in data.get("workspace_artefacts", []))
+            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
         # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
         await gittree.record_commit(

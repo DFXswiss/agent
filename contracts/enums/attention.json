@@ -11,7 +11,8 @@
         "credit_empty",
         "device_missing",
         "quota_choice",
-        "assigned"
+        "assigned",
+        "merge"
       ]
     },
     {
@@ -46,7 +47,8 @@
       "order": "since_desc",
       "reasons": [
         "idle",
-        "closed"
+        "closed",
+        "unstarted"
       ]
     }
   ]

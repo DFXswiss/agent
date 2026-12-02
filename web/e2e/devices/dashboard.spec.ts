@@ -76,13 +76,14 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await expect(count(page, 'urgency.high')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'urgency.normal')).toHaveAttribute('data-count', '1');
   await expect(page.getByTestId('dashboard.counts.total')).toHaveText('Tasks: 3');
-  // the start page's three groups of the open tasks: captured and never started, so no agent works on any of them
-  await expect(count(page, 'overview.no_agent')).toHaveAttribute('data-count', '3');
+  // the start page's tiles of the open tasks (HOT-53): captured and never started, so no agent works on any of them -
+  // nobody booked them done, their "result" is up to a person
+  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '3');
   await expect(count(page, 'overview.working')).toHaveAttribute('data-count', '0');
-  await expect(count(page, 'overview.waiting')).toHaveAttribute('data-count', '0');
-  await count(page, 'overview.no_agent').click();
+  await expect(count(page, 'overview.answer')).toHaveAttribute('data-count', '0');
+  await count(page, 'overview.result').click();
   await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('no_agent');
+  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('result');
   await count(page, 'overview.working').click();
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await count(page, 'overview.working').click();
@@ -138,5 +139,5 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '2');
   // a status set by hand starts no agent: still no agent works on it
-  await expect(count(page, 'overview.no_agent')).toHaveAttribute('data-count', '3');
+  await expect(count(page, 'overview.result')).toHaveAttribute('data-count', '3');
 });

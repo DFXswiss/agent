@@ -445,6 +445,8 @@ class World:
     emit_error: Exception | None = None
     now: datetime = START
     boundary: bool = True
+    holds: bool | None = None
+    """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
     image: str | None = "wp-t-wimg-1"
     settings: Settings = field(
@@ -521,6 +523,9 @@ class World:
         async def boundary_ok() -> bool:
             return world.boundary
 
+        async def boundary_holds() -> bool:
+            return bool(world.holds)
+
         async def free_memory_mib() -> int:
             return world.free_mib
 
@@ -550,6 +555,7 @@ class World:
             shell_for=shell_for,
             base_for=base_for,
             boundary_ok=boundary_ok,
+            boundary_holds=None if self.holds is None else boundary_holds,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,

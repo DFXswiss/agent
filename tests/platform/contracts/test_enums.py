@@ -232,7 +232,8 @@ SPEC_WAITING_REASONS = (
 SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
-        "question approval connection_missing credit_empty device_missing quota_choice assigned",  # ADR-351
+        # ADR-351 (assigned), HOT-53 (merge)
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
     ),
     "blocked": (
         "since_desc",
@@ -243,7 +244,7 @@ SPEC_ATTENTION = {
         " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
     "working": ("since_desc", "queued starting working operation subagents"),
-    "done": ("since_desc", "idle closed"),
+    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [

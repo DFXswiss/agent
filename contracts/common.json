@@ -662,7 +662,7 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU (contracts/changes/DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib (contracts/changes/DEVICE-CPU.md)"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",

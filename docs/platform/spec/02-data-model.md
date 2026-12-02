@@ -340,7 +340,11 @@ addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of 
 (migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
 `agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5); ADR-110 §6
 (migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
-only queries the bounds count) and added columns are listed in
+only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_keeper` – one row per session, pull
+request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
+0057 `merging` while it moves the branch), the merge commit, the conflicting paths and when the notice was handed over,
+and the cause `branch` of `platform_prompt`; review of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
+the build artefacts the remembered tree tracks) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)
