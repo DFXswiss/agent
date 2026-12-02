@@ -795,7 +795,7 @@ def test_a_lost_answer_of_a_ref_update_github_made_goes_on_as_moved(
 
 def test_a_commit_remembers_the_artefacts_its_tree_tracks(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     """`github.commit` remembers the build artefacts its tree tracks, so a later change of one makes the workspace
-    dirty for `github.merge_base` and the keeper (review of HOT-43, migration 0056)."""
+    dirty for `github.merge_base` and the keeper (review of HOT-43, migration 0057)."""
     github = start_github(world=world(**{"node_modules/kept.js": "kept\n"}))
     files = guest(tmp_path)
 

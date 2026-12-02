@@ -141,7 +141,7 @@ evening of 2026-12-01. Changed against the decision above:
   earlier tick still runs is left alone, and a failure ends only its own candidate's round. The resume of a suspended
   session for a notice runs without the lock.
 - **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
-  (runner migration `0056_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
+  (runner migration `0057_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
   holds the merge goes on as moved (import, `merged` or `stale`), one that does not drops the row, and when GitHub
   cannot say the row stays. The next round finishes a row left behind as `stale` (the notice asks for a checkout) when
   the branch holds the merge commit - its head or an ancestor, also with commits on top - or drops it.
