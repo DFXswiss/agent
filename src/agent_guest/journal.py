@@ -108,23 +108,26 @@ def _boot_id() -> str | None:
 BOOT_ID: Callable[[], str | None] = _boot_id
 
 
-def _new_boot(connection: sqlite3.Connection, boot: str | None) -> None:
+def _new_boot(connection: sqlite3.Connection, boot: str | None) -> bool:
     """After a new boot of the VM the record numbers continue `BOOT_GAP` higher (HOT-51 stage 2, ADR-022 addendum).
     With `synchronous = NORMAL` a crash of the VM's kernel may take the last commits with it; a VM started again on its
     own disk would then hand out those numbers once more, and the runner, whose cursor already passed them, would skip
-    the new records. Above the gap every new record lies beyond its cursor (the runner tolerates gaps)."""
+    the new records. Above the gap every new record lies beyond its cursor (the runner tolerates gaps). True when the
+    numbers jumped."""
     if boot is None:
-        return
+        return False
     connection.execute("BEGIN IMMEDIATE")
     try:
         row = connection.execute("SELECT value FROM guest_meta WHERE key = 'boot_id'").fetchone()
-        if row is not None and row[0] != boot:
+        jumped = row is not None and row[0] != boot
+        if jumped:
             connection.execute("UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'journal'", (BOOT_GAP,))
         connection.execute("INSERT OR REPLACE INTO guest_meta (key, value) VALUES ('boot_id', ?)", (boot,))
     except BaseException:
         connection.execute("ROLLBACK")
         raise
     connection.execute("COMMIT")
+    return jumped
 
 
 class Journal:
@@ -136,6 +139,7 @@ class Journal:
         self._schemas = schemas
         self._path = path
         self._checkpointer: sqlite3.Connection | None = None
+        self._checkpoint_lock = threading.Lock()
         self._cond = threading.Condition(threading.RLock())
         self._closed = False
         self._appended = False
@@ -174,11 +178,18 @@ class Journal:
                 raise JournalError("journal_schema_mismatch")
             marks = ", ".join("?" for _ in REMOVED_KINDS)
             connection.execute(f"DELETE FROM journal WHERE kind IN ({marks})", REMOVED_KINDS)
-            _new_boot(connection, BOOT_ID())
+            if _new_boot(connection, BOOT_ID()):
+                # the gap must survive a second crash of the kernel before the first checkpoint: on the disk at once
+                connection.execute("PRAGMA wal_checkpoint(FULL)")
         except BaseException:
             connection.close()
             raise
         return cls(connection, clock, schemas, path=path)
+
+    @property
+    def closed(self) -> bool:
+        """Whether the journal was closed (read without the lock: a stale answer only delays a ticker by one round)."""
+        return self._closed
 
     @property
     def head(self) -> int:
@@ -349,16 +360,22 @@ class Journal:
                 self._closed = True
                 self._cond.notify_all()
                 self._db.close()
-                if self._checkpointer is not None:
-                    self._checkpointer.close()
+                with self._checkpoint_lock:  # never while a checkpoint runs on it
+                    if self._checkpointer is not None:
+                        self._checkpointer.close()
+                        self._checkpointer = None
 
     def checkpoint(self) -> None:
         """Copy the WAL into the database on a connection of its own (`PRAGMA wal_checkpoint(PASSIVE)`), never under
         the journal's lock: the flush to the disk a checkpoint needs does not hold up a commit (HOT-51 stage 2); a
-        passive checkpoint does not wait for the writers either."""
-        if self._path is None or self._closed:
+        passive checkpoint does not wait for the writers either. Its own lock keeps `close` from closing the
+        connection while it runs, and a closed journal opens none."""
+        if self._path is None:
             return
-        if self._checkpointer is None:
-            self._checkpointer = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
-            self._checkpointer.execute("PRAGMA synchronous = NORMAL")
-        self._checkpointer.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        with self._checkpoint_lock:
+            if self._closed:
+                return
+            if self._checkpointer is None:
+                self._checkpointer = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
+                self._checkpointer.execute("PRAGMA synchronous = NORMAL")
+            self._checkpointer.execute("PRAGMA wal_checkpoint(PASSIVE)")

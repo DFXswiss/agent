@@ -16,7 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_guest import hooks, server
-from agent_guest.apisock import ApiClient
+from agent_guest.apisock import SENT, ApiClient, ApiSockError
 from agent_guest.config import GuestConfig
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.routing import Router
@@ -152,6 +152,34 @@ def test_a_turns_end_tries_the_control_process_again(
     assert control.reported() == []
 
 
+def test_a_call_that_reached_the_control_process_is_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_again` retries only a call that never reached the control process: one that was sent may have run (a repeat
+    would record the turn's end twice)."""
+    monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
+    calls: list[int] = []
+
+    def sent() -> None:
+        calls.append(1)
+        raise ApiSockError("unavailable", [SENT])
+
+    with pytest.raises(ApiSockError):
+        hooks._again("Stop", sent)
+    assert calls == [1]
+
+    def unsent() -> str:
+        calls.append(2)
+        if calls.count(2) < 3:
+            raise ApiSockError("unavailable")
+        return "done"
+
+    assert hooks._again("Stop", unsent) == "done"
+    assert calls.count(2) == 3
+    calls.clear()
+    with pytest.raises(ApiSockError):
+        hooks._again("PreToolUse", unsent)  # only a turn's end is tried again
+    assert calls == [2]
+
+
 def test_a_turns_end_without_any_control_process_answers_in_time(
     guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,7 +213,7 @@ def test_when_every_worker_is_busy_a_tool_call_is_denied_at_once(
     assert body_of(first) == hooks.closed_answer("PreToolUse")  # its worker still waits for the decision
     started = time.monotonic()
     second = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
-    assert time.monotonic() - started < DEADLINE  # at once, without a worker
+    assert time.monotonic() - started < 1.0  # at once, without a worker (no wait for the deadline)
     assert body_of(second) == hooks.closed_answer("PreToolUse")
     assert [op for op, _ in control.calls].count("hook.pre_tool_use") == 1  # the second call was never decided
     control.release.set()
@@ -214,6 +242,94 @@ def test_the_router_answers_closed_when_even_its_own_time_passed(
         assert (status, payload) == (200, hooks.closed_answer("PreToolUse"))
     finally:
         control.release.set()
+        api.shutdown()
+        api.server_close()
+
+
+def test_once_the_closed_answer_left_no_tool_decision_is_asked_for(
+    guest_config: GuestConfig, schemas: SchemaSet
+) -> None:
+    """The session was named only after the deadline: no `hook.pre_tool_use` op is sent any more (no question, no
+    decision Claude Code would not get); the deny Claude Code got is journaled."""
+    control = Control(slow=("session.resolve",))
+    response = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert body_of(response) == hooks.closed_answer("PreToolUse")
+    control.release.set()
+    eventually(lambda: any(kind == "session.hook" for kind, _ in control.appended))
+    assert [op for op, _ in control.calls if op == "hook.pre_tool_use"] == []
+    (record,) = [body for kind, body in control.appended if kind == "session.hook"]
+    assert (record["decision"], record["rule"]) == ("deny", 4)
+    assert control.reported() == []
+
+
+def test_once_the_closed_answer_left_a_prompt_check_is_the_refusal(
+    guest_config: GuestConfig, schemas: SchemaSet
+) -> None:
+    control = Control(slow=("session.resolve",), answers={"prompt.check": {"accepted": False}})
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    control.release.set()
+    eventually(lambda: any(op == "prompt.check" for op, _ in control.calls))
+    ((_, args),) = [(op, args) for op, args in control.calls if op == "prompt.check"]
+    assert args["prompt"] is None  # the refusal: the registered prompt stays unused and is delivered again
+    assert "answer_by" in args
+
+
+def test_a_request_held_up_past_the_routers_time_answers_closed_and_reports_an_accepted_prompt(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request's own thread overran the router's time (which may have sent the closed answer itself): it sends
+    the closed answer too, and a prompt the control process accepted meanwhile is reported (Claude Code saw `block`)."""
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    monkeypatch.setattr(hooks, "ROUTER_SECONDS", 0.0)  # simulates the overrun
+    control = Control()
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    eventually(lambda: control.reported() == [{"session_id": SESSION_ID, "event": "UserPromptSubmit"}])
+
+
+def test_a_worker_that_cannot_start_answers_closed_and_frees_its_slot(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "WORKERS", 1)
+    monkeypatch.setattr(hooks, "_WORKERS", hooks._Workers())
+
+    class Broken:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading, "Thread", Broken)
+        response = handle(guest_config, schemas, Control(), "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert (response.status, body_of(response)) == (200, hooks.closed_answer("PreToolUse"))
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    again = handle(guest_config, schemas, Control(), "PreToolUse", tool_body("PreToolUse", "Read", {}))
+    assert body_of(again)["hookSpecificOutput"]["permissionDecision"] == "allow"  # the slot was freed
+
+
+def test_with_every_handler_busy_the_router_answers_a_tool_call_closed(
+    guest_config: GuestConfig, schemas: SchemaSet
+) -> None:
+    """All of the server's handler slots are taken (model and MCP requests, slow hooks): a `PreToolUse` gets `deny`,
+    never the `503` that lets Claude Code run the tool unchecked."""
+    context = ApiContext(config=guest_config, schemas=schemas, control=cast(ApiClient, Control()))
+    api = server.ApiHttpServer(replace(guest_config, api_port=0), Router(hooks.routes([])), context)
+    while api.handler_slots.acquire(blocking=False):
+        pass
+    serving = threading.Thread(target=api.serve_forever, args=(0.05,), daemon=True)
+    serving.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", api.server_address[1], timeout=30)
+        body = json.dumps(tool_body("PreToolUse", "Read", {})).encode()
+        connection.request("POST", "/hooks/PreToolUse", body=body, headers={"Authorization": f"Bearer {SESSION_TOKEN}"})
+        answer = connection.getresponse()
+        status, payload = answer.status, json.loads(answer.read())
+        connection.close()
+        assert (status, payload) == (200, hooks.closed_answer("PreToolUse"))
+    finally:
         api.shutdown()
         api.server_close()
 

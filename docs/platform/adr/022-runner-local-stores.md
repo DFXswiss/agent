@@ -33,7 +33,8 @@ Decision of the implementation (not of the owner), taken on 2026-12-02.
 - So that a VM started again on its own disk after such a crash never makes the runner skip records: on every new boot
   (`/proc/sys/kernel/random/boot_id` differs from the one stored in `guest_meta`) the journal's record numbers continue
   `BOOT_GAP` (1,000,000) higher, beyond any cursor the runner can hold; the runner tolerates gaps. A journal whose head
-  fell below the runner's cursor is read again from its start (`runner.journal rewound`, 05-runner.md section 6.4).
+  fell below the runner's cursor is read again from its start (the reader raises `guest_journal_rewound`,
+  `agent_runner/sessions/consume.py` logs `runner.journal rewound` and reads the new journal from its start).
 - No checkpoint runs inside a commit (`wal_autocheckpoint = 0`): the control process copies the WAL every 5 s on a
   connection of its own (`control_routes/journal_checkpoint.py`, a passive checkpoint that waits for no writer), so
   the flush a checkpoint needs never holds up a decision. `NORMAL` concerns only the journal database (with its

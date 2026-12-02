@@ -58,8 +58,10 @@ Status: Accepted (2026-11-24)
   answered `503` (`HANDLER_TIMEOUT`), which Claude Code takes as no decision and goes on - a tool call could run
   unchecked - and the late answer ended the session. Now a decision hook is decided in a worker and answered within
   `DECISION_SECONDS` (8 s): the decision, else the closed answer (`PreToolUse` `deny`, `UserPromptSubmit` `block`,
-  `{}` for a turn's end); when the API process itself stalls past the server's 10 s, the router sends that closed
-  answer too (`Route.on_timeout`), never `503`. The decision ops carry `answer_by`: a decision the control process
+  `{}` for a turn's end); the router sends that closed answer too (`Route.on_timeout`), never `503`, when the API
+  process itself stalls past the server's 10 s, when every handler slot is busy, or when the handler fails
+  unexpectedly; a request whose own thread overran the router's time answers closed as well and treats a decision
+  taken meanwhile as late. A worker that cannot be started answers closed and frees its slot. The decision ops carry `answer_by`: a decision the control process
   takes after it is the closed one (the prompt stays unused and is delivered again, no `human.question` is asked, the
   deny Claude Code got is journaled), and once the closed answer left no decision is asked for at all. The control
   calls of a turn's end are tried again (1, 2, 4 s; its answer is `{}` anyway). The decision workers are bounded like
@@ -70,8 +72,14 @@ Status: Accepted (2026-11-24)
   still left after `HOOK_TIMEOUT_SECONDS` (reported as soon as the session is known). A `PreToolUse` that failed or
   came late got its `deny` - the tool never ran - and the session goes on; a late turn's end still runs its addon and
   ends the turn. Each case is counted (`guest.error hook_handler_failed`). An end is visible and booked, and the hub
-  starts the session again (ADR-371 §1). Known limit: a session notice that an addon took from the control process
-  just before the deadline is lost with the late answer (counted).
+  starts the session again (ADR-371 §1). The report of a prompt accepted too late is tried again (1, 2, 4 s; it is
+  idempotent), since the session would otherwise stay `working` without a turn; the control process checks
+  `answer_by` once more right before it writes an acceptance, and the deadlines count from the request's arrival.
+  The control calls of a turn's end are repeated only when they never reached the control process (`apisock.SENT`).
+  Known limits (counted, follow-ups of HOT-51 stage 2): a session notice or ping batch an addon took from the control
+  process just before the deadline is lost with the late answer; `session.turn_ended` names no turn, so a turn's end
+  delivered after its retries could mark a newer turn `idle`; a turn's end whose session could not even be named
+  after its retries is lost (the runner's checks of a working session take over).
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.
 - Without the API process there is no gateway either, so no model request at all; prompts are refused

@@ -113,6 +113,8 @@ class PromptRegistry:
                     " ORDER BY registered_at, rowid LIMIT 1",
                     (session_id, prompt_sha256(prompt)),
                 ).fetchone()
+                if row is not None and answer_by is not None and MONOTONIC() > answer_by:
+                    row = None  # checked again right before the acceptance is written: still in time, or refused
             if row is None:
                 self.journal.insert(
                     db,

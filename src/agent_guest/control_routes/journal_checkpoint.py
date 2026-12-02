@@ -25,16 +25,16 @@ CHECKPOINT_SECONDS = 5.0
 of this time with it (`journal.BOOT_GAP` keeps the runner from skipping the records that follow)."""
 
 
-MONOTONIC: Callable[[], float] = time.monotonic
+SLEEP: Callable[[float], None] = time.sleep
 
 
 def tick(journal: Journal, seconds: float = CHECKPOINT_SECONDS) -> None:
-    """A checkpoint at most every `seconds` (`wait_closed` also returns after each commit that appended records)."""
-    last = MONOTONIC()
-    while not journal.wait_closed(seconds):
-        if MONOTONIC() - last < seconds:
-            continue
-        last = MONOTONIC()
+    """A checkpoint every `seconds` until the journal is closed. It sleeps instead of waiting on the journal's
+    condition, so it neither wakes with every commit nor takes the journal's lock."""
+    while True:
+        SLEEP(seconds)
+        if journal.closed:
+            return
         try:
             journal.checkpoint()
         except sqlite3.Error as error:

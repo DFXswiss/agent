@@ -23,6 +23,7 @@ import json
 import re
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -73,6 +74,9 @@ class Request:
     """Client address of a TCP connection (``None`` on the unix sockets)."""
     server: tuple[str, int] | None = None
     """The server's own TCP address (``None`` on the unix sockets)."""
+    arrived: float | None = None
+    """``time.monotonic()`` when the handler took the request, before its body was read and before the router's
+    timer started (HOT-51 stage 2: a decision hook's deadlines count from here, not from a late handler thread)."""
 
 
 @dataclass
@@ -118,8 +122,9 @@ class Route:
     path_params: Mapping[str, str] = field(default_factory=dict)
     timeout: float | None = None
     on_timeout: Callable[[], Response] | None = None
-    """The answer after the handler's time instead of ``503 unavailable`` (HOT-51 stage 2: a decision hook answers
-    closed, since Claude Code takes a ``503`` as no decision and goes on)."""
+    """The answer instead of ``503 unavailable`` - after the handler's time, when every handler is busy, or after an
+    unexpected error of the handler (HOT-51 stage 2: a decision hook answers closed, since Claude Code takes a ``503``
+    as no decision and goes on)."""
 
 
 class BodyReader:
@@ -248,8 +253,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self) -> None:
         self._reset()
+        arrived = time.monotonic()
         try:
             request, route = self._prepare()
+            request.arrived = arrived
             response = self._run(route, request)
         except HttpError as error:
             response = error_response(error)
@@ -335,6 +342,11 @@ class Handler(BaseHTTPRequestHandler):
         # A server with a handler limit also bounds the handler threads (``handler_slots``).
         slots: threading.BoundedSemaphore = server.handler_slots
         if not slots.acquire(blocking=False):
+            if route.on_timeout is not None:
+                # every handler is busy: a decision hook gets its closed answer, never the 503 Claude Code takes as
+                # no decision (HOT-51 stage 2)
+                self.close_connection = True
+                return route.on_timeout()
             raise HttpError("unavailable")
 
         def guarded() -> None:
@@ -363,6 +375,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             sys.stderr.write(f"{self.server_version}: handler {route.method} {route.path} failed\n")
             traceback.print_exc(file=sys.stderr)
+            if route.on_timeout is not None:
+                return route.on_timeout()  # a decision hook answers closed, never 503 (HOT-51 stage 2)
             return error_response(HttpError("unavailable"))
 
     def _send(self, response: Response) -> None:

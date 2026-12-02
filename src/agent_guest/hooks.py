@@ -78,7 +78,7 @@ from functools import partial
 from typing import Any, Literal, cast
 
 from agent_guest import capacity, peer, registry
-from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
+from agent_guest.apisock import SENT, ApiClient, ApiSockError, AuthLimited
 from agent_guest.config import GuestConfig
 from agent_guest.fault import fault_mode, guard_suppressed
 from agent_guest.policy import (
@@ -103,7 +103,7 @@ from agent_guest.routing import (
     rate_limited,
 )
 from agent_guest.sandbox.settings import HOOK_TIMEOUT_SECONDS
-from agent_guest.server import ApiContext
+from agent_guest.server import HANDLER_TIMEOUT, ApiContext
 
 EVENTS: tuple[str, ...] = (
     "SessionStart",
@@ -397,8 +397,8 @@ def _again[T](event: str, call: Callable[[], T]) -> T:
         try:
             return call()
         except ApiSockError as error:
-            if error.code != "unavailable":
-                raise
+            if error.code != "unavailable" or SENT in error.detail:
+                raise  # refused, or sent and maybe done: a repeat could record the turn's end twice
         SLEEP(wait)
     return call()
 
@@ -462,9 +462,14 @@ DECISION_SECONDS = 8.0
 """The deadline of a decision hook's answer (HOT-51 stage 2): below the server's `HANDLER_TIMEOUT` (10 s, after which
 it would answer `503`, which Claude Code takes as no decision and goes on) and well below Claude Code's own 15 s. What
 is not decided by then gets the closed answer in time (`_Answer`, module docstring step 6)."""
-ANSWER_MARGIN_SECONDS = 0.5
-"""The control process decides by `DECISION_SECONDS` less this margin (`answer_by`), so its decision still reaches
-the request before the deadline; after it the decision op takes the closed answer itself."""
+ANSWER_MARGIN_SECONDS = 1.5
+"""The control process decides by `DECISION_SECONDS` less this margin (`answer_by`), so its decision - commit, reply
+and the scheduling of this process included - still reaches the request before the deadline; after it the decision op
+takes the closed answer itself."""
+ROUTER_SECONDS = HANDLER_TIMEOUT - 0.5
+"""After this time since the request the router may already have sent the closed answer itself (`Route.on_timeout`,
+after `HANDLER_TIMEOUT`): a request whose own thread was held up this long sends the closed answer too and treats a
+decision taken meanwhile as late (`_Answer.take`), so what it records always matches what Claude Code got."""
 
 
 class _Answer:
@@ -483,8 +488,11 @@ class _Answer:
         """`time.monotonic()` (system-wide) by which the control process must have decided: after it a decision op
         takes the closed answer itself (`control_routes/prompts.answer_by`)."""
         self._session_id: str | None = None
+        self._decision: str | None = None
         self._late = False
         self._reported = False
+        self.overrun: tuple[str, str] | None = None
+        """`(session_id, decision)` of a decision Claude Code did not get because the request overran (`take`)."""
 
     def resolved(self, session_id: str) -> str | None:
         """The worker named the hook's session; the session to report now when the answer already left too late."""
@@ -510,11 +518,11 @@ class _Answer:
         with self._cond:
             return self.sent == "closed"
 
-    def decided(self, response: Response) -> bool:
+    def decided(self, response: Response, decision: str) -> bool:
         """Record the decided answer; False when Claude Code already got the closed answer."""
         with self._cond:
             if self.sent is None:
-                self._decided = response
+                self._decided, self._decision = response, decision
             return self.sent is None
 
     def addons_due(self) -> bool:
@@ -528,9 +536,17 @@ class _Answer:
             self._final = response
             self._cond.notify_all()
 
-    def take(self, timeout: float) -> Response | HttpError:
+    def take(self, timeout: float, router_at: float) -> Response | HttpError:
+        """What Claude Code gets after at most `timeout`. Past `router_at` (`time.monotonic`; this thread itself was
+        held up) the router may have sent the closed answer already, so the closed answer it is; a decision recorded
+        before is then late (`overrun`: session and decision, for `_late`)."""
         with self._cond:
             self._cond.wait_for(lambda: self._final is not None, timeout)
+            if time.monotonic() >= router_at:
+                self.sent = "closed"
+                if self._decision is not None and self._session_id is not None:
+                    self.overrun = (self._session_id, self._decision)
+                return self._fallback
             if self._final is not None:
                 self.sent = "final"
                 return self._final
@@ -570,7 +586,15 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
     if event not in DECISION_EVENTS:
         return _handle(context, request, event, addons, None)
     closed = closed_answer(event)
-    pool = _WORKERS.slots()
+    fallback = {} if closed is None else closed
+    # the deadlines count from the request's arrival (before the router's timer), not from this possibly late thread
+    now = min(time.monotonic(), request.arrived if request.arrived is not None else time.monotonic())
+    try:
+        pool = _WORKERS.slots()
+    except Exception:  # the bound could not be measured: answered closed, never 503
+        sys.stderr.write(f"agent-guest-api: hook {event}: workers unavailable\n")
+        STATS.count("errors")
+        return json_response(fallback)
     slots: threading.BoundedSemaphore | None = pool
     if not pool.acquire(blocking=False):
         if closed is not None:
@@ -579,8 +603,7 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
             STATS.count("errors")
             return json_response(closed)
         slots = None
-    answer_by = time.monotonic() + DECISION_SECONDS - ANSWER_MARGIN_SECONDS
-    answer = _Answer(json_response({} if closed is None else closed), answer_by)
+    answer = _Answer(json_response(fallback), now + DECISION_SECONDS - ANSWER_MARGIN_SECONDS)
 
     def work() -> None:
         response: Response | HttpError
@@ -598,8 +621,18 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
         answer.finish(response)
 
     started = MONOTONIC()
-    threading.Thread(target=work, name="agent-guest-hook", daemon=True).start()
-    response = answer.take(DECISION_SECONDS)
+    try:
+        threading.Thread(target=work, name="agent-guest-hook", daemon=True).start()
+    except Exception:  # no thread could be started: the slot is freed and the call answered closed, never 503
+        if slots is not None:
+            slots.release()
+        sys.stderr.write(f"agent-guest-api: hook {event}: worker not started\n")
+        STATS.count("errors")
+        return json_response(fallback)
+    response = answer.take(max(0.0, now + DECISION_SECONDS - time.monotonic()), now + ROUTER_SECONDS)
+    if answer.overrun is not None:
+        # this thread was held up past the router's time: Claude Code got the closed answer, not the decision
+        _late(context, answer.overrun[0], event, answer.overrun[1])
     if MONOTONIC() - started >= HOOK_TIMEOUT_SECONDS - LATE_MARGIN_SECONDS:
         # this process itself was held up so long that Claude Code went on without the answer (ADR-064 section 2);
         # reported now, or by the worker as soon as it named the session
@@ -621,8 +654,20 @@ def _late(context: ApiContext, session_id: str, event: str, decision: str) -> No
     the guest's state now contradicts what Claude Code got - an accepted prompt that Claude Code saw blocked. A tool
     call answered `deny` in time never ran, and a turn's end needs no decision (its addon still ends the turn)."""
     _failure(context, session_id)
-    if event == "UserPromptSubmit" and decision == "allow":
-        _hook_failed(context, session_id, event)
+    if event == "UserPromptSubmit" and decision == "allow" and not guard_suppressed(context.config):
+        # the session is `working` while Claude Code never started the turn: it must end, also when the control
+        # process is overloaded right now - tried again (`session.hook_failed` is idempotent: an ended session
+        # answers `ended: false`), logged when it never got through
+        args = {"session_id": session_id, "event": event}
+        for wait in (*TURN_RETRY_SECONDS, None):
+            try:
+                context.control.call("session.hook_failed", args)
+                return
+            except ApiSockError:
+                if wait is None:
+                    sys.stderr.write("agent-guest-api: a late accepted prompt could not be reported\n")
+                    return
+            SLEEP(wait or 0.0)
 
 
 def _handle(
@@ -695,7 +740,7 @@ def _answer(
         if event in TURN_EVENTS:
             return json_response({})  # a turn's end has no decision: never the 503 of a missing one
         raise HttpError("unavailable") from None
-    if box is not None and not box.decided(json_response(answer)):
+    if box is not None and not box.decided(json_response(answer), decision):
         _late(context, session_id, event, decision)
     decorate = event in DECORATED_EVENTS and decision != "block"
     if decorate and box is not None and not box.addons_due():

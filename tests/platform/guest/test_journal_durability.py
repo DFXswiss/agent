@@ -116,16 +116,58 @@ def test_a_checkpoint_copies_the_wal_beside_the_writers(tmp_path: Path, clock: F
     journal.checkpoint()  # closed: nothing
 
 
-def test_the_checkpoint_ticker_runs_at_most_every_period(
+def test_the_checkpoint_ticker_sleeps_between_checkpoints_and_ends_with_the_journal(
     tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     journal = Journal.open(str(tmp_path / "journal.db"), clock)
     runs: list[int] = []
+    sleeps: list[float] = []
     monkeypatch.setattr(journal, "checkpoint", lambda: runs.append(1))
-    times = iter([0.0, 0.1, 0.2, 6.0, 6.1])
-    monkeypatch.setattr(journal_checkpoint, "MONOTONIC", lambda: next(times, 99.0))
-    waits = iter([False, False, False, True])
-    monkeypatch.setattr(journal, "wait_closed", lambda seconds: next(waits))
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            journal.close()
+
+    monkeypatch.setattr(journal_checkpoint, "SLEEP", sleep)
     journal_checkpoint.tick(journal, 5.0)
-    assert runs == [1]  # woken three times by commits, one checkpoint after five seconds
-    journal.close()
+    assert sleeps == [5.0, 5.0, 5.0]
+    assert runs == [1, 1]  # none after the close
+
+
+def test_a_new_boot_puts_the_gap_on_the_disk_at_once(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "journal.db"
+    monkeypatch.setattr(journal_module, "BOOT_ID", lambda: "boot-a")
+    first = Journal.open(str(path), clock)
+    first.append("session.output", OUTPUT, SESSION_ID)
+    first.close()
+    real = sqlite3.connect
+    statements: list[str] = []
+
+    class Recording:
+        def __init__(self, connection: sqlite3.Connection) -> None:
+            self.connection = connection
+
+        def execute(self, sql: str, *args: Any) -> Any:
+            statements.append(sql)
+            return self.connection.execute(sql, *args)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.connection, name)
+
+    monkeypatch.setattr(journal_module, "BOOT_ID", lambda: "boot-b")
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda *args, **kwargs: Recording(real(*args, **kwargs)))
+        rebooted = Journal.open(str(path), clock)
+    try:
+        assert "PRAGMA wal_checkpoint(FULL)" in statements  # flushed before the first record of the new boot
+        assert rebooted.head > BOOT_GAP
+    finally:
+        rebooted.close()
+    statements.clear()
+    with monkeypatch.context() as patch:  # the same boot again: nothing jumps, no extra flush
+        patch.setattr(sqlite3, "connect", lambda *args, **kwargs: Recording(real(*args, **kwargs)))
+        Journal.open(str(path), clock).close()
+    assert "PRAGMA wal_checkpoint(FULL)" not in statements

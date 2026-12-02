@@ -202,14 +202,16 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         decision = Policy(session.workspace, harness_path(session.id), writes=writes).evaluate(
             tool_name, tool_input, ask=ask, web_search=web_search
         )
-    if ask and not _late(deadline):
+    asked = ask and not _late(deadline)
+    if asked:
         assert question is not None
         _ask(context, session.id, question)
     try:
         with context.journal.transaction() as db:
-            if _late(deadline):
+            if not asked and _late(deadline):
                 # checked under the journal's lock: the API process already answered Claude Code with the closed
-                # `deny` (HOT-51 stage 2), so that deny is the decision - recorded as Claude Code got it
+                # `deny` (HOT-51 stage 2), so that deny is the decision - recorded as Claude Code got it. A question
+                # already asked keeps its own deny (`question_passed`): both deny the call, and the person was asked
                 decision = Decision("deny", 4, deny_reason("input_invalid"))
             context.journal.insert(db, "session.hook", _record(tool_name, decision), session.id)
     except JournalError as error:

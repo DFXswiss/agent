@@ -774,7 +774,7 @@ def test_unreachable_control_process_never_answers_a_turns_end_with_503(
     response = cast(Response, direct(guest_config, schemas, control, "Stop", body))
     assert (response.status, json.loads(cast(bytes, response.body))) == (200, {})
     assert control.appended == []
-    assert hooks.STATS.snapshot()["errors"] > before
+    assert hooks.STATS.snapshot()["errors"] == before + 1
 
 
 FAILED_OP = [("guest.error", {"code": "hook_handler_failed"})]
