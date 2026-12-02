@@ -115,8 +115,16 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
      Fable") is left out of every level and the table. Everything is counted on 5 hours × week by the hub's `state`
      (§3).
-   - **On:** every figure on all three levels is computed only on what is left for Fable. The factors of a
-     subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
+   - **On:** every figure on all three levels is computed only on what is left for Fable. **Corrected 2026-12-02**
+     (the owner's report: the total jumped from "net 9.8% free" off to "net 47.3% free" on for the same 15
+     subscriptions – a bug): Fable use counts in the 5 hours, the week of all models and the week of Fable, and the
+     week of Fable is a cap inside the week (below), so a subscription's Fable figure is **5 hours × the fuller of the
+     week and the week of Fable** (`factors`, `windowProduct` of `web/src/core/subscriptions/subscriptions.ts`), never
+     freer than its general 5 hours × week; a token file's `fable` is the fullest of all three (`agent_hub.models.quotas`).
+     The switch reads "Fable only (5h, week and week of Fable)", and every (i) names the windows its view combines.
+     The text that follows up to "Does the week of all models block Fable?" records the decision of 2026-11-30 that
+     this replaces – it dropped the week of all models from the figure while it was not used up. Old text: the factors
+     of a subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
      (decision of 2026-11-30); the 5 hours count because they block Fable too. Usable or not and when come from the
      hub's second state `fable_state` of `GET /v1/me/subscriptions`: a subscription is exhausted for Fable while its
      5 hours, its week of all models or its week of Fable is at 100 % or more with a reset in the future – or without a

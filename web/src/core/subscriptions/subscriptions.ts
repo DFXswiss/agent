@@ -493,28 +493,19 @@ const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
  * left out of the readings and the hub's `state` counts (5 hours and week). On: everything computed only on what is
  * left for Fable (2026-11-30: "falls oben fable aktiviert ist, werden alle angeben ausschliesslich auf dem fable
  * restkontingent berechnet") – the hub's `fable_state` says usable or not and when (a used-up 5 hours, week or week of
- * Fable blocks Fable), and the readings keep the 5 hours and the week of Fable, the factors of the figure; the week of
- * all models stays only while it blocks Fable – the hub names it as the binding window of an exhausted `fable_state`,
- * or it is used up itself (also when the 5 hours are fuller and the release is the week's) –, so the third level shows
- * why; a week of another model goes. A token file: the hub's fullest of its 5 hours and week of Fable.
- * Everything after (`providerGroups`, `sections`, the subscriptions) counts the rows it is given, so free, usable now,
- * next release, the totals and the order follow the switch.
+ * Fable blocks Fable), and the readings keep every window Fable use counts in: the 5 hours, the week of all models and
+ * the week of Fable (2026-12-02: the week of Fable is a cap inside the week – the provider's `weekly_scoped` limit beside
+ * `seven_day`/`weekly_all`, `agent_runner/quota/parsers.py` –, so the week limits Fable as much as its own week, and the
+ * Fable figure is never freer than the general one); a week of another model goes. A token file: the hub's fullest of
+ * its 5 hours, week and week of Fable. Everything after (`providerGroups`, `sections`, the subscriptions) counts the
+ * rows it is given, so free, usable now, next release, the totals and the order follow the switch.
  */
 export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {
   return rows.map((row) => {
     if (fable) {
-      const exhausted = row.fableUsage?.state === 'exhausted';
-      const blocks = (window: QuotaWindow) =>
-        exhausted && (row.fableUsage?.binding === 'seven_day' || window.usedPercent >= 100);
       const windows =
         row.fableWindows ??
-        row.reading?.windows.filter(
-          (window) =>
-            window.window === 'five_hour' ||
-            window.window === FULLEST ||
-            isFable(window.window) ||
-            (window.window === 'seven_day' && blocks(window)),
-        ) ??
+        row.reading?.windows.filter((window) => WHOLE.has(window.window) || isFable(window.window)) ??
         null;
       return {
         ...row,
@@ -540,9 +531,9 @@ export interface AccountFree {
   readonly at: number | null;
 }
 
-/** The windows whose shares left multiply into the figure of a subscription: the 5 hours and the week (a token file:
- *  its binding one); a week per model limits only its model (ADR-081 section 2) – with the switch "Fable" the readings
- *  `forFable` gives hold the 5 hours and the week of Fable instead of the week (ADR-091 §3a). */
+/** The windows whose shares left make the figure of a subscription: the 5 hours and the week (a token file: its
+ *  binding one); a week per model limits only its model (ADR-081 section 2) – with the switch "Fable" the readings
+ *  `forFable` gives hold the week of Fable beside the week (ADR-091 §3a, `factors`). */
 const counts = (window: string): boolean => WHOLE.has(window) || isFable(window);
 
 /** The windows that count, once each, ordered (5 hours, week, …): the factors of the figure and the breakdown of the
@@ -560,16 +551,27 @@ export interface Factor extends QuotaWindow {
   readonly free: number;
   /** Its reset has passed since the reading: free again. */
   readonly reset: boolean;
+  /** It is multiplied into the figure. Every window is, but of the week and the week of Fable (with the switch
+   *  "Fable": the same 7 days, the week of Fable a cap inside the week) only the fuller one – on a tie the week of
+   *  Fable, as the hub's binding window –, so the figure is what is left of the one that binds Fable. */
+  readonly binds: boolean;
 }
+
+/** A week of the whole subscription or of Fable: one period, so only the fuller of them binds (`Factor.binds`). */
+const isWeek = (window: string): boolean => window === 'seven_day' || isFable(window);
 
 /** The counted windows of a reading as factors (`countedWindows`, each `freePercent`): what the figure multiplies, and
  *  what the (i) of the figure and of each window shows. */
 export function factors(windows: readonly QuotaWindow[], now: number): Factor[] {
-  return countedWindows(windows).map((window) => ({
+  const found = countedWindows(windows).map((window) => ({
     ...window,
     free: freePercent(window.usedPercent, window.resetsAt, now),
     reset: window.resetsAt !== null && window.resetsAt <= now,
   }));
+  let week: (typeof found)[number] | null = null;
+  // ordered week before the week of Fable (`orderedWindows`): on a tie the later one, the week of Fable, binds
+  for (const factor of found) if (isWeek(factor.window) && (week === null || factor.free <= week.free)) week = factor;
+  return found.map((factor) => ({ ...factor, binds: !isWeek(factor.window) || factor === week }));
 }
 
 /** The windows of a reading that are no factor of its figure (a week per model that limits only its model, ADR-081
@@ -577,12 +579,12 @@ export function factors(windows: readonly QuotaWindow[], now: number): Factor[] 
 export const uncountedWindows = (windows: readonly QuotaWindow[]): QuotaWindow[] =>
   orderedWindows(windows.filter((window) => !counts(window.window)));
 
-/** The product of the shares left of the counted windows in percent (each `freePercent`), null when the reading has
- *  none of them. */
+/** The product of the shares left of the binding windows in percent (each `freePercent`, `Factor.binds`), null when
+ *  the reading has none of them. */
 export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
   const counted = factors(windows, now);
   if (counted.length === 0) return null;
-  return counted.reduce((product, factor) => product * (factor.free / 100), 1) * 100;
+  return counted.reduce((product, factor) => (factor.binds ? product * (factor.free / 100) : product), 1) * 100;
 }
 
 /** Unix ms of the reset of the counted window with the least left (on a tie the later reset: the one that binds

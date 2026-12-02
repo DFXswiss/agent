@@ -345,11 +345,13 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
-  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
-  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
-  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
+  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
+  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
+  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
+  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
+  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
+  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
   with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
   (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first

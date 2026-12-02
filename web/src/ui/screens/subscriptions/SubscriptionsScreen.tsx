@@ -157,7 +157,7 @@ export function SubscriptionsScreen() {
               />
             </section>
           )}
-          <SectionList sections={sections(shown, now, sorted)} now={now} onLogin={onLogin} />
+          <SectionList sections={sections(shown, now, sorted)} now={now} fable={fable} onLogin={onLogin} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}

@@ -459,6 +459,7 @@ function TotalLine({
   heading,
   totals,
   view,
+  fable,
   full,
   now,
   attributes,
@@ -472,6 +473,8 @@ function TotalLine({
   readonly heading: boolean;
   readonly totals: Totals;
   readonly view: boolean;
+  /** The switch "Fable" (its (i) names the windows every figure combines). */
+  readonly fable: boolean;
   readonly full: boolean;
   readonly now: number;
   readonly attributes: Readonly<Record<`data-${string}`, string>>;
@@ -553,6 +556,7 @@ function TotalLine({
                 rows={totals.rows}
                 free={totals.headline.freePercent}
                 view={view}
+                fable={fable}
                 now={now}
                 testId={`${prefix}.why`}
               />
@@ -571,12 +575,14 @@ function Provider({
   now,
   onLogin,
   view,
+  fable,
   full,
 }: {
   readonly group: ProviderGroup;
   readonly now: number;
   readonly onLogin?: OnLogin;
   readonly view: boolean;
+  readonly fable: boolean;
   readonly full: boolean;
 }) {
   return (
@@ -587,6 +593,7 @@ function Provider({
       heading={false}
       totals={group}
       view={view}
+      fable={fable}
       full={full}
       now={now}
       attributes={{ 'data-provider': group.provider }}
@@ -613,7 +620,8 @@ export function ProviderList({ groups, now }: { readonly groups: readonly Provid
       data-testid="subscriptions.providers"
     >
       {groups.map((group) => (
-        <Provider key={group.provider} group={group} now={now} view={false} full={false} />
+        // the card has no switch "Fable": it counts as the page with it off (ADR-091 section 3a)
+        <Provider key={group.provider} group={group} now={now} view={false} fable={false} full={false} />
       ))}
     </div>
   );
@@ -624,10 +632,12 @@ export function ProviderList({ groups, now }: { readonly groups: readonly Provid
 function SectionBlock({
   section,
   now,
+  fable,
   onLogin,
 }: {
   readonly section: Section;
   readonly now: number;
+  readonly fable: boolean;
   readonly onLogin: OnLogin;
 }) {
   const { t } = useTexts();
@@ -653,6 +663,7 @@ function SectionBlock({
         heading
         totals={section}
         view={view}
+        fable={fable}
         full
         now={now}
         attributes={{ 'data-category': section.category }}
@@ -670,7 +681,15 @@ function SectionBlock({
           ) : (
             <div id={id} className="flex flex-col pb-2 pl-3" data-testid="subscriptions.section.details">
               {section.groups.map((group) => (
-                <Provider key={group.provider} group={group} now={now} view={view} full onLogin={onLogin} />
+                <Provider
+                  key={group.provider}
+                  group={group}
+                  now={now}
+                  view={view}
+                  fable={fable}
+                  full
+                  onLogin={onLogin}
+                />
               ))}
             </div>
           )
@@ -687,16 +706,19 @@ function SectionBlock({
 export function SectionList({
   sections,
   now,
+  fable,
   onLogin,
 }: {
   readonly sections: readonly Section[];
   readonly now: number;
+  /** The switch "Fable" the sections were computed with (`forFable`). */
+  readonly fable: boolean;
   readonly onLogin: OnLogin;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="subscriptions.sections">
       {sections.map((section) => (
-        <SectionBlock key={section.category} section={section} now={now} onLogin={onLogin} />
+        <SectionBlock key={section.category} section={section} now={now} fable={fable} onLogin={onLogin} />
       ))}
     </div>
   );
