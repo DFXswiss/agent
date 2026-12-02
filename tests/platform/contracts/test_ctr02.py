@@ -300,7 +300,8 @@ SPEC_TOOLS = {
     "workvm_sync": ("target direction path", "direction path files bytes deleted skipped"),
     "workvm_browse": (
         "url action selector text wait_ms path",
-        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message",
+        # the starting answer is shared with workvm_exec, whose start names its size (ADR-390)
+        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message resources",
     ),
     # 13-work-vm.md section 13.4 (contracts/changes/KOR-44.md): the platform browser tools, answered through
     # workvm.call; every one answers output_browser (its nested rows: SPEC_NESTED)

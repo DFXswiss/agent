@@ -360,6 +360,7 @@ def test_npm_yarn_and_pnpm_scripts() -> None:
         "cd web && npm test",
         "cd web && npm t",
         "cd web && npm tst -- --coverage",
+        "cd web && npm --silent test",
         "npm --prefix web run test",
         "npm --prefix=web run-script test",
         "npm -C web run test",
