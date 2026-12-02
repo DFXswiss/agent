@@ -5,6 +5,8 @@ ticket fields of `task.create`, and the history rows of a task through `GET /v1/
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,6 +15,7 @@ import pytest
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import pull
 from agent_hub.errors import HubError
+from agent_hub.http.context import HubContext
 from agent_hub.log.events import kind_rule
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -71,8 +74,8 @@ def _links(actor: Actor, task: str) -> Any:
     return actor.browser.get(f"/v1/tasks/{task}/links")
 
 
-def _history(desk: Desk, actor: Actor, task: str) -> list[Json]:
-    response = actor.browser.get(f"/v1/orgs/{desk.org}/audit?task={task}&limit=200")
+def _history(desk: Desk, actor: Actor, task: str, action: str) -> list[Json]:
+    response = actor.browser.get(f"/v1/orgs/{desk.org}/audit?task={task}&action={action}&limit=200")
     assert response.status_code == 200, response.text
     return list(response.json()["rows"])
 
@@ -89,7 +92,8 @@ def test_the_ticket_kinds_and_their_rights(desk: Desk) -> None:
         assert found.status_code == 200, found.text
         assert [item["event"]["header"]["ref"] for item in found.json()["events"]] == [ref, ref, ref]
         # a stranger writes none, and the ref names the object
-        assert scene.post(scene.stranger, scene.org_event(scene.stranger, kind, ref=new_id())).status_code in (400, 403)
+        by_stranger = scene.post(scene.stranger, scene.org_event(scene.stranger, kind, ref=new_id()))
+        assert (by_stranger.status_code, by_stranger.json()["error"]) == (400, "author_not_writer")
         assert scene.post(scene.writer, scene.org_event(scene.writer, kind, ref="")).json()["error"] == "header_invalid"
     task = _capture(desk)
     values = scene.wg_event(scene.writer, "task.fields", task=task, scope_id=desk.wg, wg=desk.wg)
@@ -231,6 +235,12 @@ def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None
         extensions={"contract": False},
     )
     assert (malformed.status_code, malformed.json()["detail"]["pointers"]) == (400, ["/link_id"])
+    not_v7 = writer.browser.post(
+        f"/v1/tasks/{first}/links",
+        json={"link_id": str(uuid4()), "to_task_id": second, "kind": "blocks"},
+        extensions={"contract": False},
+    )
+    assert (not_v7.status_code, not_v7.json()["detail"]["pointers"]) == (400, ["/link_id"])
     unknown = writer.browser.post(
         "/v1/tasks/not-a-task/links",
         json={"link_id": new_id(), "to_task_id": second, "kind": "blocks"},
@@ -318,6 +328,44 @@ def test_imported_and_the_initial_fields_of_a_new_task(desk: Desk) -> None:
     assert malformed.status_code == 400
 
 
+def test_the_bound_holds_for_concurrent_links(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two links to the same task at once: both creates wait for the row lock of that task and count one after the
+    other, so only one fits under the bound (patched to 1)."""
+    monkeypatch.setattr(links, "LIST_MAX", 1)
+    context: HubContext = desk.hub.app.state.hub
+    writer = UUID(desk.scene.writer.id)
+    full, one, two = (_capture(desk) for _ in range(3))
+    results: dict[str, str] = {}
+
+    def link(source: str) -> None:
+        try:
+            links.create(context, writer, UUID(source), link_id=UUID(new_id()), to_task_id=UUID(full), kind="blocks")
+            results[source] = "linked"
+        except HubError as error:
+            results[source] = error.code
+
+    def waiting(connection: Any) -> int:
+        found = connection.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+        ).fetchone()
+        return int(found[0])
+
+    workers = [threading.Thread(target=link, args=(source,)) for source in (one, two)]
+    with desk.hub.pool.connection() as holder, desk.hub.pool.connection() as watcher:
+        with holder.transaction():
+            holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (full,))
+            for worker in workers:
+                worker.start()
+            deadline = time.monotonic() + 20
+            while waiting(watcher) < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert waiting(watcher) == 2
+        for worker in workers:
+            worker.join(timeout=20)
+    assert sorted(results.values()) == ["linked", "quota_exceeded"]
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE to_task_id = %s", full) == [(1,)]
+
+
 def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> None:
     """`agent_hub.tasks.requests` (ADR-351), whose audit row now carries the initial fields: a member who does not read
     the workgroup is refused, a `task.meta` without a header object is malformed, a known task ID is a conflict."""
@@ -375,7 +423,8 @@ def test_the_status_the_hub_changes_itself_reaches_the_history(desk: Desk) -> No
     assert statuses() == [(writer.id, "inProgress")]
     assert writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"}).status_code == 200
     assert desk.prompt(writer, task).status_code == 200
-    assert (desk.task(task)["state"], desk.task(task)["status"]) != ("closed", "completed")
+    reopened = desk.task(task)
+    assert (reopened["state"], reopened["status"]) == ("starting", "inProgress")
     assert statuses() == [(writer.id, "inProgress"), (writer.id, "completed"), (writer.id, "inProgress")]
     assert len(audit_rows(desk, "task.fields")) == 3
 
@@ -391,26 +440,17 @@ def test_the_history_of_a_task_through_the_org_audit(desk: Desk) -> None:
     link = _links(writer, task).json()["links"][0]["link_id"]
     assert writer.browser.delete(f"/v1/tasks/{task}/links/{link}").status_code == 200
     assert writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"}).status_code == 200
-    every = _history(desk, reader, task)
-    assert all(row["task_id"] == task for row in every)
-    # the reads of the task are rows of it as well; the history uses the changes
-    rows = [row for row in every if not row["action"].startswith("read.")]
+    # the history reads the task's own actions (`action=task`: every `task.*`) and its events (`event.append`)
+    rows = _history(desk, reader, task, "task")
+    assert all(row["task_id"] == task for row in rows)
     actions = [row["action"] for row in reversed(rows)]
-    # the task.meta of a new task is stored before the task row and its audit row
-    assert actions == [
-        "event.append",
-        "task.create",
-        "event.append",
-        "task.fields",
-        "task.link",
-        "task.unlink",
-        "task.close",
-        "task.fields",
-    ]
-    appended = [row["detail"]["kind"] for row in reversed(rows) if row["action"] == "event.append"]
-    assert appended == ["task.meta", "task.fields"]
-    assert rows[-2]["detail"] == {"origin": "browser", "captured": True, **INITIAL}
+    assert actions == ["task.create", "task.fields", "task.link", "task.unlink", "task.close", "task.fields"]
+    assert rows[-1]["detail"] == {"origin": "browser", "captured": True, **INITIAL}
+    appended = _history(desk, reader, task, "event.append")
+    assert all(row["task_id"] == task for row in appended)
+    assert [row["detail"]["kind"] for row in reversed(appended)] == ["task.meta", "task.fields"]
     # a member of the organization who does not read the workgroup gets none of them
     outsider = scene.world.user()
     scene.world.join(scene.draft, outsider)
-    assert _history(desk, outsider, task) == []
+    assert _history(desk, outsider, task, "task") == []
+    assert _history(desk, outsider, task, "event.append") == []

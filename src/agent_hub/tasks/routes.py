@@ -31,6 +31,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
+from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -229,6 +230,8 @@ async def post_link(context: Context, principal: CurrentPrincipal, task: str, bo
     user = cast(UUID, principal.principal_id)
     task_id = path_id(task)
     link_id, to_task_id = body_id(body.link_id, "/link_id"), body_id(body.to_task_id, "/to_task_id")
+    if not is_uuid7(str(link_id)):  # the client draws a UUIDv7 (contracts/common.json#/$defs/uuid)
+        raise HubError("request_invalid", detail={"pointers": ["/link_id"]})
     kind = fields.check_code(body.kind, links.KINDS, "/kind")
     direction = fields.check_code(body.direction, (links.OUT, links.IN), "/direction")
     write = functools.partial(links.create, link_id=link_id, to_task_id=to_task_id, kind=kind, direction=direction)
