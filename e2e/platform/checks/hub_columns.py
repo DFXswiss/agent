@@ -163,7 +163,10 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   cpu_busy_ratio_avg:number cpu_busy_ratio_max:number cpu_job_busy_ratio_avg:number cpu_job_busy_ratio_max:number
   cpu_psi_some_avg10_avg:number cpu_psi_some_avg10_max:number load1_avg:number load1_max:number
   cpu_psi_some_total_usec:number
-metric_rollup_cursor: metrics | id:number received_through:time
+metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
+metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
+  measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
+  mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number
 metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid cpu_ratio:number
   mem_used_bytes:number mem_limit_bytes:number disk_used_bytes:number disk_limit_bytes:number net_rx_bytes:number
   net_tx_bytes:number uptime_seconds:number reachable:flag state:code free_vm_slots:number free_mem_bytes:number
@@ -250,12 +253,17 @@ task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time 
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time
+usage_model_counter: metrics | session_id:uuid model_id:code requests:number input_tokens:number
+  output_tokens:number cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number
 usage_daily: metrics | org_id:uuid day:time device_id:uuid cost_micro_usd:number
 subscription_usage: metrics | credential_id:uuid owner_id:uuid user_id:uuid org_id:uuid session_id:uuid slot:time
   requests:number input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number
 ui_health_daily: metrics | day:time version:code view:code reports:number blocks:number blocked_ms:number
   max_bucket:number
 price_list: billing | version:number valid_from:time document:operator created_at:time
+market_price: billing | id:number resource:code unit:code price_pico_usd:number provider:operator product:operator
+  region:operator price_page:operator read_on:time valid_from:time created_at:time
+reservation_counter: metrics | session_id:uuid vm_id:code vm_kind:code resource:code price_id:number quantity:number
 fx_rate: billing | n:number day:time chf_per_usd_e8:number source:code set_at:time actor:code reason:operator
 credit_account: billing | org_id:uuid balance_micro_usd:number booked_micro_usd:number updated_at:time
 credit_entry: billing | org_id:uuid n:number at:time kind:code amount_micro_usd:number balance_micro_usd:number

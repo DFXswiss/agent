@@ -1092,6 +1092,24 @@
             }
           ],
           "description": "the person whose instruction this follows from (ADR-083 section 2): the acting user of the turn, or of the subagent.request of a child session; null when the turn had several authors or none"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "the vCPUs the VM reserved (ADR-477 section 7: the USD equivalent prices them); absent from an older runner and for a dedicated Mac"
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216,
+          "description": "the memory the VM reserved in MiB (ADR-477 section 7)"
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "description": "the disk the VM reserved in GiB (ADR-477 section 7)"
         }
       },
       "required": [
