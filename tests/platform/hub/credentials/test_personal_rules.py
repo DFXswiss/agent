@@ -10,6 +10,7 @@ from typing import Any
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
+from agent_hub.orgs.rights import wg_access
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, new_id
 
@@ -96,6 +97,32 @@ def test_the_workgroup_needs_explicit_access(desk: Desk) -> None:
     assert _put(desk, reader, wg).status_code == 200
     assert desk.world.rows("SELECT count(*) FROM hub.personal_rules_use") == [(1,)]
     assert _put(desk, writer, "eng", checked=False).status_code == 400
+    # the read an org admin inherits is no explicit access (ADR-478 section 3)
+    admin = desk.world.user()
+    desk.world.join(desk.scene.draft, admin, role="admin")
+    desk.ck(admin, 1)
+    with desk.hub.pool.connection() as connection:
+        assert wg_access(connection, wg, admin.id) == "read"
+    inherited = _put(desk, admin, wg)
+    assert (inherited.status_code, inherited.json()) == (403, {"error": "forbidden"})
+    assert desk.world.rows("SELECT count(*) FROM hub.personal_rules_use") == [(1,)]
+
+
+def test_a_repeat_of_the_stored_record_never_moves_the_mirror(desk: Desk) -> None:
+    writer, wg = desk.scene.writer, desk.scene.wg
+    other = _second_wg(desk, writer)
+    record_id = uuid7()
+    record = _record(desk, writer, version=1, record_id=record_id, wg=wg)
+    path = f"/v1/personal-rules/{record_id}"
+    assert writer.browser.put(path, json={"record": record, "expected_version": 0, "wg": wg}).json() == {"version": 1}
+    puts = len(desk.audit("credential.put"))
+    # the repeat under the same workgroup is answered unchanged
+    assert writer.browser.put(path, json={"record": record, "expected_version": 0, "wg": wg}).json() == {"version": 1}
+    # under another workgroup it is refused: the stored bytes still name the first one
+    moved = writer.browser.put(path, json={"record": record, "expected_version": 0, "wg": other})
+    assert (moved.status_code, moved.json()) == (409, {"error": "id_conflict"})
+    assert _mirror(desk, record_id) == [(wg,)]
+    assert len(desk.audit("credential.put")) == puts
 
 
 def test_one_record_per_workgroup_and_never_the_general_record(desk: Desk) -> None:

@@ -16,7 +16,8 @@ workgroup; the runner acts on the sealed `wg` only.
 - `put(...)`: `PUT /v1/personal-rules/{id}`: `wg` must be a workgroup in which the owner has explicit access now
   (`403 forbidden`), the ID of the general record is `409 id_conflict` and so is a second record of the workgroup (the
   owner holds one record per workgroup); then `records.put_identity` (at most `MAX_PERSONAL_RULES` records,
-  `size_exceeded`) and the mirror.
+  `size_exceeded`) and the mirror. The read an org admin inherits is no explicit access. An idempotent repeat of the
+  stored record leaves the mirror as it is; under another workgroup it is `409 id_conflict`.
 - `delete(...)`: `DELETE /v1/personal-rules/{id}`: the record and, by its foreign key, its mirror.
 - `for_device(connection, owner, wg)`: the owner's record of the workgroup for a device
   (`GET /v1/device/personal-rules/{owner}`), None when there is none.
@@ -42,7 +43,6 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.orgs.rights import wg_access
 
 Connection = psycopg.Connection[Any]
 
@@ -101,6 +101,19 @@ def answer(identity: Identity, wg: UUID) -> dict[str, Any]:
     }
 
 
+EXPLICIT_ACCESS = (
+    "SELECT 1 FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+    " WHERE a.wg_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL AND NOT a.inherited"
+)
+
+
+def _explicit_access(connection: Connection, wg: UUID, user: UUID) -> bool:
+    """The user holds explicit access to the workgroup (`agent_hub.orgs.rights.wg_access` without the read an org admin
+    inherits, as `agent_hub.credentials.eligibility` counts it)."""
+    return connection.execute(EXPLICIT_ACCESS, (wg, user)).fetchone() is not None
+
+
 def _check_slot(connection: Connection, record_id: UUID, user: UUID, wg: UUID) -> None:
     """The ID is no general record and the workgroup has no other record of the user (`409 id_conflict`)."""
     general = connection.execute(
@@ -128,9 +141,13 @@ def put(
 ) -> Change:
     """`PUT /v1/personal-rules/{id}` (module docstring)."""
     records.lock_owner(connection, user)
-    if wg_access(connection, wg, user) is None:
+    if not _explicit_access(connection, wg, user):
         raise HubError("forbidden")
     _check_slot(connection, record_id, user, wg)
+    stored = connection.execute(
+        "SELECT version FROM hub.credential WHERE id = %s AND owner_id = %s AND kind = %s",
+        (record_id, user, PERSONAL_RULES),
+    ).fetchone()
     change = records.put_identity(
         connection,
         owner=records.Owner(user, records.USER),
@@ -143,6 +160,12 @@ def put(
         kind=PERSONAL_RULES,
         wg=wg,
     )
+    if stored is not None and change.version == stored[0]:
+        # The repeat of the stored bytes changed nothing; under another workgroup it would move the mirror without an
+        # audit and a notice.
+        if _wg_of(connection, record_id) != wg:
+            raise HubError("id_conflict")
+        return change
     connection.execute(
         "INSERT INTO hub.personal_rules_use (credential_id, owner_id, wg_id, set_at) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (credential_id) DO UPDATE SET wg_id = EXCLUDED.wg_id, set_at = EXCLUDED.set_at",
