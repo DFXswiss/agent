@@ -214,11 +214,12 @@ accepted this reading with the addendum; one setting turns it (point 3).
    pull-request lines (`ensureLinks`, `web/src/core/pulls/links.ts`, cached per workgroup); that read sends
    `assignee=all`, because the cards are already filtered by the attention routes (point 8), and it keeps its answer
    in a store list of its own instead of the workgroup's list `listKey(wg, null)` that the pull-request list
-   (`web/src/ui/pulls/LinkList.tsx`) reads with its person filter. So a card always shows its pull requests whatever
-   the page's filter or the stored view is, neither list overwrites the other, and the cache stays valid when the
-   filter changes. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and
-   is
-   unchanged.
+   (`web/src/ui/pulls/LinkList.tsx`) reads with its person filter. A pull request a person links in the browser is
+   entered into that list as well: `addLink` (`web/src/core/pulls/state.ts`), which today adds a new link to
+   `listKey(wg, null)` and the task's list, also adds it to the start page's list of the workgroup (`removeLink`
+   already clears every list). So a card always shows its pull requests whatever the page's filter or the stored
+   view is, neither list overwrites the other, and the cache stays valid when the filter changes. A lookup of one
+   pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
@@ -291,13 +292,14 @@ accepted this reading with the addendum; one setting turns it (point 3).
      applies the facts of the first candidate whose link exists in the workgroup, whatever task it belongs to and
      whoever made it (this device, another device or a person with `pr link`); the link's task, origin and epoch stay,
      and the answer names the candidate it applied (`epoch`, `tag`), which the runner keeps in its journal for the
-     pull request. Whether a request with facts may register a link is decided by `sealed`: a request with facts
-     that also carries `sealed` with the top-level `epoch` and `tag` of its first candidate (the runner sends this
-     only after `github.create_pull_request`) registers that link for the operation's task when no candidate exists,
-     and then applies the facts; a request with facts without `sealed` (top-level `epoch` and `tag` again the first
-     candidate) only applies them where a link exists and otherwise changes nothing. So neither a key rotation nor
-     another device's link makes a second link of one pull request, and a push by one task to a pull request linked
-     to another still records its facts.
+     pull request, so its later outcome report (`POST /v1/device/pr-outcomes`) names that existing link. Whether a
+     request with facts may register a link is decided by `sealed`: a request with facts that also carries `sealed`
+     with the top-level `epoch` and `tag` of its first candidate (the runner sends this only after
+     `github.create_pull_request`) registers that link for the operation's task when no candidate exists, and then
+     applies the facts; a request with facts without `sealed` (top-level `epoch` and `tag` again the first candidate)
+     only applies them where a link exists and otherwise changes nothing. So neither a key rotation nor another
+     device's link makes a second link of one pull request, and a push by one task to a pull request linked to another
+     still records its facts.
      `POST /v1/device/pr-outcomes` keeps reporting merged or closed. The runner sends such a request after each
      succeeded operation of the platform that changes them: `github.create_pull_request`,
      `github.update_pull_request`, `github.push`, `github.rebase` and a merge commit pushed to the head branch.
