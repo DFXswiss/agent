@@ -53,7 +53,9 @@ for **platform devices**; it stays for devices of organizations.
    a platform device the verified platform log certifies now. A user's key from a membership log is no wrapper: the
    key one organization's log names counts only inside that organization, while a sealed `CK` reaches every platform
    device. Only a row of such a device counts as sealed; the hub replaces a row whose wrapper is no active platform
-   device any more. Every platform device seals every `CK` it holds (from any organization) for the newest **usable**
+   device any more. Every platform device seals every `CK` it holds from its own source (a wrap or a package, from any
+   organization; never one it took through the platform key, so every sealed row's wrapper holds the key itself) for the
+   newest **usable**
    epoch (the verified log reaches the certificate's `seq`, has no device decertification after it, and the epoch is one
    more than the device decertifications of the log) - automatically, on its reconcile run, without anybody's step.
    Every platform device reads the sealed `CK` of every user and stores it like a wrapped one, together with its

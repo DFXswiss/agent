@@ -325,6 +325,41 @@ def test_a_key_of_a_decertified_wrapper_is_dropped_and_never_sealed_again(rig: R
     asyncio.run(body())
 
 
+def test_only_a_key_of_its_own_source_is_sealed_for_a_new_epoch(rig: Rig) -> None:
+    """ADR-470 section 3: a device seals only a `CK` it holds from a wrap or a package, never one it took through the
+    platform key - so every sealed row's wrapper holds the key itself and a decertification reaches every copy."""
+
+    async def body() -> None:
+        world = world_with_other()
+        async with rig.env(world) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER)]
+            async with session(env.pool) as conn:
+                await store_scope_key(conn, env.sync.storage_key, ("cred", pid("bob"), 1), ck("bob"), source="wrap")
+            await once(env)
+            assert ("cred", pid("alice"), 1, "platform") in await held(env)
+            # another device is certified and decertified: epoch 2; the wrapper of alice's key stays certified
+            third = v.secrets("xdev")
+            world.platform.add("device_invite", invite_id=third.invite_id, pk_inv=third.pk_inv, expires=v.EXPIRES)
+            world.platform.certify("xdev")
+            world.platform.add("device_decertify", device=pid("xdev"))
+            book = book_for(env.context)
+            book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
+            hub.keys = [certificate(1, 0), certificate(2, head(env))]
+            hub.wraps = [key_wrap(1), key_wrap(2)]
+            posts = len(hub.posts)
+            await once(env)
+            assert ("platform", platform_sync.SCOPE_ID, 2, "platform") in await held(env)
+            sealed = [(w["user_id"], w["platform_epoch"]) for post in hub.posts[posts:] for w in post["cred_wraps"]]
+            assert (pid("bob"), 2) in sealed
+            assert all(user != pid("alice") for user, _epoch in sealed)
+            assert ("cred", pid("alice"), 1, "platform") in await held(env)
+
+    asyncio.run(body())
+
+
 def test_a_defect_never_halts_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     async def broken(_run: Any) -> int:
         raise RuntimeError("defect")

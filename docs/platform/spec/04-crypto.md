@@ -483,8 +483,9 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   active platform device any more. A reader keeps the wrapper with the `CK` it took and drops that `CK` once its
   platform log no longer certifies the wrapper (it never seals such a `CK` again).
 - Recipients are platform devices only (`hub.device.kind = platform`, certified); a device of an organization never
-  receives `PK` (the hub refuses, its runner never asks). Every platform device seals each user `CK` it holds for the
-  newest usable epoch and opens every sealed `CK` (05-runner.md §2.5b).
+  receives `PK` (the hub refuses, its runner never asks). Every platform device seals each user `CK` it holds from its
+  own source (a wrap or a package, never one it took through the platform key) for the newest usable epoch and opens
+  every sealed `CK` (05-runner.md §2.5b).
 
 ## 5. Flows
 

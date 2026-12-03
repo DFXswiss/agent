@@ -21,8 +21,10 @@ verified with its configured root key, never from the hub:
 3. Catch-up: the newest epoch the device holds that is **usable** (the verified log reaches the certificate's `seq`,
    has no `device_decertify` after it, and the epoch is one more than the number of device decertifications in the
    log, as the operator derives it) is wrapped for every platform device the hub lists as `missing` that the
-   verified log certifies now (its X25519 key from the log), and every `CK` the device holds for a user (not for an
-   organization, not one only a former agent made) is sealed for that epoch unless the hub listed it already. At most
+   verified log certifies now (its X25519 key from the log), and every `CK` the device holds for a user from its own
+   source (a wrap or a package: not for an organization, not one only a former agent made, never one it took through
+   the platform key) is sealed for that epoch unless the hub listed it already. So every sealed row names a wrapper
+   that holds the key itself, and dropping the keys of a decertified wrapper reaches every copy. At most
    `MAX_UPLOAD` wraps per run, each slot once per daemon (`done`); a refused request is halved until the refused wraps
    are isolated, and those wait until the verified platform log advances (as the catch-up of `catchup.reconcile`).
 
@@ -296,7 +298,7 @@ async def plan(run: Any, conn: Any, seen: Seen, held: Held) -> list[Upload]:
     users = {p.id for log in book.logs.values() for p in log.state.principals.values() if p.kind == USER}
     for (scope, owner, cred_epoch), source in sorted(held.items()):
         slot = ("cred", owner, str(cred_epoch), str(epoch))
-        if scope != CRED or source == FORMER_AGENT or owner not in users or slot in skip:
+        if scope != CRED or source in (FORMER_AGENT, PLATFORM) or owner not in users or slot in skip:
             continue
         if (owner, cred_epoch, epoch) in seen.sealed or len(chosen) >= MAX_UPLOAD:
             continue
