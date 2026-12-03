@@ -218,7 +218,8 @@ group_by?, collapsed?, deleted?}` (`titles` column key → display name) (`group
 keys of the collapsed groups – a code, an ID or `none`):
 `mode` `list` or `table`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
 urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "only mine",
-title search and the table's title filter);
+title search, the table's title filter, and the ranges of the table's number, created and last-activity columns as
+`number`, `created` and `activity`; the table's workgroup column filter is kept as `workgroups`);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
 key → pixels.
 
