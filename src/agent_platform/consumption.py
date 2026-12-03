@@ -33,9 +33,9 @@ from typing import Any
 
 from agent_platform import mac, machines, testruns, workvm
 from agent_platform.account import Account, unverified
-from agent_platform.errors import PlatformError
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
@@ -160,8 +160,10 @@ def cost_warning(
     current = _warning(account.call("GET", path))
     if usd is None and requests is None and not default:
         return {"org_id": org, **current}
-    if (requests is not None and requests < 1) or (usd is not None and "usd" in default) or (
-        requests is not None and "requests" in default
+    if (
+        (requests is not None and requests < 1)
+        or (usd is not None and "usd" in default)
+        or (requests is not None and "requests" in default)
     ):
         raise PlatformError("invalid_argument")
     body = {
@@ -220,7 +222,7 @@ def register(tree: Tree) -> None:
         tree.commands,
         "cost-warning",
         _cost_warning,
-        "when the task owner is warned that a task gets expensive: USD equivalent and model requests (admins change it)",
+        "when a task owner is warned that a task gets expensive: USD equivalent, model requests (admins change it)",
         example="agent-platform cost-warning --org <org_id> [--usd 150] [--requests 2000] [--default usd|requests]",
         words=(
             "kostenwarnung warnung teuer schwelle grenze anfragen gegenwert"

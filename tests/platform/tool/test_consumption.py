@@ -223,6 +223,74 @@ def test_the_market_prices(tool: Tool, hub: HubFake, account: User, tmp_path: Pa
     assert tool.run("market-prices", "--org", org)[1]["invalid"] == 1
 
 
+def test_the_cost_warning(tool: Tool, hub: HubFake, account: User) -> None:
+    """03-api.md section 4.11b: the thresholds of the org; an admin changes one, the other is kept as it is."""
+    org, _wg, _device = assign_device(tool, hub, account)
+    path = f"/v1/orgs/{org}/cost-warning"
+    stored: dict[str, Any] = {"usd_micro": None, "requests": None}
+    sent: list[Any] = []
+
+    def answer() -> dict[str, Any]:
+        return {
+            "usd_micro": stored["usd_micro"] or 150_000_000,
+            "requests": stored["requests"] or 2000,
+            "usd_micro_default": stored["usd_micro"] is None,
+            "requests_default": stored["requests"] is None,
+        }
+
+    def put(body: Any, request: Any) -> tuple[int, Any]:
+        sent.append(body)
+        stored.update(body)
+        return 200, answer()
+
+    hub.hooks[("GET", path)] = lambda body, request: (200, answer())
+    hub.hooks[("PUT", path)] = put
+    code, shown = tool.run("cost-warning", "--org", org)
+    assert code == 0, shown
+    assert shown == {"ok": True, "org_id": org, **answer()}
+    assert sent == []
+    # 12.5 USD; the requests keep their default
+    code, shown = tool.run("cost-warning", "--org", org, "--usd", "12.5")
+    assert code == 0, shown
+    assert sent[-1] == {"usd_micro": 12_500_000, "requests": None}
+    assert (shown["usd_micro"], shown["usd_micro_default"], shown["requests_default"]) == (12_500_000, False, True)
+    # the requests; the chosen USD threshold is kept
+    assert tool.run("cost-warning", "--org", org, "--requests", "500")[1]["requests"] == 500
+    assert sent[-1] == {"usd_micro": 12_500_000, "requests": 500}
+    # back to the default, one or both
+    assert tool.run("cost-warning", "--org", org, "--default", "usd")[1]["usd_micro_default"] is True
+    assert sent[-1] == {"usd_micro": None, "requests": 500}
+    tool.run("cost-warning", "--org", org, "--usd", "1", "--default", "requests")
+    assert sent[-1] == {"usd_micro": 1_000_000, "requests": None}
+    tool.run("cost-warning", "--org", org, "--default", "usd", "--default", "requests")
+    assert sent[-1] == {"usd_micro": None, "requests": None}
+    count = len(sent)
+    # refused before anything is sent: not a positive amount of micro-USD, no positive count, a threshold set and reset
+    for argv in (
+        ("--usd", "0"),
+        ("--usd", "-3"),
+        ("--usd", "x"),
+        ("--usd", "0.0000001"),
+        ("--usd", "inf"),
+        ("--requests", "0"),
+        ("--usd", "5", "--default", "usd"),
+        ("--requests", "5", "--default", "requests"),
+    ):
+        assert tool.run("cost-warning", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
+    assert tool.run("cost-warning", "--org", "x")[1]["error"] == "invalid_argument"
+    assert len(sent) == count
+    # an answer without the thresholds' form is refused, also a boolean for a number
+    for broken in ({"usd_micro": 1}, {**answer(), "requests": True}, {**answer(), "usd_micro_default": 1}):
+
+        def malformed(body: Any, request: Any, broken: dict[str, Any] = broken) -> tuple[int, Any]:
+            return 200, broken
+
+        hub.hooks[("GET", path)] = malformed
+        assert tool.run("cost-warning", "--org", org)[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", path)] = lambda body, request: (404, {"error": "not_found"})
+    assert tool.run("cost-warning", "--org", org)[1]["hub_error"] == "not_found"
+
+
 def test_the_consumption_orders_of_the_task_lists() -> None:
     rows: list[dict[str, Any]] = [
         {"task_id": "a", "consumption": {"tokens": 5, "runtime": 1}},

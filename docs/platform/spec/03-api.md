@@ -509,7 +509,7 @@ the same reason is unread); while a task waits `no_device`, every admin of the o
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`).
 
-Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more); `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`; workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once per owner, workgroup and reason while the previous one is unread, `ref` = `<category>:<reason>:wg`), while the owner reads the workgroup (for `needs_decision/assigned` to the person the task was captured for instead, ADR-351); `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin; `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread; the web client opens the subscription's login with one click. `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
+Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more); `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`; workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once per owner, workgroup and reason while the previous one is unread, `ref` = `<category>:<reason>:wg`), while the owner reads the workgroup (for `needs_decision/assigned` to the person the task was captured for instead, ADR-351); `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `task.cost` to the task owner when the task's USD equivalent or its model requests reach a threshold of the organization (§4.11b; `ref` = `usd:<micro-USD>` or `requests:<count>`, once per task, measure and threshold, while the owner reads the workgroup; it only informs); `invite.accepted` to the inviting admin; `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread; the web client opens the subscription's login with one click. `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
 
 Push notifications (installable web app, extends ADR-020): after the commit, every published row of the kinds
 `task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`) and `task.reply` is also sent
@@ -582,6 +582,27 @@ vcpu|memory|disk|egress|mac, unit, price_usd (exact decimal string), source: {pr
 read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: price_id|null}}`, newest valid-from
 first. The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
 organization.
+
+#### 4.11b Cost warning of a task
+
+The task owner gets the notification `task.cost` when a task gets expensive; it only informs - nothing is paused,
+stopped or refused. The two thresholds are per organization: `usd_micro`, the task's USD equivalent in micro-USD
+(ADR-477 §7: the tokens' comparison value plus the reservations at market prices, as the consumption of a task shows
+it), and `requests`, the model requests of all sessions of the task. Without a choice of the organization the
+platform's defaults apply: 150 USD (`150000000`) and 2,000 requests (`agent_hub.consumption.warning`).
+
+- `GET /v1/orgs/{org}/cost-warning` (org:member, read log `read.org.cost_warning`) → `{usd_micro, requests,
+  usd_micro_default, requests_default}`: the thresholds in force and whether each is the platform's default.
+- `PUT /v1/orgs/{org}/cost-warning` (org:admin) `{usd_micro, requests}`, each a positive integer (`usd_micro` at most
+  10^12, `requests` at most 10^9) or null for the default → the thresholds in force, as `GET` answers them. A change is
+  audited (`org.cost_warning {usd_micro, requests}`, the stored values); the same values again change nothing and write
+  no audit row. Both null removes the organization's choice.
+
+The hub job `consumption.cost_warning` (every 300 s in each hub process, one at a time) looks at the tasks whose usage
+counters changed in the last 600 s; for each measure at or above its threshold it writes `task.cost` to the task owner
+once per task, measure and threshold (`ref` = `usd:<usd_micro>` or `requests:<count>`), while the owner reads the
+workgroup. A raised threshold warns again once it is reached.
+
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are

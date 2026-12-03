@@ -11,6 +11,8 @@ import {
   AGENT_ACTIONS,
   attentionOf,
   COMPLETED_REF,
+  COST_KIND,
+  costOf,
   type Names,
   notificationMessage,
   notificationNames,
@@ -412,6 +414,39 @@ describe('agreements with people (ADR-351)', () => {
     expect(notificationTarget(notification('n1', { kind: REPLY_KIND, org_id: ORG, task_id: TASK, ref: ENTRY }))).toBe(
       `/o/${ORG}/t/${TASK}`,
     );
+  });
+});
+
+describe('the cost warning of a task (03-api.md section 4.11b)', () => {
+  const cost = (ref: string | null, task: string | null = TASK) =>
+    notification('n1', { kind: COST_KIND, ref, wg_id: WG, task_id: task });
+
+  it('names the measure and the threshold reached and leads to the task', () => {
+    expect(notificationMessage(cost('usd:150000000'), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.task.cost.usd',
+      params: { task: 'Fix the build', org: 'Acme', threshold: '150' },
+    });
+    expect(notificationMessage(cost('usd:12500000'), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.task.cost.usd',
+      params: { task: 'a task', org: 'an organization', threshold: '12.5' },
+    });
+    expect(notificationMessage(cost('requests:2000'), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.task.cost.requests',
+      params: { task: 'Fix the build', org: 'Acme', threshold: '2000' },
+    });
+    expect(notificationTarget(cost('requests:2000'))).toBe(`/o/${ORG}/t/${TASK}`);
+    expect(notificationTarget(cost('requests:2000', null))).toBe(`/o/${ORG}`);
+  });
+
+  it('falls back to the general text for a reference of another form', () => {
+    for (const ref of [null, '', 'usd:0', 'usd:-5', 'usd:1.5', 'tokens:5', 'requests:12345678901234', 'requests:']) {
+      expect(costOf({ ref })).toBeNull();
+      expect(notificationMessage(cost(ref), NAMES, FALLBACK)).toEqual({
+        key: 'notifications.text.task.cost',
+        params: { task: 'Fix the build', org: 'Acme' },
+      });
+    }
+    expect(costOf({ ref: 'usd:1' })).toEqual({ measure: 'usd', threshold: '0.000001' });
   });
 });
 

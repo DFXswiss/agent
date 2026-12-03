@@ -146,6 +146,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
+    # the thresholds of the cost warning the org's admins chose (03-api.md section 4.11b)
+    TableRule("org_cost_warning", ORG_ROWS),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),

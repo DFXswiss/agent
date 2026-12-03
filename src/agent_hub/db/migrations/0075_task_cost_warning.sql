@@ -3,7 +3,7 @@
 --
 -- Additive: a new table, a new notification kind and an index; an older hub ignores them.
 --
--- - `org_cost_warning`: the thresholds of one organization, set by an admin (`PUT /v1/orgs/{org}/cost-warning`). NULL
+-- - `org_cost_warning`: the thresholds of one organization, set by an admin (`PUT /v1/orgs/<org>/cost-warning`). NULL
 --   is the platform's default (150 USD of equivalent, 2,000 model requests, `agent_hub.consumption.warning`); an
 --   organization without a row has both defaults.
 -- - The notification kind `task.cost`: to the task owner when the task's USD equivalent or its model requests reach a

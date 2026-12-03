@@ -2,6 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-cost-warning-put.response.json",
   "title": "PUT /v1/orgs/{org}/cost-warning response",
-  "description": "The thresholds in force after the change (03-api.md section 4.11b), as GET /v1/orgs/{org}/cost-warning answers them.",
-  "$ref": "org-cost-warning.response.json"
+  "description": "The thresholds in force after the change (03-api.md section 4.11b), the same body as GET /v1/orgs/{org}/cost-warning answers (org-cost-warning.response.json): each threshold with whether it is the platform's default.",
+  "type": "object",
+  "properties": {
+    "usd_micro": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000000
+    },
+    "requests": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000
+    },
+    "usd_micro_default": {
+      "type": "boolean"
+    },
+    "requests_default": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "usd_micro",
+    "requests",
+    "usd_micro_default",
+    "requests_default"
+  ],
+  "additionalProperties": false
 }

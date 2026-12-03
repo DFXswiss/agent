@@ -233,6 +233,9 @@ CI01_AUDIT = "ci.job"
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 # the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
 DRAFT_PR_AUDIT = "session.pr_missing"
+# 03-api.md section 4.11b (contracts/changes/COST-WARNING.md): an admin changed the thresholds of the cost warning; the
+# read comes from INDEX.json.
+COST_WARNING_AUDIT = "org.cost_warning"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

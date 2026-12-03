@@ -311,6 +311,12 @@ class Estate:
                 (org, org, ["github.get_issue"], writer.id, now),
             ),
             (
+                # the thresholds of the cost warning an admin chose (03-api.md section 4.11b)
+                "INSERT INTO hub.org_cost_warning (org_id, usd_micro, requests, updated_at, updated_by)"
+                " VALUES (%s, 50000000, NULL, %s, %s)",
+                (org, now, writer.id),
+            ),
+            (
                 "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash,"
                 " created_at, expires_at, confirmed_at, claimed_at, last_used_at)"
                 " VALUES (%s, %s, %s, %s, 'active', %s, %s, %s, %s, %s, %s, %s, %s)",

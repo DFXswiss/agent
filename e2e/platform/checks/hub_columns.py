@@ -30,7 +30,8 @@ CATEGORIES: dict[str, str] = {
     "operations": "Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity "
     "(record ID) an operation acted with and the human who triggered it",
     "metrics": "Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; "
-    "anonymous UI health counters per day, web client version and view type (ADR-086)",
+    "anonymous UI health counters per day, web client version and view type (ADR-086); the thresholds of the cost "
+    "warning of an organization (03-api.md section 4.11b)",
     "notifications": "Notification records (recipient, kind, target IDs)",
     "attention": "Attention record of a task (category, reason code, ref ID, times, subagent counters), derived from "
     "the task, session and operation metadata (ADR-076)",
@@ -246,6 +247,7 @@ task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid ca
   wait_until:time
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
+org_cost_warning: metrics | org_id:uuid@ids usd_micro:number requests:number updated_at:time updated_by:uuid@ids
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time

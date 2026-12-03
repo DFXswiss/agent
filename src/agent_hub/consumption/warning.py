@@ -2,10 +2,10 @@
 `agent_hub.notifications.rules`).
 
 - **Thresholds** per organization (`hub.org_cost_warning`, migration 0075): `usd_micro`, the task's USD equivalent
-  (ADR-477 section 7: the tokens' comparison value plus the reservations at market prices, `consumption.read.task_totals`),
-  and `requests`, the model requests of all its sessions. NULL or no row: the platform's defaults `DEFAULT_USD_MICRO`
-  (150 USD) and `DEFAULT_REQUESTS` (2,000). `limits` reads them, `set_limits` stores an admin's choice
-  (`PUT /v1/orgs/{org}/cost-warning`).
+  (ADR-477 section 7: the tokens' comparison value plus the reservations at market prices,
+  `consumption.read.task_totals`), and `requests`, the model requests of all its sessions. NULL or no row: the
+  platform's defaults `DEFAULT_USD_MICRO` (150 USD) and `DEFAULT_REQUESTS` (2,000). `limits` reads them, `set_limits`
+  stores an admin's choice (`PUT /v1/orgs/{org}/cost-warning`).
 - **Check** (`check`, job `consumption.cost_warning` every `INTERVAL_SECONDS` in every hub process, one at a time under
   an advisory lock): the tasks whose usage counters changed in the last `WINDOW_SECONDS` (two intervals, so one missed
   run loses nothing); for each measure at or above its threshold the owner gets `task.cost` once per task, measure and

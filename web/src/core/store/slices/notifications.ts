@@ -30,6 +30,8 @@ export const NOTIFICATION_KINDS = [
   'subscription.attention',
   // an answer or follow-up question on a task captured for another person, or its close (ADR-351)
   'task.reply',
+  // a task reached a cost threshold of its organization (03-api.md section 4.11b)
+  'task.cost',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
