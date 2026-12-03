@@ -8,14 +8,15 @@ a list of columns (`SELECT *`, `SELECT f(a), <alias>.*`; the list is split at it
 columns a caller would read by position. A `SELECT *` in parentheses is a subquery whose outer query names its columns
 - unless the parentheses follow the column list of an `INSERT`, which takes its values by position - and `SELECT *
 FROM unnest(` yields the arrays the statement passes, in their order; any other one is listed in `ALLOWED` with its
-reason. A string is SQL when it has the shape of a statement anywhere in it, in any case (`SQL_RE`); prose is not.
+reason. A string is SQL when it holds an upper-case statement keyword or the shape of a statement in any case
+(`KEYWORD_RE`, `SQL_RE`); prose is not.
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -24,15 +25,18 @@ ROOT = Path(__file__).resolve().parents[3]
 SOURCES = (ROOT / "src" / "agent_hub", ROOT / "src" / "agent_runner")
 NAME = r"(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])"
 TABLE_STATEMENT = (
-    rf"(?:^|[;(]|\b(?:UNION|EXCEPT|INTERSECT)(?:\s+ALL)?)\s*TABLE\s+{NAME}\s*(?:$|[;)]|\b(?:ORDER|LIMIT|UNION)\b)"
+    rf"(?:^|[;(]|\b(?:UNION|EXCEPT|INTERSECT)(?:\s+ALL)?)\s*TABLE\s+{NAME}\s*"
+    r"(?:$|[;)]|\b(?:ORDER|LIMIT|OFFSET|FETCH|UNION|EXCEPT|INTERSECT)\b)"
 )
+KEYWORD_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|COPY|WITH|TABLE|RETURNING)\b")
 SQL_RE = re.compile(
     rf"\bSELECT\b[\s\S]*?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+{NAME}\s+SET\b|\bDELETE\s+FROM\b|\bRETURNING\b"
     rf"|\bCOPY\s+[\s\S]*?\b(?:FROM|TO)\s+(?:STDIN|STDOUT|'|\")|{TABLE_STATEMENT}",
     re.IGNORECASE,
 )
-"""A string is SQL when it holds the shape of a statement, in any case and anywhere in it (`select ... from`, `insert
-into`, `update <name> set`, `delete from`, `returning`, `copy ... from stdin`, `table <name>`); prose is no SQL."""
+"""A string is SQL when it holds an upper-case statement keyword (also a piece of a statement the code joins from
+several strings) or the shape of a statement in any case anywhere in it (`select ... from`, `insert into`, `update
+<name> set`, `delete from`, `returning`, `copy ... from stdin`, `table <name>`); prose is no SQL."""
 INSERT_RE = re.compile(
     rf"\bINSERT\s+INTO\s+{NAME}(?:\s+AS\s+\w+(?!\w))?\s*(?!\s|\((?!\s*(?:SELECT|WITH|VALUES)\b)|DEFAULT\s+VALUES|AS\s)",
     re.IGNORECASE,
@@ -78,12 +82,23 @@ def _sql() -> Iterator[tuple[str, int, str]]:
             yield str(path.relative_to(ROOT)), 1, re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
 
 
+def _is_sql(name: str, text: str) -> bool:
+    """A migration file, or a string that `KEYWORD_RE` or `SQL_RE` takes for SQL."""
+    return name.endswith(".sql") or KEYWORD_RE.search(text) is not None or SQL_RE.search(text) is not None
+
+
 def _items(text: str, start: int) -> tuple[list[str], int]:
-    """The items of the list of columns that starts at `start` (split at the commas outside parentheses) and where it
-    ends: at a `FROM`, a `;` or a `)` outside parentheses, or at the end."""
+    """The items of the list of columns that starts at `start` (split at the commas outside parentheses and quoted
+    text) and where it ends: at a `FROM`, a `;` or a `)` outside parentheses, or at the end."""
     items, depth, begin, index = [], 0, start, start
     while index < len(text):
         char = text[index]
+        if char == "'":  # a quoted literal, `''` inside it included
+            close = text.find("'", index + 1)
+            while close != -1 and text.startswith("''", close):
+                close = text.find("'", close + 2)
+            index = len(text) if close == -1 else close + 1
+            continue
         if depth == 0 and (char == ";" or FROM_RE.match(text, index)):
             break
         if char == "(":
@@ -100,7 +115,7 @@ def _items(text: str, start: int) -> tuple[list[str], int]:
     return items, index
 
 
-def _stars(name: str, text: str) -> Iterator[str]:
+def _stars(name: str, text: str, allowed_by: Mapping[tuple[str, str], str] = ALLOWED) -> Iterator[str]:
     """The lists of columns with a star item that a caller would read by position (module docstring)."""
     for match in LIST_RE.finditer(text):
         items, end = _items(text, match.end())
@@ -111,7 +126,7 @@ def _stars(name: str, text: str) -> Iterator[str]:
             continue
         before = text[: match.start()].rstrip()
         opened = before.endswith("(") and INSERT_COLUMNS_RE.search(before[:-1].rstrip()) is None
-        allowed = any(name == file and snippet in text for file, snippet in ALLOWED)
+        allowed = any(name == file and snippet in text for file, snippet in allowed_by)
         if not (opened or UNNEST_RE.match(text, end) or allowed):
             yield f"SELECT * outside a subquery ({text[match.start() : match.start() + 40]!r})"
 
@@ -119,7 +134,7 @@ def _stars(name: str, text: str) -> Iterator[str]:
 def _findings(items: Iterator[tuple[str, int, str]]) -> list[str]:
     found: list[str] = []
     for name, line, text in items:
-        if not (name.endswith(".sql") or SQL_RE.search(text)):
+        if not _is_sql(name, text):
             continue
         found.extend(f"{name}:{line}: INSERT without a column list" for _ in INSERT_RE.finditer(text))
         found.extend(f"{name}:{line}: COPY without a column list" for _ in COPY_RE.finditer(text))
@@ -132,10 +147,13 @@ def test_no_code_depends_on_the_position_of_a_column() -> None:
     assert _findings(_sql()) == []
 
 
-def test_every_allowed_select_star_is_still_there() -> None:
-    texts = {(name, text) for name, _line, text in _sql()}
+def test_every_allowed_select_star_is_still_there_and_examined() -> None:
+    """Each exception names a string the check examines and would report without it."""
+    texts = [(name, text) for name, _line, text in _sql()]
     for file, snippet in ALLOWED:
-        assert any(name == file and snippet in text for name, text in texts), (file, snippet)
+        matching = [text for name, text in texts if name == file and snippet in text]
+        assert matching, (file, snippet)
+        assert all(_is_sql(file, text) and list(_stars(file, text, {})) for text in matching), (file, snippet)
 
 
 @pytest.mark.parametrize(
@@ -179,6 +197,11 @@ def test_every_allowed_select_star_is_still_there() -> None:
         ("SELECT DISTINCT ON (a) * FROM hub.t", True),
         ("SELECT a * 2 FROM hub.t", False),
         ("UPDATE hub.t SET a = 1 RETURNING a; SELECT b FROM hub.s", False),
+        ("SELECT t.*, ", True),  # a piece of a statement the code joins: an upper-case keyword makes it SQL
+        ("SELECT ')', * FROM hub.t", True),
+        ("SELECT 'it''s', a FROM hub.t", False),
+        ("TABLE hub.t INTERSECT TABLE hub.s", True),
+        ("TABLE hub.t OFFSET 1", True),
         ("WITH w AS (UPDATE hub.t SET a = 1 RETURNING a) SELECT count(*) FROM w", False),
         ("x IN (SELECT * FROM hub.s) AND INSERT INTO hub.t (a) VALUES (1)", False),
         ("SELECT * FROM hub.t", True),
