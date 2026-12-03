@@ -3,7 +3,7 @@
 Discovered with `registry.discover` (areas in sorted order), so other areas add files and never edit this area:
 
 - `<area>/vm_retire.py:RETIRE_HOOKS`: sequence of `RetireHook(name, flush, pending, checkpoints=None, fallbacks=None,
-  pause=None, release=None)`.
+  pause=None, release=None, rests=None)`.
   `flush(context, row)` runs before a running workgroup VM is stopped (idle stop, LRU stop, unhealthy restart or
   stop) or deleted (its workgroup was removed); `Retire.flush` waits at most `FLUSH_WAIT_S` for all hooks together -
   a hook that takes longer is cancelled, a failing one is logged, and the VM goes away in either case (a hook never
@@ -23,10 +23,11 @@ Discovered with `registry.discover` (areas in sorted order), so other areas add 
   outdated VM before it moves to the newest golden: True for a session that is `suspended` afterwards.
   `Retire.pause` asks the hooks in turn for the sessions no hook paused yet; a failing hook is logged and pauses
   nothing; without such a hook no idle session is paused (it holds the VM as before).
-  `release(context, row, session_ids) -> {session_id: bool}` (optional, ADR-093 addendum PR-540) ends the resting
-  children of a resting parent on a VM that moves, the way their parent's end does: True for a child that is
-  `stopped` afterwards. `Retire.release` asks the hooks like `Retire.pause`; without such a hook every child holds
-  the VM as before.
+  `rests(context, row, session_ids) -> {session_id: bool}` and `release(context, row, session_ids) -> {session_id:
+  bool}` (optional, ADR-093 addendum PR-540): `rests` says for suspended children of a resting parent whether nothing
+  of the hook's area keeps them on the VM (True: they may be ended when it moves); `release` ends such children the
+  way their parent's end does (True: `stopped` afterwards). `Retire.rests` and `Retire.release` ask the hooks like
+  `Retire.pause`; without such hooks every child holds the VM as before.
 
 KOR-33 registers `contexts.checkpoint` (`contexts/vm_retire.py`): the due context checkpoints of the VM's sessions
 are taken before it goes away, and a stopped VM with due checkpoints is not replaced; KOR-70 adds its `checkpoints`.
@@ -69,6 +70,7 @@ class RetireHook:
     fallbacks: Fallbacks | None = None
     pause: Pause | None = None
     release: Release | None = None
+    rests: Release | None = None
 
 
 def retire_hooks(package: str = registry.ROOT_PACKAGE) -> list[RetireHook]:
@@ -87,6 +89,7 @@ def retire_hooks(package: str = registry.ROOT_PACKAGE) -> list[RetireHook]:
                 or (item.fallbacks is not None and not callable(item.fallbacks))
                 or (item.pause is not None and not callable(item.pause))
                 or (item.release is not None and not callable(item.release))
+                or (item.rests is not None and not callable(item.rests))
             ):
                 raise RunnerError("registry_invalid", f"{area}.vm_retire")
             if item.name in seen:
@@ -178,6 +181,10 @@ class Retire:
     async def release(self, row: VmRow, session_ids: list[str]) -> dict[str, bool]:
         """Per resting child: True when a hook ended it (module docstring)."""
         return await self._each(row, session_ids, lambda hook: hook.release)
+
+    async def rests(self, row: VmRow, session_ids: list[str]) -> dict[str, bool]:
+        """Per suspended child of a resting parent: True when a hook says nothing keeps it (module docstring)."""
+        return await self._each(row, session_ids, lambda hook: hook.rests)
 
     async def _each(
         self, row: VmRow, session_ids: list[str], pick: Callable[[RetireHook], Pause | None]

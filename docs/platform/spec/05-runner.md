@@ -786,23 +786,25 @@ Task `vm-pool` runs the switch after every refill (60 s and after every assignme
 its workgroup's lock (a session start waits meanwhile and then chooses the new VM):
 
 0. *Resting children* (ADR-093 addendum PR-540): a `suspended` child whose parent is `suspended`, ending or ended, or
-   idle on this VM (paused first, above), does not keep the VM through steps 1 to 3. As the last step, once the VM is
-   stopped and nothing else keeps it, the switch ends these children (retire hook `release` of the subagents area,
-   `Turns.release`: the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is not
-   started for it; `vm.golden_released`), judges again and then makes the new VM (step 4). `Turns.release` checks
-   each child again and leaves it alone - it then holds - when it is no longer `suspended` on this VM, its newest
-   instruction's turn has not ended, its lock is held (an instruction is being handed over; never waited for under the
-   workgroup's lock), or its parent is `suspended` with a prompt that waits to resume it (the exception of the idle
-   suspend). The parent sees, at its next prompt: no new `subagent.finished` notice (the end's ping carries the ID of
-   the last turn, which it was pinged with before the child was suspended), `get_subagent_result` answers `stopped`
-   with that turn's `final_text` and `instruction_id`, `subagent.instruct` and a further `subagent.stop` answer as
-   for any ended child (`not_found`, `{state: stopped}`). Lost is what only the child's own workspace held and its
-   conversation - as at a parent's end; its result and everything it pushed stay. A child that works or is `idle`
-   and a child whose parent works (or is idle on another VM) still hold. **Bound:** a VM whose sessions rest moves
-   in the pass (≤ 60 s) after the last of them rests, nested children included; a child rests
-   `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its last turn and its parent the same time after its own (or at once
-   when the parent is idle on this VM). When making the new VM fails after the end (`capacity`, `switch_failed`), the
-   children stay ended and the VM moves at the next attempt (backoff below);
+   idle on this VM (paused first, above), *rests* unless the subagents area keeps it (retire hook `rests`,
+   `Turns.rests`): its lock is held (an instruction is being handed over), its newest instruction's turn has not
+   ended, or its parent waits for a prompt (the exception of the idle suspend) or for the continuation of a turn the
+   platform interrupted (an open, `interrupted` credit or model-quota pause). A resting child does not keep the VM
+   through steps 1 to 3. As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
+   resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
+   waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is
+   not started for it; `vm.golden_released`), judges again and then makes the new VM (step 4). The parent learns it
+   at its next prompt: a `subagent.finished` notice of its own for this end (a ping ID distinct from those of the
+   child's turns), `get_subagent_result` answers `stopped` with the last turn's `final_text` and `instruction_id`,
+   `subagent.instruct` and a further `subagent.stop` answer as for any ended child (`not_found`, `{state:
+   stopped}`). Lost is what only the child's own workspace held and its conversation - as at a parent's end; its
+   result and everything it pushed stay. A child that works or is `idle`, a kept one and a child whose parent works
+   (or is idle on another VM) still hold. **Bound:** the subagent holds of a resting task end in the pass (≤ 60 s)
+   after its sessions rest, nested children included: a child rests `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its
+   last turn and its parent the same time after its own (or at once when the parent is idle on this VM). The VM then
+   moves in that pass unless one of the other holds and steps of this section keeps it (checkpoints, `capacity`,
+   `switch_failed`, with their own bounds and backoff); when making the new VM fails after the end, the children
+   stay ended and the VM moves at the next attempt;
 1. a hold by a session, an incomplete workspace or `checkpoint_impossible`: nothing happens – the VM is neither started
    nor stopped for the switch. On a VM whose guest is below the minimum (§3.9) the switch covers
    `checkpoint_impossible` by itself when no session there works (all paused, idle ones paused first, resting children

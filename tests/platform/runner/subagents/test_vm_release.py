@@ -1,7 +1,7 @@
-"""U-RUN-subagents ADR-093 addendum PR-540: before a VM moves, its `suspended` children whose parent is `suspended`
-too are ended the way their parent's end ends them (`Turns.release`, the retire hook `subagents.release`); every other
-child is left alone. The parent reads the child's last result afterwards, and its last turn is not pinged again under a
-new ID."""
+"""U-RUN-subagents ADR-093 addendum PR-540: before a VM moves, its `suspended` children whose parent rests too are
+ended the way their parent's end ends them (`Turns.rests`, `Turns.release`, the retire hook `subagents.release`);
+every other child is left alone. The parent gets a notice of its own for the end and reads the child's last result
+afterwards."""
 
 from __future__ import annotations
 
@@ -60,15 +60,19 @@ def test_a_resting_child_of_a_resting_parent_is_ended_and_its_result_stays(rig: 
             f"released child_session_id={child} parent_session_id={parent} vm_id={vm_id} stopped=1" in line
             for line in found.lines
         )
-        # the end settles like any end: the ping carries the ID of the last turn, which the parent got already
+        # the parent learns the end: a ping of its own (its last turn's ping told it of that turn only); the settled end
+        # repeats the last turn's ID, which the guest knows
+        assert [ping.ping_id for ping in pinged] == [turns.ping_id(child, first)]
+        assert [(p.parent_session_id, p.child_session_id, p.ping_id) for p in found.pinged[len(pinged) :]] == [
+            (parent, child, turns.released_ping_id(child, first))
+        ]
         await found.tick()
         found.env.clock.now += SETTLE_S
         await found.tick()
-        assert (
-            {ping.ping_id for ping in found.pinged}
-            == {ping.ping_id for ping in pinged}
-            == {turns.ping_id(child, first)}
-        )
+        assert {ping.ping_id for ping in found.pinged} == {
+            turns.ping_id(child, first),
+            turns.released_ping_id(child, first),
+        }
         # the parent resumes: the result of its child is there, a further instruction is refused `not_found`
         await set_state(found, parent, "working")
         answer = await result(found, parent, child)
@@ -180,27 +184,75 @@ def test_a_child_whose_parent_ended_is_ended(rig: Rig, parent_state: str) -> Non
     run(rig, body)
 
 
-def test_a_child_whose_parent_has_a_waiting_prompt_or_whose_lock_is_held_is_left_alone(rig: Rig) -> None:
+KEEPS = {
+    # a prompt waits to resume the parent (the exception of the idle suspend)
+    "prompt": "INSERT INTO runner.prompt_delivery (event_id, session_id, state)"
+    " VALUES (gen_random_uuid(), %s, 'pending')",
+    # the platform paused the parent within a turn and continues it by itself (credit, model quota)
+    "credit": "INSERT INTO runner.credit_pause (session_id, org_id, interrupted, paused_at)"
+    " SELECT id, org_id, true, now() FROM runner.session WHERE id = %s",
+    "model": "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access)"
+    " VALUES (%s, 'wait', true, now(), 'subscription')",
+}
+
+
+@pytest.mark.parametrize("cause", sorted(KEEPS))
+def test_a_child_whose_parent_waits_for_a_prompt_or_a_continuation_is_kept(rig: Rig, cause: str) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child, _first = await resting(found)
         vm_id = str((await found.stored(child)).vm_id)
-        release = found.controller.turns.release
-        # a prompt waits to resume the parent (the exception of the idle suspend)
-        event = uuid7()
+        turns_of = found.controller.turns
+        assert await turns_of.rests(vm_id, [child]) == {child: True}
         async with env.pool.connection() as conn:
-            await conn.execute(
-                "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
-                (event, parent),
-            )
-        assert await release(vm_id, [child]) == {child: False}
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", (event,))
-        # an instruction is being handed over (it may wait for the workgroup's lock the switch holds): never waited for
-        async with found.controller.turns.lock(child):
-            assert await asyncio.wait_for(release(vm_id, [child]), 5) == {child: False}
+            await conn.execute(KEEPS[cause], (parent,))
+        assert await turns_of.rests(vm_id, [child]) == {child: False}
+        assert await turns_of.release(vm_id, [child]) == {child: False}
         assert (await found.stored(child)).state == "suspended"
-        assert await release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+def test_a_platform_pause_of_an_idle_parent_and_a_closed_one_keep_nothing(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        async with env.pool.connection() as conn:
+            # paused while idle: it stays suspended until its next prompt, nobody continues it
+            await conn.execute(
+                "INSERT INTO runner.credit_pause (session_id, org_id, interrupted, paused_at) SELECT id, org_id, false,"
+                " now() FROM runner.session WHERE id = %s",
+                (parent,),
+            )
+            # a model pause that ended already
+            await conn.execute(
+                "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access, resumed_at)"
+                " VALUES (%s, 'wait', true, now(), 'subscription', now())",
+                (parent,),
+            )
+        assert await found.controller.turns.rests(vm_id, [child]) == {child: True}
+        assert await found.controller.turns.release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+def test_a_child_whose_lock_is_held_is_kept_and_never_waited_for(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        turns_of = found.controller.turns
+        # an instruction is being handed over (it may wait for the workgroup's lock the switch holds)
+        async with turns_of.lock(child):
+            assert await turns_of.rests(vm_id, [child]) == {child: False}
+            assert await asyncio.wait_for(turns_of.release(vm_id, [child]), 5) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+        assert await turns_of.rests(vm_id, ["0193000b-0000-7000-8000-0000000000ff", child]) == {
+            "0193000b-0000-7000-8000-0000000000ff": False,
+            child: True,
+        }
+        assert await turns_of.release(vm_id, [child]) == {child: True}
 
     run(rig, body)
 
@@ -236,8 +288,10 @@ def test_the_retire_hook_releases_through_the_controller_of_the_daemon(rig: Rig)
         _parent, child, _first = await resting(found)
         row = await found.ops.vm()
         context = SimpleNamespace(identity=None)
-        assert await vm_retire.release(context, row, [child]) == {}  # not enrolled: nothing is ended
+        assert await vm_retire.rests(context, row, [child]) == {}  # not enrolled: nothing rests
+        assert await vm_retire.release(context, row, [child]) == {}  # and nothing is ended
         install(context, found.controller)
+        assert await vm_retire.rests(context, row, [child]) == {child: True}
         assert await vm_retire.release(context, row, [child]) == {child: True}
         await vm_retire.flush(context, row)  # nothing to take before a stop
         assert await vm_retire.pending(context, row) is False
@@ -248,4 +302,5 @@ def test_the_retire_hook_releases_through_the_controller_of_the_daemon(rig: Rig)
 def test_the_subagents_area_registers_its_release() -> None:
     (hook,) = [item for item in retire_hooks() if item.name == "subagents.release"]
     assert hook.release is vm_retire.release
+    assert hook.rests is vm_retire.rests
     assert hook.pause is None

@@ -40,6 +40,13 @@ class Checkpoints:
         self.paused: list[list[str]] = []
         self.kept: set[str] = set()
         self.released: list[list[str]] = []
+        self.busy: set[str] = set()
+        self.asked_rests: list[list[str]] = []
+
+    async def rests(self, _context: Any, _row: VmRow, session_ids: list[str]) -> Mapping[str, bool]:
+        """Every child rests but those in `busy` (the subagents area keeps them: a waiting prompt, an instruction)."""
+        self.asked_rests.append(list(session_ids))
+        return {sid: sid not in self.busy for sid in session_ids}
 
     async def release(self, _context: Any, _row: VmRow, session_ids: list[str]) -> Mapping[str, bool]:
         """The resting children not in `kept` become stopped (the end of the subagents area)."""
@@ -74,7 +81,14 @@ class Checkpoints:
 
     def retire(self) -> Retire:
         hook = RetireHook(
-            "test.ckpt", self.flush, self.pending, self.checkpoints, self.fallbacks, self.pause, self.release
+            "test.ckpt",
+            self.flush,
+            self.pending,
+            self.checkpoints,
+            self.fallbacks,
+            self.pause,
+            self.release,
+            self.rests,
         )
         return Retire("ctx", [hook])
 
@@ -1227,7 +1241,7 @@ def test_an_idle_parent_is_paused_first_then_its_resting_children_end(harness: H
 
     assert run_pass(harness, hook) == [row.id]
     assert (hook.paused, hook.released) == ([[parent]], [[child]])
-    assert hook.flushed == [(row.id, "running")]  # the final checkpoints, after the pause and the end
+    assert hook.flushed == [(row.id, "running")]  # the final checkpoints at the stop, after the pause, before the end
     assert [item["golden_version"] for item in harness.live()] == ["g2"]
     assert (state_of(harness, parent), state_of(harness, child)) == ("suspended", "stopped")
 
@@ -1303,6 +1317,25 @@ def test_resting_children_are_not_ended_while_a_refresh_finds_no_slot(harness: H
     }
 
 
+def test_a_child_the_subagents_area_keeps_holds_and_nothing_is_paused_or_stopped_for_it(harness: Harness) -> None:
+    row = outdated_running(harness)
+    parent = harness.session(row.id, WG_A, "suspended")
+    child = child_of(harness, row.id, parent)
+    idle = harness.session(row.id, WG_A, "idle")  # another task's session: never paused for a child that stays
+    hook = Checkpoints(harness)
+    hook.pausable.add(idle)
+    hook.busy.add(child)  # e.g. its parent waits for a prompt or for the continuation after a credit pause
+
+    assert run_pass(harness, hook) == []
+    assert hook.asked_rests == [[child]]
+    assert (hook.paused, hook.flushed, hook.released) == ([], [], [])
+    assert [(item["id"], item["state"]) for item in harness.live()] == [(row.id, "running")]
+    holds = upgrades(harness, row.id)[-1]["holds"]
+    assert {"reason": "subagent", "session_id": child, "since": "2026-11-21T12:00:00.000Z"} in holds
+    # without the subagents area's answer nothing rests (`Retire()` asks no hook)
+    assert asyncio.run(Retire().rests(row, [child])) == {child: False}
+
+
 @pytest.mark.parametrize("parent_state", ["stopping", "stopped", "failed"])
 def test_a_child_whose_parent_ended_rests_and_ends_with_the_switch(harness: Harness, parent_state: str) -> None:
     old = outdated_stopped(harness)
@@ -1374,7 +1407,14 @@ def test_retire_release_asks_the_hooks_in_turn(monkeypatch: pytest.MonkeyPatch) 
     assert asyncio.run(retire.release(row, ["c1", "c2"])) == {"c1": True, "c2": False}
     assert logs == [("vm.retire_failed", {"vm_id": "vm-0000000a", "hook": "b.boom", "error": "RuntimeError"})]
     assert asyncio.run(Retire().release(row, ["c1"])) == {"c1": False}
-    bad = RetireHook("x.bad", flush, pending, release="nope")  # type: ignore[arg-type]
-    monkeypatch.setattr("agent_runner.vm.extensions.registry.discover", lambda *_args: [("x", [bad])])
-    with pytest.raises(RunnerError, match="registry_invalid"):
-        retire_hooks()
+    assert asyncio.run(Retire("ctx", [RetireHook("d.rests", flush, pending, rests=ends)]).rests(row, ["c1", "c2"])) == {
+        "c1": True,
+        "c2": False,
+    }
+    for bad in (
+        RetireHook("x.bad", flush, pending, release="nope"),  # type: ignore[arg-type]
+        RetireHook("x.bad", flush, pending, rests="nope"),  # type: ignore[arg-type]
+    ):
+        monkeypatch.setattr("agent_runner.vm.extensions.registry.discover", lambda *_args, hook=bad: [("x", [hook])])
+        with pytest.raises(RunnerError, match="registry_invalid"):
+            retire_hooks()

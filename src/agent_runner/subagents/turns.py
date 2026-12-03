@@ -44,6 +44,7 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.model import pauses as model_pauses
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
@@ -76,6 +77,25 @@ def ping_id(child_session_id: str, instruction_id: str) -> str:
     """The stable ping ID of the end of one instruction's turn of a child (`pings.send.stable_ping_id`, UUIDv7-shaped
     from the instruction ID, distinct per child and instruction)."""
     return stable_ping_id(f"{KIND}:{child_session_id}", instruction_id)
+
+
+def released_ping_id(child_session_id: str, ref: str) -> str:
+    """The stable ping ID of a child's end when its VM moved (`Turns.release`, ADR-093 addendum PR-540), distinct from
+    the pings of its turns (`ref`: its newest instruction, else the child)."""
+    return stable_ping_id(f"{KIND}:{child_session_id}:released", ref)
+
+
+async def kept_parents(conn: Any) -> set[str]:
+    """The sessions whose children are not ended for a VM move (addendum PR-540): those a prompt waits to resume
+    (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those the platform
+    paused within a turn that it continues by itself (an open, `interrupted` credit pause, `billing.pause`, or model
+    pause, `model.pauses`)."""
+    prompted = await queue.sessions_with_open_rows(conn)
+    credit = await conn.execute(
+        "SELECT session_id::text FROM runner.credit_pause WHERE resumed_at IS NULL AND interrupted"
+    )
+    model = [pause.session_id for pause in await model_pauses.open_pauses(conn) if pause.interrupted]
+    return {*prompted, *(str(row[0]) for row in await credit.fetchall()), *model}
 
 
 def own_child(child: LocalSession | None, parent: LocalSession) -> LocalSession:
@@ -252,13 +272,42 @@ class Turns:
         stopped = await stop_session(self.env, child.id)
         self.c.line(f"parent_ended child_session_id={child.id} stopped={int(stopped)}")
 
+    async def rests(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
+        """Whether nothing of this area keeps each child of `child_ids` on the VM `vm_id`, which moves (the retire hook
+        `rests`, `vm.golden_switch`, ADR-093 addendum PR-540; the switch judges the parent's state): `_rests`, and
+        its lock is free (no instruction is being handed over)."""
+        async with store_session(self.env.db) as conn:
+            kept = await kept_parents(conn)
+            return {
+                child_id: not self.lock(child_id).locked()
+                and await self._rests(conn, vm_id, child_id, kept) is not None
+                for child_id in child_ids
+            }
+
+    async def _rests(
+        self, conn: Any, vm_id: str, child_id: str, kept: set[str]
+    ) -> tuple[LocalSession, LocalSession, Instruction | None] | None:
+        """The child, its parent and its newest instruction when it is `suspended` on `vm_id` - its last turn ended,
+        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits) and its
+        parent is known and not kept (`kept_parents`); None otherwise."""
+        child = await records.get(conn, child_id)
+        if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
+            return None
+        parent = await records.get(conn, child.parent_id)
+        if parent is None or parent.id in kept:
+            return None
+        newest = (await instructions.newest(conn, [child_id])).get(child_id)
+        if newest is not None and newest.ended_at is None:
+            return None
+        return child, parent, newest
+
     async def release(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
         """End the children of `child_ids` that rest with their parent on the VM `vm_id`, which moves (the retire hook
         `release`, `vm.golden_switch`, ADR-093 addendum PR-540): True for a child that is `stopped` afterwards. The
         switch calls it under the workgroup's lock, which a resume waits for while it holds the child's lock (an
         instruction is handed over under it): a child whose lock is held is left alone, never waited for."""
         async with store_session(self.env.db) as conn:
-            prompted = set(await queue.sessions_with_open_rows(conn))
+            kept = await kept_parents(conn)
         found: dict[str, bool] = {}
         for child_id in child_ids:
             lock = self.lock(child_id)
@@ -266,30 +315,28 @@ class Turns:
                 found[child_id] = False
                 continue
             async with lock:
-                found[child_id] = await self._release(vm_id, child_id, prompted)
+                found[child_id] = await self._release(vm_id, child_id, kept)
         self.c.wake()
         return found
 
-    async def _release(self, vm_id: str, child_id: str, prompted: set[str]) -> bool:
-        """Like the end by the parent's end (`parent_ended`), only for a child that is `suspended` on `vm_id` - its
-        last turn ended, was handled and pinged before it was suspended - whose newest instruction's turn ended (none
-        waits) and whose parent rests: `suspended` without a prompt that waits to resume it (`prompted`, the exception
-        of the idle suspend, `Deliverer.pause`), or ending or ended (its end ends the child anyway; a grandchild whose
-        parent this release ended just before)."""
+    async def _release(self, vm_id: str, child_id: str, kept: set[str]) -> bool:
+        """Like the end by the parent's end (`parent_ended`), only for a child that rests (`_rests`) and whose parent
+        is `suspended`, or ending or ended (its end ends the child anyway; a grandchild whose parent this release ended
+        just before). The parent gets a `subagent.finished` ping of its own for this end (`released_ping_id`): its
+        last turn's ping, which the end's ping repeats, told it of that turn, not of the end."""
         async with store_session(self.env.db) as conn:
-            child = await records.get(conn, child_id)
-            parent = None if child is None or child.parent_id is None else await records.get(conn, child.parent_id)
-            newest = (await instructions.newest(conn, [child_id])).get(child_id)
-        if child is None or parent is None or child.vm_id != vm_id or child.state != "suspended":
+            found = await self._rests(conn, vm_id, child_id, kept)
+        if found is None:
             return False
-        if newest is not None and newest.ended_at is None:
-            return False
-        ended = parent.state in FINAL or parent.state == "stopping"
-        if not ended and (parent.state != "suspended" or parent.id in prompted):
+        child, parent, newest = found
+        if parent.state != "suspended" and parent.state not in FINAL and parent.state != "stopping":
             return False
         stopped = await stop_session(self.env, child_id)
         self.c.line(f"released child_session_id={child_id} parent_session_id={parent.id} vm_id={vm_id}"
                     f" stopped={int(stopped)}")  # fmt: skip
+        if stopped:
+            ref = child_id if newest is None else newest.operation_id
+            await self.c.notify_parent(child, released_ping_id(child_id, ref))
         return stopped
 
     async def final_ping_id(self, child: LocalSession) -> str | None:
