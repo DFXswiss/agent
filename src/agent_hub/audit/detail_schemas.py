@@ -325,6 +325,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "loki",
                     ],
                 }
             ],
@@ -346,6 +347,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "loki",
                     ],
                 }
             ],
@@ -720,6 +722,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "log.wg_create": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
+    },
+    "loki.read": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
+            "limit": [{"type": "integer", "minimum": 1, "maximum": 1000}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "result": [{"type": "string", "enum": ["ok", "params_invalid", "upstream_error", "timeout"]}],
+        },
+        "required": ["operation_id", "owner_id", "range_seconds", "limit", "entries", "result"],
     },
     "mail.read": {
         "properties": {
