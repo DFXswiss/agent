@@ -664,7 +664,7 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib (contracts/changes/DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib, less the RAM of the work and CI VMs waiting in the device's queue (contracts/changes/DEVICE-CPU.md)"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
@@ -672,7 +672,7 @@
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",
-          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted"
+          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted, except a work VM waiting in its queue while no other start of that queue boots"
         }
       },
       "required": [
