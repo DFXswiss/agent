@@ -199,6 +199,23 @@ def test_the_session_pairing_claims_through_the_relay_and_works_afterwards(
     assert len(relay_fake.lines) > 2
 
 
+def test_a_session_pairing_journals_the_pairing_it_replaces(orch: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: a first session pairing replaces nobody and journals nothing; one over a stored pairing
+    journals it with `SESSION_REASON` before the old keys go."""
+    user = hub.add_user()
+    first = start(orch, hub)
+    assert handover(orch, approve(hub, user, first))[0] == 0
+    assert not (orch.home / "replacements.jsonl").exists()
+    second = start(orch, hub)
+    code, done = handover(orch, approve(hub, user, second))
+    assert code == 0, done
+    lines = [json.loads(line) for line in (orch.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (first["pairing_id"], second["pairing_id"], session.SESSION_REASON)
+    ]
+    assert json.loads((orch.home / "state.json").read_text())["agent_id"] == second["pairing_id"]
+
+
 def test_a_new_session_pairing_replaces_a_pending_one(orch: Tool, hub: HubFake) -> None:
     first = start(orch, hub)
     second = start(orch, hub)
