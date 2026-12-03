@@ -439,8 +439,8 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     assert state_of(hub).usage_queries[-1] == {"period": "five_hour"}
     first, second = found["subscriptions"]
     assert (first["name"], first["email"], second["name"]) == ("Team", "team@example.com", None)
-    # another owner's subscription carries the label of `list` (ADR-528), an own one none
-    assert (second["label"], "label" in first) == (f"shared-{str(foreign['subscription_id'])[-8:]}", False)
+    # another person's own subscription (a task of theirs the caller wrote in): named by its owner, no label
+    assert (second["owner_id"], "label" in second, "label" in first) == (owner, False, False)
     assert [(p["user_id"], p["you"], p["estimated_percent"]) for p in first["people"]] == [
         (account.id, True, 30.0),
         (colleague, False, 10.0),
@@ -464,3 +464,23 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     for broken in ({"period": "week"}, {"period": "week", "subscriptions": [{"subscription_id": own}]}):
         state_of(hub).usage = broken
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid"
+
+
+def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-528: a subscription of `shared` of `list` is named by its label there, never by its owner - with and
+    without own subscriptions in the answer; nothing is listed when nothing was used."""
+    span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
+    pooled = uuid7()
+    state_of(hub).shared = [_shared_row(pooled, None, pool=True)]
+    entry = {"subscription_id": pooled, "owner_id": uuid7(), "primary": False, "own": False, **span,
+             "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
+    state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry]}
+    [shown] = tool.run("subscriptions", "usage")[1]["subscriptions"]
+    assert (shown["label"], "owner_id" in shown) == (f"shared-{pooled[-8:]}", False)
+    own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+    mine = {**entry, "subscription_id": own, "owner_id": account.id, "own": True, "total": {}}
+    state_of(hub).usage = {"period": "five_hour", "subscriptions": [mine, entry]}
+    first, second = tool.run("subscriptions", "usage")[1]["subscriptions"]
+    assert (first["name"], "label" in first, second["label"]) == ("Team", False, f"shared-{pooled[-8:]}")
+    state_of(hub).usage = {"period": "five_hour", "subscriptions": []}
+    assert tool.run("subscriptions", "usage")[1]["subscriptions"] == []

@@ -50,8 +50,8 @@ measure only). The token is created on the device and never printed here.
   /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
   per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
   `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
-  `email` as `list` shows them; another owner's subscription is named by `owner_id` and its `label` of `list` (ADR-528)
-  and lists only the caller's row.
+  `email` as `list` shows them; another owner's subscription lists only the caller's row and is named by `owner_id`,
+  but one of `shared` of `list` by its `label` there, without `owner_id` (ADR-528).
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083).
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
@@ -967,15 +967,23 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
     answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
     names: dict[str, dict[str, Any]] = {}
+    shared: set[str] = set()
     if any(entry["own"] for entry in entries):
-        names = {item["id"]: item for item in overview(account)["subscriptions"]}
+        listed = overview(account)
+        names = {item["id"]: item for item in listed["subscriptions"]}
+        shared = {item["id"] for item in listed["shared"]}
+    elif entries:
+        shared = {item["id"] for item in listing(account)[1]}
     found = []
     for entry in entries:
         named = names.get(entry["subscription_id"], {})
         people = [{**person, "you": person["user_id"] == account.user_id} for person in entry["people"]]
-        # another owner's subscription carries the label `list` names it by under `shared` (ADR-528)
-        label = {} if entry["own"] else {"label": shared_label(entry["subscription_id"])}
-        found.append({**entry, "name": named.get("name"), "email": named.get("email"), **label, "people": people})
+        shown = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        if entry["subscription_id"] in shared:
+            # a subscription of `shared` is named by its label of `list`, never by its owner (ADR-528)
+            del shown["owner_id"]
+            shown["label"] = shared_label(entry["subscription_id"])
+        found.append(shown)
     result: dict[str, Any] = {
         "period": period,
         "subscriptions": found,

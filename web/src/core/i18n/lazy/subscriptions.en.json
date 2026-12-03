@@ -153,6 +153,5 @@
   "mine.estimated": "≈ {p} of the quota (estimated)",
   "mine.tasks": "Your tasks on it (running week):",
   "mine.none": "Not used by any of your tasks in the running week.",
-  "mine.task.untitled": "untitled task",
   "mine.task.sessions": "sessions: {n}"
 }

@@ -40,7 +40,7 @@ import {
   type Totals,
   viewOnly,
 } from '../../core/subscriptions/subscriptions';
-import { useTaskTitle } from '../pulls/hooks';
+import { TaskLink } from '../pulls/PullRow';
 import { OLD_MS, percent, useTexts, useWhen } from './texts';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 
@@ -431,18 +431,13 @@ function Account({
   );
 }
 
-/** One task of the user on another owner's subscription: its title as a link to its page, and how many sessions. */
+/** One task of the user on another owner's subscription: the task link of the pull requests (its verified title, its
+ *  page) and how many of its sessions used it. */
 function SharedTaskLine({ task }: { readonly task: SharedTask }) {
   const { t } = useTexts();
-  const title = useTaskTitle(task.taskId);
   return (
     <li data-testid="subscriptions.account.mine.task" data-task={task.taskId}>
-      <Link
-        to={`/o/${encodeURIComponent(task.orgId)}/t/${encodeURIComponent(task.taskId)}`}
-        className="inline-flex min-h-11 items-center text-blue-800 underline"
-      >
-        {title.status === 'verified' ? title.text : t('subscriptions.mine.task.untitled')}
-      </Link>
+      <TaskLink org={task.orgId} task={task.taskId} />
       <span className="text-gray-700"> · {t('subscriptions.mine.task.sessions', { n: task.sessions.length })}</span>
     </li>
   );

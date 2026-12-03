@@ -56,11 +56,13 @@ The user decided (2026-12-03):
 4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others"; level 3 shows their windows as for every
-   subscription and, on the page, the user's use per window and the tasks, each a link to its page with its title
-   (`useTaskTitle`). Nothing is shown twice (06-web.md §12.3b).
+   subscription and, on the page, the user's use per window and the tasks, each the task link of the pull requests
+   (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
-   own one without the device, state, `mine`, `tasks`); `subscriptions usage` names another owner's subscription by the
-   same label; `subscriptions history` counts them in `workspace`, as the page.
+   own one without the device, state, `mine`, `tasks`); `subscriptions usage` names a subscription of `shared` by the
+   same label and leaves its `owner_id` out, as the page's sub-page "Who used how much" names it by its label (its rows
+   come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
+   by its owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
 
 ## Consequences
 
@@ -71,6 +73,9 @@ The user decided (2026-12-03):
 - The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
   record ID to label them by, and they are being replaced by records (ADR-091 §3b).
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
+- The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
+  contract requires it and older clients read it. That is no new information (ADR-103 §3 gave it before this decision);
+  what the page and the tool show of a subscription of `shared` is its label.
 
 ## Alternatives considered
 

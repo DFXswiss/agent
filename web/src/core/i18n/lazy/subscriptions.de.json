@@ -153,6 +153,5 @@
   "mine.estimated": "≈ {p} des Kontingents (geschätzt)",
   "mine.tasks": "Deine Aufgaben darauf (laufende Woche):",
   "mine.none": "In der laufenden Woche von keiner deiner Aufgaben genutzt.",
-  "mine.task.untitled": "Aufgabe ohne Titel",
   "mine.task.sessions": "Sessions: {n}"
 }

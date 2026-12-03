@@ -1484,7 +1484,8 @@ describe('the page', () => {
       'Week: 0 tokens · sessions: 0 · 0% of the tokens',
     ]);
     const line = pooled.getByTestId('subscriptions.account.mine.task');
-    expect(line).toHaveTextContent('untitled task · sessions: 2');
+    // the task link of the pull requests: its title once the task is read
+    expect(line).toHaveTextContent('Task: Loading the task… · sessions: 2');
     expect(within(line).getByRole('link')).toHaveAttribute('href', `/o/${t.org}/t/${task}`);
     toggle(account(id(71)), true);
     expect(fact(id(71), 'use')).toBe('1 org(s)');

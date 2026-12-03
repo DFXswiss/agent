@@ -137,6 +137,21 @@ describe('who used how much', () => {
     expect(within(theirs!).getByTestId('subusage.estimated')).toHaveTextContent('—');
   });
 
+  it('names a subscription the sessions may use by its label, never by its owner (ADR-528)', async () => {
+    const t = await world();
+    const mine = { since: iso(NOW), until: iso(NOW), measured: null, requests: 0, tokens: 0, sessions: 0,
+      token_share: 0, estimated_percent: null }; // prettier-ignore
+    const shared = { id: OTHER, via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null,
+      mine: { five_hour: mine, week: mine }, tasks: [] }; // prettier-ignore
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [shared] }));
+    const foreign = entry(t, { subscription_id: OTHER, owner_id: OWNER, own: false, total: null });
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [foreign] }));
+    open(t);
+    await waitFor(() => expect(blocks()).toHaveLength(1));
+    expect(within(blocks()[0]!).getByRole('heading', { level: 2 })).toHaveTextContent('Shared subscription 00000502');
+    expect(blocks()[0]).not.toHaveTextContent('Subscription of');
+  });
+
   it('switches to the week and to a chosen span, and refuses an invalid span', async () => {
     const t = await world();
     t.client.on(USAGE, (_body, target) => {
