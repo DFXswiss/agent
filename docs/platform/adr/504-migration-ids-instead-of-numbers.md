@@ -253,10 +253,11 @@ develop - the old failure, but now needing the same second instead of the same n
 
 The repair of that case is the one exception to "a merged migration is never renamed": of two files on develop with
 the same ID - in one series or in two - that is not in `released.txt` (no release shipped it, so no long-lived database
-applied it), the one merged later is restamped in a repair pull request, as #495, #514 and #517 did with numbers. The check lets
-exactly this rename through instead of `changed`, and `scripts/new-migration --restamp --repair` makes it. A test or
-staging database that already applied the old ID is recreated. The repair pull request also rewrites the references to
-the restamped stem, which can only be lines of the pull request that brought it, merged moments before.
+applied it), the one merged later is restamped in a repair pull request, as #495, #514 and #517 did with numbers.
+The check lets exactly this rename through instead of `changed`, and `scripts/new-migration --restamp --repair` makes
+it. A test or staging database that already applied the old ID is recreated. The repair pull request also rewrites
+the references to the restamped stem, which can only be lines of the pull request that brought it, merged moments
+before.
 
 Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
 the new files of a pull request. So the test suite gets a uniqueness test over all ID series of the repository: it
