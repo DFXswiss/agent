@@ -961,7 +961,8 @@ def _usage_entry(item: object) -> dict[str, Any]:
 
 
 def usage_overview(account: Account, period: str, since: str | None, until: str | None) -> dict[str, Any]:
-    """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list`."""
+    """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list` (one
+    that does not verify with its `status`, `code` and `next` from `list`)."""
     if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
         raise PlatformError("invalid_argument", reason="period")
     query = {"period": period}
@@ -979,7 +980,11 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
     for entry in entries:
         named = names.get(entry["subscription_id"], {})
         people = [{**person, "you": person["user_id"] == account.user_id} for person in entry["people"]]
-        found.append({**entry, "name": named.get("name"), "email": named.get("email"), "people": people})
+        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        if named.get("status") == "unverifiable":
+            # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
+            row.update({key: named[key] for key in ("status", "code", "next") if key in named})
+        found.append(row)
     result: dict[str, Any] = {
         "period": period,
         "subscriptions": found,

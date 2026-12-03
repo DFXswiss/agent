@@ -417,12 +417,18 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
              "measured": measured, "total": total, "people": [mine, theirs]}  # fmt: skip
     foreign = {"subscription_id": uuid7(), "owner_id": owner, "primary": True, "own": False, **span,
                "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
-    state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry, foreign]}
+    # an own record another author wrote: it says it does not verify, with its code (ADR-082 section 9.14)
+    stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    unchecked = {**entry, "subscription_id": stranger, "measured": None, "total": None, "people": []}
+    state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry, foreign, unchecked]}
     code, found = tool.run("subscriptions", "usage")
     assert code == 0, found
     assert state_of(hub).usage_queries[-1] == {"period": "five_hour"}
-    first, second = found["subscriptions"]
+    first, second, third = found["subscriptions"]
     assert (first["name"], first["email"], second["name"]) == ("Team", "team@example.com", None)
+    assert "status" not in first
+    assert "status" not in second
+    assert (third["name"], third["status"], third["code"]) == (None, "unverifiable", "author_not_writer")
     assert [(p["user_id"], p["you"], p["estimated_percent"]) for p in first["people"]] == [
         (account.id, True, 30.0),
         (colleague, False, 10.0),

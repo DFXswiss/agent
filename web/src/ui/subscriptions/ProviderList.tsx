@@ -42,6 +42,7 @@ import {
 import { useI18n } from '../i18n';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
+import '../../core/i18n/lazy/subscription-login';
 
 const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
 // One line: texts | bar | share left. On a phone the bar takes a second row of its own below the texts, so nothing is
@@ -193,7 +194,7 @@ export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
       <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
-        {t('subscriptions.unverifiable.hint')} {reason.body} {reason.action}
+        {t('subscription-login.status.unverifiable')}. {reason.body} {reason.action}
       </span>
     </span>
   );

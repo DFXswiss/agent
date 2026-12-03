@@ -897,7 +897,7 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
     expect(within(broken).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
     expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Der Eintrag stammt von jemandem ohne (oder nicht ' +
+      'zählt nicht als nutzbar, keine Sitzung nutzt es. Der Eintrag stammt von jemandem ohne (oder nicht ' +
         'mehr mit) Schreibrecht und wird weder angezeigt noch verwendet. Hat ihn ein früherer, inzwischen ersetzter ' +
         'Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu.',
     );
@@ -1111,7 +1111,7 @@ describe('the page', () => {
     );
     expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
       // the reason is the error catalog's text of the code
-      'Not verifiable: never counts as usable and is offered to no session. The entry was written by someone ' +
+      'Not verifiable – not counted as usable, no session uses it. The entry was written by someone ' +
         'without write access (or no longer with it) and is neither shown nor used.',
     );
     expect(within(account('operator:team-a')).getByTestId('subscriptions.account.free')).toHaveTextContent(
@@ -1428,7 +1428,7 @@ describe('the page', () => {
       'not verifiable (author_not_writer)',
     );
     expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'Not verifiable: never counts as usable and is offered to no session. The entry was written by someone ' +
+      'Not verifiable – not counted as usable, no session uses it. The entry was written by someone ' +
         'without write access (or no longer with it) and is neither shown nor used.',
     );
     expect(facts(id(7))).toEqual([
