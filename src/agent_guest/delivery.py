@@ -52,8 +52,8 @@ Refusal: journal ``session.state prompt_refused {prompt_id, reason: "delivery_fa
 registry row in the same transaction, so text left in the TUI can never be accepted later as that prompt; if the hook
 accepted the prompt in the meantime nothing is refused. Its text is also refused as typed text for
 ``WITHDRAWN_SECONDS`` (``Delivery.withdrawn``), so a late hook of Claude Code never runs the failed prompt as a turn of
-no platform prompt after the runner was told it failed. Prompts of a session are delivered one at a time in arrival order by one
-worker thread; the same ``prompt_id`` is queued only once.
+no platform prompt after the runner was told it failed. Prompts of a session are delivered one at a time in arrival
+order by one worker thread; the same ``prompt_id`` is queued only once.
 
 Ready for a prompt (05 §6.1 step 6; Claude Code 2.1.330 sends no ``SessionStart`` hook, ADR-029): when a session
 reaches ``agent_starting`` (``SESSION_EVENTS`` of ``control_routes/prompts.py``) a watcher polls until the input box
@@ -303,7 +303,8 @@ class Delivery:
     _writing: set[str] = field(default_factory=set, init=False)
     """Sessions whose pane this delivery is writing a registered prompt into, until the hook decided on it."""
     _withdrawn: dict[tuple[str, str], float] = field(default_factory=dict, init=False)
-    """``(session_id, sha256)`` of a prompt whose delivery was refused -> when that refusal ends (``WITHDRAWN_SECONDS``)."""
+    """``(session_id, sha256)`` of a prompt whose delivery was refused -> when the hook takes its text again
+    (``WITHDRAWN_SECONDS``)."""
     _threads: list[threading.Thread] = field(default_factory=list, init=False)
 
     # -- plumbing -----------------------------------------------------------------------------------------------

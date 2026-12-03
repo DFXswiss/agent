@@ -257,7 +257,8 @@ def test_install_trusts_no_private_directory_another_account_could_have_prepared
     elsewhere.mkdir(mode=0o700)
     mac.private.symlink_to(elsewhere)
     assert window.window_install(account_, mac.make(), None, None)["ended"] == []
-    assert mac.calls == [] and mac.killed == []
+    assert mac.calls == []
+    assert mac.killed == []
     assert mac.text().count(f"Left {mac.private} alone: it is not this account's private directory") == 2
 
 
