@@ -118,6 +118,7 @@ async def vm_of(vms: WorkVms, task_id: str) -> WorkVm:
 
 def test_an_idle_vm_gives_its_slot_to_a_waiting_request_after_the_idle_time(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1)
+    add_session(world, main_of(TASK), TASK, "working")  # used just now by a working session: not idle yet
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
         first = await vms.request(of(TASK), {})
@@ -164,6 +165,7 @@ def test_the_end_of_a_call_counts_as_activity(world: World) -> None:
 
 def test_a_closed_task_gives_its_slot_to_a_waiting_request_at_once(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1)
+    add_session(world, main_of(TASK), TASK, "working")
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[float]]:
         await vms.request(of(TASK), {})
@@ -187,6 +189,9 @@ def test_a_closed_task_gives_its_slot_to_a_waiting_request_at_once(world: World)
 
 
 def test_waiting_requests_go_in_order_and_a_stopped_vm_waits_for_its_own_slot(world: World) -> None:
+    for task_id in (TASK, TASK_B, TASK_C, TASK_D, TASK_E):
+        add_session(world, main_of(task_id), task_id, "working")  # every VM in use: none gives its slot away
+
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
         first = await vms.request(of(TASK), {})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
@@ -499,11 +504,12 @@ def test_new_vms_are_admitted_while_the_free_resources_last(world: World) -> Non
             load[0] = 0.5
 
         world.on_sleep = calm
+        # a busy CPU holds a work VM back only while another start boots (owner, 2026-12-03): none boots, it goes
         found.append((await vms.request(of(TASK_C), {}))["created"])
         found.append(len(world.sleeps))
         return found
 
-    assert world.run(body) == [True, True, "timeout", True, 6]  # 5 polls of the time-out, 1 for the CPU
+    assert world.run(body) == [True, True, "timeout", True, 5]  # 5 polls of the time-out, none for the CPU
 
 
 def test_the_slot_accounts_follow_the_ram() -> None:
@@ -511,7 +517,8 @@ def test_the_slot_accounts_follow_the_ram() -> None:
     from agent_runner.workvm import accounts  # noqa: PLC0415
 
     reserve = 32768
-    assert accounts.slot_count(reserve + 16 * 8400 + 100, reserve) == 16  # e.g. the platform device: 16
+    # what the admission admits: the RAM above the reserve with the bounded overcommit (ADR-364), twice 16
+    assert accounts.slot_count(reserve + 16 * 8400 + 100, reserve) == 32
     assert accounts.slot_count(reserve + 1000 * 8192, reserve) == accounts.MAX_SLOTS
     assert accounts.slot_count(16384, reserve) == 1  # a small machine still has one
 

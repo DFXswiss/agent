@@ -166,6 +166,10 @@ from agent_runner.vm.room import Room
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
+YIELDING = "yielding"
+"""A new workgroup VM fits once the idle work VMs gave their room back (`_take_slot`)."""
+SHORT = "short"
+"""A new workgroup VM fits only once a pool VM, idle work VMs or an idle VM of another workgroup gave way."""
 AGENT_PROBE_ARGV = (
     "systemctl",
     "list-units",
@@ -1031,10 +1035,17 @@ class VmManager:
         its reservation to the end (a `stopping` row it restarts counts twice meanwhile, on the safe side).
         """
         # Check and claim under the pool's slot lock (the check awaits the store): a concurrent clone, restart or
-        # refill sees the slot as used.
+        # refill sees the slot as used. The lock is the device's one admission, shared with every work VM start: what
+        # gives room back (Lima stops and deletes, the idle work VMs) runs outside it, so no work VM start waits for a
+        # `limactl stop` of another VM (owner, 2026-12-03).
         async with self.pool.slot_lock:
-            await self._free_slot(wg_id, evict=evict)
-            self.reserved += 1
+            short = await self._free_slot()
+            if short is None:
+                self.reserved += 1
+        if short is not None:
+            await self._give_room(short, wg_id, evict=evict)
+            async with self.pool.slot_lock:
+                self.reserved += 1
         held = True
 
         def release() -> None:
@@ -1048,15 +1059,32 @@ class VmManager:
         finally:
             release()
 
-    async def _free_slot(self, wg_id: str | None, *, evict: bool = True) -> None:
+    async def _free_slot(self) -> str | None:
         """The device's one admission for a workgroup VM (kind `SESSION`, 05-runner.md section 3.8): a refusal keeps
-        the session's place (its age) while the hub places its next attempt, here or on another device."""
+        the session's place (its age) while the hub places its next attempt, here or on another device. None when the
+        VM fits now; else what must give room first (`_take_slot`), done outside the lock by `_give_room`."""
         try:
-            await self._take_slot(wg_id, evict=evict)
+            short = await self._take_slot()
         except RunnerError as exc:
-            await self.env.admission.refused(
-                SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=exc.name
-            )
+            await self._refused(exc)
+            raise
+        if short is None:
+            await self.env.admission.started(SESSION)
+        return short
+
+    async def _refused(self, exc: RunnerError) -> None:
+        await self.env.admission.refused(
+            SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=exc.name
+        )
+
+    async def _give_room(self, short: str, wg_id: str | None, *, evict: bool) -> None:
+        """Give the room a workgroup VM needs back, outside the device's lock (`_slot`): `yielding` - the idle work VMs
+        hold it and give way; `short` - a pool VM, else the idle work VMs, else (with `evict`) the least recently used
+        idle VM of another workgroup is stopped. Raises `capacity_exhausted` (`memory`) when nothing gave way."""
+        try:
+            await self._make_room(short, wg_id, evict=evict)
+        except RunnerError as exc:
+            await self._refused(exc)
             raise
         await self.env.admission.started(SESSION)
 
@@ -1064,7 +1092,9 @@ class VmManager:
         """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""
         return len(await records.live(self.env.db, "assigning", "running", "stopping"))
 
-    async def _take_slot(self, wg_id: str | None, *, evict: bool) -> None:
+    async def _take_slot(self) -> str | None:
+        """The checks under the device's lock (store reads and the host's measurement, never a Lima call): None when
+        the VM fits now, `yielding` when idle work VMs hold the room, `short` when room must be given back."""
         env = self.env
         if not await env.admission.cpu_ok():
             raise RunnerError("capacity_exhausted", "cpu")
@@ -1079,9 +1109,15 @@ class VmManager:
             raise RunnerError("capacity_exhausted", "turn")
         # the real host decides, no count of slots (ADR-364): the VM fits into the measured room
         if capacity.fits(demand.memory_mib):
-            if not capacity.fits(demand.memory_mib, now=True):  # idle work VMs hold the room: they give way
-                released = await env.reclaim(env.settings.memory_mib)
-                env.log("vm.slot_from_work_vms", {"released_mib": released})
+            # idle work VMs hold the room: they give way (outside the lock)
+            return None if capacity.fits(demand.memory_mib, now=True) else YIELDING
+        return SHORT
+
+    async def _make_room(self, short: str, wg_id: str | None, *, evict: bool) -> None:
+        env = self.env
+        if short == YIELDING:
+            released = await env.reclaim(env.settings.memory_mib)
+            env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
         for candidate in await records.live(env.db, "pool"):
             if await env.delete(candidate, expect=("pool",)) is not None:
