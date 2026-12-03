@@ -38,7 +38,8 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   is told with its repair text (`Finding.repair`: the series is not unique and gapless after it, or, while
   `released.txt` of the base (`Rivals.released`) cannot be trusted, the review decides which files are unreleased),
   never with the undo text, and the closing sentence of the note says to move only unreleased migrations and to
-  rewrite the references to them, also in lines on the base.
+  rewrite the references to them, also in lines on the base. A rename in an ID series whose bytes differ only in
+  `-- requires:` lines (`Rivals.rewritten`, both blobs read) is judged as the check judges it from GitHub's patch.
 - A file the base has is never moved; `changed` (a migration of the base was edited), `name` for a file that is not
   `NNNN_<name>.sql` in a numbered series or neither numbered nor `<id>_<name>.sql` in an ID series, and `requires` (a
   requirement on a migration that is missing or not older) are only named - they need the session.
@@ -66,7 +67,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -136,6 +137,9 @@ class Rivals:
     others: tuple[tuple[int, tuple[int, ...]], ...] = ()
     released: Mapping[str, Released] = field(default_factory=dict)
     """`released.txt` of the base for each series the branch renames a file in (a repair)."""
+    rewritten: frozenset[str] = frozenset()
+    """The new paths of renames in an ID series whose bytes differ only in `-- requires:` lines (both blobs read), as
+    GitHub's patch shows it to the check (`Change.requirements_only`)."""
 
 
 async def declared(client: GitHubClient, repo: str, base: Mapping[str, tuple[str, str]]) -> tuple[Series, ...]:
@@ -186,6 +190,16 @@ def own_changes(o: Mapping[str, tuple[str, str]], head: Mapping[str, tuple[str, 
         elif o[path] != head[path]:
             found.append(Change(path, "modified", sha=head[path][1]))
     return found
+
+
+def _without_requires(data: bytes) -> bytes:
+    """A migration without its `-- requires:` lines (`REQUIRES_LINE`)."""
+    return b"".join(line for line in data.splitlines(keepends=True) if REQUIRES_LINE.match(line) is None)
+
+
+def _marked(changes: list[Change], rewritten: frozenset[str]) -> list[Change]:
+    """`changes` with `requirements_only` set for the renames `rivals` found rewritten only in `-- requires:` lines."""
+    return [replace(change, requirements_only=True) if change.path in rewritten else change for change in changes]
 
 
 def _names(directory: str, files: Iterable[str]) -> list[str]:
@@ -239,14 +253,24 @@ async def rivals(
     keeper converts) and, when one of them has an ID, the IDs the other open pull requests on `base_ref` add (all of
     them, page by page, and their files, through the response cache; an answer that does not fit, or more than
     `OTHERS_MAX_PAGES` pages, fails the round instead of renaming on a partial list); for a branch that renames a
-    migration within its series: `released.txt` of the base in that series (one blob, a repair). Nothing is read
-    otherwise."""
+    migration within its series: `released.txt` of the base in that series (one blob, a repair) and, in an ID series,
+    both blobs of a rename whose bytes changed (`Rivals.rewritten`). Nothing is read otherwise."""
     released: dict[str, Released] = {}
-    for entry in renamed_in(series, own_changes(o, head)):
+    rewritten: set[str] = set()
+    changes = own_changes(o, head)
+    for entry in renamed_in(series, changes):
         record = base.get(f"{entry.dir}/{RELEASED_NAME}")
         released[entry.name] = (
             Released() if record is None else parse_released(await merge_base.blob(client, repo, record[1]))
         )
+        for change in changes:
+            inside = change.path.rpartition("/")[0] == entry.dir
+            if entry.ids and inside and change.status == "renamed" and change.changes is None and change.previous:
+                before = await merge_base.blob(client, repo, o[change.previous][1])
+                after = await merge_base.blob(client, repo, head[change.path][1])
+                if _without_requires(before) == _without_requires(after):
+                    rewritten.add(change.path)
+    repair = Rivals(released=released, rewritten=frozenset(rewritten))
     own = [
         f"{entry.dir}/{name}"
         for entry in series
@@ -255,10 +279,10 @@ async def rivals(
         if ANY_FILE_RE.fullmatch(name)
     ]
     if not own:
-        return Rivals(released=released)
+        return repair
     requires = {path: requirements_of(await merge_base.blob(client, repo, head[path][1])) for path in own}
     if not any(_id_name(path) for path in own):
-        return Rivals(requires, released=released)
+        return replace(repair, requires=requires)
     listed = await client.items(
         f"/repos/{repo}/pulls?state=open&base={quote(base_ref, safe='')}", max_pages=OTHERS_MAX_PAGES
     )
@@ -280,7 +304,7 @@ async def rivals(
                 found.append(int(match["version"]))
         if found:
             others.append((other, tuple(found)))
-    return Rivals(requires, tuple(others), released)
+    return replace(repair, requires=requires, others=tuple(others))
 
 
 def _numbered_renames(
@@ -376,7 +400,7 @@ def check(
     assessment = assess(
         series,
         listing(series, base),
-        own_changes(o, head),
+        _marked(own_changes(o, head), extra.rewritten),
         requires=extra.requires,
         number=number,
         others=extra.others,
@@ -439,7 +463,7 @@ def _after(
     again = assess(
         series,
         listing(series, base),
-        own_changes(o, renamed),
+        _marked(own_changes(o, renamed), extra.rewritten),
         requires=requires,
         number=number,
         others=extra.others,

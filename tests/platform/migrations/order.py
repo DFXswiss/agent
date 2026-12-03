@@ -15,7 +15,8 @@ A history is a list of cumulative file sets; the loader of the series is run onc
 
 `snapshot` reads a normalized catalog of a schema: tables and views, columns (name, type, default, nullability,
 identity - not the position, which two late `ADD COLUMN` may swap), constraints, indexes, functions, triggers, policies,
-grants (the test roles of a database replaced by placeholders) and the rows of the tables a migration seeds.
+grants (the test roles of a database replaced by placeholders) and the rows of the tables a migration seeds (as
+`jsonb`, by column name, not position).
 """
 
 from __future__ import annotations
@@ -157,7 +158,10 @@ def snapshot(
         rows = connection.execute(query, {"schema": schema}).fetchall()
         found[key] = sorted((tuple(_normal(value, names) for value in row) for row in rows), key=repr)
     for table in sorted(seeded):
-        select = sql.SQL("SELECT t::text FROM {}.{} t ORDER BY 1").format(sql.Identifier(schema), sql.Identifier(table))
+        # by name (jsonb sorts its keys), not `t::text`, which lists the values in column order
+        select = sql.SQL("SELECT to_jsonb(t)::text FROM {}.{} t ORDER BY 1").format(
+            sql.Identifier(schema), sql.Identifier(table)
+        )
         found[f"rows:{table}"] = [tuple(row) for row in connection.execute(select).fetchall()]
     return found
 

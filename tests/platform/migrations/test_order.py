@@ -37,14 +37,16 @@ def _write(directory: Path, files: dict[str, str]) -> Path:
     return directory
 
 
-def _runner_snapshot(admin: str, history: order.History, source: Path, scratch: Path) -> order.Snapshot:
-    """A fresh database after `history` with the runner's loader, as a snapshot."""
+def _runner_snapshot(
+    admin: str, history: order.History, source: Path, scratch: Path, seeded: tuple[str, ...] = ()
+) -> order.Snapshot:
+    """A fresh database after `history` with the runner's loader, as a snapshot (`seeded`: tables whose rows count)."""
     name = "t_ord_" + uuid.uuid4().hex[:12]
     dsn = create_database(admin, name)
     try:
         order.apply(history, source, scratch, lambda directory: _runner_migrate(dsn, directory))
         with psycopg.connect(dsn) as connection:
-            return order.snapshot(connection, "runner")
+            return order.snapshot(connection, "runner", seeded=seeded)
     finally:
         drop_database(admin, name)
 
@@ -101,24 +103,27 @@ def test_histories_cross_every_boundary_of_an_inverted_pair(tmp_path: Path) -> N
 def test_the_snapshot_ignores_column_positions_and_finds_a_real_difference(
     runner_pg_admin: str, tmp_path: Path
 ) -> None:
-    """Two late `ADD COLUMN` in another order only swap positions: equal. Two migrations that each set a default first
-    give another schema in another order: different, named by the snapshot."""
+    """Two late `ADD COLUMN` in another order only swap positions - also in the rows of a seeded table: equal. Two
+    migrations that each set a default first give another schema in another order: different, named by the
+    snapshot."""
     admin = runner_pg_admin
-    base = "CREATE TABLE runner.t (id int PRIMARY KEY);\n"
+    base = "CREATE TABLE runner.t (id int PRIMARY KEY);\nINSERT INTO runner.t (id) VALUES (1);\n"
     source = _write(
         tmp_path / "s",
         {
             "0001_t.sql": base,
-            f"{A}_x.sql": "ALTER TABLE runner.t ADD COLUMN x int;\n",
-            f"{B}_y.sql": "ALTER TABLE runner.t ADD COLUMN y int;\n",
+            f"{A}_x.sql": "ALTER TABLE runner.t ADD COLUMN x int DEFAULT 1;\n",
+            f"{B}_y.sql": "ALTER TABLE runner.t ADD COLUMN y int DEFAULT 2;\n",
         },
     )
     released = Released({"0001_t": 49, f"{B}_y": 50, f"{A}_x": 51}, 48)
     files = _files(source)
     every = sorted(path.name for path in source.glob("*.sql"))
-    reference = _runner_snapshot(admin, [every], source, tmp_path / "ref")
+    reference = _runner_snapshot(admin, [every], source, tmp_path / "ref", seeded=("t",))
+    assert reference["rows:t"] == [('{"x": 1, "y": 2, "id": 1}',)]
     for index, history in enumerate(order.histories(files, released)):
-        assert order.differences(reference, _runner_snapshot(admin, history, source, tmp_path / f"h{index}")) == []
+        snapshot = _runner_snapshot(admin, history, source, tmp_path / f"h{index}", seeded=("t",))
+        assert order.differences(reference, snapshot) == []
     clash = _write(
         tmp_path / "c",
         {

@@ -1,0 +1,102 @@
+"""No code of the hub or the runner depends on the position of a column (ADR-504 section 4).
+
+Two databases with the same migrations can hold the columns of a table in another order (two late `ADD COLUMN`
+applied in another order), so the SQL of `src/agent_hub` and `src/agent_runner` - the string literals of the Python
+sources, f-strings with `{}` for their values, and the migration files - has no `INSERT INTO <table>` without a column
+list (`DEFAULT VALUES` names no column) and no `SELECT *` whose columns a caller would read by position. A `SELECT *`
+in parentheses is a subquery whose outer query names its columns, and `SELECT * FROM unnest(` yields the arrays the
+statement passes, in their order; any other one is listed in `ALLOWED` with its reason.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCES = (ROOT / "src" / "agent_hub", ROOT / "src" / "agent_runner")
+INSERT_RE = re.compile(
+    r"\bINSERT\s+INTO\s+(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])(?:\s+AS\s+\w+(?!\w))?\s*(?![\s(]|DEFAULT\s+VALUES|AS\s)"
+)
+"""An `INSERT INTO <table> [AS <alias>]` that no column list follows."""
+SELECT_STAR_RE = re.compile(r"\bSELECT\s+\*(?=\s*(?:,|FROM\b))")
+UNNEST_RE = re.compile(r"\s*FROM\s+unnest\(")
+ALLOWED = {
+    ("src/agent_hub/backup/restore.py", "SELECT *, 0::integer AS"): (
+        "creates each staging table with the target table's columns (`WITH NO DATA`); the `COPY` into it names its"
+        " columns"
+    ),
+}
+
+
+def _strings(path: Path) -> Iterator[tuple[int, str]]:
+    """The string literals of a Python source, an f-string with `{}` for each value."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield node.lineno, node.value
+        elif isinstance(node, ast.JoinedStr):
+            parts = (part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+            yield node.lineno, "".join(str(part) for part in parts)
+
+
+def _sql() -> Iterator[tuple[str, int, str]]:
+    for source in SOURCES:
+        for path in sorted(source.rglob("*.py")):
+            for line, text in _strings(path):
+                yield str(path.relative_to(ROOT)), line, text
+        for path in sorted(source.rglob("migrations/*.sql")):
+            yield str(path.relative_to(ROOT)), 1, path.read_text(encoding="utf-8")
+
+
+def _findings(items: Iterator[tuple[str, int, str]]) -> list[str]:
+    found: list[str] = []
+    for name, line, text in items:
+        found.extend(f"{name}:{line}: INSERT without a column list" for _ in INSERT_RE.finditer(text))
+        for match in SELECT_STAR_RE.finditer(text):
+            subquery = text[: match.start()].rstrip().endswith("(") or UNNEST_RE.match(text, match.end())
+            if not subquery and not any(name == file and snippet in text for file, snippet in ALLOWED):
+                found.append(
+                    f"{name}:{line}: SELECT * outside a subquery ({text[match.start() : match.start() + 40]!r})"
+                )
+    return found
+
+
+def test_no_code_depends_on_the_position_of_a_column() -> None:
+    assert _findings(_sql()) == []
+
+
+def test_every_allowed_select_star_is_still_there() -> None:
+    texts = {(name, text) for name, _line, text in _sql()}
+    for file, snippet in ALLOWED:
+        assert any(name == file and snippet in text for name, text in texts), (file, snippet)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("INSERT INTO hub.t VALUES (1, 2)", True),
+        ("INSERT INTO {} SELECT a, b FROM x", True),
+        ("INSERT INTO hub.t (a, b) VALUES (1, 2)", False),
+        ("INSERT INTO hub.t\n (a) VALUES (1)", False),
+        ("INSERT INTO hub.t DEFAULT VALUES", False),
+        ("INSERT INTO hub.t AS o (a) VALUES (1) ON CONFLICT (a) DO NOTHING", False),
+        ("INSERT INTO hub.t AS o VALUES (1)", True),
+        ("SELECT * FROM hub.t", True),
+        ("SELECT a FROM (SELECT * FROM hub.t) AS x", False),
+        ("INSERT INTO runner.o (a, b) SELECT * FROM unnest(%s::int[], %s::text[])", False),
+        ("x IN (SELECT * FROM unnest(%s::text[], %s::text[]))", False),
+        ("no `INSERT` without a column list and no `SELECT *` into a tuple", False),
+    ],
+)
+def test_the_patterns(text: str, found: bool) -> None:
+    assert bool(_findings(iter([("x.py", 1, text)]))) is found
+
+
+def test_the_strings_of_a_source_with_their_values(tmp_path: Path) -> None:
+    source = tmp_path / "s.py"
+    source.write_text('table = "t"\nquery = f"INSERT INTO {table} VALUES (1)"\nother = 1\n', encoding="utf-8")
+    assert ("INSERT INTO {} VALUES (1)") in [text for _line, text in _strings(source)]
