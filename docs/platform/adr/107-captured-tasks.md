@@ -227,9 +227,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
    9) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
-8. **The start page filter and the stored view (KONZEPT E-50).** The start page ("All tasks – n open", the situation
-   tiles, "Finished today" and the lists "By situation" / "By person") gets two filters, workgroup (one or several of
-   the readable workgroups, across organizations) and person (as point 6). They apply to everything on the page at once:
+8. **The start page filter and the stored view ([E-50](../KONZEPT.md#e-50)).** The start page ("All tasks – n
+   open", the situation tiles, "Finished today" and the lists "By situation" / "By person") gets two filters,
+   workgroup (one or several of the readable workgroups, across organizations) and person (as point 6). They apply to
+   everything on the page at once:
    the headline count, every tile, "Finished today" and both lists come from the same filtered hub queries (`wg` and
    `assignee` on the counts and the attention routes). For that `wg` becomes repeatable (one or several workgroup IDs
    of the organization, an unreadable one is refused like today) on `GET /v1/orgs/{org}/tasks/counts`, which takes
