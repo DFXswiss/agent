@@ -503,6 +503,12 @@ def test_task_commits_follow_the_task_to_another_device(rig: Rig) -> None:
             # the hub must name exactly the kept event of the operation, in the task's workgroup
             wrong = [records.Attested(commit, "github.commit", await event_of(env, rebase))]
             assert await results.task_commits(conn, TASK, wg_id=WG, storage_key=key, attested=wrong) == set()
+            # two attested operations with each other's events: neither pair is a kept one
+            crossed = [
+                records.Attested(commit, "github.commit", await event_of(env, rebase)),
+                records.Attested(rebase, "github.rebase", await event_of(env, commit)),
+            ]
+            assert await results.task_commits(conn, TASK, wg_id=WG, storage_key=key, attested=crossed) == set()
             assert await results.task_commits(conn, TASK, wg_id=WG_OTHER, storage_key=key, attested=attested) == set()
             # a stored result that no longer opens counts for nothing
             await conn.execute("UPDATE runner.operation_result SET author_sig = %s", ("A" * 43,))
@@ -572,6 +578,7 @@ def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatc
         {"id": "x", "type": "github.commit", "state": "succeeded", "result_event_id": event},
         "not a row",
     ]
+    oldest = {"id": TASK, "type": "github.commit", "state": "succeeded", "result_event_id": event}
     answers: list[Any] = [
         {"task": {"task_id": TASK}, "operations": rows},
         None,  # 403/404
@@ -579,9 +586,10 @@ def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatc
         {"task": "x", "operations": rows},
         {"task": {"task_id": TASK}, "operations": "x"},
         device_api.HUB_UNAVAILABLE,
-        # more rows than the contract's maximum, oldest first: the newest are kept
+        # more rows than the maximum: the other rows are left out first, so an old commit is still named
         {"task": {"task_id": TASK}, "operations": [rows[0]] + [rows[1]] * device_api.MAX_OPERATIONS},
-        {"task": {"task_id": TASK}, "operations": [rows[1]] * device_api.MAX_OPERATIONS + [rows[0]]},
+        # more commits than the maximum, oldest first: the newest are kept
+        {"task": {"task_id": TASK}, "operations": [oldest] + [rows[0]] * device_api.MAX_OPERATIONS},
     ]
 
     async def get(_context: Any, target: str) -> Any:
@@ -595,10 +603,11 @@ def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatc
         return [await device_api.succeeded_operations(None, TASK, records.TASK_COMMIT_TYPES) for _ in range(8)]
 
     monkeypatch.setattr(device_api, "_get", get)
-    first, *rest, oldest_cut, newest_kept = asyncio.run(main())
-    assert first == newest_kept == [records.Attested(OTHER_TASK, "github.commit", event)]
+    first, *rest, filtered_first, newest_kept = asyncio.run(main())
+    commit = records.Attested(OTHER_TASK, "github.commit", event)
+    assert first == filtered_first == [commit]
     assert rest == [[]] * 5
-    assert oldest_cut == []
+    assert newest_kept == [commit] * device_api.MAX_OPERATIONS  # the oldest commit is the one cut
 
 
 def test_without_an_enrolled_device_the_hub_names_no_operation() -> None:

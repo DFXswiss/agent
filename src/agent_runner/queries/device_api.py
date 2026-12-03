@@ -256,9 +256,10 @@ async def succeeded_operations(context: Any, task_id: str, types: Collection[str
     if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(operations, list):
         return []
     found = []
-    for value in operations[-MAX_OPERATIONS:]:  # oldest first: a cut keeps the newest, which name the current head
+    for value in operations:
         row = _operation(value)
         event = value.get("result_event_id") if row is not None and isinstance(value, Mapping) else None
         if row is not None and row["state"] == "succeeded" and row["type"] in types and _uuid(event):
             found.append(Attested(row["id"], row["type"], str(event)))
-    return found
+    # filtered first, then cut: oldest first, so the cut keeps the newest, which name the current head
+    return found[-MAX_OPERATIONS:]

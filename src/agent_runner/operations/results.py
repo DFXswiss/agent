@@ -139,18 +139,24 @@ async def task_commits(
     with its signature, and its signed header must name the task, its body the operation, in the task's workgroup.
     Nothing else attributes a commit: a device of the workgroup cannot attribute one by sending events alone."""
     found = await records.task_commits(conn, task_id)
-    types = {item.operation_id: item.type for item in attested if item.type in records.TASK_COMMIT_TYPES}
-    events = [item.result_event_id for item in attested if item.operation_id in types]
+    # each attested pair of operation and result event, with the type the hub named for it
+    pairs = {
+        (item.operation_id, item.result_event_id): item.type
+        for item in attested
+        if item.type in records.TASK_COMMIT_TYPES
+    }
     cur = await conn.execute(
-        "SELECT operation_id::text, author_sig, sealed FROM runner.operation_result WHERE event_id = ANY(%s::uuid[])"
-        " AND operation_id = ANY(%s::uuid[]) AND wg_id = %s AND sealed->'header'->>'task' = %s",
-        (events, list(types), wg_id, str(task_id)),
+        "SELECT operation_id::text, event_id::text, author_sig, sealed FROM runner.operation_result"
+        " WHERE event_id = ANY(%s::uuid[]) AND wg_id = %s AND sealed->'header'->>'task' = %s",
+        ([event for _operation, event in pairs], wg_id, str(task_id)),
     )
-    for operation_id, author_sig, sealed in await cur.fetchall():
+    for operation_id, event_id, author_sig, sealed in await cur.fetchall():
+        op_type = pairs.get((operation_id, event_id))
+        if op_type is None:  # the event of another attested operation: exactly the attested pair counts
+            continue
         body = await open_stored(conn, storage_key, wg_id, sealed, str(author_sig))
         outcome = None if body is None or body.get("operation_id") != operation_id else outcome_of(body)
         result = None if outcome is None else outcome.result
-        op_type = types[operation_id]
         # the signed result must show the type the hub named: its exact shape (`records.shaped`)
         typed = result is not None and records.shaped(op_type, result)
         sha = records.created_commit(op_type, result) if typed and result is not None else None
