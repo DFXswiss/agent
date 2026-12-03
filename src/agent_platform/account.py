@@ -26,10 +26,11 @@ Everything the tool uses is verified like a browser verifies it:
   epoch, but new records are never sealed under such an epoch (the owed rotation replaces it);
 - the platform log: against the platform root key received over the loopback (or `--platform-root-key`);
 - profile events (names): the reader checks E1-E5 of every event against the verified log (`check_event`; admins only
-  for org, workgroup and admin-given names, `ref == author` for own member names); events that fail are skipped. A
-  member's name is its own `member.profile`, else the newest `member.name` of a current admin about it written during
-  its current membership, else the name of the invitation its membership started with (ADR-073); only the own name is
-  the account's (`display_name`).
+  for org, workgroup and admin-given names; for own member names `ref` is the author or, for an agent, its user);
+  events that fail are skipped. A member's name is its own `member.profile`, else the newest one an agent of the
+  member wrote for it (an agent with its own identity, ADR-082), else the newest `member.name` of a current admin about
+  it written during its current membership, else the name of the invitation its membership started with (ADR-073);
+  only the own name - the member's or its agent's - is the account's (`display_name`, `own_history`).
 """
 
 from __future__ import annotations
@@ -99,8 +100,8 @@ class Names:
     sources: dict[str, dict[str, str | None]] = field(default_factory=dict)
     invitations: dict[str, dict[str, str]] = field(default_factory=dict)
     given: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict, repr=False)
-    # the newest name an agent of the person wrote for its person (`member.profile` with `ref` = the agent's user)
-    by_agent: dict[str, str] = field(default_factory=dict, repr=False)
+    # the names agents of a person wrote for it, oldest first (`member.profile` with `ref` = the agent's user)
+    by_agent: dict[str, list[str]] = field(default_factory=dict, repr=False)
 
     def resolve(self, state: OrgState) -> Names:
         """Fills `members`, `sources` and `invitations` from the own and the admin-given names against `state`."""
@@ -114,8 +115,10 @@ class Names:
                 self.members[member] = found[0]
                 self.sources[member] = {"source": source, "by": found[1]}
 
-        for person, name in self.by_agent.items():
-            self.own.setdefault(person, name)
+        for person, written in self.by_agent.items():
+            if person not in self.own:
+                self.own[person] = written[-1]
+                self.own_history[person] = list(written)
         self.members = dict(self.own)
         self.sources = {member: {"source": "own", "by": None} for member in self.own}
         for invite in state.invites.values():
@@ -561,7 +564,7 @@ def _apply_profile(names: Names, log: VerifiedLog, ring: KeyRing, event: object)
             # `check_event` let it pass, so the author is an agent of the person (ADR-082: `ref` = its user, the kind's
             # `ref` rule): an agent with its own identity writes its person's name; the person's own profile ranks
             # first (`Names.resolve`), as in the web app (`web/src/core/tasks/directory.ts`)
-            names.by_agent[person] = name
+            names.by_agent.setdefault(person, []).append(name)
     elif kind == MEMBER_NAME:
         names.given.setdefault(str(header["ref"]), []).append((name, author.id, lh))
     elif kind == "org.profile":

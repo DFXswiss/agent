@@ -27,6 +27,11 @@ def test_the_window_names_the_prompt_of_the_paired_agent_by_its_person(real: Rea
     local = localcmd.Local({"HOME": str(tmp_path)}, say=said.append, sleep=lambda _seconds: None)
     try:
         window.window_log(account, local, task, rounds=1)
+        # the agent wrote its person's profile (`ref` = the user): it is the person's name for every reader of names
+        names = account.names(org)
+        assert (names.own[account.user_id], names.own_history[account.user_id]) == ("Ada Lovelace", ["Ada Lovelace"])
+        assert account.actor not in names.own
+        assert account.display_name() == "Ada Lovelace"
     finally:
         account.close()  # its hub client's loop and threads end with the test
     text = "".join(said)

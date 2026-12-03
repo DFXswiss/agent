@@ -10,7 +10,7 @@ identity writes its person's name; before, the agent tool filed it under the age
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. No hub, runner, guest or web change, no migration.
+- Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. No hub, runner or guest change, no migration; the web app's reader of names takes a profile an agent wrote for its person (2026-12-03).
 
 Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pull request, `adr/README.md`.)
 
@@ -139,8 +139,9 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 | 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent`, `test_times_are_the_local_time_of_this_computer`, `test_the_window_names_its_own_install_for_tmux_and_the_directory` |
 
 ## Rollout
-Only the agent tool changes: a new release of the tool (`agent-platform` on the person's Mac, then `window install`).
-No hub, runner, guest or web deployment and no migration; the order does not matter.
+The agent tool changes: a new release of the tool (`agent-platform` on the person's Mac, then `window install`). Since
+2026-12-03 the web app changes too (its reader of names takes a profile an agent wrote for its person): a web
+deployment. No hub, runner or guest deployment and no migration; the order does not matter.
 
 ## Alternatives considered
 - **Stream the session's terminal into the window** (tmux of the VM attached over a relay): a keystroke path into a
