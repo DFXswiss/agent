@@ -536,9 +536,10 @@ describe('loadSubscriptions (review KOR-68)', () => {
     expect(rows[1]!.usage).toBeNull();
   });
 
-  it('gives no verdict on an author the logs do not know while a log is missing, blocked or the platform log', async () => {
+  it('gives no verdict on an author the logs do not know while a log is missing or blocked', async () => {
     // a device's keys come from the verified logs: without all of them an unknown author is no verdict on the record
-    // (ADR-082 section 9.14) - it keeps the hub's view; with all of them it is "not verifiable"
+    // (ADR-082 section 9.14) - it keeps the hub's view; with all of them it is "not verifiable". Without a platform
+    // device in the org logs, a platform log that is empty (never stored) is no gap (`logsIncomplete`).
     const scenarios = ['missing', 'blocked', 'platform', 'complete'] as const;
     for (const scenario of scenarios) {
       const t = await credWorld(scenario === 'platform' ? { noPlatform: true } : {});
@@ -553,7 +554,7 @@ describe('loadSubscriptions (review KOR-68)', () => {
       }
       const [row] = await loadSubscriptions(t.context);
       expect([row!.status, row!.code], scenario).toEqual([
-        scenario === 'complete' ? 'unverifiable' : 'measured',
+        scenario === 'complete' || scenario === 'platform' ? 'unverifiable' : 'measured',
         'author_not_writer',
       ]);
     }
