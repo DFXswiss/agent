@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_guest import tmux
-from agent_platform import localbridge, localhost
+from agent_platform import localbridge, localhost, orgskills
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.errors import PlatformError
@@ -217,6 +217,10 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     socket = local.socket()
     claude = local.claude()
     org, chosen = choose_workgroup(account, local, None, wg)
+    if orgskills.used_by(account, org, chosen) is not None:
+        # ADR-433 section 4: the person's own `claude` gets no organization skills, and a session never starts
+        # silently without them
+        raise PlatformError("local_unavailable", reason="org_skills")
     task = uuid7()
     title = TITLE.format(time=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
     meta = _seal(account, (org, chosen, task), "task.meta", {"title": title})

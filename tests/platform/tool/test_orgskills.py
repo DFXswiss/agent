@@ -114,6 +114,21 @@ def test_the_arguments_and_the_admin_right(tool: Tool, hub: HubFake, account: Us
     assert other.run("org", "skills", "show", "--org", team)[1]["admin"] is False
 
 
+def test_the_setting_a_workgroup_uses(monkeypatch: Any) -> None:
+    """`used_by` (for `local start`): the workgroup's override, else the organization's setting, an unreadable one too;
+    a removed one is none."""
+    org, wg = uuid7(), uuid7()
+    found: dict[str, dict[str, Any]] = {}
+    monkeypatch.setattr(orgskills, "settings", lambda _account, _org: (found, 0))
+    assert orgskills.used_by(object(), org, wg) is None  # type: ignore[arg-type]
+    found[org] = {"status": "unreadable"}
+    assert orgskills.used_by(object(), org, wg) == {"origin": "org", "status": "unreadable"}  # type: ignore[arg-type]
+    found[wg] = {"status": "removed"}
+    assert orgskills.used_by(object(), org, wg) == {"origin": "org", "status": "unreadable"}  # type: ignore[arg-type]
+    found[wg] = {"status": "set"}
+    assert orgskills.used_by(object(), org, wg) == {"origin": "wg", "status": "set"}  # type: ignore[arg-type]
+
+
 def test_other_kinds_are_left_out_and_a_locked_newest_event_is_unreadable(monkeypatch: Any) -> None:
     """A newest event whose key the account does not hold may name a source; the runner keeps it as unreadable, so
     `show` reports it as the setting in use instead of an older one (ADR-433 section 1)."""

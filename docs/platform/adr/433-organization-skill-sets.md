@@ -81,7 +81,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      fails; every other code fails at once, since an admin or the owner must act.
 4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
    every start of every session - main session, subagent, a session started again or moved, and a session resumed on
-   its own VM. A guest with the change **`ADR-433-skills`** (`src/agent_guest/contract_changes/`, ADR-491; the runner's gate
+   its own VM. A local session (ADR-308, the person's own `claude` on the computer) starts on no device, so no amender
+   reaches it: `agent-platform local start` refuses where a setting applies (`local_unavailable`, reason
+   `org_skills`; `orgskills.used_by`), also an invalid or unreadable one, so it never runs without the skills. A guest with the change **`ADR-433-skills`** (`src/agent_guest/contract_changes/`, ADR-491; the runner's gate
    `Change("ADR-433-skills")`) takes the set as `harness.skills` of `POST /v1/sessions`
    (`contracts/guest/sessions-create.request.json`), checks it once more (unique names and paths, canonical content,
    sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/

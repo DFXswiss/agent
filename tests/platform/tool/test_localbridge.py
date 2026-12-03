@@ -900,6 +900,7 @@ def test_with_a_real_tmux_start_adopt_type_and_stop(
     (short_root / "work").mkdir()
     monkeypatch.setattr(local, "_seal", lambda _account, place, kind, body: {"kind": kind})
     monkeypatch.setattr(local, "_await_working", lambda _account, _local, _session: "working")
+    monkeypatch.setattr(local.orgskills, "used_by", lambda _account, _org, _wg: None)  # no skill source
     account = type(
         "Account",
         (),

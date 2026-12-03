@@ -124,17 +124,28 @@ def recent(account: Account, org: str, wg: str | None) -> list[dict[str, Any]]:
     ]
 
 
+def _used(found: dict[str, dict[str, Any]], org: str, wg: str | None) -> dict[str, Any] | None:
+    """The setting a session of `wg` uses: the workgroup's override, else the organization's, else none."""
+    for origin, setting in (("wg", None if wg is None else found.get(wg)), ("org", found.get(org))):
+        if setting is not None and setting["status"] != "removed":
+            return {"origin": origin, **setting}
+    return None
+
+
+def used_by(account: Account, org: str, wg: str) -> dict[str, Any] | None:
+    """The setting a session of the workgroup `wg` uses, also an invalid or unreadable one (`local start` refuses to
+    start a local session without the skills of such a setting, ADR-433 section 4)."""
+    found, _skipped = settings(account, org)
+    return _used(found, org, wg)
+
+
 def show(account: Account, org: str, wg: str | None) -> dict[str, Any]:
     """The organization's source, the workgroup's override and the source a session uses (module docstring)."""
     org, target = _place(account, org, wg)
     found, skipped = settings(account, org)
     org_setting = found.get(org)
     override = found.get(target) if wg is not None else None
-    used: dict[str, Any] | None = None
-    for origin, setting in (("wg", override), ("org", org_setting)):
-        if setting is not None and setting["status"] != "removed":
-            used = {"origin": origin, **setting}
-            break
+    used = _used(found, org, target if wg is not None else None)
     return {
         "org_id": org,
         "wg_id": wg,

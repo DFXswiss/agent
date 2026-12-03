@@ -249,6 +249,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`brew install tmux` did not finish: run it in a terminal to see why, then run `agent-platform window install` "
         "again."
     ),
+    ("local_unavailable", "org_skills"): (
+        "The organization or this workgroup has a skill source (ADR-433, `agent-platform org skills show`): a local "
+        "session would run without the organization's skills, so it is not started. Create a task on agent.dfx.swiss "
+        "(`agent-platform task create`) instead; it gets the skills."
+    ),
     ("local_unavailable", "window_socket_dir_unsafe"): (
         "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
         "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
