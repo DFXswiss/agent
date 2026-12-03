@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.operations.settings import DEFAULTS
+from agent_runner.orgs.book import book_for
 
 from ..credentials.identity_kit import (
     ORG_A,
@@ -213,10 +215,59 @@ def test_defaults_the_actor_may_not_use_are_skipped_unreadable_ones_hold(store_d
         # a company record of the task's organization for somebody who is no member of it: skipped
         usable = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
         await choose(env.pool, defaults=[("org", ORG_A, usable)])
-        assert await refused(env, actor=ZED) == "github_not_connected"
+        # ...and on this device zed's own connection could never arrive (no `cred` reader of zed): unavailable at once
+        assert await refused(env, actor=ZED) == "identity_unavailable"
         assert (await resolve(env)).identity_id == usable
 
     run(store_dsn, body)
+
+
+def test_without_an_own_connection_only_a_credential_reader_waits_any_other_device_names_the_repair(
+    store_dsn: str,
+) -> None:
+    """A device the verified logs do not make a `cred` reader of the acting user never receives that user's
+    connection: no 15-minute wait for a connection that cannot arrive (ADR-060, ADR-082 section 9.1)."""
+
+    held = ("github_not_connected", ops.NOT_CONNECTED)
+    unavailable = ("identity_unavailable", identity.NOT_READER)
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        connection = precheck.verified_connection
+
+        async def failure(actor: str, check: Callable[[PrecheckRequest], Awaitable[object]]) -> tuple[str, str]:
+            with pytest.raises(CheckFailed) as failed:
+                await check(request_of(env, actor))
+            return failed.value.code, str(failed.value.message)
+
+        # alice is a member whose org the device serves: her connection can arrive, so the operation waits for it
+        assert cache.eligible(env.context, ALICE) is True
+        assert await failure(ALICE, identity.resolve) == held
+        assert await failure(ALICE, connection) == held
+        # zed's credential key is never this device's, also after the logs were brought up to the hub's heads
+        assert cache.eligible(env.context, ZED) is False
+        assert await failure(ZED, identity.resolve) == unavailable
+        assert await failure(ZED, connection) == unavailable
+        # carol joined at the hub after this device's copy: the refreshed logs make the device her reader, she waits
+        carol = pid("carol")
+        spec = env.world.orgs[ORG_A]
+        spec.log.invite_user(spec.founder, "carol", wgs={})
+        spec.log.accept("carol")
+        assert cache.eligible(env.context, carol) is False
+        assert await failure(carol, identity.resolve) == held
+        assert cache.eligible(env.context, carol) is True
+        # logs that cannot be brought up to the hub's heads judge nothing: the operation waits as before
+        serve = env.hub.state_answer
+        env.hub.state_answer = lambda: (503, {"error": "unavailable"})  # type: ignore[method-assign]
+        assert await failure(ZED, identity.resolve) == held
+        env.hub.state_answer = serve  # type: ignore[method-assign]
+        env.world.state = "pending_certification"  # a halted refresh neither
+        assert await failure(ZED, connection) == held
+
+    run(store_dsn, body)
+
+
+def test_a_device_that_is_not_enrolled_refreshes_nothing_and_keeps_the_operation_waiting() -> None:
+    assert asyncio.run(identity._refreshed(SimpleNamespace(identity=None))) is False
 
 
 def test_a_foreign_humans_instruction_never_acts_with_the_owners_personal_account(store_dsn: str) -> None:
@@ -246,7 +297,7 @@ def test_the_operators_account_needs_membership_the_operator_source_and_is_the_n
         found = await resolve(env)
         assert (found.identity_id, found.source) == (newer, "operator")
         assert older != newer
-        assert await refused(env, actor=ZED) == "github_not_connected"  # no member of the operator's organization
+        assert await refused(env, actor=ZED) == "identity_unavailable"  # no member of the operator's organization
         # the operator's organization is the task's: the record counts as a company record of it
         await env.add_ck(owner=ORG_A)
         env.context.config.operator_github_org = ORG_A
@@ -414,6 +465,21 @@ def test_the_connection_request_answers_for_the_acting_users_own_record(
     run(store_dsn, body, github)
 
 
+def test_a_record_without_the_key_on_this_device_says_why(store_dsn: str) -> None:
+    """ADR-470 section 6 d: the person's own record exists, but this device holds no `CK` to open it yet."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env)
+        async with env.context.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'cred'")
+        with pytest.raises(CheckFailed) as failed:
+            await resolve(env)
+        assert failed.value.code == "github_not_connected"
+        assert failed.value.message == identity.KEY_MISSING
+
+    run(store_dsn, body)
+
+
 def test_a_primary_record_purged_while_it_was_read_is_not_used(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env, _hub: IdentityHub) -> None:
         await legacy(env)
@@ -546,5 +612,68 @@ def test_available_sees_records_choices_and_defaults(store_dsn: str) -> None:
                 (pid("x"), ORG_B),
             )
         assert await available() is True
+
+    run(store_dsn, body)
+
+
+def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> None:
+    """ADR-082 section 9.1 as amended: a device that is no reader because the agent that joined an org for the person
+    was replaced or disconnected is repaired only by the person's confirmation of that org by name (tool and web), and
+    an admin learns that its inherited read does not count; `credentials rotate --force` is no repair of its own."""
+    message = identity.NOT_READER
+    assert '`agent-platform org catch-up --org <org_id> --trust "<org name>"`' in message
+    assert "Settings > Connected agents > Organizations to confirm" in message
+    assert "also not your own as an admin" in message
+    assert "rotate --force" not in message
+    assert "use the agent tool once" not in message
+
+
+def test_a_certified_platform_device_waits_only_while_a_certified_platform_reader_seals_the_key(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-470: on a certified platform device that is no `cred` reader of zed, zed's key can arrive only through the
+    platform key - when a certified platform device is a `cred` reader of zed in the acting organizations (it seals
+    zed's key); a key of zed it received earlier proves nothing about the epoch zed's record needs. Otherwise the key
+    never arrives, and the
+    person gets `NOT_READER` (the repair) at once instead of a wait that never ends. An organization device, an
+    uncertified device or one without a verified platform log depends on `cache.eligible` alone."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        real = book_for(env.context)
+        sealer, other = pid("sealer"), pid("other")
+        platform = SimpleNamespace(status=lambda device: "certified" if device == sealer else "unknown")
+        readers: set[str] = set()
+
+        def fake_book(*, org_device: bool = False, certified: bool = True, state: object = platform) -> Any:
+            return SimpleNamespace(
+                org_device=org_device,
+                certified=certified,
+                platform_state=state,
+                acting_orgs=real.acting_orgs,
+                log=real.log,
+                excluded=real.excluded,
+            )
+
+        monkeypatch.setattr(identity, "cred_readers", lambda _states, _owner, _excluded: frozenset(readers))
+        assert cache.eligible(env.context, ZED) is False
+        monkeypatch.setattr(identity, "book_for", lambda _context: fake_book())
+        assert identity.receives(env.context, ZED) is False  # nobody seals zed's key for the platform key
+        readers.add(other)
+        assert identity.receives(env.context, ZED) is False  # a reader that is no certified platform device
+        readers.add(sealer)
+        assert identity.receives(env.context, ZED) is True  # a certified platform device holds and seals it
+        for found in (fake_book(org_device=True), fake_book(certified=False), fake_book(state=None)):
+            monkeypatch.setattr(identity, "book_for", lambda _context, found=found: found)
+            assert identity.receives(env.context, ZED) is False
+        # a key of zed received earlier through the platform key (an older epoch) proves nothing: no sealer, no wait
+        readers.clear()
+        monkeypatch.setattr(identity, "book_for", lambda _context: fake_book())
+        async with env.context.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+                " VALUES ('cred', %s, 1, %s, 'platform')",
+                (ZED, b"sealed"),
+            )
+        assert identity.receives(env.context, ZED) is False
 
     run(store_dsn, body)

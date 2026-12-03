@@ -86,12 +86,18 @@ from the merge commit message of a merge the keeper made (it carries the note wh
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
-that person. A suspended session is resumed for it, as for the continuations of `model.retry`; while a credit or model
-pause holds the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
+that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
+prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
+its way): the delivery resumes the session for that prompt and hands it over first, the notice follows in a later
+round. The turn the notice starts is reported as the platform's (`working` with the reason `platform_prompt`,
+`sessions.journal`), so the hub never takes it for the delivery of an instruction. While a credit or model pause holds
+the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
 its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
-steps a person waits for keep the rest. Its requests are counted as `keeper` (`quota.CALLER`); a base tip it already
+steps a person waits for keep the rest; while operations of the pipeline wait for GitHub (its quota, or GitHub that did
+not answer) it does nothing either (`skipped reason=github_waiting`), so after a reset those steps ask first. Its
+requests are counted as `keeper` (`quota.CALLER`); a base tip it already
 acted on and told the session about costs one ref read per round, which GitHub answers with `304` and does not count
 while the ref is unchanged (`quota.ResponseCache`); the contents of a merge come from the base's kept archive when more
 than a few are missing (`merge_base.fill`).
@@ -147,6 +153,7 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.deliver import HOLD_S
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
@@ -163,7 +170,7 @@ CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
 FINDINGS = "findings"
 """A clean base with a finding of the branch's migrations the keeper renames nothing for (step 4b): told, never merged
-(runner migration `0059_keeper_findings`)."""
+(runner migration `0061_keeper_findings`)."""
 FORKED = "forked"
 """The key of the notice of a conflict GitHub reports for a pull request from a fork (step 7): its row is `conflict`."""
 QUIET = "quiet"
@@ -475,7 +482,8 @@ async def merge_commit(
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
-        body = {"content": base64.b64encode(found.store.read(sha)).decode("ascii"), "encoding": "base64"}
+        content = await bulkio.run(found.store.read, sha)
+        body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
         answer = await client.request("POST", f"/repos/{repo}/git/blobs", body=body)
         if ops.obj(answer.data).get("sha") != sha:
             raise Skip("blob_mismatch")
@@ -554,15 +562,17 @@ async def _marker(env: SessionEnv, session_id: str) -> int:
 
 
 async def _interrupted(deliverer: Any, session_id: str, marker: int | None) -> bool:
-    """A prompt waits for the session or arrived since `marker` (None: not compared), or the session left `idle`/
-    `suspended`: the keeper gives way (module docstring)."""
+    """A prompt waits for the session - routed to it, or stored for its task and not routed yet (its routing follows
+    within `HOLD_S`) - or arrived since `marker` (None: not compared), or the session left `idle`/`suspended`: the
+    keeper gives way (module docstring)."""
     env: SessionEnv = deliverer.env
     if session_id in deliverer.wanted:
         return True
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         rows = await queue.open_rows(conn, session_id)
-    if session is None or session.state not in ACTIVE or rows:
+        coming = session is not None and await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+    if session is None or session.state not in ACTIVE or rows or coming:
         return True
     return marker is not None and await _marker(env, session_id) != marker
 
@@ -729,19 +739,30 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
 # -- notice ----------------------------------------------------------------------------------------------------------
 
 
-async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
-    """Hand the notice to the session (module docstring, "The notice"); False when it must wait for a later round."""
+async def _notice_vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session when a notice may be handed over now - resumed for it when it was suspended -,
+    else None (module docstring, "The notice")."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     if session is None or session.state not in ACTIVE or credit.deferred(env, session):
-        return False
+        return None
+    if await _interrupted(deliverer, session_id, None):
+        # a prompt of a person waits: the delivery resumes the session for it and hands it over first; the notice
+        # follows in a later round (before, the keeper resumed for its notice and the instruction was lost)
+        return None
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
     if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:
-        return False
+        return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)
-    row = None if current is None else await vm_running(env, current)
+    return None if current is None else await vm_running(env, current)
+
+
+async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
+    """Hand the notice to the session (module docstring, "The notice"); False when it must wait for a later round."""
+    env: SessionEnv = deliverer.env
+    row = await _notice_vm(deliverer, session_id)
     if row is None:
         return False
     try:
@@ -906,6 +927,8 @@ async def _client_data(
 async def keep(deliverer: Any, item: Candidate) -> str | None:
     """One candidate (module docstring, "One round"); the outcome acted on, None for nothing new."""
     env: SessionEnv = deliverer.env
+    if _github_waiting(env.context):
+        raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
     async with env.transaction() as conn:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
@@ -1100,6 +1123,14 @@ async def _settled(
     if credit.deferred(env, session):
         return True, None  # never merged over a session that cannot be told: the first round after the pause acts
     return False, None
+
+
+def _github_waiting(context: Any) -> bool:
+    """Operations of the daemon's pipeline wait for GitHub (its quota or an answer, `Pipeline.github_waiting`)."""
+    from agent_runner.operations.pipeline import existing  # noqa: PLC0415 - the pipeline imports this package
+
+    pipeline = existing(context)
+    return pipeline is not None and pipeline.github_waiting()
 
 
 async def _untold_merge(deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull) -> bool:

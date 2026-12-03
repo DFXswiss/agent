@@ -2,6 +2,7 @@
 // never taken over from an earlier task (E-32) – lists the hub's catalogue with the titles in the user's language and
 // the summary as help text. A mode whose needed modes are not chosen says so and offers to choose them together in one
 // click (E-05); nothing is added without that click. Shown only when the hub offers modes.
+import '../../core/i18n/lazy/modes';
 import { useId } from 'react';
 import { missingNeeds, modeTitle, withNeeds } from '../../core/modes/modes';
 import { useI18n } from '../i18n';

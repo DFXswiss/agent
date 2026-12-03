@@ -1036,8 +1036,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zwingend ein Fable 5.2 agent bauen, er soll sich dabei ansehen was agent kann und selber entscheiden wir man das am
   besten vermakrtet und präsentiert“
 - **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran. Einzelheiten: Auslegung [A23](#a-23).
-- **Umsetzung:** in Arbeit – Aufgabe auf agent mit Fable 5.2. Die Plattform kennt noch keine Modellwahl je Task; das
-  Modell kam über die Modellvorgabe des Auftraggebers, die Sitzung hat es bestätigt.
+- **Umsetzung:** teils – die Seite ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page));
+  der Weg in die App liegt unter `/app`. Wer sie mit welchem Modell baut, regelt seit 2026-12-03 [E-53](#e-53); die
+  Überarbeitung mit Fable 5.2 ist offen. Die Plattform kennt noch keine Modellwahl je Task.
 
 <a id="e-43"></a>
 
@@ -1227,8 +1228,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Organisation für alle Aufgaben unbrauchbar.
 - **Umsetzung:** teils – ein zertifiziertes Plattform-Gerät tritt jeder Organisation mit Plattformzugang von selbst
   bei, bekommt deren Schlüssel über den bestehenden Abgleich und nimmt Sitzungen nach freiem Platz auf, ohne
-  Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); jede Stelle, die
-  heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); der
+  Plattform-Schlüssel ([ADR-470](adr/470-platform-key.md)) gibt jedem Plattform-Gerät die Zugangsdaten jeder Person
+  ohne Handgriff; jede Stelle, die heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-51"></a>
 
@@ -1284,6 +1286,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
   wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
+
+<a id="e-53"></a>
+
+### E-53 – Die Landing-Page entsteht zuerst mit Opus 5.5, Fable 5.2 verbessert sie danach
+
+- **Datum:** 2026-12-03
+- **Regel:** Die Landing-Page von [E-42](#e-42) wird mit dem Modell Opus 5.5 fertiggestellt; danach überarbeitet sie
+  ein Agent mit Fable 5.2 in einer eigenen Aufgabe.
+- **Wortlaut:** „mach es mit opus fertig, danach soll wenn der pr merged ist fable es nochmals verbessern“
+- **Bezug:** ändert [E-42](#e-42) („Bauen muss sie ein Agent mit dem Modell Fable 5.2“): Fable 5.2 baut nicht die
+  erste Fassung, sondern verbessert die fertige Seite; dass dieser Agent sich ansieht, was agent kann, und selbst
+  entscheidet, wie man es vermarktet und präsentiert, gilt für die Überarbeitung weiter.
+- **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
+  Überarbeitung mit Fable 5.2 ist offen.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -1447,9 +1463,9 @@ Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
 | [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator | Eine Person schaltet eine Arbeitsweise im Web ein. Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3). Der gehostete Orchestrator darf aber keine Operation ausführen ([ADR-320](adr/320-hosted-orchestrator.md) §3) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt). Auflistung, Ausschalten und Weitergeben sind freigegeben. Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web. Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene. Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten. (B) Die Ausnahme bleibt dauerhaft. Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49) | Entscheid des Owners offen |
-| [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät | Persönliche Zugangsdaten (GitHub-Konten, Claude-Abo, API-Schlüssel) liegen unter dem Credential-Schlüssel `CK` ihres Benutzers. Ein neues Gerät bekommt `CK` erst, wenn ein Halter – Browser oder Agent des Benutzers oder ein Gerät, das `CK` schon hat – ihn beim nächsten Abgleich für das Gerät einpackt ([spec/04-crypto.md](spec/04-crypto.md) §5.2a und §6.3, W2). Bis dahin fehlen sie dort, und Sitzungen des Benutzers warten auf diesem Gerät, ohne dass jemand den Grund sieht (so am 2026-12-02 mit dem zweiten Gerät) | Paket noch nicht vergeben |
-| [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3: Wer per `admit` aufgenommen wurde, hat nicht zugestimmt; die Geräte dieser Organisation bekommen seinen `CK` nie (W2 für `cred` nur in Organisationen, in denen der Benutzer zugestimmt hat, [spec/04-crypto.md](spec/04-crypto.md) §6.3). Seine eigenen Zugangsdaten sind dort nicht verfügbar, bis er selbst beitritt. Das widerspricht E-50 direkt | Entscheid des Owners (Zustimmung oder überall verfügbar), dann Paket |
-| [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien | Paket noch nicht vergeben |
+| [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät | teils – Plattform-Geräte: jeder `CK`, den irgendein Plattform-Gerät hält, wird für den Plattform-Schlüssel eingepackt, und jedes zertifizierte Plattform-Gerät öffnet ihn sofort ([ADR-470](adr/470-platform-key.md), [spec/04-crypto.md](spec/04-crypto.md) §4.15). Offen: `CK` einer Person, den noch kein Plattform-Gerät hält, packt erst der Browser bzw. das Agent-Werkzeug der Person ein (ADR-470 §6 b); Geräte einer Organisation bekommen `CK` weiter nur über einen Halter (W2) | ADR-470 Schritt b |
+| [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
+| [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

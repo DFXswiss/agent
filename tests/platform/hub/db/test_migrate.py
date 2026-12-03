@@ -34,6 +34,8 @@ from tests.platform.hub.conftest import HubDatabase
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 COUNT = len(load_migrations(MIGRATIONS))
 """The number of migrations the package ships; test files are numbered after them."""
+ID = 20261203101530
+"""An ID of ADR-504: the UTC time a migration was created."""
 
 
 def _name(offset: int, name: str) -> str:
@@ -53,6 +55,16 @@ def _versions(db: HubDatabase) -> list[tuple[Any, ...]]:
         return admin.execute("SELECT version, name, checksum FROM hub.schema_version ORDER BY version").fetchall()
 
 
+def _version_type(db: HubDatabase) -> str:
+    with db.admin() as admin:
+        row = admin.execute(
+            "SELECT data_type FROM information_schema.columns"
+            " WHERE table_schema = 'hub' AND table_name = 'schema_version' AND column_name = 'version'"
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
 def _schema_exists(db: HubDatabase) -> bool:
     with db.admin() as admin:
         row = admin.execute("SELECT count(*) FROM pg_namespace WHERE nspname = 'hub'").fetchone()
@@ -64,7 +76,8 @@ def _schema_exists(db: HubDatabase) -> bool:
 
 def test_the_package_migrations_are_a_gapless_series() -> None:
     migrations = load_migrations()
-    assert [m.version for m in migrations] == list(range(1, len(migrations) + 1))
+    numbered = [m.version for m in migrations if not m.is_id]
+    assert numbered == list(range(1, len(numbered) + 1))
     first = migrations[0]
     assert (first.version, first.name) == (1, "hub")
     assert first.checksum == hashlib.sha256((MIGRATIONS / "0001_hub.sql").read_bytes()).hexdigest()
@@ -105,6 +118,21 @@ def test_pending_refuses_unknown_or_changed_versions() -> None:
         with pytest.raises(MigrationChecksumMismatch) as caught:
             pending(files, applied)
         assert caught.value.code == "migration_checksum_mismatch"
+
+
+def test_pending_takes_the_applied_versions_as_a_set() -> None:
+    # ADR-504 section 3: an ID may be applied after a newer one (a late migration); numbers stay a prefix.
+    files = [
+        Migration(1, "hub", "", "a" * 64),
+        Migration(ID, "early", "", "b" * 64),
+        Migration(ID + 5, "later", "", "c" * 64),
+    ]
+    assert pending(files, [(1, "hub", "a" * 64), (ID + 5, "later", "c" * 64)]) == [files[1]]
+    assert pending(files, [(ID + 5, "later", "c" * 64), (ID, "early", "b" * 64), (1, "hub", "a" * 64)]) == []
+    with pytest.raises(MigrationChecksumMismatch):
+        pending(files, [(ID, "early", "b" * 64)])
+    with pytest.raises(MigrationChecksumMismatch):
+        pending(files, [(1, "hub", "a" * 64), (ID + 5, "other", "c" * 64)])
 
 
 # --- MIG-01 ----------------------------------------------------------------------------------------------------------
@@ -175,6 +203,65 @@ def test_bad_files_fail_step_files(hub_db: HubDatabase, tmp_path: Path) -> None:
     assert run_migrate(hub_db.migrate_env(), directory=directory) == ("failed files", 1)
     (directory / _name(1, "latin")).unlink()
     (directory / _name(3, "gap")).write_text("SELECT 1;")
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == ("failed files", 1)
+    assert not _schema_exists(hub_db)
+
+
+# --- IDs (ADR-504) ---------------------------------------------------------------------------------------------------
+
+
+def test_an_id_migration_applies_after_the_numbers_on_a_fresh_database(hub_db: HubDatabase, tmp_path: Path) -> None:
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_id_note.sql").write_text(
+        f"-- {ID}_id_note: a column\n-- requires: 0001_hub\nALTER TABLE hub.principal ADD COLUMN id_note text NULL;\n"
+    )
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+    assert _versions(hub_db)[-1][:2] == (ID, "id_note")
+    assert _version_type(hub_db) == "bigint"
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"unchanged {COUNT + 1}", 0)
+
+
+def test_a_fresh_database_with_numbers_only_is_widened_too(hub_db: HubDatabase) -> None:
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {COUNT}", 0)
+    assert _version_type(hub_db) == "bigint"
+
+
+def test_an_integer_version_column_is_widened_on_an_unchanged_run(migrated_db: HubDatabase) -> None:
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE integer")
+    assert _version_type(migrated_db) == "integer"
+    assert run_migrate(migrated_db.migrate_env()) == (f"unchanged {COUNT}", 0)
+    assert _version_type(migrated_db) == "bigint"
+    with migrated_db.admin() as admin:
+        privilege = "SELECT has_table_privilege(%s, 'hub.schema_version', 'SELECT')"
+        assert admin.execute(privilege, (migrated_db.writer_role,)).fetchone() == (True,)
+
+
+def test_an_integer_column_is_widened_before_the_first_id_migration(migrated_db: HubDatabase, tmp_path: Path) -> None:
+    # A hub of the release before ADR-504: numbers applied into an `integer` column, now an ID is pending.
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE integer")
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_first.sql").write_text("SELECT 1;\n")
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+    assert _versions(migrated_db)[-1][:2] == (ID, "first")
+    assert _version_type(migrated_db) == "bigint"
+
+
+def test_a_late_id_applies_after_a_newer_one(migrated_db: HubDatabase, tmp_path: Path) -> None:
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID + 5}_newer.sql").write_text("SELECT 1;\n")
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+    # Another branch merged an ID created earlier: existing databases apply it after the newer one.
+    (directory / f"{ID}_older.sql").write_text("ALTER TABLE hub.principal ADD COLUMN late_note text NULL;\n")
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 2}", 0)
+    assert [row[0] for row in _versions(migrated_db)][-2:] == [ID, ID + 5]
+
+
+def test_an_unmet_requirement_fails_step_files(hub_db: HubDatabase, tmp_path: Path) -> None:
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_needs.sql").write_text(f"-- requires: {ID + 1}_later\nSELECT 1;\n")
+    (directory / f"{ID + 1}_later.sql").write_text("SELECT 1;\n")
     assert run_migrate(hub_db.migrate_env(), directory=directory) == ("failed files", 1)
     assert not _schema_exists(hub_db)
 

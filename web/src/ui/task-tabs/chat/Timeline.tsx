@@ -13,6 +13,7 @@
 // file change, runs of tool calls folded into one `tool-group` row and a `turn` row
 // after each finished turn (`core/chat/claude.ts`), one blank line between the items as Claude Code leaves it, a
 // subagent's items indented by two columns per level without a frame, an unverifiable item as a dim line.
+import '../../../core/i18n/lazy/chat-list';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { deliveredOrder, editedFiles, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';

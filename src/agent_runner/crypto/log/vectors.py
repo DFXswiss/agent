@@ -512,7 +512,7 @@ def agents_builder() -> LogBuilder:
     """A log with agents (ADR-082): alice creates the org through her agent `bot`, which then works with her admin
     rights; bob accepts through his agent `bot2`; carol adds `bot3` herself, removes it, and `bot4` adds itself with
     the next generation; bob's `bot5` replaces `bot2`; bob is removed (with `bot5`) and rejoins through `bot5`; `bot4`
-    leaves and the pending rotations are done."""
+    leaves and the pending rotations are done; bob confirms the org (`trust`, ADR-082 section 9.1 as amended)."""
     log = LogBuilder()
     log.genesis(agent="bot")  # 0 (signed by bot, adds bot gen 1)
     log.add("wg_create", "bot", wg=W1, epoch=1)  # 1 (alice gets write on W1)
@@ -534,10 +534,11 @@ def agents_builder() -> LogBuilder:
     log.add("remove", "bot4", subject=pid("bot4"))  # 17 (the agent leaves: rotation pending)
     log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=2)  # 18
     log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=2)  # 19
+    log.add("trust", "bob", subject=pid("bob"))  # 20 (bob confirms the org himself)
     return log
 
 
-AGENTS_COUNT = 20
+AGENTS_COUNT = 21
 ORG_B = pid("org/b")
 WB = pid("wg/b")
 
@@ -2760,6 +2761,12 @@ def build_wraps() -> Json:
             "agents": agents.entries,
             "agents_other_org": other.entries,
             "edge_agent": agent_section.pop("edge_agent"),
+            "agents_self_added": agent_section.pop("agents_self_added"),
+            "agents_repaired": agent_section.pop("agents_repaired"),
+            "agents_trusted": agent_section.pop("agents_trusted"),
+            "agents_join_revoked": agent_section.pop("agents_join_revoked"),
+            "agents_trust_kept": agent_section.pop("agents_trust_kept"),
+            "agents_other_org_gen3": agent_section.pop("agents_other_org_gen3"),
             **{name: log.entries for name, log in revocation_logs.items()},
             "support": support_builder().entries,
         },
@@ -2789,11 +2796,52 @@ def build_wraps() -> Json:
     }
 
 
+def _confirmation_logs(ctx: Context, agents: LogBuilder) -> list[tuple[str, int, LogBuilder]]:
+    """The logs of the explicit confirmation (ADR-082 section 9.1 as amended), each `(name, length, builder)`, also kept
+    in `ctx.logs`."""
+    # the org `bot` joined for alice after `bot6` superseded it (section 9.1 as amended): neither the successor adding
+    # itself nor alice's re-pair batch confirms that membership; only her explicit `trust` does
+    self_added = agents.copy()
+    self_added.agent_add("bot6", "bot6", "alice", 2)  # 20
+    repaired = agents.copy()
+    repaired.agent_add("alice", "bot6", "alice", 2)  # 20
+    trusted = self_added.copy()
+    trusted.add("trust", "bot6", subject=pid("alice"))  # 21, by her current agent for her
+    # ...until the confirming agent `bot6` is superseded as well (`bot7` of generation 3 in the other org)
+    third = other_org_builder()
+    third.agent_add("alice", "bot7", "alice", 3)  # 2
+    # alice removed `bot` herself (the clean-up), added `bot6` and then confirmed the org: the removal blocks nothing
+    revoked_join = agents.copy()
+    revoked_join.add("remove", "alice", subject=pid("bot"))  # 20
+    revoked_join.agent_add("alice", "bot6", "alice", 2)  # 21
+    revoked_join.add("trust", "alice", subject=pid("alice"))  # 22
+    # alice confirmed the org herself; `bot`, superseded elsewhere but still active here, signs `trust` as well: her own
+    # confirmation stays, so the device stays a reader
+    kept = agents.copy()
+    kept.add("trust", "alice", subject=pid("alice"))  # 20
+    kept.add("trust", "bot", subject=pid("alice"))  # 21
+    found = [
+        ("agents_self_added", AGENTS_COUNT + 1, self_added),
+        ("agents_repaired", AGENTS_COUNT + 1, repaired),
+        ("agents_trusted", AGENTS_COUNT + 2, trusted),
+        ("agents_other_org_gen3", 3, third),
+        ("agents_join_revoked", AGENTS_COUNT + 3, revoked_join),
+        ("agents_trust_kept", AGENTS_COUNT + 2, kept),
+    ]
+    for name, _count, builder in found:
+        ctx.logs[name] = builder.entries
+    return found
+
+
 def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tuple[Json, list[Json]]:
     """log-wraps.json, ADR-082: wraps to and by agents, credential readers over two logs, catch-up of agents."""
     founder = sig_pk("alice")
     agents_ref = {"log": _ref("agents", AGENTS_COUNT), "founder": founder}
     other_ref = {"log": _ref("agents_other_org", 2), "founder": founder}
+    confirmation = _confirmation_logs(ctx, agents)
+    self_added_ref, repaired_ref, trusted_ref, third_ref, revoked_join_ref, kept_ref = (
+        {"log": _ref(name, count), "founder": founder} for name, count, _builder in confirmation
+    )
 
     def args(wrapper: str, scope: str, scope_id: str, epoch: int, recipient: str, **extra: object) -> Json:
         wrapped = make_wrap(wrapper, scope, scope_id, epoch, recipient)
@@ -2817,6 +2865,9 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         ("cred_owner_for_its_agent", cred("alice", "bot", [agents_ref])),
         ("cred_agent_for_device", cred("bot", "device", [agents_ref])),
         ("cred_superseding_agent", cred("alice", "bot6", [agents_ref, other_ref])),
+        ("cred_device_of_org_the_user_confirmed", cred("alice", "device", [trusted_ref, other_ref])),
+        ("cred_device_of_org_confirmed_after_the_clean_up", cred("alice", "device", [revoked_join_ref, other_ref])),
+        ("cred_device_kept_when_the_old_agent_signs_trust", cred("alice", "device", [kept_ref, other_ref])),
     ):
         ctx.run("check_cred_wrap", case)
         cred_valid.append({"name": name, "args": case})
@@ -2850,6 +2901,24 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             "wrap_unauthorized",
         ),
         neg(
+            "cred_no_consent_after_the_successor_adds_itself",
+            "check_cred_wrap",
+            cred("alice", "device", [self_added_ref, other_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
+            "cred_no_consent_after_the_re_pair_batch",
+            "check_cred_wrap",
+            cred("alice", "device", [repaired_ref, other_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
+            "cred_no_consent_once_the_confirming_agent_is_superseded",
+            "check_cred_wrap",
+            cred("alice", "device", [trusted_ref, third_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
             "cred_left_agent_is_no_reader",
             "check_cred_wrap",
             {**cred("carol", "bot4", [agents_ref]), "wrap": make_wrap("carol", "cred", pid("carol"), 1, "bot4")},
@@ -2861,6 +2930,12 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         for logs, owner in (
             ([agents_ref], "alice"),
             ([agents_ref, other_ref], "alice"),
+            ([self_added_ref, other_ref], "alice"),
+            ([repaired_ref, other_ref], "alice"),
+            ([trusted_ref, other_ref], "alice"),
+            ([trusted_ref, third_ref], "alice"),
+            ([revoked_join_ref, other_ref], "alice"),
+            ([kept_ref, other_ref], "alice"),
             ([agents_ref], "bob"),
             ([agents_ref], "carol"),
         )
@@ -2928,6 +3003,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             ],
         },
         "edge_agent": edge_agent.entries,
+        **{name: builder.entries for name, _count, builder in confirmation},
     }
     return section, invalid
 

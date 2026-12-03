@@ -102,7 +102,10 @@ Model access with fallback (KOR-50, migration `0025_model_fallback`,
 default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
 timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
 `model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
-record continues by itself).
+record continues by itself). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
+`session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
+the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
+`working/github_wait` with that time.
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);
@@ -165,6 +168,7 @@ main session failed and no retry is pending; `closed` only by user action.
 |---|---|---|
 | `context_object` | `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id` (a main session), `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL, `kind` CHECK in (`context`,`log`) default `context` (KOR-43: a log of a test run or work VM job, ADR-080 §3; listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; logs are pruned beyond `AGENT_HUB_LOG_KEEP` per task and have their own org quota) | `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set. Only complete objects are listed or downloaded. Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 3) they are deleted at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1); a checkpoint holds the transcript, a git reference (`git.json`) and only what git does not hold (the runner leaves out the files of the pushed commit it knows); the checkpoints of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days ago are deleted by the job `storage.context_retention`; uploads without a chunk for 6 h are deleted by the job `contexts.expire`. Quota sums count every object of the org |
 | `context_chunk` | (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea | ciphertext only; inside the transactional backup |
+| `context_start_failure` (migration `0073_context_start_failures`) | `session_id` uuid PK, `task_id` uuid, `object_id` uuid (index on both), `failed_at` timestamptz | a main session whose start failed (`sandbox_failed`, `agent_start_failed`) before the agent it restored from checkpoint `object_id` ran, as its runner reported it (`restored_object`); the device state then does not offer that checkpoint to the task's next main session, and never after two rows (`agent_hub.contexts.start_failures`); no foreign key, rows go with their task; in the org export by task |
 | `browser_watch` (UNLOGGED, KOR-44) | (`session_id`, `instance` text) PK, `until` timestamptz, `kbps` integer | the watch lease of one hub process for a session's platform browser (13-work-vm.md §13.6): written when the process's first stream watches, renewed every 10 s (`until` = now + 30 s), deleted when its last watching stream ends; not backed up |
 | `browser_live` (UNLOGGED, KOR-44) | `session_id` uuid PK, `browser_id` text, `seq` bigint, `frame` jsonb (sealed frame, `04-crypto.md` §4.13), `received_at` | the latest live frame of a watched session only (overwritten per frame, deleted with the last valid lease); ciphertext only; frequent updates of rows up to 512 KiB rely on autovacuum (unlogged, never in a backup) |
 | `pr_link` | (`wg_id`,`epoch`,`tag`) PK, `task_id` → `task` on delete cascade, `session_id` NULL, `created_at`, `sealed` text NULL (KOR-48), `linked_by` uuid NULL (KOR-48); CHECK exactly one of `session_id`, `linked_by`; index `pr_link_list` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC) | opaque HMAC tag of a pull request (repository and number never reach the hub); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1). `sealed`: the AEAD body naming the pull request (`04-crypto.md` §4.11a; 379 b64u characters, NULL for a link an older runner registered); `session_id`: the session whose device registered it after `github.create_pull_request`; `linked_by`: the user who linked it by its address (migration `0028_pr_index`). The only table matching the "no pull-request table" guard of ADR-014 |
@@ -228,7 +232,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 
 | Table | Columns | Notes |
 |---|---|---|
-| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text, `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL | raw, kept 7 h (HOT-37, ADR-111 §3) |
+| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart: `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint, `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration `0072_sample_vm_values`) | raw, kept 7 h (HOT-37, ADR-111 §3) |
 | `metric_rollup` | same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters | kept 90 days; built every 5 min |
 | `metric_rollup_cursor` | `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL | how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`) |
 | `metric_total` | (`entity_kind`,`entity_id`) PK, `entity_kind` CHECK in (`session`,`workvm`); `session_id` uuid, `task_id` uuid (indexed); `samples` bigint (≥ 1), `measured_seconds` bigint, `cpu_seconds` bigint, `cpu_core_seconds` double precision NULL, `cpu_peak` real NULL, `mem_seconds` bigint, `mem_byte_seconds` double precision NULL, `mem_peak_bytes` bigint NULL, `first_at`, `last_at` timestamptz, `net_tx_last` bigint NULL (≥ 0) | the CPU and memory of a session or work VM folded from its final rollups by the rollup pass (ADR-477 §2): covered seconds 15 s per sample, at most 300 s per bucket; the integrals are the bucket averages times the seconds they cover; NULL = never measured. A work VM belongs to the session of its newest raw sample. `net_tx_last`: the newest egress counter folded, where the next fold's egress continues (ADR-477 §7). Kept after the rollups (migration `0070_task_consumption`) |
@@ -291,7 +295,7 @@ wipe never changes the identity (legacy rule).
 
 | Table | Columns | Notes |
 |---|---|---|
-| `scope_key` | (`scope`,`scope_id`,`epoch`) PK, `key_ct` bytea (AES-GCM under the storage key), `source` CHECK in (`package`,`wrap`), `created_at` | |
+| `scope_key` | (`scope`,`scope_id`,`epoch`) PK, `scope` CHECK in (`org`,`wg`,`cred`,`platform`), `key_ct` bytea (AES-GCM under the storage key), `source` CHECK in (`package`,`wrap`,`former_agent`,`platform`), `created_at`, `wrapped_by` uuid NULL, `wrapper_seq` bigint NULL (both set or both NULL) | `wrapped_by`, `wrapper_seq`: the platform device that sealed a user's `CK` for the platform key and the platform-log `seq` of its certification (scope `cred`, source `platform` only; the device drops the key once that certification is no longer valid, also after a new certification of the same device, ADR-470, runner migration `0065_scope_key_wrapper`, which deletes such keys stored before it so that they are taken again with their wrapper) |
 | `log_entry` | (`org_id`,`seq`) PK, `entry_text`, `entry_hash` | verified copy; `log_head` (`org_id` PK, `seq`, `hash`) |
 | `platform_log_entry` | `seq` PK, `entry_text`, `entry_hash` | |
 | `outbox` | `origin_seq` bigint PK (gapless, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`), `body_ct` bytea (item body as plaintext JSON encrypted with the storage key), `sealed` jsonb NULL (for `event`: the sealed event, stored at the first push attempt and reused for every retry; replaced only after `status:"reseal"`), `created_at`, `pushed_at` NULL | operation registrations, credentials and device responses use their own endpoints (`03-api.md` §6.1), never the outbox; after a store wipe numbering continues at `last_origin_seq + 1` from `GET /v1/device/state`; acknowledged items older than 1 h are deleted (a prefix only, the newest item stays; KOR-03, `05-runner.md` §2.3); events that cannot be sealed yet wait in `outbox_held` (ADR-047) |
@@ -335,19 +339,19 @@ addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of 
 (migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
 `agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5), and
 `vm_cordon` – the workgroup VMs an operator closed for new sessions with `agent-runner vm cordon`, `(vm_id,
-cordoned_at)`, removed by `vm uncordon` or once the VM is deleted or replaced (migration `0058_vm_cordon`, ADR-075
+cordoned_at)`, removed by `vm uncordon` or once the VM is deleted or replaced (migration `0060_vm_cordon`, ADR-075
 addendum 10, `05-runner.md` §3.3); ADR-110 §6
 (migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
 only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_keeper` – one row per session, pull
 request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
-0057 `merging` while it moves the branch, since migration `0059_keeper_findings` `findings` for a finding of the branch's
+0057 `merging` while it moves the branch, since migration `0061_keeper_findings` `findings` for a finding of the branch's
 migrations the keeper renames nothing for; since ADR-497 a clean base without a finding of the branch's migration
 numbers gets no row), the merge commit, the conflicting paths, when the notice was handed over and, since migration
-`0059_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`), and the cause
+`0061_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`), and the cause
 `branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
-`0058_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
+`0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
-named in the answer and, since migration `0060_moved_target_turn_start`, the start of the turn the check read and
+named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks) and added columns are listed in
@@ -373,10 +377,10 @@ keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{r
 
 | Item | Hub | Runner | Guest |
 |---|---|---|---|
-| Location | `src/agent_hub/db/migrations/NNNN_<name>.sql` | `src/agent_runner/store/migrations/NNNN_<name>.sql` | `src/agent_guest/schema.sql` (+ `PRAGMA user_version`) |
+| Location | `src/agent_hub/db/migrations/<version>_<name>.sql`: `NNNN` numbered until the switch of ADR-504, then a 14-digit ID (`scripts/new_migration.py`); rules in `agent_hub.db.migration_files` | `src/agent_runner/store/migrations/<version>_<name>.sql` (same rules, `agent_runner.store.migration_files`, a byte copy) | `src/agent_guest/schema.sql` (+ `PRAGMA user_version`) |
 | Tool | `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout) | applied by `agent-runner` at start under advisory lock `742180200` | applied by `agent-guest` at start |
-| Version table | `hub.schema_version(version int PK, name, checksum text, applied_at)` | `runner.schema_version` (same) | `user_version` |
-| Rules | forward-only; checksum of applied files must match (`migration_checksum_mismatch`); a migration never edits an applied file; every migration has a test that applies it on the previous schema with fixtures | same | the golden image version pins the schema; a new schema needs a new golden image |
+| Version table | `hub.schema_version(version bigint PK, name, checksum text, applied_at)`; `agent-hub migrate` widens an `integer` column itself (ADR-504 §3) | `runner.schema_version` (same; created as `bigint`, an older `integer` column widened) | `user_version` |
+| Rules | forward-only; the applied versions are a set: every applied row needs a file with the same version, name and checksum (`migration_checksum_mismatch`), pending migrations run in version order, a pending number must be newer than every applied version, a pending ID may be older (a late migration); `-- requires: <stem>` headers name an older migration of the same series; a migration never edits an applied file; every migration has a test that applies it on the previous schema with fixtures | same, with version and checksum compared and `migration_unknown` for an applied version without a file | the golden image version pins the schema; a new schema needs a new golden image |
 | Output | one line: `applied <n>`, `unchanged <n>` or `failed <step>`; never database error text (legacy rule) | same | log line |
 
 Test databases: `AGENT_HUB_TEST_POSTGRES` (fixture creates `t_hub_<hex>` with owner/writer roles, pattern of

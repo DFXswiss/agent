@@ -621,11 +621,16 @@ session puts there itself is its own business (addendum 1).
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests. Until then the user ends the VM by stopping the session (`session_ended`). Live CPU, RAM,
   disk and network of the VM belong to the monitoring view (section 7, device → VM → session).
-- Monitoring (stage b, KOR-29 decisions MON-1…3): the runner samples every `starting`/`running` work VM each round as
-  entity kind `workvm` with `session_id` (its own session, else the requesting session); the hub stores it with its
+- Monitoring (stage b, KOR-29 decisions MON-1…3): the runner samples every work VM that is not deleted each round as
+  entity kind `workvm` with `session_id` (its own session, else the requesting session) and its vCPUs (`cpus`); only a
+  `starting`/`running` one has host values and a runtime, a stopped one carries its sizes for the platform overview
+  (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
-  below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
+  below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts). The memory inside a
+  running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
+  `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat` (2 s; ADR-059 addendum 7: operational
+  numbers only, nothing installed or watched inside the VM).
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
