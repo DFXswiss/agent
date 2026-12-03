@@ -106,7 +106,8 @@ copy_repo() {
   tarball=$(mktemp -t guest-ci.XXXXXX)
   COPYFILE_DISABLE=1 tar -C "$repo" --exclude '__pycache__' --exclude '.coverage' --exclude '.coverage.*' \
     -czf "$tarball" \
-    pyproject.toml README.md LICENSE .coveragerc-platform contracts src tests/platform
+    pyproject.toml README.md LICENSE .coveragerc-platform contracts src tests/platform \
+    images/files/usr/local/lib/agent-guest
   limactl copy "$tarball" "$vm:/tmp/guest-ci-src.tgz"
   rm -f "$tarball"
   in_vm sudo bash -euo pipefail -c "rm -rf $guest_repo && mkdir -p $guest_repo && \

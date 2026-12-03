@@ -289,6 +289,10 @@
           ],
           "description": "who booked a closed task as completed (HOT-53): a person, the system after its pull requests ended, or its own agent; absent while the task is open and for a task closed before the hub recorded it"
         },
+        "consumption": {
+          "$ref": "#/$defs/task_consumption_figures",
+          "description": "the task's consumption figures (ADR-477 section 4); only in a task list ordered by one of them"
+        },
         "no_pr_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "the \"no PR\" mark (contracts/changes/DRAFT-PR.md): the earliest first change of a repository the task's sessions reported without a known pull request, plus ten minutes; the task list shows \"No PR\" from this time on; absent while none is reported, for a closed task and while the task has a linked pull request that is open or merged"
@@ -307,6 +311,53 @@
         "closed_at",
         "main_session_id",
         "title_event_id"
+      ],
+      "additionalProperties": false
+    },
+    "task_consumption_figures": {
+      "type": "object",
+      "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds, null when never measured), memory_peak (bytes, null when never measured), runtime (milliseconds of the sessions), equivalent (the USD equivalent at market prices in micro-USD, ADR-477 section 7: a comparison value, never money spent); a null figure orders after every measured one",
+      "properties": {
+        "tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "core_time": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_peak": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runtime": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "equivalent": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "tokens",
+        "value",
+        "core_time",
+        "memory_peak",
+        "runtime",
+        "equivalent"
       ],
       "additionalProperties": false
     },

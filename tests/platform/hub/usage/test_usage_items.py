@@ -41,6 +41,24 @@ def test_usage_adds_the_delta_and_publishes_the_counters(meter: Meter, published
     assert {str(entry.audience.id) for entry in published.items() if entry.frame == "session"} == {meter.desk.org}
 
 
+def test_usage_counts_per_model(meter: Meter) -> None:
+    """ADR-477 section 1: the delta also counts for the request's model, else the session's; without either it counts
+    for no model (the consumption shows that rest as "model unknown")."""
+    _task, session = meter.session()
+    model_rows = (
+        "SELECT model_id, requests, input_tokens, cost_micro_usd FROM hub.usage_model_counter ORDER BY model_id"
+    )
+    assert meter.status("usage", usage_body(session, requests=1, cost_micro_usd=10)) == ("ok", None)
+    assert meter.rows(model_rows) == []
+    meter.execute("UPDATE hub.session SET model_id = 'claude-opus-5-5' WHERE id = %s", session)
+    assert meter.status("usage", usage_body(session, requests=2, cost_micro_usd=20)) == ("ok", None)
+    haiku = {**usage_body(session, requests=3, cost_micro_usd=30), "model": "claude-haiku-5-5"}
+    assert meter.status("usage", haiku) == ("ok", None)
+    assert meter.status("usage", usage_body(session, requests=4, cost_micro_usd=40)) == ("ok", None)
+    assert meter.rows(model_rows) == [("claude-haiku-5-5", 3, 100, 30), ("claude-opus-5-5", 6, 200, 60)]
+    assert meter.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(10,)]
+
+
 def test_usage_rights(meter: Meter) -> None:
     _task, foreign = meter.session(device=meter.scene.other_device)
     assert meter.usage(foreign) == ("rejected", "forbidden")

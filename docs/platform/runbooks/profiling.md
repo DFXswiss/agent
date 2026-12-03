@@ -7,6 +7,8 @@ Scope: taking a CPU profile of a guest VM's `agent_guest.control` or `agent_gues
 
 ## 1. Prerequisites
 
+Nothing in the guest VMs: no root or sudo of the Lima default user is needed for a guest target.
+
 - The platform role `operator` (the root key's command `grant-role operator --user ID`,
   [platform-root-key.md](platform-root-key.md) §3).
 - Guest VMs of a golden that has py-spy (guest 0.29.0 or newer; an older one answers `failed` `upstream_error`, log
@@ -16,10 +18,16 @@ Scope: taking a CPU profile of a guest VM's `agent_guest.control` or `agent_gues
   `/usr/local/libexec/agent-runner-profile/profile-runner` and the sudoers rule `/etc/sudoers.d/agent-runner-profile`.
   Check: `sudo -l -U <runner account>` lists exactly that wrapper.
 
-On the device itself the operator also has root in every guest VM (ADR-465 section 6): `limactl shell <vm> sudo
-/opt/agent-guest/bin/py-spy dump --pid <pid> --nonblocking` works by hand. Prefer the command below: it is journaled
-(who, target, mode, duration, result), bounded, one capture per process, never with local variables (never add
-`--locals` by hand either: it copies values such as tokens into the output), and it needs no shell on the device.
+The command below works on every device, with or without the operator's root in the guest VMs (runner setting
+`GUEST_OPERATOR_ROOT`, [runner-installation.md](runner-installation.md) §3a): the capture runs in the VM's control
+process, which is root, never through `sudo` of the Lima default user. It is journaled (who, target, mode, duration,
+result), bounded, one capture per process, never with local variables, and it needs no shell on the device.
+
+Only where the setting is `on` - platform devices by default (ADR-465 section 6 and its addendum) - does the operator
+also have root in every guest VM, so `limactl shell <vm> sudo /opt/agent-guest/bin/py-spy dump --pid <pid>
+--nonblocking` works by hand (never add `--locals`: it copies values such as tokens into the output). Where it is
+`off` there is no sudo rule for py-spy: a rule for the pinned binary could not keep `--locals` out (a sudoers argument
+pattern also matches further arguments) and could read any process of the VM, the sessions' too; use the command.
 
 ## 2. Take a profile
 

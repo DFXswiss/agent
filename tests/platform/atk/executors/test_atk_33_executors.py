@@ -96,6 +96,7 @@ ROUTES = {
         "GET /repos/{r}/compare/.+",
         "POST /repos/{r}/git/refs",
         "PATCH /repos/{r}/git/refs/heads/.+",
+        "GET /repos/{r}/commits/[0-9a-f]{40}",  # FIX-03: GitHub's verification of each new commit
     ),
 }
 

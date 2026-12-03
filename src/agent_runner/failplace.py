@@ -1,7 +1,8 @@
 """Where an exception came from, for a log line without secrets (HOT-59).
 
 `describe(exc)` names the type of an exception, its closed code (`RunnerError.code`, never its item name), the errno
-name of an `OSError` (`errno=EACCES`, never its path) and the place: the innermost `FRAMES` frames of its traceback as
+name of an `OSError` (`errno=EACCES`, never its path), `reason=threads_exhausted` for a failure to start a thread
+(`threads.exhausted`) and the place: the innermost `FRAMES` frames of its traceback as
 `file:line:function`, innermost first, joined by `<`. The file is the path below the package root (`agent_runner/...`,
 from the first segment that starts with `agent_`), else its base name: no home, volume or account appears. The message
 of the exception is never part of it (it may carry content, a path or a secret). `guarded` runs one pass of a daemon
@@ -17,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from pathlib import PurePath
 
+from agent_runner import threads
 from agent_runner.errors import RunnerError
 
 FRAMES = 6
@@ -140,11 +142,14 @@ async def guarded(
 
 
 def describe(exc: BaseException) -> str:
-    """`error=<type> [code=<code>] [errno=<name>] at=<place>` of `exc`, without its message."""
+    """`error=<type> [code=<code>] [errno=<name>] [reason=threads_exhausted] at=<place>` of `exc`, without its
+    message; `reason=threads_exhausted` when it (or its cause) is a failure to start a thread (`threads.exhausted`)."""
     parts = [f"error={type(exc).__name__}"]
     if isinstance(exc, RunnerError):
         parts.append(f"code={exc.code}")
     if isinstance(exc, OSError) and exc.errno is not None:
         parts.append(f"errno={errno.errorcode.get(exc.errno, exc.errno)}")
+    if threads.exhausted(exc):
+        parts.append("reason=threads_exhausted")
     parts.append(f"at={place(exc)}")
     return " ".join(parts)

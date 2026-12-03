@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+from agent_runner.bulkio import GrowingPool
 from tests.platform import threadcheck
 
 SPEC = textwrap.dedent(
@@ -96,6 +97,20 @@ def test_the_workers_of_module_executors_are_process_wide() -> None:
         assert threadcheck.surviving(frozenset(threading.enumerate())) == []
     finally:
         pool.shutdown()
+
+
+def test_the_threads_of_a_module_growing_pool_are_process_wide() -> None:
+    """The runner's pool for file work (`bulkio._pool`) keeps an idle thread for 30 s, longer than the grace time."""
+    pool = GrowingPool("hot15-growing", idle_s=60.0)
+    try:
+        pool.submit(lambda: None).result()
+        (worker,) = pool.threads
+        assert threadcheck.process_wide_workers([SimpleNamespace(pool=pool), object()]) == {worker}
+        before = frozenset(threading.enumerate()) - {worker}
+        assert threadcheck.surviving(before, grace_s=0.01) == [worker]
+    finally:
+        pool.shutdown()
+    assert pool.threads == set()
 
 
 def test_describe_names_the_thread_and_its_target() -> None:

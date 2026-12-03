@@ -1,0 +1,21 @@
+{
+  "currency": "USD",
+  "prices": [
+    {
+      "price_id": 1,
+      "resource": "vcpu",
+      "unit": "vcpu_hour",
+      "price_usd": "0.02290217",
+      "read_on": "2026-12-02",
+      "valid_from": "2026-12-02T00:00:00.000Z",
+      "created_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "in_force": {
+    "vcpu": 1,
+    "memory": null,
+    "disk": null,
+    "egress": null,
+    "mac": null
+  }
+}
