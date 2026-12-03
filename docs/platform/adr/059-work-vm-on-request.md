@@ -236,8 +236,9 @@ scans, no agent. What is measured are resource figures of the VM and of the plat
 kernel: every 15 s one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg` over the VM's control
 channel (`agent_runner/metrics/cpu.py`: the busy share of its vCPUs and of its job limit, the CPU pressure, the load),
 and for every job the memory and CPU time of its cgroup, the VM's `MemAvailable` and memory pressure sampled by the
-helper's supervisor every 5 s (`workvm-job`, "Memory timeline"), read once after the job ended. No command, output,
-file or address is read for this. Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10.
+helper's supervisor every 5 s (`workvm-job`, "Memory timeline"), read once after the job ended - also for the job of a
+CI check in its CI VM, which runs through the same helper (16-ci-runners.md §6.4). No command, output, file or address
+is read for this. Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10, 16-ci-runners.md §6.4.
 
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und
