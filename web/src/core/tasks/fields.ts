@@ -809,6 +809,34 @@ export async function checkUnique(context: TasksContext, query: Parameters<typeo
   if (!holders.complete) throw new SendError('unique_unchecked');
 }
 
+/**
+ * The check before `task` moves into `topic` (null: out of every topic, nothing to check; the same topic: none): the
+ * task keeps its values, so each unique text field of the target topic it holds a text of is checked against the
+ * tasks of that topic (`checkUnique`: `duplicate`, `unique_unchecked`). Only when the target topic has a unique text
+ * field are the task's own values read (`readTaskFields`); values that cannot be opened then cannot be checked
+ * (`unique_unchecked`) – the rule of the agent tool's `task edit --topic`.
+ */
+export async function checkMove(context: TasksContext, task: TaskRow, topic: string | null): Promise<void> {
+  if (topic === null || topic === taskTopic(task)) return;
+  await loadFieldDefs(context, task.org_id);
+  const unique = (selectDefsByTopic(task.org_id)(context.store.getState()).get(topic) ?? []).filter(
+    (def) => def.type === 'text' && def.unique === true,
+  );
+  if (unique.length === 0) return;
+  let set: TaskFieldSet;
+  try {
+    set = await readTaskFields(context, task);
+  } catch (failure) {
+    if (failure instanceof SendError && failure.code === 'fields_locked') throw new SendError('unique_unchecked');
+    throw failure;
+  }
+  const wgs = readableOf(context.store.getState(), task.org_id);
+  for (const def of unique) {
+    const value = set.values[def.id];
+    if (typeof value === 'string') await checkUnique(context, { wgs, topic, field: def.id, value, task: task.task_id });
+  }
+}
+
 /** The tasks among `values` (task ID → value) whose text another of them holds too (trimmed, any case). */
 export function duplicateTasks(values: Iterable<readonly [string, unknown]>): ReadonlySet<string> {
   const byText = new Map<string, string[]>();

@@ -6,13 +6,14 @@
 // - Sort by every column, ascending or descending (a click on the header: ascending, descending, none). Activity,
 //   creation and urgency descending are the hub's orders (the parent puts them into the list key, `hubOrder`); every
 //   other order sorts the loaded rows, with "Load all" (the bounded scan of ADR-086, with the count of loaded tasks).
-// - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); the title,
-//   GitHub organisation and repository are the dashboard's title search and GitHub filters (one control each, the
-//   dashboard hides its own while the column is shown); labels and custom fields filter the opened values in the
-//   browser (`core/tasks/table.ts`, applied by the overview with the bounded scan): a text, options, a range or
+// - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); GitHub
+//   organisation and repository are the dashboard's GitHub filters (one control each, the dashboard hides its own while
+//   the column is shown); the title (a filter of its own, next to the dashboard's search), labels and custom fields
+//   filter the opened values in the browser (`core/tasks/table.ts`, applied by the overview with the bounded scan): a
+//   text, options (labels and long option lists through the `Picker`, 20 at a time with a search), a range or
 //   yes / no / empty.
 // - Inline edit of a cell where the user may write the task: status, urgency, person (a member of the row's
-//   organization), topic (`PUT …/fields`), title and repository (a new `task.meta`), labels and custom fields (a new
+//   organization), topic (`PUT …/fields`, its unique texts checked against the target topic first, `checkMove`), title and repository (a new `task.meta`), labels and custom fields (a new
 //   `task.fields`, a unique text checked first); every other cell, and every cell of a reader, is read-only.
 // - Column widths (drag the edge with a pointer, or "Narrower" / "Wider" in "Columns" with the keyboard or a touch) and
 //   order are part of the settings (`TableConfig`) the parent keeps and a saved view stores. On a phone the table
@@ -27,6 +28,7 @@ import type { OrgState } from '../../../core/log/state';
 import {
   type FieldDef,
   type FieldValue,
+  checkMove,
   checkUnique,
   duplicateTasks,
   notUniqueTasks,
@@ -65,6 +67,7 @@ import {
   type TableConfig,
   toggleColumn,
   valuesKnown,
+  valuesLocked,
   WIDTH_DEFAULT,
   withFilter,
 } from '../../../core/tasks/table';
@@ -99,6 +102,8 @@ import {
 } from './fieldkit';
 import { useDirectories } from './hooks';
 import { LabelPicker } from './LabelsDialog';
+import { Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
 import { type GroupProps, GroupHeader } from './Grouping';
 import { ScanStatus } from './TaskTable';
@@ -130,9 +135,8 @@ export interface TableViewProps {
   /** The hub list key (the dashboard's filters and, where it exists, the hub order of the sort). */
   readonly listKey: string | null;
   readonly mine: string | null;
+  /** The dashboard's search above the table (the title column has a filter of its own, in `config.filters`). */
   readonly search: string;
-  /** Sets the title search (the header filter of the title column). */
-  readonly onSearch: (text: string) => void;
   readonly githubOrg: string;
   readonly githubRepo: string;
   /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
@@ -153,15 +157,23 @@ export interface TableViewProps {
   readonly empty: ReactNode;
 }
 
-/** The rows among `rows` whose labels and custom values are unknown (one selector; the same set while unchanged). */
-function selectUnknown(rows: readonly TaskRow[]): (state: StoreState) => ReadonlySet<string> {
-  let last: ReadonlySet<string> | null = null;
+/** Why the labels and custom values of a row are not shown: not read yet, or locked for good. */
+type Pending = 'loading' | 'locked';
+
+/**
+ * The rows among `rows` whose labels and custom values are unknown, each with why (`valuesLocked`); one selector, the
+ * same map while unchanged.
+ */
+function selectUnknown(rows: readonly TaskRow[]): (state: StoreState) => ReadonlyMap<string, Pending> {
+  let last: ReadonlyMap<string, Pending> | null = null;
   let lastText = '';
   return (state) => {
-    const ids = rows.filter((row) => !valuesKnown(state, row)).map((row) => row.task_id);
-    const text = ids.join(',');
+    const found = rows
+      .filter((row) => !valuesKnown(state, row))
+      .map((row): [string, Pending] => [row.task_id, valuesLocked(state, row) ? 'locked' : 'loading']);
+    const text = JSON.stringify(found);
     if (last === null || text !== lastText) {
-      last = new Set(ids);
+      last = new Map(found);
       lastText = text;
     }
     return last;
@@ -366,7 +378,35 @@ function ColumnChooser({
   );
 }
 
-/** The options of a column filter: labels, the options of a choice field. */
+/** One choice of an `OptionsFilter` (a row of its `Picker`). */
+interface FilterChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly checked: boolean;
+  readonly testId: string;
+  readonly onToggle: (checked: boolean) => void;
+}
+
+function FilterChoiceRow({ item }: RowProps<FilterChoice>) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="h-5 w-5"
+        checked={item.checked}
+        onChange={(event) => item.onToggle(event.target.checked)}
+        data-testid={`${item.testId}.option`}
+        data-option={item.id}
+      />
+      {item.label}
+    </label>
+  );
+}
+
+/**
+ * The options of a column filter: labels, the options of a choice field, the workgroups. They grow with the
+ * organization, so they are a `Picker` (ADR-086): at most 20 at a time, a search narrows them.
+ */
 function OptionsFilter({
   label,
   options,
@@ -382,6 +422,13 @@ function OptionsFilter({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const choices = options.map((option): FilterChoice => ({
+    id: option.id,
+    label: option.label,
+    checked: values.includes(option.id),
+    testId,
+    onToggle: (checked) => onChange(checked ? [...values, option.id] : values.filter((id) => id !== option.id)),
+  }));
   return (
     <div className="relative">
       <button
@@ -396,21 +443,14 @@ function OptionsFilter({
       </button>
       {open && (
         <div className="absolute z-10 mt-1 flex max-h-64 min-w-40 flex-col overflow-y-auto rounded border border-gray-300 bg-white p-2 shadow">
-          {options.map((option) => (
-            <label key={option.id} className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="h-5 w-5"
-                checked={values.includes(option.id)}
-                onChange={(event) =>
-                  onChange(event.target.checked ? [...values, option.id] : values.filter((id) => id !== option.id))
-                }
-                data-testid={`${testId}.option`}
-                data-option={option.id}
-              />
-              {option.label}
-            </label>
-          ))}
+          <Picker
+            items={choices}
+            getKey={(item) => item.id}
+            text={(item) => item.label}
+            Row={FilterChoiceRow}
+            testId={`${testId}.picker`}
+            label={t('ticketing.table.filter-named', { name: label })}
+          />
         </div>
       )}
     </div>
@@ -424,8 +464,6 @@ function ColumnFilterInput({
   onConfig,
   tickets,
   onTickets,
-  search,
-  onSearch,
   names,
   people,
   topics,
@@ -439,9 +477,6 @@ function ColumnFilterInput({
   readonly onConfig: (config: TableConfig) => void;
   readonly tickets: TicketFilterValues;
   readonly onTickets: (values: TicketFilterValues) => void;
-  /** The dashboard's title search (the filter of the title column). */
-  readonly search: string;
-  readonly onSearch: (text: string) => void;
   readonly names: Names;
   readonly people: readonly Person[];
   readonly topics: readonly { readonly id: string; readonly name: string }[];
@@ -456,20 +491,18 @@ function ColumnFilterInput({
   const testId = `table.filter.${column}`;
   const current = config.filters.find((filter) => filter.column === column);
   const set = (filter: ColumnFilter) => onConfig({ ...config, filters: withFilter(config.filters, filter) });
-  // the title, GitHub organisation and repository are the dashboard's own search and GitHub filters (one control per
-  // job; the dashboard leaves its controls out while these columns are shown, and a view keeps them as `search`,
-  // `github_org`, `github_repo`)
-  if (column === 'title' || column === 'github_org' || column === 'github_repo') {
+  // GitHub organisation and repository are the dashboard's own GitHub filters (one control per job; the dashboard
+  // leaves its controls out while these columns are shown, and a view keeps them as `github_org`, `github_repo`); the
+  // title column has a text filter of its own (a view's `title`), next to the dashboard's search (`search`)
+  if (column === 'github_org' || column === 'github_repo') {
     const key = column === 'github_org' ? 'githubOrg' : 'githubRepo';
     return (
       <input
         type="search"
         className={INPUT}
         aria-label={t('ticketing.table.filter-named', { name })}
-        value={column === 'title' ? search : tickets[key]}
-        onChange={(event) =>
-          column === 'title' ? onSearch(event.target.value) : onTickets({ ...tickets, [key]: event.target.value })
-        }
+        value={tickets[key]}
+        onChange={(event) => onTickets({ ...tickets, [key]: event.target.value })}
         data-testid={testId}
       />
     );
@@ -664,6 +697,8 @@ function CellEditor({
               : column === 'assignee'
                 ? { assignee_id: text === '' ? null : text }
                 : { topic_id: text === '' ? null : text };
+        // a task moved keeps its values: each unique text is checked against the target topic first
+        if ('topic_id' in fields) await checkMove(app.tasks, row, fields.topic_id);
         await putFields(app.tasks, row, fields);
       }
       onDone();
@@ -988,9 +1023,16 @@ export function TableView(props: TableViewProps) {
         {columns.map((column, index) => {
           const value = values[index] ?? null;
           const field = names.field(column);
-          // labels and custom values not known yet read as loading: no value, no hint, no edit
-          const pending = sealedColumn(column) && unknown.has(row.task_id);
-          const text = pending ? t('ticketing.value.loading') : cellText(t, names, row, column, value);
+          // labels and custom values not known: "loading" while not read yet, "locked" when they cannot be opened here;
+          // no value, no hint, no edit
+          const why = sealedColumn(column) ? unknown.get(row.task_id) : undefined;
+          const pending = why !== undefined;
+          const text =
+            why === 'locked'
+              ? t('ticketing.history.locked')
+              : why === 'loading'
+                ? t('ticketing.value.loading')
+                : cellText(t, names, row, column, value);
           const hints = [
             ...(field !== null && value !== null ? valueHints(field, value as FieldValue) : []),
             ...(duplicates.get(column)?.has(row.task_id) === true ? ['duplicate'] : []),
@@ -1022,7 +1064,13 @@ export function TableView(props: TableViewProps) {
                       {text}
                     </Link>
                   ) : (
-                    <span data-testid="table.value">{text}</span>
+                    <span
+                      data-testid="table.value"
+                      data-pending={why}
+                      title={why === 'locked' ? t('ticketing.custom.locked') : undefined}
+                    >
+                      {text}
+                    </span>
                   )}
                   {hints.map((hint) => (
                     <span
@@ -1122,8 +1170,6 @@ export function TableView(props: TableViewProps) {
                     onConfig={onConfig}
                     tickets={props.tickets}
                     onTickets={props.onTickets}
-                    search={search}
-                    onSearch={props.onSearch}
                     names={names}
                     people={people}
                     topics={[...topicsBy.values()].flat()}

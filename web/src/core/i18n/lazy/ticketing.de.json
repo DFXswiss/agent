@@ -42,6 +42,7 @@
   "group.empty.labels": "Kein Label",
   "group.empty.assignee": "Niemand zuständig",
   "group.empty.value": "Kein Wert",
+  "group.locked": "Gesperrt",
   "history.event.created": "Hat die Aufgabe angelegt",
   "history.event.captured": "Hat die Aufgabe erfasst",
   "history.event.imported": "Hat die Aufgabe importiert",

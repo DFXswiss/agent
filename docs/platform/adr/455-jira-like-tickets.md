@@ -115,7 +115,9 @@ exactly like `topic.profile`. The body is the full set:
   Two writes in the same instant can still overwrite each other; the history shows both.
 - **Unique text** (`unique: true`, for keys like `SEC-NNN`): the hub cannot compare sealed values, so the client checks
   before it writes: it scans every task of the topic in the workgroups it reads (hub filter `topic`, bounded scan of
-  ADR-086, without a cut-off) and refuses a value another task of the topic holds (case-insensitive, trimmed). Two
+  ADR-086, without a cut-off) and refuses a value another task of the topic holds (case-insensitive, trimmed). A task
+  moved into another topic keeps its values, so both clients check each of its unique texts against the target topic
+  before the move; values that cannot be opened block a move only into a topic with a unique text field. Two
   writers at the same second can still collide; both tasks then show the hint "not unique" and the dashboard can filter
   for it. The filter "Only not unique" (and `task list|overview --not-unique`) scans every task of the rows' topics in
   the organization's readable workgroups, as the check before a write does; without it, the table marks only loaded
@@ -219,10 +221,12 @@ topic – for example the security holes of the organization – stand as their 
   group "No topic" / "No label" / "No person" / "No value", shown last. Status and urgency groups follow their code order
   (todo, inProgress, completed; urgent, high, normal, low), the others are sorted by name. A task with several labels is
   in the group of each of its labels.
-- Grouped by label or by a custom field, a task whose labels and values are not known – not read yet (web), or its
-  newest `task.fields` locked or not readable completely – forms the group "Unknown" (key `unknown`), shown last, after
-  the group without a value. It is never stored in a view's `collapsed` (a key there is a code, an ID or `none`), so it
-  opens expanded.
+- Grouped by label or by a custom field, a task whose labels and values are not known has no group of a value: one
+  whose newest `task.fields` is locked or not readable completely forms the group "Locked" (key `locked`, both
+  clients), and in the web one whose `task.fields` are not read yet forms "Loading …" (key `unknown`; the tool reads
+  every one). They are shown after the group without a value – "Locked", then "Loading …" – and never stored in a
+  view's `collapsed` (a key there is a code, an ID or `none`), so they open expanded. The table shows such a task's
+  labels and values as "locked" or "Loading …" alike, never "Loading …" for a locked one.
 - Grouping happens in the client over the loaded rows (the names are sealed); the count is the count of loaded rows and
   the bounded scan of ADR-086 ("load all", with the count of searched tasks) completes it. Inside a group the rows keep
   the order of the list or the table's sort.
@@ -240,7 +244,7 @@ group_by?, collapsed?, deleted?}` (`titles` column key → display name) (`group
 keys of the collapsed groups – a code, an ID or `none`):
 `mode` `list` or `table`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
 urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "only mine",
-title search, the table's title filter, and the ranges of the table's number, created and last-activity columns as
+title search (`search`), the table's title filter (`title`; two filters, both applied), and the ranges of the table's number, created and last-activity columns as
 `number`, `created` and `activity`; the table's workgroup column filter is kept as `workgroups`);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
 key → pixels.

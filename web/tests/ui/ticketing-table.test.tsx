@@ -243,8 +243,7 @@ function mount(
     const [config, setConfig] = useState<TableConfig>(seen.config);
     const [tickets, setTickets] = useState<TicketFilterValues>(seen.tickets);
     const [labels, setLabels] = useState<readonly string[]>(seen.labels);
-    const [search, setSearch] = useState(seen.search);
-    seen.search = search;
+    const [search] = useState(seen.search);
     seen.config = config;
     seen.tickets = tickets;
     seen.labels = labels;
@@ -260,7 +259,6 @@ function mount(
         }
         mine={null}
         search={search}
-        onSearch={setSearch}
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         labelFilter={labels}
@@ -983,6 +981,79 @@ describe('inline edit', () => {
       expect(within(cell(A, id)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'duplicate'),
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('refuses to move a task into a topic where another task holds its unique text, and moves it otherwise', async () => {
+    const { t, rowB } = await world();
+    // B (no topic) holds the key A holds in the topic
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, { kind: 'task.fields', task: B }, { values: { [F.id]: ' sec-001' }, labels: [] }),
+    ]);
+    const put: unknown[] = [];
+    t.client.on(`PUT /v1/tasks/${B}/fields`, (body) => {
+      put.push(body);
+      return { task: { ...rowB, topic_id: TOPIC } };
+    });
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const move = () => {
+      fireEvent.click(within(cell(B, 'topic')).getByTestId('table.edit.open'));
+      fireEvent.change(within(cell(B, 'topic')).getByTestId('table.edit.input'), { target: { value: TOPIC } });
+      fireEvent.click(within(cell(B, 'topic')).getByTestId('table.edit.save'));
+    };
+    move();
+    await waitFor(() =>
+      expect(within(cell(B, 'topic')).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'duplicate'),
+    );
+    expect(put).toEqual([]);
+    fireEvent.click(within(cell(B, 'topic')).getByTestId('table.edit.cancel'));
+    // another key: it moves
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, { kind: 'task.fields', task: B }, { values: { [F.id]: 'SEC-009' }, labels: [] }),
+    ]);
+    move();
+    await waitFor(() => expect(put).toEqual([{ topic_id: TOPIC }]));
+  });
+
+  it('shows the labels and values of a row it cannot open as locked, never as loading for good', async () => {
+    const { t } = await world();
+    putEvents(t.store, t.wg, [
+      { ...event(t, t.wg, { kind: 'task.fields', task: B }, null), status: 'locked', code: 'key_missing' },
+    ]);
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    for (const column of ['labels', fieldColumn(F.aktiv)]) {
+      const shown = within(cell(B, column)).getByTestId('table.value');
+      expect([shown.textContent, shown.dataset.pending]).toEqual(['locked', 'locked']);
+      expect(shown).toHaveAttribute(
+        'title',
+        'The values of this task are locked: this browser holds no key for its newest values.',
+      );
+      expect(within(cell(B, column)).queryByTestId('table.edit.open')).toBeNull();
+    }
+    // the hub fields of the row stay editable; A's values are shown as they are
+    expect(within(cell(B, 'status')).getByTestId('table.edit.open')).toBeInTheDocument();
+    expect(value(A, 'labels')).toContain('Backend');
+  });
+
+  it('offers the labels of a filter 20 at a time, narrowed by a search', async () => {
+    const { t } = await world();
+    const many: Label[] = Array.from({ length: 25 }, (_, index) => ({
+      id: `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`,
+      name: `Label ${String(index).padStart(2, '0')}`,
+      color: null,
+      archived: false,
+    }));
+    const seen = mount(t, { labels: new Map([[t.org, many]]) });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('table.filter.labels'));
+    expect(screen.getAllByTestId('table.filter.labels.option')).toHaveLength(20);
+    expect(screen.getByTestId('table.filter.labels.picker.more')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('table.filter.labels.picker.search'), { target: { value: 'label 24' } });
+    const [only] = screen.getAllByTestId('table.filter.labels.option');
+    expect(screen.getAllByTestId('table.filter.labels.option')).toHaveLength(1);
+    fireEvent.click(only!);
+    expect(seen.labels).toEqual([many[24]!.id]);
   });
 
   it('edits a task without any task.fields once its workgroup was read to the start, and an empty field', async () => {

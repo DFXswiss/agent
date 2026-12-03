@@ -1,7 +1,8 @@
 // The ticket fields of a task on the task page (E-41, ADR-107 section 7): status (a choice for writers: todo,
 // inProgress, completed – completed closes the task, todo/inProgress reopen a closed one; `PUT /v1/tasks/{task}/fields`),
 // urgency, person, topic, GitHub organisation and repository and the description (sealed in `task.meta`). "Edit" opens
-// the ticket form (`TicketForm.tsx`): the hub fields that changed go to `PUT …/fields`, changed sealed fields as a new
+// the ticket form (`TicketForm.tsx`): the hub fields that changed go to `PUT …/fields` (a new topic only after the
+// task's unique texts were checked against it, `checkMove`, before anything is written), changed sealed fields as a new
 // `task.meta` with the full set – over the task's own current sealed fields, read first (`editMeta`: a field left as
 // the form showed it when it opened keeps its current value; nothing is written while they are unknown or locked). A
 // task without a main session (a captured task) offers "Start agent": its first prompt, preset with the title, a blank
@@ -9,6 +10,7 @@
 // (`TaskCustomFields.tsx`) and the links (`TaskLinks.tsx`) of ADR-455.
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { Store } from '../../../core/store/store';
+import { checkMove } from '../../../core/tasks/fields';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
 import {
   changedFields,
@@ -130,6 +132,8 @@ export function TaskFields({
       // current value (the form may have opened before the fields were read), a changed one is written
       // set together with `editing` (open)
       const before = shown!;
+      // a task moved keeps its values: each unique text is checked against the target topic before anything is written
+      if (fields.topic_id !== undefined) await checkMove(app.tasks, row, fields.topic_id);
       if (metaChanged(sealed, before)) {
         await editMeta(app.tasks, row, (current) => keepUnchanged(current, before, values));
       }

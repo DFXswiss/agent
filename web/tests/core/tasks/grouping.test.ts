@@ -13,6 +13,7 @@ import {
   groupRows,
   isGroupBy,
   isGroupKey,
+  LOCKED,
   NO_VALUE,
   selectGroupKeys,
   toggleCollapsed,
@@ -90,15 +91,17 @@ describe('groupKeys', () => {
     expect(keys(empty, 'labels')).toEqual([NO_VALUE]);
     expect(keys(empty, 'field:f1')).toEqual([NO_VALUE]);
     expect(keys(bare, 'field:f1')).toEqual([UNKNOWN]);
-    // a task whose newest set is locked: unknown as well, never its older labels or values
+    // a task whose newest set is locked: in the group "Locked" (not "loading" for good), never its older labels or
+    // values; a group of a view never stores it (no contract key)
     const locked = row(t, { task_id: 't4' });
     putEvents(t.store, t.wg, [
       entry(t, 3, 't4', { values: { f1: 'o1' }, labels: ['l1'] }),
       { ...entry(t, 4, 't4', null), status: 'locked', code: 'key_missing' },
     ]);
-    expect(keys(locked, 'labels')).toEqual([UNKNOWN]);
-    expect(keys(locked, 'field:f1')).toEqual([UNKNOWN]);
+    expect(keys(locked, 'labels')).toEqual([LOCKED]);
+    expect(keys(locked, 'field:f1')).toEqual([LOCKED]);
     expect(keys(locked, 'status')).toEqual(['inProgress']);
+    expect(collapsedKeys([LOCKED, UNKNOWN, NO_VALUE])).toEqual([NO_VALUE]);
   });
 
   it('applies a field grouping only by a single-choice field of the topic that is not archived', () => {
@@ -143,12 +146,19 @@ describe('groupRows', () => {
       { id: 4, keys: ['b'] },
       { id: 5, keys: ['c'] },
     ];
-    const groups = groupRows([...rows, { id: 6, keys: [UNKNOWN] }], 'labels', (item) => item.keys, nameOf);
+    const groups = groupRows(
+      [...rows, { id: 6, keys: [UNKNOWN] }, { id: 7, keys: [LOCKED] }],
+      'labels',
+      (item) => item.keys,
+      nameOf,
+    );
+    // after the groups of a value: none, then the locked rows, then the rows not read yet
     expect(groups.map((group) => [group.key, group.rows.map((item) => item.id)])).toEqual([
       ['a', [3]],
       ['b', [4]],
       ['c', [1, 3, 5]],
       [NO_VALUE, [2]],
+      [LOCKED, [7]],
       [UNKNOWN, [6]],
     ]);
     expect(groupRows([], 'topic', () => [], nameOf)).toEqual([]);

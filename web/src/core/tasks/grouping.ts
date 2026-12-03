@@ -6,14 +6,15 @@
 //   labels or the option ID of the field (`cellValue` of `table.ts`); a row without a value is in the group `none`, a
 //   row with several labels in the group of each of them.
 // - Order of the groups: status and urgency follow their code order (todo, inProgress, completed; urgent, high, normal,
-//   low), every other grouping is sorted by the group's name; `none` is always last. Inside a group the rows keep the
-//   order they were given in (the list's order or the table's sort).
+//   low), every other grouping is sorted by the group's name; then `none`, then `locked` (labels or values that cannot
+//   be opened here), then `unknown` (not read yet) last. Inside a group the rows keep the order they were given in (the
+//   list's order or the table's sort).
 // - A saved view keeps the grouping (`group_by`, contract `view_group_by`) and the collapsed groups (`collapsed`, at
 //   most 200 keys of `view_group_key`: a status or urgency code, a UUIDv7 or `none`).
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import type { FieldDef } from './fields';
-import { cellValue, fieldOf, sealedColumn, valuesKnown } from './table';
+import { cellValue, fieldOf, sealedColumn, valuesKnown, valuesLocked } from './table';
 import { STATUSES, URGENCIES } from './tickets';
 
 /** The groupings besides `field:<id>` (a single-choice field). */
@@ -47,15 +48,17 @@ export const isGroupKey = (value: unknown): value is string => typeof value === 
 export const collapsedKeys = (keys: readonly unknown[]): string[] =>
   [...new Set(keys.filter(isGroupKey))].slice(0, COLLAPSED_MAX);
 
-/** The group of rows whose labels or custom values are unknown yet (not read, or locked): shown last, never stored. */
+/** The group of rows whose labels or custom values are not read yet: shown last, never stored. */
 export const UNKNOWN = 'unknown';
+/** The group of rows whose labels or custom values are locked (`valuesLocked`): shown last, never stored. */
+export const LOCKED = 'locked';
 
 /**
- * The groups `row` belongs to under `by` (at least one: `none` without a value, `unknown` while its labels or custom
- * values are not known).
+ * The groups `row` belongs to under `by` (at least one: `none` without a value, `locked` while its labels or custom
+ * values are locked, `unknown` while they are not read yet).
  */
 export function groupKeys(state: StoreState, row: TaskRow, by: string): readonly string[] {
-  if (sealedColumn(by) && !valuesKnown(state, row)) return [UNKNOWN];
+  if (sealedColumn(by) && !valuesKnown(state, row)) return [valuesLocked(state, row) ? LOCKED : UNKNOWN];
   // a grouping is a column key (`field:<id>` included)
   const value = cellValue(state, row, by);
   if (Array.isArray(value)) return value.length === 0 ? [NO_VALUE] : [...new Set(value as readonly string[])];
@@ -110,7 +113,7 @@ export function groupRows<T>(
     }
   }
   const codes = CODE_ORDER[by];
-  const rank = (key: string) => (key === UNKNOWN ? 2 : key === NO_VALUE ? 1 : 0);
+  const rank = (key: string) => (key === UNKNOWN ? 3 : key === LOCKED ? 2 : key === NO_VALUE ? 1 : 0);
   const compare =
     codes === undefined
       ? (a: string, b: string) => nameOf(a).localeCompare(nameOf(b))

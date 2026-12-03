@@ -760,26 +760,33 @@ switch – a board – can sit beside):
   ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
   empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
-  filter once one is set. A row whose `task.fields` are not read yet (or whose newest one is locked) shows its labels
-  and custom values as "Loading …", offers no edit of them and matches no filter of them (an unknown value is no empty
-  one); a task without any `task.fields` counts as empty once its workgroup's `task.fields` or its own (`task=`) were
-  read to the start (`knownTaskFields`: the one rule of the table, the grouping and the bounded pull). A row still
-  unknown after the bounded pages (10 per workgroup) is read on its own (`task=`, newest first until its newest set or
-  the start; 8 at a time), so it never stays "Loading …".
+  filter once one is set. A row whose `task.fields` are not read yet shows its labels and custom values as "Loading …";
+  a row whose newest `task.fields` is locked (no key, or not readable completely; `selectFieldsLocked`) shows them as
+  "locked" (the panel's sentence `ticketing.custom.locked` as its title) – never "Loading …" for good; either offers no
+  edit of them and matches no filter of them (an unknown value is no empty one); a task without any `task.fields`
+  counts as empty once its workgroup's `task.fields` or its own (`task=`) were read to the start (`knownTaskFields`:
+  the one rule of the table, the grouping and the bounded pull). A row still unknown after the bounded pages (10 per
+  workgroup) is read on its own (`task=`, newest first until its newest set or the start; 8 at a time), so it never
+  stays "Loading …".
 - In the table the filters of status, urgency, person, topic and labels sit in the header of their column; while that
   column is shown, the same control above the table (the ticket filters, "Label") is left out – a filter is never
   offered twice. The list shows them all.
 - Sort by every column (a click on the header: ascending, descending, none). Activity, creation and urgency descending
   are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086).
-- Filter per column in the header: status, urgency, person and topic are the hub filters; title, organisation,
-  repository and text fields a text, labels, choice fields and the workgroup one or more options, the number and
-  integer fields a numeric range, creation, last activity and date fields a range of days, yes/no fields yes, no or
-  empty – in the browser over the opened values with the bounded search.
+- Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
+  the dashboard's GitHub filters; the title column a text filter of its own (a view's `title`) next to the dashboard's
+  search above (a view's `search`, always shown) – both apply; text fields a text, labels, choice fields and the
+  workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
+  the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
+  fields yes, no or empty – in the browser over the opened values with the bounded search.
 - Inline edit where the user may write the task: status, urgency, person, topic (`PUT /v1/tasks/{task}/fields`), title
   and repository (a new `task.meta` with the full set, over the task's own newest sealed fields), labels and custom
   fields (a new `task.fields` written over the task's own newest one); both are read first with `task=` (newest first,
   until every field is named or the start is reached), and nothing is written while the read fails or the newest event
-  is locked (`meta_locked`, `fields_locked`); a unique text is checked first. The edits of one task run one at a time,
+  is locked (`meta_locked`, `fields_locked`); a unique text is checked first. A task moved to another topic (here and
+  in the task page's form) keeps its values, so each unique text field of the target topic it holds a text of is
+  checked against that topic's tasks before anything is written (`checkMove`: "already taken", or "could not be
+  checked" while its own values are locked and the target topic has a unique field), as by the agent tool. The edits of one task run one at a time,
   each on a fresh read after the one before was written; a label edit applies only the labels the user added and
   removed, so a label set meanwhile stays. The person editor offers only the people of the row's organization.
 - "Not unique" (two writers at the same moment): a unique text column marks the loaded rows whose value another loaded
@@ -799,8 +806,9 @@ groups the list and the table by topic, label, status, urgency, person or a sing
 filter, and the one-click "Group by topic" (`tasks.group.topic`, a second click ends the grouping) puts the tasks of
 each topic – for example the security holes of the organization – into a group of their own. Each group has a header
 with its name and count (`tasks.group.header`, `aria-expanded`); a click collapses or expands it. Tasks without a value
-form "No topic", "No label", "No person" or "No value", shown last, followed only by "Loading …" for tasks whose labels
-or custom values are not read yet; status and urgency groups follow their code order (to do, begun, completed; urgent,
+form "No topic", "No label", "No person" or "No value", shown last, followed only by "Locked" (key `locked`) for tasks
+whose labels or custom values are locked and then "Loading …" (key `unknown`) for those not read yet – neither key is
+ever stored in a view's `collapsed`; status and urgency groups follow their code order (to do, begun, completed; urgent,
 high, normal, low), every other grouping is sorted by name; a task with several labels stands in the group of each of
 them. The groups are formed in the browser over every loaded row and count all of them (the names are sealed; "Load
 more" and the table's "Load all" complete them); 200 rows are rendered at a time ("Show N more", a collapsed group
@@ -830,8 +838,9 @@ body and a new version starts from the stored body as well, so keys a newer clie
 saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
 workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
-and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search `search` (also the
-table's title filter; an older view's `title` is read as it), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
+and repository, labels – every one of them –, the filters of custom fields, "only mine", the search above the list
+`search`, the filter of the table's title column `title` (two filters, both kept and applied, as by the agent tool's
+`--search` and `--title-filter`), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
 unique" `not_unique: true`), the column keys of `view_column`, their display names
 (`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
 when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;

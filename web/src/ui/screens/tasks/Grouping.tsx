@@ -6,7 +6,7 @@
 import { useId, useMemo } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { FieldDef } from '../../../core/tasks/fields';
-import { GROUP_BYS, NO_VALUE, UNKNOWN } from '../../../core/tasks/grouping';
+import { GROUP_BYS, LOCKED, NO_VALUE, UNKNOWN } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { fieldColumn } from '../../../core/tasks/table';
 import { useI18n } from '../../i18n';
@@ -105,8 +105,9 @@ export function useGroupName(
     );
     return (key: string): string => {
       if (key === NO_VALUE) return t(`ticketing.group.empty.${EMPTY[by] ?? 'value'}`);
-      // values not read yet (or locked): no value is known, so the row is in no group of a value
+      // values not read yet, or locked: no value is known, so the row is in no group of a value
       if (key === UNKNOWN) return t('ticketing.value.loading');
+      if (key === LOCKED) return t('ticketing.group.locked');
       switch (by) {
         case 'topic':
           return topicLabel(t, topics, key);

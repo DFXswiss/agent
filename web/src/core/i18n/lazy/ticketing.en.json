@@ -42,6 +42,7 @@
   "group.empty.labels": "No label",
   "group.empty.assignee": "No person",
   "group.empty.value": "No value",
+  "group.locked": "Locked",
   "history.event.created": "Created the task",
   "history.event.captured": "Captured the task",
   "history.event.imported": "Imported the task",

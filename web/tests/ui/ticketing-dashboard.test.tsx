@@ -203,7 +203,7 @@ describe('the dashboard of ADR-455', () => {
           name: 'Keys',
           shared: false,
           mode: 'table',
-          filters: { topic: TOPIC, title: 'Rot', not_unique: true },
+          filters: { topic: TOPIC, title: 'Rot', search: 'keys', not_unique: true },
           columns: ['title', fieldColumn(FIELD)],
           sort: { column: 'title', direction: 'asc' },
           titles: { title: 'Name', [fieldColumn(FIELD)]: 'Key' },
@@ -216,30 +216,29 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name▲', 'Key']),
     );
-    // an older view's `title` is the title search, shown in the title column (the upper search is left out meanwhile)
+    // the view's `title` is the filter of the title column, its `search` the search above: two filters, as the tool
     expect(screen.getByTestId('table.filter.title')).toHaveValue('Rot');
-    expect(screen.queryByTestId('tasks.search')).toBeNull();
+    expect(screen.getByTestId('tasks.search')).toHaveValue('keys');
     // "Rotate keys" is the only task of the topic with its key: not "not unique" as the tool counts it, so no row
     await waitFor(() => expect(screen.getByTestId('table.empty')).toBeInTheDocument());
     expect(screen.queryAllByTestId('table.row')).toHaveLength(0);
-    // saved as a copy: every one of them is kept, the title filter as the view's search
+    // saved as a copy: every one of them is kept, each filter as itself
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(async () => expect(await written(t)).toHaveLength(1));
     const [copy] = await written(t);
     expect(copy).toMatchObject({
-      filters: { topic: TOPIC, search: 'Rot', not_unique: true },
+      filters: { topic: TOPIC, title: 'Rot', search: 'keys', not_unique: true },
       titles: { title: 'Name', [fieldColumn(FIELD)]: 'Key' },
     });
-    expect((copy!.filters as Record<string, unknown>).title).toBeUndefined();
   });
 
-  it('keeps one control per job in the table: the title, organisation and repository columns are the search', async () => {
+  it('keeps the title filter apart from the search, and the GitHub columns as the GitHub filters', async () => {
     const { t } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'rot' } });
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'o' } });
     fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'acme' } });
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(screen.getByTestId('table.columns'));
@@ -247,26 +246,33 @@ describe('the dashboard of ADR-455', () => {
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
     fireEvent.click(within(item('github_org')).getByTestId('table.columns.toggle'));
     fireEvent.click(within(item('github_repo')).getByTestId('table.columns.toggle'));
-    // the title column is a default column: the upper search is left out, its value is the column's filter
-    expect(screen.queryByTestId('tasks.search')).toBeNull();
+    // the GitHub columns are the dashboard's GitHub filters (their upper controls are left out meanwhile); the search
+    // stays above, and the title column has a filter of its own
+    expect(screen.getByTestId('tasks.search')).toHaveValue('o');
     expect(screen.queryByTestId('tickets.filter.github-org')).toBeNull();
     expect(screen.queryByTestId('tickets.filter.github-repo')).toBeNull();
-    expect(screen.getByTestId('table.filter.title')).toHaveValue('rot');
+    expect(screen.getByTestId('table.filter.title')).toHaveValue('');
     expect(screen.getByTestId('table.filter.github_org')).toHaveValue('acme');
     fireEvent.change(screen.getByTestId('table.filter.github_org'), { target: { value: '' } });
-    fireEvent.change(screen.getByTestId('table.filter.github_repo'), { target: { value: 'acme/vault' } });
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    // both apply: "o" is in both titles, "audit" only in one
     fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'audit' } });
-    // saved: the view's search and GitHub filters
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
+    fireEvent.change(screen.getByTestId('table.filter.github_repo'), { target: { value: 'acme/vault' } });
+    // saved: the view's search, title filter and GitHub filters
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'One' } });
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(async () => expect(await written(t)).toHaveLength(1));
     const [view] = await written(t);
-    expect(view!.filters).toEqual({ search: 'audit', github_repo: 'acme/vault' });
-    // back in the list: the same values in the upper controls
+    expect(view!.filters).toEqual({ search: 'o', title: 'audit', github_repo: 'acme/vault' });
+    // back in the list: the search and GitHub filters in the upper controls, the title filter among the active ones
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
-    expect(screen.getByTestId('tasks.search')).toHaveValue('audit');
+    expect(screen.getByTestId('tasks.search')).toHaveValue('o');
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('acme/vault');
+    expect(
+      screen.getAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.column, node.textContent]),
+    ).toContainEqual(['title', expect.stringContaining('“audit”')]);
   });
 
   it('applies the field filters of a view in the list too and keeps a grouping that does not apply yet', async () => {

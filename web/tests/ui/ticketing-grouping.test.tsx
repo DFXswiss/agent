@@ -224,6 +224,30 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     await waitFor(() => expect(screen.queryByTestId('tasks.groups')).toBeNull());
   });
 
+  it('puts a task whose values are locked into "Locked", apart from those not read yet, and never stores it', async () => {
+    const t = await world();
+    putEvents(t.store, t.wg, [
+      { ...event(t, t.wg, { kind: 'task.fields', task: C }, null), status: 'locked', code: 'key_missing' },
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'labels' } });
+    // after the groups of a value and "No label": the locked task, then the one not read yet
+    await waitFor(() => expect(headers()).toEqual(['▾Backend (1)', '▾Label (1)', '▾Locked (1)', '▾Loading … (1)']));
+    expect(header('locked')).toBeInTheDocument();
+    // collapsed for the moment, but a saved view keeps no such group
+    fireEvent.click(header('locked'));
+    fireEvent.click(header('unknown'));
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Labels' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const body = await opened(t, sealed);
+    expect(body).toMatchObject({ group_by: 'labels' });
+    expect(body.collapsed ?? []).toEqual([]);
+  });
+
   it('groups 250 loaded tasks of the list: counts over all of them, 200 rendered at a time', async () => {
     const t = await world();
     const many = Array.from(

@@ -28,6 +28,7 @@ import {
   sortRows,
   toggleColumn,
   valuesKnown,
+  valuesLocked,
   WIDTH_DEFAULT,
   WIDTH_MAX,
   WIDTH_MIN,
@@ -219,9 +220,10 @@ describe('filters', () => {
     expect(clientFiltered({ ...query, columns: [options('l1')] })).toBe(true);
   });
 
-  it('treats a row whose newest task.fields is locked as unknown, not as its older values', async () => {
+  it('treats a row whose newest task.fields is locked as locked, not as its older values nor as loading', async () => {
     const t = await taskWorld();
     const locked = row(t, { task_id: 't4' });
+    const unread = row(t, { task_id: 't5' });
     listPage(t.store, { wg: t.wg, state: null, rows: [locked], nextBefore: null, first: true });
     putEvents(t.store, t.wg, [
       entry(t, 1, 'task.fields', 't4', { values: { f2: true }, labels: ['l1'] }),
@@ -233,6 +235,9 @@ describe('filters', () => {
     ]);
     const state = t.store.getState();
     expect(valuesKnown(state, locked)).toBe(false);
+    // locked for good, told apart from a row whose values are not read yet
+    expect(valuesLocked(state, locked)).toBe(true);
+    expect([valuesKnown(state, unread), valuesLocked(state, unread)]).toEqual([false, false]);
     // neither the older label and value nor "empty" match
     expect(matchesColumns(state, locked, [options('l1')])).toBe(false);
     expect(matchesColumns(state, locked, [bool('yes')])).toBe(false);

@@ -12,6 +12,7 @@ import { type EventEntry, putEvents } from '../../../src/core/store/slices/event
 import { taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   checkDefs,
+  checkMove,
   checkUnique,
   defsComplete,
   duplicateTasks,
@@ -1197,6 +1198,61 @@ describe('findHolders', () => {
       throw new HubError('unavailable', 503);
     });
     expect(await rejects(checkUnique(u.context, { ...query, wgs: [u.wg] }))).toBe('unique_unchecked');
+  });
+
+  it('checks the unique texts of a task moved into another topic, as the agent tool (checkMove)', async () => {
+    const t = await taskWorld();
+    const unique: FieldDef = { id: 'ref', name: 'Ref', type: 'text', unique: true };
+    t.client
+      .on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }))
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([row(t, { task_id: 't1', topic_id: TOPIC })], null))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.org, [
+      entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [unique] }),
+      entry(
+        t,
+        t.org,
+        2,
+        { kind: 'topic.fields', ref: TOPIC2 },
+        { fields: [{ id: 'note', name: 'Note', type: 'text' }] },
+      ),
+    ]);
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'SEC-001' }, labels: [] }),
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: ' sec-001' }, labels: [] }),
+    ]);
+    const moving = row(t, { task_id: 't2', topic_id: TOPIC2 });
+    // t1 of the target topic holds the text
+    expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('duplicate');
+    // nothing to check: out of every topic, into the same topic, into a topic without a unique field
+    await expect(checkMove(t.context, moving, null)).resolves.toBeUndefined();
+    await expect(checkMove(t.context, moving, TOPIC2)).resolves.toBeUndefined();
+    await expect(checkMove(t.context, moving, '0190f000-0000-7000-8000-0000000000c9')).resolves.toBeUndefined();
+    const outside = row(t, { task_id: 't2', topic_id: null });
+    await expect(checkMove(t.context, outside, TOPIC2)).resolves.toBeUndefined();
+    // another text, or none: it moves
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 3, { kind: 'task.fields', task: 't2' }, { values: { ref: 'SEC-002', note: 'x' }, labels: [] }),
+    ]);
+    await expect(checkMove(t.context, moving, TOPIC)).resolves.toBeUndefined();
+    putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.fields', task: 't2' }, { values: {}, labels: [] })]);
+    await expect(checkMove(t.context, moving, TOPIC)).resolves.toBeUndefined();
+    // its values cannot be opened: they cannot be checked against a topic with a unique field (only there)
+    putEvents(t.store, t.wg, [
+      {
+        ...entry(t, t.wg, 5, {}, null),
+        status: 'locked',
+        code: 'key_missing',
+        header: { id: `${t.wg}-5`, author: t.me.id, kind: 'task.fields', task: 't2' },
+      },
+    ]);
+    expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('unique_unchecked');
+    await expect(checkMove(t.context, outside, TOPIC2)).resolves.toBeUndefined();
+    // a failed read is passed on
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('unavailable');
   });
 
   it('names the tasks of a list holding one value (a race of two writers)', () => {

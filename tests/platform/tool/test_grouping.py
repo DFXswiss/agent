@@ -112,13 +112,15 @@ def test_groups_in_their_order(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _keys(field) == [(O2, "Analyse", 1, ["c"]), (O1, "Fix", 1, ["b"]), ("none", "No value", 2, ["a", "d"])]
     # values this user cannot open: neither "No label" nor "No value", but their own group, last (as the web)
     locked = [*rows, _row("e", labels=[], values={}, fields_locked=True)]
-    unknown = ("unknown", "Unknown", 1, ["e"])
+    shut = ("locked", "Locked", 1, ["e"])
     assert _keys(grouping.groups(None, locked, grouping.Grouping("labels")))[-2:] == [  # type: ignore[arg-type]
         ("none", "No label", 2, ["c", "d"]),
-        unknown,
+        shut,
     ]
     by_field = grouping.groups(None, locked, grouping.Grouping("field", PHASE))  # type: ignore[arg-type]
-    assert _keys(by_field)[-1] == unknown
+    assert _keys(by_field)[-1] == shut
+    with pytest.raises(PlatformError):  # never stored as a collapsed group: it opens expanded
+        grouping.checked_collapsed(["locked"])
 
 
 def test_rows_without_their_values_are_read(monkeypatch: pytest.MonkeyPatch) -> None:

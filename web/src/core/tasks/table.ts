@@ -17,7 +17,7 @@
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectTitle } from './directory';
-import { type FieldValue, knownTaskFields, selectTaskFields } from './fields';
+import { type FieldValue, knownTaskFields, selectFieldsLocked, selectTaskFields } from './fields';
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
 
 export const BUILTIN_COLUMNS = [
@@ -170,6 +170,13 @@ export const sealedColumn = (column: string): boolean => column === 'labels' || 
  * not empty.
  */
 export const valuesKnown = (state: StoreState, row: TaskRow): boolean => knownTaskFields(state, row) !== null;
+
+/**
+ * Whether the labels and custom values of `row` are locked (`selectFieldsLocked`: its newest `task.fields` cannot be
+ * opened here, or not read completely): unknown for good, never "loading" – told apart from a row not read yet.
+ */
+export const valuesLocked = (state: StoreState, row: TaskRow): boolean =>
+  selectFieldsLocked(row.wg_id, row.task_id)(state);
 
 /**
  * Whether `row` passes every filter of the browser (module comment). A filter of labels or a custom field passes no

@@ -7,9 +7,10 @@
 - **The answer**: `groups: [{key, name, count, rows}]`. Status and urgency groups come in code order (todo, inProgress,
   completed; urgent, high, normal, low), topic, label, person and option groups by name; the group without a value
   (`key` `none`: "No topic", "No label", "No person", "No value") comes after them, and the rows whose labels and
-  values this user cannot open (`key` `unknown`, "Unknown") last. Inside a group the rows keep the list's
-  order. Every other key is a code, a UUID or `none` (`view_group_key`), so a view's `collapsed` names groups the same
-  way; `unknown` is never stored there (`checked_collapsed`), so that group always opens expanded.
+  values this user cannot open (`key` `locked`, "Locked", as the web's group of locked rows) last. Inside a group the
+  rows keep the list's order. Every other key is a code, a UUID or `none` (`view_group_key`), so a view's `collapsed`
+  names groups the same way; `locked` is never stored there (`checked_collapsed`), so that group always opens
+  expanded.
 - Labels and field values come from the opened `task.fields` of the rows (`customfields.Values`, read only for them).
 """
 
@@ -28,7 +29,7 @@ from agent_runner.crypto.ids import is_uuid7
 KINDS = ("topic", "labels", "status", "urgency", "assignee")
 FIELD = "field:"
 NONE = "none"
-UNKNOWN, UNKNOWN_NAME = "unknown", "Unknown"
+LOCKED, LOCKED_NAME = "locked", "Locked"
 """The group of the rows whose `task.fields` this user cannot open (labels and field values), as the web."""
 NO_VALUE = {
     "topic": "No topic",
@@ -116,7 +117,7 @@ def _keys(account: Account, rows: Sequence[Mapping[str, Any]], how: Grouping) ->
         def labelled(row: Mapping[str, Any]) -> list[tuple[str, str]]:
             held = stored[_id(row)]
             if held.locked:
-                return [(UNKNOWN, UNKNOWN_NAME)]
+                return [(LOCKED, LOCKED_NAME)]
             named = labels.named(names[str(row.get("org_id"))], held.labels)
             return [(item["label_id"], item["name"] or item["label_id"]) for item in named]
 
@@ -126,7 +127,7 @@ def _keys(account: Account, rows: Sequence[Mapping[str, Any]], how: Grouping) ->
     def option(row: Mapping[str, Any]) -> list[tuple[str, str]]:
         held = stored[_id(row)]
         if held.locked:
-            return [(UNKNOWN, UNKNOWN_NAME)]
+            return [(LOCKED, LOCKED_NAME)]
         value = held.values.get(field["id"])
         return [(str(value), str(customfields.display(field, value)))] if isinstance(value, str) else []
 
@@ -169,7 +170,7 @@ def groups(account: Account, rows: Sequence[Mapping[str, Any]], how: Grouping) -
     def rank(group: dict[str, Any]) -> tuple[Any, ...]:
         if order is not None:
             return (order.index(group["key"]) if group["key"] in order else len(order), group["key"])
-        return (group["key"] in (NONE, UNKNOWN), group["key"] == UNKNOWN, folded(group["name"]), group["key"])
+        return (group["key"] in (NONE, LOCKED), group["key"] == LOCKED, folded(group["name"]), group["key"])
 
     return [{**group, "count": len(group["rows"])} for group in sorted(found.values(), key=rank)]
 
