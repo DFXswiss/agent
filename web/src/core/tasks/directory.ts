@@ -78,12 +78,20 @@ const text = (body: unknown, field: string): string | null =>
 const verified = (scope: ScopeEvents): EventEntry[] =>
   [...scope.entries.values()].filter((entry) => entry.status === 'verified').sort((a, b) => a.scopeSeq - b.scopeSeq);
 
+/** A `member.profile` another principal wrote for a person (`ref`). */
+interface AgentProfile {
+  readonly name: string;
+  readonly author: string;
+}
+
 interface Profiles {
   readonly orgName: string | null;
   readonly workgroups: ReadonlyMap<string, string>;
   readonly own: ReadonlyMap<string, string>;
   /** `ref` → the admin-given names in `scope_seq` order (the verifier checked E5: an admin at `lh`). */
   readonly given: ReadonlyMap<string, readonly GivenEvent[]>;
+  /** `ref` → the names other principals wrote for it, oldest first; only an agent of the person counts (`directoryOf`). */
+  readonly byAgent: ReadonlyMap<string, readonly AgentProfile[]>;
 }
 
 const profilesOf = memoize((scope: ScopeEvents): Profiles => {
@@ -91,6 +99,7 @@ const profilesOf = memoize((scope: ScopeEvents): Profiles => {
   const workgroups = new Map<string, string>();
   const own = new Map<string, string>();
   const given = new Map<string, GivenEvent[]>();
+  const byAgent = new Map<string, AgentProfile[]>();
   for (const entry of verified(scope)) {
     const header = entry.header!;
     if (header.kind === 'org.profile') orgName = text(entry.body, 'name') ?? orgName;
@@ -101,12 +110,18 @@ const profilesOf = memoize((scope: ScopeEvents): Profiles => {
     const name = text(entry.body, 'display_name');
     if (name === null) continue;
     if (header.kind === 'member.profile' && header.ref === header.author) own.set(header.ref as string, name);
+    // an agent with its own identity writes its person's name (`ref` = its user, ADR-082); whether the author is
+    // that agent is decided with the verified log (`directoryOf`), the person's own profile ranks first
+    else if (header.kind === 'member.profile') {
+      const person = header.ref as string;
+      byAgent.set(person, [...(byAgent.get(person) ?? []), { name, author: header.author as string }]);
+    }
     if (header.kind === MEMBER_NAME) {
       const named = { name, by: header.author as string, lh: header.lh as number };
       given.set(header.ref as string, [...(given.get(header.ref as string) ?? []), named]);
     }
   }
-  return { orgName, workgroups, own, given };
+  return { orgName, workgroups, own, given, byAgent };
 });
 
 /** The newest of `events` by an admin of `state` written at `lh` ≥ `from` (any author without a verified log). */
@@ -138,6 +153,16 @@ function directoryOf(profiles: Profiles, state: OrgState | null): Directory {
   for (const invite of state.invites.values()) {
     const name = newest(profiles.given.get(invite.inviteId), state, 0);
     if (invite.kind === USER && name !== undefined) invitations.set(invite.inviteId, name);
+  }
+  for (const [person, written] of profiles.byAgent) {
+    const isAgent = (author: string) => {
+      const agent = state.principals.get(author);
+      return agent?.kind === AGENT && agent.parent === person;
+    };
+    const found = written.filter((profile) => isAgent(profile.author)).at(-1);
+    if (members.has(person) || found === undefined) continue;
+    members.set(person, found.name);
+    sources.set(person, { source: 'own', by: null });
   }
   const users = [...state.principals.values()].filter((p) => p.kind === USER);
   for (const user of users) give(user.id, newest(profiles.given.get(user.id), state, user.joinedSeq), 'admin');

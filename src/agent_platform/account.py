@@ -99,6 +99,8 @@ class Names:
     sources: dict[str, dict[str, str | None]] = field(default_factory=dict)
     invitations: dict[str, dict[str, str]] = field(default_factory=dict)
     given: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict, repr=False)
+    # the newest name an agent of the person wrote for its person (`member.profile` with `ref` = the agent's user)
+    by_agent: dict[str, str] = field(default_factory=dict, repr=False)
 
     def resolve(self, state: OrgState) -> Names:
         """Fills `members`, `sources` and `invitations` from the own and the admin-given names against `state`."""
@@ -112,6 +114,8 @@ class Names:
                 self.members[member] = found[0]
                 self.sources[member] = {"source": source, "by": found[1]}
 
+        for person, name in self.by_agent.items():
+            self.own.setdefault(person, name)
         self.members = dict(self.own)
         self.sources = {member: {"source": "own", "by": None} for member in self.own}
         for invite in state.invites.values():
@@ -549,8 +553,15 @@ def _apply_profile(names: Names, log: VerifiedLog, ring: KeyRing, event: object)
     if not isinstance(name, str):
         return
     if kind == "member.profile":
-        names.own[author.id] = name
-        names.own_history.setdefault(author.id, []).append(name)
+        person = str(header["ref"])
+        if author.id == person:
+            names.own[person] = name
+            names.own_history.setdefault(person, []).append(name)
+        else:
+            # `check_event` let it pass, so the author is an agent of the person (ADR-082: `ref` = its user, the kind's
+            # `ref` rule): an agent with its own identity writes its person's name; the person's own profile ranks
+            # first (`Names.resolve`), as in the web app (`web/src/core/tasks/directory.ts`)
+            names.by_agent[person] = name
     elif kind == MEMBER_NAME:
         names.given.setdefault(str(header["ref"]), []).append((name, author.id, lh))
     elif kind == "org.profile":

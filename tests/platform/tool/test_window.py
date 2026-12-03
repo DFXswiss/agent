@@ -351,7 +351,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert result["rounds"] == 2
     assert text.startswith(f"Task {task} on agent.dfx.swiss. The session runs there")
     lines = [
-        "] Ada wrote:\nFix the login bug\n",  # the name, as in the web app, also for the reader
+        "] Ada wrote:\nFix the login bug\n",  # the name also for the reader (the owner's rule for the window: no "You")
         "] Claude:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
         "]   Read a.py\n",
         "]   Edit b.py - FAILED: no such file\n",
@@ -852,11 +852,9 @@ def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_
     """The first prompt of a window's task is written by the agent the person paired on the Mac: the window names the
     person, as the web app does, never the agent's ID; a device writes for the platform. An ID only without a name."""
     person, agent, device, unnamed, orphan, nameless_agent = (uuid7() for _ in range(6))
-    given, own_agent, its_person = (uuid7() for _ in range(3))
+    given = uuid7()
     org = Org(
-        # an admin gave `given` its name; `own_agent` (an agent with its own identity) wrote its person's name under
-        # its own ID, as `org create --display-name` does there
-        {person: "TaprootFreak", given: "Grace", own_agent: "Ada Lovelace"},
+        {person: "TaprootFreak", given: "Grace"},  # an admin gave `given` its name
         [
             (person, "user", None),
             (agent, "agent", person),
@@ -865,8 +863,6 @@ def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_
             (nameless_agent, "agent", unnamed),
             (orphan, "agent", None),
             (given, "user", None),
-            (its_person, "user", None),
-            (own_agent, "agent", its_person),
         ],
         {given: {"source": "admin", "by": person}},
     )
@@ -878,7 +874,6 @@ def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_
     assert view.who(nameless_agent) == f"agent of member {unnamed[:8]}"
     assert view.who(orphan) == f"agent {orphan[:8]}"
     assert view.who(given) == "Grace (provisional)"  # as the web app marks a name an admin gave (ADR-073)
-    assert view.who(own_agent) == "Ada Lovelace"
     stranger = uuid7()
     assert view.who(stranger) == f"author {stranger[:8]}"
     assert org.calls == ["org"]  # the names are read once per window

@@ -4,7 +4,9 @@ Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7
 [E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47), and the `via_agent` mark
 of a window prompt below are for the owner to confirm with the merge
 Changed 2026-12-03: the text log names every author by the name the web app shows (decision 5), never an agent's
-ID; the first use showed `member 01a23687` above the first prompt, the ID of the paired agent.
+ID; the first use showed `member 01a23687` above the first prompt, the ID of the paired agent. The agent tool's and
+the web app's readers of names now take a `member.profile` for the person its `ref` names (an agent with its own
+identity writes its person's name; before, the agent tool filed it under the agent and the web app dropped it).
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -60,8 +62,7 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.** `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
    (waiting up to 10 s per read), prints prompts with their author by the name the web app shows (the verified profile names of the org: an agent
-   by the name of its person, for whom it writes - the person's own, else the one the agent wrote under its own ID; a
-   name an admin gave marked "(provisional)"; a device as `agent.dfx.swiss`; an ID only where no name is known),
+   by the name of its person, for whom it writes; a name an admin gave marked "(provisional)"; a device as `agent.dfx.swiss`; an ID only where no name is known),
    Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.

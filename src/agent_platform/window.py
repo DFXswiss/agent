@@ -325,10 +325,9 @@ class View:
     def who(self, author: str) -> str:
         """The author's name from the same source as the web app (`web/src/ui/names/names.tsx` `personName`: the
         verified profile names of the org, `Account.names`), also for the reader: an agent writes for its person and is
-        named by that person's name - the person's own, else the one the agent wrote for its person (an agent with its
-        own identity writes the profile under its own ID) -; a name an admin gave is marked `(provisional)` as in the
-        web app; a device is the platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID only
-        where no name is known: `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
+        named by that person's name; a name an admin gave is marked `(provisional)` as in the web app; a device is the
+        platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID only where no name is known:
+        `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
         if self.names is None:
             try:
                 found = self.account.names(self.org)
@@ -342,10 +341,9 @@ class View:
         if kind == DEVICE:
             return HUB
         person = parent if kind == AGENT and parent else author
-        for named in (person, author):
-            name = self.names.get(named)
-            if name:
-                return clean(f"{name} (provisional)" if named in self.provisional else name)
+        name = self.names.get(person)
+        if name:
+            return clean(f"{name} (provisional)" if person in self.provisional else name)
         if kind == AGENT:
             return f"agent of member {person[:8]}" if parent else f"agent {author[:8]}"
         return f"member {author[:8]}" if kind == USER else f"author {author[:8]}"
