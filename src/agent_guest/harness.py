@@ -366,17 +366,18 @@ def skills_parts(block: str) -> list[str]:
     within); the pieces joined by line ends are the block again when no line is longer."""
     parts: list[str] = []
     current: str | None = None
-    for line in block.split("\n"):
-        while len(line) > SKILLS_PART_CHARS:
+    for whole in block.split("\n"):
+        rest = whole
+        while len(rest) > SKILLS_PART_CHARS:
             if current is not None:
                 parts.append(current)
                 current = None
-            parts.append(line[:SKILLS_PART_CHARS])
-            line = line[SKILLS_PART_CHARS:]
-        joined = line if current is None else current + "\n" + line
+            parts.append(rest[:SKILLS_PART_CHARS])
+            rest = rest[SKILLS_PART_CHARS:]
+        joined = rest if current is None else current + "\n" + rest
         if current is not None and len(joined) > SKILLS_PART_CHARS:
             parts.append(current)
-            joined = line
+            joined = rest
         current = joined
     if current is not None:
         parts.append(current)

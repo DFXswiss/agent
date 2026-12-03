@@ -157,7 +157,8 @@ def test_the_notice_text_with_skills(schemas: SchemaSet) -> None:
     assert told == f"{harness.NOTICE_PREFIX}S.\n\n{harness.SKILLS_CHANGED_SENTENCE.format(parts=1)}"
     assert harness.notice(["S."], [], [], "") == f"{harness.NOTICE_PREFIX}S.\n\n{harness.NO_SKILLS_SENTENCE}"
     part = harness.skills_part("# Organization skills", 1, 2)
-    assert part == f"{harness.NOTICE_PREFIX}{harness.SKILLS_PART_SENTENCE.format(number=1, total=2)}\n\n# Organization skills"
+    sentence = harness.SKILLS_PART_SENTENCE.format(number=1, total=2)
+    assert part == f"{harness.NOTICE_PREFIX}{sentence}\n\n# Organization skills"
     for value in (told, part):
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", value) == []
 

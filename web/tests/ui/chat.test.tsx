@@ -156,13 +156,47 @@ describe('chat timeline and items', () => {
       verified(t, 'session.file', { op: 'chmod' }, { session: MAIN }),
       verified(t, 'session.file', null, { session: MAIN }),
       verified(t, 'session.hook', { decision: 'deny' }, { session: MAIN }),
-      verified(t, 'session.status', { state: 'failed' }, { session: MAIN }),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', details: { cause: 'The VM refused the session request (HTTP 400 request_invalid).' } },
+        { session: MAIN },
+      ),
       verified(t, 'session.status', { state: 'working', reason: 'x' }, { session: MAIN }),
       verified(t, 'session.status', null, { session: MAIN }),
       verified(
         t,
         'session.status',
+        {
+          state: 'failed',
+          reason: 'sandbox_failed',
+          details: {
+            step: 'create_session',
+            guest_error: 'request_invalid',
+            guest_status: 400,
+            fields: '/restore/note',
+            restored_from: 'o-1',
+            cause: 'English sentence',
+          },
+        },
+        { session: MAIN },
+      ),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', details: { step: 'x', guest_error: 'guest_protocol', guest_status: null } },
+        { session: MAIN },
+      ),
+      verified(
+        t,
+        'session.status',
         { state: 'failed', reason: 'agent_start_failed', details: { local: 'not_adopted', cause: 'options_mismatch' } },
+        { session: MAIN },
+      ),
+      verified(
+        t,
+        'session.status',
+        { state: 'skills', outcome: 'loaded', repo: 'a/b', ref: 'main', sha: 'e'.repeat(40), skills: ['x'] },
         { session: MAIN },
       ),
       verified(t, 'operation.params', {}, { session: MAIN }),
@@ -199,10 +233,25 @@ describe('chat timeline and items', () => {
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
     const statuses = screen.getAllByTestId('chat.status');
     expect(statuses[0]).toHaveTextContent(`Session failed: ${createI18n('en').error('unavailable').title}`);
+    expect(within(statuses[0]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused the session request (HTTP 400 request_invalid).',
+    );
+    expect(within(statuses[1]!).queryByTestId('chat.status.cause')).toBeNull();
     expect(statuses[1]).toHaveTextContent('Session state: working');
     expect(statuses[2]).toHaveTextContent('Session state:');
+    expect(within(statuses[3]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused the session request (HTTP 400 request_invalid) at /restore/note. The start restored the saved' +
+        ' state o-1.',
+    );
+    expect(within(statuses[4]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused a call (guest_protocol).',
+    );
     // a local session the bridge on the person's computer did not take over says so, not "could not start" (ADR-308)
-    expect(statuses[3]).toHaveTextContent('The local session was not taken over (options_mismatch).');
+    expect(statuses[5]).toHaveTextContent('The local session was not taken over (options_mismatch).');
+    expect(within(statuses[5]!).queryByTestId('chat.status.cause')).toBeNull();
+    // the organization's skills of a start (ADR-433 section 5): source, number and commit
+    expect(statuses[6]).toHaveTextContent(`Organization skills: 1 of a/b @ main, commit ${'e'.repeat(12)}`);
+    expect(statuses[6]).toHaveAttribute('data-state', 'skills');
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

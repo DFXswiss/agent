@@ -28,7 +28,7 @@ organization the team's skills, the same for everybody, pinned and visible.
      the workgroup's override when it names a source, else the organization's source, else none.
    - There is **no default**: the platform names no repository, and nothing happens without an admin's setting.
    - The runner keeps the newest verified event per target as received with the author's verified signing key
-     (`runner.skill_settings`, filled by the inbox consumer `skills.settings`; migration `0063_skill_settings`) and
+     (`runner.skill_settings`, filled by the inbox consumer `skills.settings`; migration `0065_skill_settings`) and
      opens it only into memory. A stored event that no longer opens or a body outside the contract fails
      (`settings_unreadable`): it may have named a source.
 2. **Zero knowledge.** The source is sealed under the organization's scope key like every setting; the skills are
@@ -113,7 +113,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it: the passing cause was already tried
    again within the start, section 3, and every other cause needs an admin or the owner); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
-   `skills:<setting>:<error>`, once while unread; hub migration `0071_skill_sets`). A session never starts silently
+   `skills:<setting>:<error>`, once while unread; hub migration `0074_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web settings section "Organization skills" (admins write, members read) shows the
    organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
@@ -149,9 +149,9 @@ Reused:
 Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the guest field `harness.skills` and
 `src/agent_guest/skills.py` and the harness block of `src/agent_guest/harness.py` (guest change
 `ADR-433-skills`), the runner area `src/agent_runner/skills/` and migration
-`0063_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
+`0065_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
 `session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
-migration `0071_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
+migration `0074_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
 `web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, [E-52](../KONZEPT.md#e-52).
 
 **Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole

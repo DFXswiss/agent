@@ -414,6 +414,21 @@ def test_the_connection_request_answers_for_the_acting_users_own_record(
     run(store_dsn, body, github)
 
 
+def test_a_record_without_the_key_on_this_device_says_why(store_dsn: str) -> None:
+    """ADR-470 section 6 d: the person's own record exists, but this device holds no `CK` to open it yet."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env)
+        async with env.context.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'cred'")
+        with pytest.raises(CheckFailed) as failed:
+            await resolve(env)
+        assert failed.value.code == "github_not_connected"
+        assert failed.value.message == identity.KEY_MISSING
+
+    run(store_dsn, body)
+
+
 def test_a_primary_record_purged_while_it_was_read_is_not_used(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env, _hub: IdentityHub) -> None:
         await legacy(env)

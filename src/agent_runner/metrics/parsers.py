@@ -13,8 +13,15 @@ those of macOS 27 on the runner device (fixtures under `tests/platform/runner/me
 | `netstat -ib` | `parse_netstat` | received/transmitted bytes of the active interfaces |
 | `lsof -F pn <file>...` | `parse_lsof` | the processes holding each file |
 | `ps -o pid=,%cpu=,rss=,etime= -p <pids>` | `parse_ps` | `ProcessStat` per PID |
+| `top -l 1 -stats pid,mem -pid <pid> ...` | `parse_top_mem` | physical footprint bytes per PID (`phys_footprint`) |
 | `nettop -P -L 1 -x -J bytes_in,bytes_out` | `parse_nettop` | received/transmitted bytes per PID |
 | guest `GET /v1/metrics` | `parse_guest_metrics` | `GuestMetrics` (the guest is untrusted, 00-overview.md B4) |
+
+`top`'s column `MEM` is the physical footprint of the process (`phys_footprint`, what `footprint` reports): the memory
+the process really holds, compressed and swapped pages included, shared and reclaimable pages not. The resident set
+size of `ps` counts the guest memory a VZ process has mapped and touched once, which macOS does not take back, so it
+can be twice the footprint (measured: RSS 15.3 GiB, footprint 8.2 GiB for a VM of 8 GiB). `top` prints the value with
+a unit (`B`, `K`, `M`, `G`, `T`, powers of 1024) and, between two samples, a trend sign (`+`, `-`), which is ignored.
 
 `netstat -ib` counts only link-level rows (`<Link#n>`) of interfaces that are up (no `*` suffix), not loopback and
 not tunnels (`utun`, `gif`, `stf`): tunnel traffic is counted again on the interface that carries it.
@@ -28,6 +35,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.metrics.memory import VmMemory
+
 MAX_COUNT = 2**53 - 1
 KIB = 1024
 _BOOTTIME_RE = re.compile(r"\{\s*sec\s*=\s*(\d+),\s*usec\s*=\s*\d+\s*\}")
@@ -37,6 +46,7 @@ _VM_STAT_RE = re.compile(r'^"?([A-Za-z -]+?)"?:\s+(\d+)\.$')
 _DF_RE = re.compile(r"^(.+?)\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+%\s")
 _ETIME_RE = re.compile(r"^(?:(?:(\d+)-)?(\d{1,2}):)?(\d{1,2}):(\d{2})$")
 _NETTOP_RE = re.compile(r"^.+\.(\d+),(\d+),(\d+),?$")
+_MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)([BKMGT]?)[+-]?$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 TUNNEL_PREFIXES = ("lo", "utun", "gif", "stf")
 SESSION_STATES = frozenset(
@@ -214,6 +224,27 @@ def parse_ps(text: str) -> dict[int, ProcessStat]:
     return found
 
 
+_MEM_UNITS = {"": 1, "B": 1, "K": KIB, "M": KIB**2, "G": KIB**3, "T": KIB**4}
+
+
+def parse_top_mem(text: str) -> dict[int, int]:
+    """`{pid: footprint bytes}` from `top -l 1 -stats pid,mem -pid ...` (the rows below the `PID MEM` header)."""
+    lines = text.splitlines()
+    header = next((index for index, line in enumerate(lines) if line.split() == ["PID", "MEM"]), None)
+    if header is None:
+        raise ProbeError("top")
+    found: dict[int, int] = {}
+    for line in lines[header + 1 :]:
+        parts = line.split()
+        if not parts:
+            continue
+        match = _MEM_RE.match(parts[1]) if len(parts) == 2 else None
+        if match is None:
+            raise ProbeError("top")
+        found[_int(parts[0])] = int(float(match.group(1)) * _MEM_UNITS[match.group(2)])
+    return found
+
+
 def parse_nettop(text: str) -> dict[int, tuple[int, int]]:
     """`{pid: (bytes_in, bytes_out)}` from `nettop -P -L 1 -x -J bytes_in,bytes_out` (header line first)."""
     lines = text.splitlines()
@@ -254,6 +285,8 @@ class GuestMetrics:
     vm: Mapping[str, int]
     load1: float
     sessions: tuple[GuestSession, ...]
+    memory: VmMemory | None = None
+    """Memory inside the VM (`agent_runner.metrics.memory`); its optional parts None when the guest omits them."""
     services: Mapping[str, GuestService] = field(default_factory=dict)
     """Memory of the guest services (HOT-55); empty for a guest image that does not report it."""
 
@@ -302,8 +335,38 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
     parsed = tuple(_session(item) for item in sessions)
     if len({item.session_id for item in parsed}) != len(parsed):
         raise ProbeError("guest")
+    values = {name: _count(vm.get(name)) for name in VM_FIELDS}
     services = _services(data.get("services"))
-    return GuestMetrics({name: _count(vm.get(name)) for name in VM_FIELDS}, float(load), parsed, services)
+    return GuestMetrics(values, float(load), parsed, _guest_memory(vm, values), services)
+
+
+def _optional_count(vm: Mapping[str, Any], name: str) -> int | None:
+    return None if vm.get(name) is None else _count(vm.get(name))
+
+
+def _optional_percent(vm: Mapping[str, Any], name: str) -> float | None:
+    value = vm.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, int | float) or isinstance(value, bool) or not 0 <= value <= 100:
+        raise ProbeError("guest")
+    return float(value)
+
+
+def _guest_memory(vm: Mapping[str, Any], values: Mapping[str, int]) -> VmMemory:
+    """Memory inside the VM: `MemAvailable` is `mem_total_bytes - mem_used_bytes` (`agent_guest.metrics`)."""
+    total = values["mem_total_bytes"]
+    return VmMemory(
+        total_bytes=total,
+        available_bytes=max(total - values["mem_used_bytes"], 0),
+        free_bytes=_optional_count(vm, "mem_free_bytes"),
+        swap_total_bytes=_optional_count(vm, "swap_total_bytes"),
+        psi_some_avg10=_optional_percent(vm, "mem_psi_some_avg10"),
+        psi_some_avg60=_optional_percent(vm, "mem_psi_some_avg60"),
+        psi_full_avg10=_optional_percent(vm, "mem_psi_full_avg10"),
+        psi_full_avg60=_optional_percent(vm, "mem_psi_full_avg60"),
+        oom_kills=_optional_count(vm, "oom_kills"),
+    )
 
 
 def pids_text(pids: Sequence[int]) -> str:
