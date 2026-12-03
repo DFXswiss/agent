@@ -391,6 +391,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
+    # failed starts from a checkpoint (migration 0070_context_start_failures)
+    "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),

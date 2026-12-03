@@ -291,6 +291,9 @@
    "LIST_MAX": "page",
    "MAX_EPOCH": "integer"
   },
+  "src/agent_hub/contexts/start_failures.py": {
+   "FAILURES_MAX": "retry"
+  },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
    "max_object_bytes": "size"
@@ -637,6 +640,12 @@
   "src/agent_runner/contexts/gitpart.py": {
    "GIT_JSON_MAX": "size"
   },
+  "src/agent_runner/contexts/restore.py": {
+   "NOTE_MAX": "size"
+  },
+  "src/agent_runner/contexts/store.py": {
+   "RESTORE_FAILURES_MAX": "retry"
+  },
   "src/agent_runner/credentials/acting.py": {
    "MAX_ACCOUNT_ID": "integer"
   },
@@ -868,6 +877,9 @@
   "src/agent_runner/guestlink/client.py": {
    "DEFAULT_JOURNAL_LIMIT": "page",
    "JOURNAL_WAIT_MAX_S": "time"
+  },
+  "src/agent_runner/guestlink/errors.py": {
+   "POINTERS_MAX": "answer"
   },
   "src/agent_runner/hardware.py": {
    "NAME_MAX": "size",
@@ -1150,6 +1162,9 @@
   },
   "src/agent_runner/sessions/consume.py": {
    "MAX_SEQ": "integer"
+  },
+  "src/agent_runner/sessions/failure.py": {
+   "TEXT_MAX": "size"
   },
   "src/agent_runner/sessions/harness.py": {
    "MAIN_LIMITS": "size",

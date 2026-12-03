@@ -257,15 +257,28 @@ class SessionTransitionBody(Strict):
     """KOR-50, ADR-081 section 3: DFX access would be available but the owner's setting does not allow it."""
     resync: Literal[True] | None = None
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
+    restored_object: Uuid7 | None = None
+    """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
         _absent_not_null(
             self,
-            ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice", "resync"),
+            (
+                "agent_version",
+                "model_access",
+                "model_id",
+                "claude_session_id_present",
+                "vm_id",
+                "dfx_choice",
+                "resync",
+                "restored_object",
+            ),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
+        if self.state != "failed" and "restored_object" in self.model_fields_set:
+            raise ValueError("only a failed start names its restored checkpoint")
         return self
 
 

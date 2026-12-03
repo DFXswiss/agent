@@ -621,6 +621,11 @@ class Estate:
                 (context_object, bytes(40), hashlib.sha256(bytes(40)).digest()),
             ),
             (
+                "INSERT INTO hub.context_start_failure (session_id, task_id, object_id, failed_at)"
+                " VALUES (%s, %s, %s, %s)",
+                (self.session, self.task, context_object, now),
+            ),
+            (
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
