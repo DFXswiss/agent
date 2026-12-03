@@ -193,15 +193,24 @@ _ENDS = r"(?=\W*(?:$|[,;:.!?])|\s+makes\s+sense\b|" + _MORE + "|" + _BEFORE + ")
 _ENDS_RUN = r"(?=" + _THEN + _RUN + _DONE_THOUGHT + ")"
 """After a wait or a pause (never a stop: "I stop and run the tests" is work), the tests after it: "and then test"."""
 _PAST_WORDS = r"(?!(?:\w+ed|ran|came|went|were|was|got|began|took|became|did|had|been)\b|a\s+bit\b)"
-_TO_COME = r"(?:(?:i|we)(?:'ll|\s+will|\s+shall|\s+must|\s+can)?|ll|to|tests?|reviews?|suite)\b"
-"""Whose work is still to come: the session itself ("I", "I'll", "we will" - also "ll" after an apostrophe a gap
-took), "to", or the tests, suite or reviews."""
-_ELSEWHERE = (
-    r"(?!(?:\s+\w+)?\s+(?:from|by|via|through|von|durch)\b|\s+in\s+(?!this\b|the\s+next\b)|"
-    r"\s+on\s+(?:my|the|this|its)\b)"
+_TO_COME = (
+    r"(?:(?:i|we)(?:'ll|\s+will|\s+shall|\s+must|\s+can)?|ll|to|(?:tests?|reviews?|suite)(?=\s+(?:will|shall|must|can|"
+    r"then|only)\b))\b"
 )
-"""Not work the repository or another person does later ("from the A38 lanes", "later today from ...", "by anyone",
-"in GitHub Actions", "on my head")."""
+"""Whose work is still to come: the session itself ("I", "I'll", "we will" - also "ll" after an apostrophe a gap
+took), "to", or the tests, suite or reviews as the subject of a future ("the tests will be run later")."""
+OUTSIDER = re.compile(
+    r"\b(?:ci|github(?:\s+actions)?|the\s+owner|anyone|someone|the\s+keeper|the\s+platform|a38|the\s+pipeline|"
+    r"the\s+(?:a38\s+)?(?:script|lanes?)|the\s+reviewers?|a\s+person)\b"
+)
+"""An actor or place outside the session: work it does later is not the session's."""
+_ELSEWHERE = (
+    r"(?!(?:\s+\w+)?\s+(?:from|by|via|in|through|von|durch)\s+(?:the\s+)?(?:a38|ci|github|anyone|someone|owner|"
+    r"keeper|platform|pipeline|script|lanes?|reviewers?|others?|pr|pull\s+request|summary|report|text)\b)"
+)
+"""Not work the repository or another person does later, or a later place in a text ("from the A38 lanes", "later
+today from the A38 script", "by anyone", "in GitHub Actions", "in the PR text"); the session's own time and place
+("later in the day", "later on my head", "from my work VM") is its work."""
 _LATER_ON = _TO_COME + r"(?:\s+" + _PAST_WORDS + r"\w+){0,4}?\s+" + _PAST
 _LATER_ON += r"(?:later|afterwards|at\s+the\s+end(?!\s+of\b))\b" + _LATER + _ELSEWHERE
 """Leaving the work for later: a "later" after the session itself or the tests ("I will run the review later", "I'll do
@@ -230,6 +239,12 @@ _UNSETTLED = (
 def _gap(words: int) -> str:
     """At most `words` words between two parts of a pattern (the parts stay one thought, never a whole clause apart)."""
     return r"\W+(?:\w+\W+){0," + str(words) + "}?"
+
+
+def _own_gap(words: int) -> str:
+    """`_gap` without an actor outside the session (`OUTSIDER`) in it: "so CI will run the tests later" is CI's work."""
+    outside = r"(?!(?:ci|github|owner|anyone|someone|keeper|platform|a38|pipeline|script|lanes?|reviewers?)\b)"
+    return r"\W+(?:" + outside + r"\w+\W+){0," + str(words) + "}?"
 
 
 _LATER_WORK = (
@@ -263,7 +278,7 @@ CAUSES = (
     re.compile(_SINCE + _gap(3) + _MOVED + _gap(6) + _WAIT),
     re.compile(_MOVED + _gap(6) + _DEFER),
     re.compile(_DEFER + _gap(3) + _SINCE + _gap(3) + _MOVED),
-    re.compile(_MOVED + _gap(12) + _LATER_WORK),
+    re.compile(_MOVED + _own_gap(12) + _LATER_WORK),
     re.compile(_LEAD + _HALT + _REASON + _gap(3) + _MOVED),
     re.compile(_UNSETTLED + _gap(3) + _SO + _gap(6) + _WAIT),
 )
@@ -344,7 +359,7 @@ def _excuse(clause: str) -> bool:
 def _held(first: str, then: str, reported: bool) -> bool:
     """Whether `first` names the moving and `then`, right after it, only holds the work (`HOLD`); a bare stop after
     finished tests or reviews reported earlier (`reported`, `DONE`, `_STOP_ONLY`) ends finished work."""
-    if reported and _STOP_ONLY.search(then):
+    if (reported and _STOP_ONLY.search(then)) or OUTSIDER.search(then):
         return False
     return bool(MOVED.search(first) and HOLD.search(then))
 
