@@ -1379,6 +1379,16 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
+- Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
+  over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
+  (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
+  driver (`modes.drivers.wake`) does the same: a waiting instruction is handed over first, and a wake that must wait
+  stays in `runner.mode_driver.wake_ref` (migration `0064_mode_wake`) for a later pass. The acceptance of a prompt
+  the runner wrote itself (`runner.platform_prompt`: a keeper notice, a continuation, a mode's wake with the cause
+  `mode`) moves the session to `working`
+  with the reason `platform_prompt`, which the hub does not count as a delivered prompt of a person. A delivery row
+  still `pending` is never adopted as `accepted` from the hub's `delivered_prompt_event_ids` (this device never handed
+  it over); a hand-over whose row ended meanwhile is logged (`not_handed`).
 - Device restart (HOT-25): a main session still `working` or `idle` in a VM whose row is `stopped` (the VM
   reconciliation found the instance stopped after the restart, so no agent process of it runs) becomes `suspended`
   with the reason `device_restart` (a `working` one through `idle`, the only way the hub's state machine leads to
