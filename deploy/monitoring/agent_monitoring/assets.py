@@ -33,6 +33,8 @@ RULE_UIDS = (
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
+    "agent-runner-workvm-steps-failing",
+    "agent-runner-self-check-failed",
     "agent-runner-agent-start-timeout",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",

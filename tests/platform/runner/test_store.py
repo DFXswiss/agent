@@ -513,7 +513,7 @@ TABLES = {
     ],
     # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
-    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at"],
+    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
@@ -581,12 +581,12 @@ def test_mig01_every_table_and_column(runner_dsn: str) -> None:
 
 
 def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn: str, tmp_path: Path) -> None:
-    """`0064_scope_key_wrapper` (ADR-470): a `CK` taken through the platform key before the wrapper was kept has no
+    """`0065_scope_key_wrapper` (ADR-470): a `CK` taken through the platform key before the wrapper was kept has no
     known wrapper and is deleted (the next run takes it again with its wrapper); every other key stays."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if path.name < "0064_":
+        if path.name < "0065_":
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
     owner = uid()

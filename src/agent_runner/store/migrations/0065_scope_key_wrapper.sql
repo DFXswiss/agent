@@ -1,4 +1,4 @@
--- 0064_scope_key_wrapper: the platform device that sealed a user's credential key for the platform key (ADR-470,
+-- 0065_scope_key_wrapper: the platform device that sealed a user's credential key for the platform key (ADR-470,
 -- 05-runner.md section 2.5b, 02-data-model.md section 4 `scope_key`).
 --
 -- A user's `CK` taken through the platform key (scope `cred`, source `platform`, `0063_platform_key`) keeps its wrapper

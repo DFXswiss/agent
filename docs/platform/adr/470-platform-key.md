@@ -138,5 +138,5 @@ and wraps it for every certified device. Until then nothing that was sealed is l
 - Contracts: four endpoints (03-api.md §4.16), shared rows in `api/objects.json`, audit actions `platform_key.put`,
   `platform_key.wraps` and two read resources (`contracts/changes/ADR-470.md`).
 - Migrations `0071_platform_key` (hub), `0063_platform_key` (runner: scope `platform`, source `platform`) and
-  `0064_scope_key_wrapper` (runner: the wrapper of a `CK` taken through the platform key).
+  `0065_scope_key_wrapper` (runner: the wrapper of a `CK` taken through the platform key).
 - Specs: 04-crypto.md §2, §3, §4.15, §6.3, §7, §9; 05-runner.md; 11-agent-access.md; [KONZEPT part D](../KONZEPT.md#d-offen).

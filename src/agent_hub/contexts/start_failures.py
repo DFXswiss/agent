@@ -1,4 +1,4 @@
-"""Checkpoints whose restored start failed are not offered again (migration `0070_context_start_failures`).
+"""Checkpoints whose restored start failed are not offered again (migration `0073_context_start_failures`).
 
 A runner that restored a checkpoint into a main session whose start then failed (`START_FAILURES`, before the restored
 agent ran - also a resumed session that moved to another VM) names that checkpoint in the `failed` transition
