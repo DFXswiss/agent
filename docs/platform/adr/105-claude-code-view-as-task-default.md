@@ -168,6 +168,8 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
 - **Languages:** Claude Code's own words stay English in both languages, as the program shows them everywhere; the
   platform's own words follow the reader's language (`claude.de.json`: a run of file changes, a hook decision; the
   sender, state and "Withdraw" of a queued message), so a German line may mix both, as next to Claude Code itself.
+  The texts of the area `claude` are lazy (`web/src/core/i18n/lazy/claude.ts`, 06-web.md section 12.2): they load
+  with the tab, not with the first load, so the initial JavaScript stays within its guard.
 - **Where the platform's own information went** (none is lost):
 
   | Information | Where now |

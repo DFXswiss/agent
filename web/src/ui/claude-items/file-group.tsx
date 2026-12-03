@@ -13,6 +13,7 @@ import { WindowedList } from '../lists/WindowedList';
 import { Branch, Bullet, Counted, LINE_BUTTON } from '../task-tabs/terminal/look';
 import { CLAUDE } from '../task-tabs/terminal/theme';
 import { FileChange } from './parts/File';
+import '../../core/i18n/lazy/claude';
 
 const fileKey = (file: TimelineItem): string => file.key;
 

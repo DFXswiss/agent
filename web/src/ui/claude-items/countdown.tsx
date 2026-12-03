@@ -14,6 +14,7 @@ import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { Branch } from '../task-tabs/terminal/look';
 import { CLAUDE } from '../task-tabs/terminal/theme';
+import '../../core/i18n/lazy/claude';
 import '../../core/i18n/lazy/countdown';
 
 /** The access kinds the catalog names (`notifications.access.*`). */

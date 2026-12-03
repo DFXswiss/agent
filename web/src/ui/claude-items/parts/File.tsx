@@ -13,6 +13,7 @@ import { useI18n } from '../../i18n';
 import { Branch, Bullet, Counted, LINE_BUTTON, useDetailed } from '../../task-tabs/terminal/look';
 import { CLAUDE, DIFF_ADDED_SIGN, DIFF_REMOVED_SIGN } from '../../task-tabs/terminal/theme';
 import { plural } from './common';
+import '../../../core/i18n/lazy/claude';
 
 const OPS = new Set(['write', 'edit', 'delete']);
 /** Rows of a diff and of a new file's preview shown before "… +N lines". */

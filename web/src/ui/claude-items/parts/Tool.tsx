@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n';
 import { Branch, Bullet, Counted } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 import { FoldedLines, plural } from './common';
+import '../../../core/i18n/lazy/claude';
 
 const text = (body: unknown, field: string): string =>
   isRecord(body) && typeof body[field] === 'string' ? body[field] : '';

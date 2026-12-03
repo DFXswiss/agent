@@ -9,6 +9,7 @@ import { useNow } from '../countdown/useNow';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useI18n } from '../i18n';
 import { ClaudeLine } from '../task-tabs/terminal/look';
+import '../../core/i18n/lazy/claude';
 
 function Turn({ item }: ChatItemProps) {
   const { at, body } = item as TimelineItem;

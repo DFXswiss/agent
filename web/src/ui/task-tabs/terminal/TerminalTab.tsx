@@ -49,6 +49,7 @@ import { ClaudeInput } from './ClaudeInput';
 import { Branch, ClaudeLine, DetailedContext, LINE_BUTTON } from './look';
 import { TerminalStart } from './TerminalStart';
 import { ACCENT, CLAUDE, FONT_FAMILY, RULE_COLOR, THEME } from './theme';
+import '../../../core/i18n/lazy/claude';
 
 const PROMPTS: ReadonlySet<string> = new Set(['prompt', 'session.input']);
 

@@ -16,6 +16,7 @@ import { CLAUDE } from '../task-tabs/terminal/theme';
 import { plural } from './parts/common';
 import { Denied, HookLine, isDenial } from './parts/Hook';
 import { ToolCall } from './parts/Tool';
+import '../../core/i18n/lazy/claude';
 
 /** "Read 1 file, called platform 2 times · 1 failed" (module comment). */
 function Summary({ items }: { readonly items: readonly TimelineItem[] }) {

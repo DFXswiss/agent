@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n';
 import { Branch } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 import { plural } from './common';
+import '../../../core/i18n/lazy/claude';
 
 const field = (body: unknown, name: string): string | null =>
   isRecord(body) && typeof body[name] === 'string' ? (body[name] as string) : null;

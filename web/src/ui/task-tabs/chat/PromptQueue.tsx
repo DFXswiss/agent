@@ -23,6 +23,7 @@ import { usePeople } from '../people';
 import { Branch, LINE_BUTTON, PromptBar } from '../terminal/look';
 import { CLAUDE } from '../terminal/theme';
 import type { Look } from './Timeline';
+import '../../../core/i18n/lazy/claude';
 
 interface Failure {
   readonly event: string;

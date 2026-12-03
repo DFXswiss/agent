@@ -13,6 +13,7 @@ import { useClipped } from '../../lists/Clipped';
 import { useAppEnv } from '../../shell/context';
 import { Branch, LINE_BUTTON, Meta, useDetailed } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
+import '../../../core/i18n/lazy/claude';
 
 /** The plural form of `count` for a catalog key (`<key>.one`, `<key>.other`). */
 export const plural = (locale: string, count: number): 'one' | 'other' =>
