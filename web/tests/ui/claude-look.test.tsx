@@ -282,8 +282,9 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     expect(items('turn')).toHaveLength(1);
     // the lines above the input scroll on their own and never take more than 40 % of the height
     const above = screen.getByTestId('claude.above-input');
-    expect(above).toHaveClass('max-h-[40vh]', 'overflow-y-auto', 'min-h-0');
-    // a labelled region a keyboard reaches, so it scrolls also without a control in it
+    expect(above).toHaveClass('max-h-[40vh]', 'overflow-y-auto');
+    // a labelled region a keyboard reaches, so it scrolls also without a control in it, and a touch target
+    expect(above).toHaveClass('min-h-11');
     expect(above).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('region', { name: 'State of the session and queued messages' })).toBe(above);
   });
