@@ -40,9 +40,12 @@ organization the team's skills, the same for everybody, pinned and visible.
      named a source; a body that opens to no object at all reaches the consumer through `unopened` as well, instead
      of being refused by the inbox. Runner migration `0066_skill_settings` pulls the organization scopes once more
      from their start, so a runner that comes after the hub keeps the settings an older runner skipped. A start
-     counts "no stored setting" as "no source" only once its daemon pulled the organization's scope to the end
-     (`Inbox.drained`; else one pull bounded by 20 s first): a device newly assigned, or one replaying its org scopes,
-     fails `settings_unreadable` until then instead of starting without the skills. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
+     counts "no stored setting" as "no source" only once no `settings.skills` of the organization is left for its
+     daemon: the org scope was pulled to the end (`Inbox.drained`), or the hub holds no such event after the device's
+     cursor (a probe of one event with `kinds=settings.skills`, `Inbox.pending`; once more after one pull, all bounded
+     by 20 s). A device newly assigned, or one replaying its org scopes, fails `settings_unreadable` until then instead
+     of starting without the skills; other kinds the org scope holds back (an event waiting for its key, a failing
+     consumer) never stop the starts of an organization without a source. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
      `settings_invalid`), so an older setting never stays in force behind it - the web and the agent tool show that
      event as the invalid newest setting, and a newest event whose key the reader lacks as unreadable, never an older
      setting instead; only an event without a valid target (`ref`, the organization or one of its workgroups in the

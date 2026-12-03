@@ -141,6 +141,18 @@ class Inbox:
     def consumers_of(self, kind: str) -> list[Consumer]:
         return [consumer for consumer in self.consumers if kind in consumer.kinds]
 
+    async def pending(self, scope_id: str, kinds: Sequence[str]) -> bool:
+        """The hub holds an event of `kinds` of the scope after this device's cursor (one probe of one event; events of
+        other kinds the scope holds back, such as one waiting for its key, do not count)."""
+        sync = runtime(self.context)
+        if sync is None:
+            return True
+        async with session(self.context.pool) as conn:
+            after = (await load_cursors(conn, [scope_id]))[scope_id]
+        target = f"{TARGET}?cursor={scope_id}:{after}&kinds={','.join(sorted(kinds))}&limit=1"
+        items, _more = parse_page(await sync.client.request("GET", target))
+        return bool(items)
+
     # --- one pull ----------------------------------------------------------------------------------------------
 
     async def pull_all(self) -> int:

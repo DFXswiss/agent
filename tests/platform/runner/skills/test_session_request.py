@@ -165,32 +165,60 @@ def test_no_source_counts_only_once_the_org_scope_was_pulled(monkeypatch: pytest
     assert request["harness"]["skills"] == SET.body()
 
 
-def test_caught_up_pulls_once_when_the_org_scope_was_not_drained(monkeypatch: pytest.MonkeyPatch) -> None:
+class _Inbox:
+    """`drained`, `pending` and `pull_all` of the inbox, as `_caught_up` sees them."""
+
+    def __init__(self, org: str, *, waiting: list[bool], pulled: bool = True) -> None:
+        self.org = org
+        self.drained: set[str] = set()
+        self.waiting = waiting
+        self.pulled = pulled
+        self.calls: list[str] = []
+
+    async def pending(self, scope_id: str, kinds: Any) -> bool:
+        assert (scope_id, tuple(kinds)) == (self.org, ("settings.skills",))
+        self.calls.append("probe")
+        if not self.waiting:
+            raise RuntimeError("hub down")
+        return self.waiting.pop(0)
+
+    async def pull_all(self) -> int:
+        self.calls.append("pull")
+        if self.pulled:
+            self.drained.add(self.org)
+        return 0
+
+
+def test_caught_up_pulls_once_when_a_setting_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     from agent_runner.inbox import pull  # noqa: PLC0415
 
     org = local().org_id
-    calls: list[str] = []
-
-    class Inbox:
-        def __init__(self) -> None:
-            self.drained: set[str] = set()
-
-        async def pull_all(self) -> int:
-            calls.append("pull")
-            if len(calls) > 1:
-                raise RuntimeError("hub down")
-            self.drained.add(org)
-            return 0
-
-    inbox = Inbox()
+    inbox = _Inbox(org, waiting=[True])
     monkeypatch.setattr(pull, "inbox_for", lambda _context: inbox)
     assert asyncio.run(session_request._caught_up(object(), org))
-    assert asyncio.run(session_request._caught_up(object(), org))  # drained: no second pull
-    assert calls == ["pull"]
+    assert asyncio.run(session_request._caught_up(object(), org))  # drained: neither a probe nor a pull
+    assert inbox.calls == ["probe", "pull"]
     inbox.drained = set()
-    assert not asyncio.run(session_request._caught_up(object(), org))  # the pull failed
+    assert not asyncio.run(session_request._caught_up(object(), org))  # the hub does not answer
     monkeypatch.setattr(pull, "inbox_for", lambda _context: None)
     assert not asyncio.run(session_request._caught_up(object(), org))  # not enrolled
+
+
+def test_a_scope_held_on_another_kind_does_not_stop_an_org_without_a_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 round 10 of #433: the org scope stays held on an event of another kind (a profile waiting for its key
+    after a rotation): no `settings.skills` is left after the cursor, so the start goes on without skills and records
+    nothing; a setting that still waits after the pull fails the start instead."""
+    from agent_runner.inbox import pull  # noqa: PLC0415
+
+    org = local().org_id
+    held = _Inbox(org, waiting=[False], pulled=False)
+    monkeypatch.setattr(pull, "inbox_for", lambda _context: held)
+    assert asyncio.run(session_request._caught_up(object(), org))
+    assert held.calls == ["probe"]
+    waits = _Inbox(org, waiting=[True, True], pulled=False)
+    monkeypatch.setattr(pull, "inbox_for", lambda _context: waits)
+    assert not asyncio.run(session_request._caught_up(object(), org))
+    assert waits.calls == ["probe", "pull", "probe"]
 
 
 def test_a_source_gives_the_pinned_set_and_records_it(monkeypatch: pytest.MonkeyPatch) -> None:

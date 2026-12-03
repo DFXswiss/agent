@@ -95,6 +95,30 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
     asyncio.run(body())
 
 
+def test_pending_probes_one_event_of_the_kinds_after_the_cursor(rig: Rig) -> None:
+    """ADR-433 section 1: a start asks whether a `settings.skills` is left after the device's cursor; events of other
+    kinds of the scope, handled or held, do not count."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        world.add_event(spec.org, 1, seal(spec, "alice", "org.profile", scope="org", label="o1", body={"name": "n"}))
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            assert not await inbox.pending(spec.org, ["settings.skills"])
+            query = env.hub.targets("/v1/device/pull")[-1]
+            assert query == f"/v1/device/pull?cursor={spec.org}:0&kinds=settings.skills&limit=1"
+            source = {"source": {"repo": "example-org/team-skills", "ref": "main", "manifest": "skills.json"}}
+            world.add_event(
+                spec.org, 2, seal(spec, "alice", "settings.skills", scope="org", label="s", body=source, ref=spec.org)
+            )
+            assert await inbox.pending(spec.org, ["settings.skills"])
+            async with env.pool.connection() as conn:
+                await conn.execute("INSERT INTO runner.inbox_cursor (scope_id, scope_seq) VALUES (%s, 2)", (spec.org,))
+            assert not await inbox.pending(spec.org, ["settings.skills"])
+
+    asyncio.run(body())
+
+
 def test_pull_follows_more_pages_and_skips_repeats(rig: Rig) -> None:
     async def body() -> None:
         world, spec = one_org()

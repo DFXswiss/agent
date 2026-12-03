@@ -6,9 +6,11 @@ also for a session resumed on its own VM, so no start ever goes without the set:
 
 1. the source of the session's workgroup (`skills.settings.load`: the workgroup's override, else the organization's
    source). None counts as "no admin named a source" (the platform has no default; nothing is added and nothing
-   recorded) only once this daemon has pulled the organization's scope to the end (`_caught_up`: the inbox's
-   `drained`, else one pull bounded by `CATCH_UP_S`) - a device newly assigned, or one whose org scopes migration
-   `0066_skill_settings` replays, may not have the setting yet, so such a start fails `settings_unreadable`;
+   recorded) only once no `settings.skills` of the organization is left for this daemon (`_caught_up`: the inbox's
+   `drained`, else a probe of the hub for such an event after the device's cursor, `Inbox.pending`, and one pull,
+   bounded by `CATCH_UP_S`) - a device newly assigned, or one whose org scopes migration `0066_skill_settings`
+   replays, may not have the setting yet, so such a start fails `settings_unreadable`; other kinds the org scope holds
+   back never stop a start;
 2. the guest must take `harness.skills` (its golden has the change `SKILLS_GUEST`, `guest_features.current_guest`), else
    `guest_outdated` - an older guest would start the session without the skills;
 3. the set (`skills.fetch.load`: pinned with the task owner's own GitHub connection, read, validated, kept per commit);
@@ -42,21 +44,30 @@ SKILLS_GUEST = Change("ADR-433-skills")
 """The guest change that takes `harness.skills` (ADR-433 section 4; a gate names its change, ADR-491)."""
 ACTION = "session.skills"
 REASON = "skills_unavailable"
+SETTING_KINDS = ("settings.skills",)
 CATCH_UP_S = 20.0
-"""How long a start waits for one pull of the inbox when this daemon has not pulled the org scope to the end yet."""
+"""How long a start waits for the check of `_caught_up` (its probes and at most one pull of the inbox)."""
 
 
 async def _caught_up(context: Any, org_id: str) -> bool:
-    """This daemon pulled the organization's scope to the end at least once (one bounded pull first if not)."""
+    """No `settings.skills` of the organization is left for this daemon: it pulled the org scope to the end, or the hub
+    holds no such event after the device's cursor - once more after one pull if it does. Other kinds the scope holds
+    back (an event waiting for its key, a failing consumer) never count: an organization without a source starts."""
     from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers the areas' consumers
 
     inbox = inbox_for(context)
     if inbox is None:
         return False
-    if org_id not in inbox.drained:
-        with contextlib.suppress(Exception):  # a hub that does not answer leaves the scope not drained
-            await asyncio.wait_for(inbox.pull_all(), CATCH_UP_S)
-    return org_id in inbox.drained
+
+    async def check() -> bool:
+        if org_id in inbox.drained or not await inbox.pending(org_id, SETTING_KINDS):
+            return True
+        await inbox.pull_all()
+        return org_id in inbox.drained or not await inbox.pending(org_id, SETTING_KINDS)
+
+    with contextlib.suppress(Exception):  # a hub that does not answer leaves the setting unknown
+        return await asyncio.wait_for(check(), CATCH_UP_S)
+    return False
 
 
 def _env(context: Any) -> Any:

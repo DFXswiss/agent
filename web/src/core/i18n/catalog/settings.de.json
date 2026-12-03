@@ -41,7 +41,7 @@
   "skills.ref.invalid": "Der Branch oder Commit ist ungültig.",
   "skills.manifest": "Pfad des Manifests",
   "skills.manifest.placeholder": "skills.json",
-  "skills.manifest.invalid": "Der Pfad muss schlicht sein: kein führender Punkt, kein geschützter Name.",
+  "skills.manifest.invalid": "Der Pfad muss aus druckbaren ASCII-Zeichen ohne Backslash bestehen, mit schlichten Segmenten: keines leer, keines mit führendem Punkt.",
   "skills.save": "Quelle speichern",
   "skills.saved": "Gespeichert. Jede ab jetzt gestartete Session erhält diese Skills.",
   "skills.remove": "Quelle entfernen",
