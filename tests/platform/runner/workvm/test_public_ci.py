@@ -173,6 +173,12 @@ def test_a38_target(command: str, target: str | None) -> None:
         ('echo "`agent a38 run`"', True),
         ('echo "$(agent a38 run --public)"', True),
         ('echo "$(date)"', False),
+        # but not inside single quotes, where the shell runs nothing
+        ("grep -rn '`agent a38 run`' docs", False),
+        ("git commit -m 'docs: explain `agent a38 run`'", False),
+        ("echo 'run $(agent a38 run) later'", False),
+        ('echo "it\'s `agent a38 run`"', True),
+        ("echo \\'`agent a38 run`", True),
         ("A=1 B=2", False),
         ("timeout", False),
         ("uv sync", False),

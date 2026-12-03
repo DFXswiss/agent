@@ -172,11 +172,31 @@ def is_a38_run(command: str, depth: int = 0) -> bool:
     of `bash -c`, `su -c` or `eval` counts as well. A quoted argument of any other command is no command
     (`grep -rn "agent a38 run" docs`), but a command substitution inside a double-quoted word is
     (`echo "$(agent a38 run)"`)."""
-    words = _words(command)
-    if any(_runs_a38(found, depth) for found in _commands(words)):
+    if any(_runs_a38(found, depth) for found in _commands(_words(command))):
         return True
-    inner = [part for word in words for found in _SUBSTITUTION_RE.findall(word) for part in found if part]
+    inner = [part for found in _SUBSTITUTION_RE.findall(_without_single_quotes(command)) for part in found if part]
     return depth < _DEPTH and any(is_a38_run(part, depth + 1) for part in inner)
+
+
+def _without_single_quotes(line: str) -> str:
+    """The shell line without its single-quoted spans (the shell runs no substitution there, but in double quotes)."""
+    kept: list[str] = []
+    single = double = escaped = False
+    for char in line:
+        if escaped:
+            escaped = False
+        elif single:
+            single = char != "'"
+            continue
+        elif char == "\\":
+            escaped = True
+        elif char == "'" and not double:
+            single = True
+            continue
+        elif char == '"':
+            double = not double
+        kept.append(char)
+    return "".join(kept)
 
 
 async def visibility(conn: Any, task_id: str) -> dict[str, bool]:
