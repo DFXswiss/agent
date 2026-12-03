@@ -254,9 +254,9 @@ there the findings become:
 
 `taken` and `gap` disappear for these series. A late migration is no finding; the status names it as information
 ("applies after 20261203120000 on existing databases"). For `requires` the check reads the new migration files of a
-pull request (one blob per file and head, `GET /git/blobs/{sha}` through the response cache: the same content is
-never asked again, ADR-370); today it reads names only. The order test of section 4 runs with the test suite (on the
-merge result once ADR-386 §5 is built).
+pull request (`GET /git/blobs/{sha}`, read streamed and bounded, so a large file never fails the read; the CI gate
+keeps the text with the head, so it reads each blob once per head); today it reads names only. The order test of
+section 4 runs with the test suite (on the merge result once ADR-386 §5 is built).
 
 The new rules of this section (`name`, `duplicate`, `requires`) need the check to run. Today it does not: the status
 was not posted on the heads of #385, #454 and #470, and it is not required. So it is a precondition of the switch
