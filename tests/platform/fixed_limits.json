@@ -1497,6 +1497,7 @@
    "/oneOf/1/properties/github_defaults/maxItems": "answer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
    "/oneOf/1/properties/orgs/maxItems": "answer",
+   "/oneOf/1/properties/platform_join/maxItems": "page",
    "/oneOf/1/properties/pending_prompts/maxItems": "answer",
    "/oneOf/1/properties/pings/maxItems": "answer",
    "/oneOf/1/properties/prompt_queue/properties/via_agent/maxItems": "answer",

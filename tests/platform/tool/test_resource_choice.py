@@ -100,8 +100,8 @@ def test_device_list_shows_the_vms_and_the_organization(tool: Tool, hub: HubFake
 
 
 def test_a_device_that_joined_by_itself_joins_again(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-471: a platform device that joined the organization by itself joins it again after `device unassign --org`
-    while the org has platform access; `member remove` keeps it out."""
+    """ADR-471: unassigning a platform device that joined the organization by itself answers `joins_again`: it joins
+    again while the org has platform access."""
     org = private_org(hub, account)
     device, seq = hub.certify_device()
     found = hub.orgs[org]
