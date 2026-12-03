@@ -13,7 +13,7 @@ import type { ListId } from '../../../core/lists/ids';
 import { taskList, type TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { TASK_STATES } from '../../../core/tasks/countdown';
-import { byOverview, filterKey, parseFilter } from '../../../core/tasks/filters';
+import { byOverview, FIGURE_ORDERS, filterKey, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import {
   clientFiltered,
@@ -34,15 +34,11 @@ import { knownPersonName, personName } from '../../names/names';
 import { topicLabel, useTopicsOf } from './tickets';
 import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
+import { BOARD_OF_SITUATION, boardHint, type BoardStage } from './board';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
 import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
-import {
-  type BoardStage,
-  type BoardStageData,
-  OverviewPresentationView,
-  type OverviewPresentation,
-} from './OverviewPresentation';
+import { type BoardStageData, OverviewPresentationView, type OverviewPresentation } from './OverviewPresentation';
 
 /** The most rows rendered at once. */
 export const MAX_ROWS = 200;
@@ -80,14 +76,27 @@ export interface TaskTableProps {
  * that the explicit state/overview selection cannot intersect this stage, so no request is made for it.
  */
 export function boardFilterKey(filter: string | null, stage: BoardStage): string | null | undefined {
-  const { state: currentState = null, overview: currentOverview = null, ...common } = parseFilter(filter);
+  const {
+    state: currentState = null,
+    overview: currentSituation = null,
+    board: currentBoard = null,
+    ...common
+  } = parseFilter(filter);
+  const situationStage = currentSituation === null ? null : BOARD_OF_SITUATION[currentSituation];
+  if (currentSituation !== null && situationStage === undefined) return undefined;
   if (stage === 'closed') {
-    if (currentOverview !== null || (currentState !== null && currentState !== 'closed')) return undefined;
+    if (currentSituation !== null || currentBoard !== null || (currentState !== null && currentState !== 'closed'))
+      return undefined;
     return filterKey({ ...common, state: 'closed' });
   }
-  const overview = stage === 'no-agent' ? 'no_agent' : stage;
-  if (currentState === 'closed' || (currentOverview !== null && currentOverview !== overview)) return undefined;
-  return filterKey({ ...common, state: currentState, overview });
+  const board = stage === 'no-agent' ? 'no_agent' : stage;
+  if (
+    currentState === 'closed' ||
+    (currentBoard !== null && currentBoard !== board) ||
+    (situationStage !== null && situationStage !== stage)
+  )
+    return undefined;
+  return filterKey({ ...common, state: currentState, overview: currentSituation, board });
 }
 
 const EMPTY_OVERVIEW: Overview = {
@@ -206,19 +215,12 @@ export function TaskTable({
   );
   useEffect(() => {
     if (!board || fallbackLists.length === 0 || fallbackStates.length === 0) return;
-    let running = false;
     const refresh = () => {
-      if (running) return;
       // Do not reset a page while its first or next page is still being read. The next bounded tick will retry.
       const tasks = app.store.getState().tasks;
       if (fallbackStates.some((filter) => fallbackLists.some((wg) => taskList(tasks, wg, filter).status === 'loading')))
         return;
-      running = true;
-      void Promise.all(fallbackStates.map((filter) => invalidateOverview(app.tasks, fallbackLists, filter))).finally(
-        () => {
-          running = false;
-        },
-      );
+      void Promise.all(fallbackStates.map((filter) => invalidateOverview(app.tasks, fallbackLists, filter)));
     };
     const timer = setInterval(refresh, OTHER_ORGS_MS);
     return () => clearInterval(timer);
@@ -283,7 +285,10 @@ export function TaskTable({
   );
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
-  const overview = parseFilter(state).overview ?? null;
+  const filter = parseFilter(state);
+  const overview = filter.overview ?? null;
+  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
+  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
   const buildItems = useCallback(
     (source: readonly TaskRow[], hint: string | null): TaskItemData[] =>
       source.map((row): TaskItemData => {
@@ -305,19 +310,20 @@ export function TaskTable({
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
           overview: hint,
+          figures,
         };
       }),
-    [attention, directories, info, now, several, showWorkgroup, t, topicsBy, unnamed, unnamedOrg],
+    [attention, directories, figures, info, now, several, showWorkgroup, t, topicsBy, unnamed, unnamedOrg],
   );
   const items = useMemo(() => buildItems(listData.view.rows, overview), [buildItems, listData.view.rows, overview]);
   const boardItems = useMemo(
     () => ({
-      waiting: buildItems(waitingData.view.rows, 'waiting'),
-      working: buildItems(workingData.view.rows, 'working'),
-      'no-agent': buildItems(noAgentData.view.rows, 'no_agent'),
+      waiting: buildItems(waitingData.view.rows, boardHint(overview, 'waiting', 'waiting')),
+      working: buildItems(workingData.view.rows, boardHint(overview, 'working', 'working')),
+      'no-agent': buildItems(noAgentData.view.rows, boardHint(overview, 'no-agent', 'no_agent')),
       closed: buildItems(closedData.view.rows, null),
     }),
-    [waitingData.view.rows, workingData.view.rows, noAgentData.view.rows, closedData.view.rows, buildItems],
+    [waitingData.view.rows, workingData.view.rows, noAgentData.view.rows, closedData.view.rows, buildItems, overview],
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;

@@ -73,7 +73,7 @@ test('a question waits under "Waiting for an answer" and is answered from the pa
   await expect(entry.getByTestId('attention.item.state')).toHaveText('Question for you');
   await expect(entry.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
   await expect(entry.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
-  await expect(tile(page, 'waiting')).toHaveAttribute('data-count', '1');
+  await expect(tile(page, 'answer')).toHaveAttribute('data-count', '1');
   const badge = page.locator('[data-testid="shell.badge.attention"]:visible');
   await expect(badge).toHaveAttribute('data-count', '1');
   await expect(async () => {
@@ -175,7 +175,7 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await home(page);
   await show(page, 'working');
   const entry = entryIn(page, 'working', 'Review the repository');
-  const outerList = page.getByTestId('attention.group.working').getByTestId('attention.list');
+  const outerList = page.getByTestId('attention.group.situation:working').getByTestId('attention.list');
   await expect(outerList).toHaveCSS('display', 'grid');
   await expect(outerList).toHaveCSS('padding', '0px 16px 16px');
   await expect(entry.getByTestId('attention.item.state')).toHaveText('Agent is working');

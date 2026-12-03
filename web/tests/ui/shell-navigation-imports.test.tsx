@@ -54,7 +54,7 @@ async function loadGraph() {
 }
 
 async function renderOnboarded(graph: Awaited<ReturnType<typeof loadGraph>>, organization = true) {
-  const harness = await graph.renderApp('/settings', {}, async (made) => {
+  const harness = await graph.renderApp('/security', {}, async (made) => {
     const invite = made.hub.addInvite();
     const registration = await graph.register(made.app.anon, made.auth, invite);
     const login = await graph.signIn({ anon: made.app.anon, credentials: made.auth, origin: graph.ORIGIN });
@@ -102,8 +102,8 @@ describe('layout lazy navigation imports', () => {
     const graph = await loadGraph();
     const harness = await renderOnboarded(graph);
 
-    expect(await screen.findByTestId('settings.page')).toBeVisible();
-    expect(harness.router.state.location.pathname).toBe('/settings');
+    expect(await screen.findByTestId('security.screen')).toBeVisible();
+    expect(harness.router.state.location.pathname).toBe('/security');
     if (imported === null) {
       expect(await screen.findByTestId('shell.nav')).toBeVisible();
     } else {
@@ -127,7 +127,7 @@ describe('layout lazy navigation imports', () => {
     const graph = await loadGraph();
     const harness = await renderOnboarded(graph, false);
 
-    expect(await screen.findByTestId('settings.page')).toBeVisible();
+    expect(await screen.findByTestId('security.screen')).toBeVisible();
     expect(harness.app.store.getState().session.activeOrg).toBeNull();
     expect(bottom).not.toHaveBeenCalled();
     expect(screen.queryByTestId('shell.navigation.bottom.failed')).toBeNull();

@@ -1,7 +1,10 @@
-// The start page's one overview of all tasks (06-web.md section 4.0, `core/attention/tiles.ts`): the three open-task
-// buckets, whose sum is every open task, and "Finished today" beside them. A tile selects the one list immediately
-// below; the same tiles remain visible in the person view and return to the situation view when selected. The user's
-// subscriptions that need their owner count in "Needs a decision", but not in the open-task sum.
+// The one overview of the tasks at the top of the start page (06-web.md section 4.0, `core/attention/tiles.ts`): over
+// every organization of the user and every workgroup they read, one set of tiles with one way of counting – one per
+// situation of the open tasks (HOT-53), their sum "open", and beside them "Finished today". A tile is a
+// switch: the list right below shows exactly its tasks of this org (`?show=`), and the other organizations whose tasks
+// it counts are named, each a link to the same tile there. In the head the link to the dashboard of all tasks and the
+// switch "By situation | By person" (section 4.0a) of the same overview. "Needs a decision" also counts the user's
+// subscriptions that need their owner (`requests`, 2026-12-01); the sum "open" counts only tasks.
 //
 // The shown org follows its live channel. Other orgs are refreshed when shown, after reconnects and every
 // `OTHER_ORGS_MS` because the live channel runs for one org at a time (03-api.md section 5).
@@ -49,10 +52,9 @@ interface TileButtonProps {
   readonly count: number | null;
   readonly pressed: boolean;
   readonly onShow: (show: Tile) => void;
-  readonly note?: string | undefined;
 }
 
-function TileButton({ name, count, pressed, onShow, note }: TileButtonProps) {
+function TileButton({ name, count, pressed, onShow }: TileButtonProps) {
   const { t, locale } = useI18n();
   return (
     <KpiButton
@@ -65,7 +67,6 @@ function TileButton({ name, count, pressed, onShow, note }: TileButtonProps) {
       <b data-testid="overview.count.value">{count === null ? '–' : formatNumber(count, locale)}</b>
       <span>{t(`attention.overview.${name}`)}</span>
       <span>{t(`attention.overview.hint.${name}`)}</span>
-      {note !== undefined && <span data-testid={`overview.count.${name}.note`}>{note}</span>}
     </KpiButton>
   );
 }
@@ -137,10 +138,9 @@ export function Overview({ org, show, onShow, by, requests = 0 }: OverviewProps)
             <TileButton
               key={name}
               name={name}
-              count={counts === null ? null : counts[name] + (name === 'waiting' ? requests : 0)}
+              count={counts === null ? null : counts[name] + (name === 'decision' ? requests : 0)}
               pressed={pressed(name)}
               onShow={onShow}
-              note={name === 'no_agent' ? stuck : undefined}
             />
           ))}
         </div>

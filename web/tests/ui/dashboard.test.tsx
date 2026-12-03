@@ -292,19 +292,29 @@ describe('task dashboard', () => {
 
   it('loads the counters again after an accepted attention change without a task row update', async () => {
     const { t } = await world();
-    let byOverview = { working: 1, waiting: 0, no_agent: 1 };
+    let bySituation = {
+      answer: 0,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      result: 0,
+      todo: 1,
+      working: 1,
+    };
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
       ...counts(1, 1, 1),
-      by_overview: byOverview,
+      by_situation: bySituation,
     }));
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    await waitFor(() => expect(count('overview.no_agent')).toBe('2'));
+    await waitFor(() => expect(count('overview.todo')).toBe('2'));
     const taskBefore = t.store.getState().tasks.tasks.a1;
     const attentionChangesBefore = t.store.getState().attention.changes;
     const callsBefore = countCalls(t).length;
 
-    byOverview = { working: 1, waiting: 1, no_agent: 0 };
+    bySituation = { ...bySituation, answer: 1, todo: 0 };
     act(() => {
       setActiveOrg(t.store, t.org);
       queueAttention(
@@ -315,8 +325,8 @@ describe('task dashboard', () => {
     });
 
     await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(callsBefore));
-    await waitFor(() => expect(count('overview.waiting')).toBe('1'));
-    expect(count('overview.no_agent')).toBe('1');
+    await waitFor(() => expect(count('overview.answer')).toBe('1'));
+    expect(count('overview.todo')).toBe('1');
     expect(t.store.getState().attention.changes).toBe(attentionChangesBefore + 1);
     expect(t.store.getState().attention.rows.a1?.category).toBe('needs_decision');
     expect(t.store.getState().tasks.tasks.a1).toBe(taskBefore);

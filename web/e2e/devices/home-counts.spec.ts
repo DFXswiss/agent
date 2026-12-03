@@ -1,8 +1,10 @@
 // The one overview of all tasks at the start of the DFX Work page content (06-web.md section 4.0,
-// `core/attention/tiles.ts`) against the real hub and the device double, on desktop and phones: after the page title it
-// is the first content and the only set of tiles; "Needs a decision", "No agent" and "Running"
-// count every open task exactly once (the hub reads them from the attention records) and add up to the open tasks;
-// "Finished today" stands beside them; a tile shows exactly its tasks in the list right below; then the composer and
+// `core/attention/tiles.ts`) against the real hub and the device double, on the desktop and on the phones
+// (`MOBILE_DEVICE_SPECS`): after the page title it is the first content and the only set of tiles; one tile per
+// situation (HOT-53: "Waiting for an
+// answer", "Stuck", "Result ready", "Running", …) counts every open task exactly once (the hub reads them from the
+// attention records) and they add up to the open tasks; "Finished today" (the tasks closed today) stands beside them;
+// a tile shows exactly its tasks in the list right below; then the composer and
 // the subscriptions; the tiles and the list follow the live channel without a reload. What the page says is checked as
 // text only, never with a screenshot (E-46).
 import { expect, type Page } from '@playwright/test';

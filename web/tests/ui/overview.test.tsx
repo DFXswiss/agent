@@ -12,7 +12,7 @@ import { flushAttention, queueAttention } from '../../src/core/store/slices/atte
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import { putSession, type TaskRow } from '../../src/core/store/slices/tasks';
+import { listLoading, listPage, putSession, taskList, type TaskRow } from '../../src/core/store/slices/tasks';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
@@ -125,20 +125,67 @@ async function world() {
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
 const listed = (t: TaskWorld) => new Set(t.client.calls.map((call) => call.target.split('?')[0]!));
 
+/** Two readable organizations, with the first active and the second refreshed by the Board fallback timer. */
+async function fallbackBoardWorld(label: string) {
+  const t = await taskWorld();
+  const other = new World(await idOf(`${label} org`), await idOf(`${label} wg`));
+  other.add(t.me);
+  await other.batch(t.me, [
+    { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: other.defaultWg, private: false },
+  ]);
+  ensureOrg(t.store, other.org);
+  setLog(t.store, other.org, other.log!);
+  t.store.update('me', (me) => ({
+    ...me,
+    profile: {
+      orgs: [
+        { org_id: t.org, role: 'admin', private: true, default_wg: t.wg },
+        { org_id: other.org, role: 'admin', private: false, default_wg: other.defaultWg },
+      ],
+    },
+  }));
+  setActiveOrg(t.store, t.org);
+  const activeRoute = `GET /v1/workgroups/${t.wg}/tasks`;
+  const otherRoute = `GET /v1/workgroups/${other.defaultWg}/tasks`;
+  t.client.on(activeRoute, () => ({ tasks: [], next_before: null }));
+  for (const scope of [t.org, t.wg, other.org, other.defaultWg])
+    t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+  return { t, other, activeRoute, otherRoute };
+}
+
+const boardKeys = (['waiting', 'working', 'no-agent', 'closed'] as const).map((stage) => boardFilterKey(null, stage)!);
+const LIST_HISTORY =
+  'keeps List as the default, opens a real row preview, and puts the explicit Board choice in browser history';
+
+async function waitForBoardReady(t: TaskWorld, wg: string): Promise<void> {
+  await waitFor(() =>
+    expect(boardKeys.map((key) => taskList(t.store.getState().tasks, wg, key).status)).toEqual([
+      'ready',
+      'ready',
+      'ready',
+      'ready',
+    ]),
+  );
+}
+
 describe('task overview', () => {
   it('composes each authoritative board list with compatible canonical hub filters', () => {
-    expect(boardFilterKey(null, 'waiting')).toBe('overview=waiting');
+    expect(boardFilterKey(null, 'waiting')).toBe('board=waiting');
     expect(boardFilterKey('status=todo&urgency=high&assignee=u1&topic=t1&order=urgency', 'no-agent')).toBe(
-      'status=todo&urgency=high&assignee=u1&topic=t1&overview=no_agent&order=urgency',
+      'status=todo&urgency=high&assignee=u1&topic=t1&board=no_agent&order=urgency',
     );
-    expect(boardFilterKey('working', 'waiting')).toBe('state=working&overview=waiting');
-    expect(boardFilterKey('overview=waiting', 'waiting')).toBe('overview=waiting');
-    expect(boardFilterKey('overview=waiting', 'working')).toBeUndefined();
-    expect(boardFilterKey('overview=waiting', 'closed')).toBeUndefined();
+    expect(boardFilterKey('working', 'waiting')).toBe('state=working&board=waiting');
+    expect(boardFilterKey('overview=answer', 'waiting')).toBe('overview=answer&board=waiting');
+    expect(boardFilterKey('overview=answer', 'working')).toBeUndefined();
+    expect(boardFilterKey('overview=answer', 'closed')).toBeUndefined();
+    expect(boardFilterKey('board=waiting', 'waiting')).toBe('board=waiting');
+    expect(boardFilterKey('board=waiting', 'working')).toBeUndefined();
+    expect(boardFilterKey('board=waiting', 'closed')).toBeUndefined();
+    expect(boardFilterKey('overview=unknown', 'no-agent')).toBeUndefined();
     expect(boardFilterKey('closed', 'closed')).toBe('closed');
     expect(boardFilterKey('closed', 'waiting')).toBeUndefined();
     expect(boardFilterKey('failed', 'closed')).toBeUndefined();
-    expect(boardFilterKey('failed', 'no-agent')).toBe('state=failed&overview=no_agent');
+    expect(boardFilterKey('failed', 'no-agent')).toBe('state=failed&board=no_agent');
   });
 
   it('merges the readable workgroups newest activity first and never requests the others', async () => {
@@ -213,6 +260,40 @@ describe('task overview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Board' }));
     const card = await screen.findByTestId('tasks.board.card');
     expect(within(card).getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
+  });
+
+  it('keeps merge and paused states aligned in List and Board without cached attention', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, {
+      task_id: 'situation-hint',
+      state: 'failed',
+      main_session_id: 'session-situation-hint',
+    });
+    const stageOf = { merge: 'waiting', paused: 'no_agent' } as const;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const situation = params.get('situation');
+      const stage = situation === 'merge' || situation === 'paused' ? stageOf[situation] : null;
+      return {
+        tasks: stage !== null && (params.get('overview') === null || params.get('overview') === stage) ? [row] : [],
+        next_before: null,
+      };
+    });
+
+    mount(t);
+    for (const situation of ['merge', 'paused'] as const) {
+      fireEvent.change(screen.getByTestId('tickets.filter.overview'), { target: { value: situation } });
+      await waitFor(() => expect(screen.getByTestId('tasks.row.state')).toHaveAttribute('data-agent', situation));
+      const listState = screen.getByTestId('tasks.row.state').getAttribute('data-agent');
+
+      fireEvent.click(screen.getByTestId('tasks.view.board'));
+      fireEvent.click(await screen.findByTestId('tasks.board.card.title'));
+      expect(
+        within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state').getAttribute('data-agent'),
+      ).toBe(listState);
+      fireEvent.click(screen.getByTestId('tasks.preview.close'));
+      fireEvent.click(screen.getByTestId('tasks.view.list'));
+    }
   });
 
   it('keeps the handle when a List row deduplicates its automatic agent name against the task title', async () => {
@@ -546,7 +627,73 @@ describe('task overview', () => {
     }
   });
 
-  it('keeps List as the default, opens a real row preview, and puts the explicit Board choice in browser history', async () => {
+  it('does not start a second fallback refresh while the previous Board refresh is pending', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t, other, otherRoute } = await fallbackBoardWorld('pending Board refresh');
+      const empty = { tasks: [], next_before: null };
+      let blocked = false;
+      let release!: (value: typeof empty) => void;
+      const pending = new Promise<typeof empty>((resolve) => {
+        release = resolve;
+      });
+      t.client.on(otherRoute, () => (blocked ? pending : empty));
+
+      mount(t, 'en', '?view=board');
+      await waitFor(() => expect(t.client.of(otherRoute)).toHaveLength(4));
+      await waitForBoardReady(t, other.defaultWg);
+      blocked = true;
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+      await waitFor(() => expect(t.client.of(otherRoute)).toHaveLength(8));
+
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+      expect(t.client.of(otherRoute)).toHaveLength(8);
+
+      blocked = false;
+      await act(async () => {
+        release(empty);
+        await pending;
+        await Promise.resolve();
+      });
+      await waitForBoardReady(t, other.defaultWg);
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+      await waitFor(() => expect(t.client.of(otherRoute)).toHaveLength(12));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for a loading Board page before the next fallback refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { t, other, otherRoute } = await fallbackBoardWorld('loading Board page');
+      t.client.on(otherRoute, () => ({ tasks: [], next_before: null }));
+      mount(t, 'en', '?view=board');
+      await waitFor(() => expect(t.client.of(otherRoute)).toHaveLength(4));
+      await waitForBoardReady(t, other.defaultWg);
+
+      const waiting = boardFilterKey(null, 'waiting')!;
+      act(() => listLoading(t.store, other.defaultWg, waiting));
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+      expect(t.client.of(otherRoute)).toHaveLength(4);
+
+      act(() =>
+        listPage(t.store, {
+          wg: other.defaultWg,
+          state: waiting,
+          rows: [],
+          nextBefore: null,
+          first: true,
+        }),
+      );
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+      await waitFor(() => expect(t.client.of(otherRoute)).toHaveLength(8));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it(LIST_HISTORY, async () => {
     const { t } = await world();
     const router = mount(t);
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report', 'Invoice check']));
@@ -1011,55 +1158,59 @@ describe('task overview', () => {
 });
 
 describe('board question adornment', () => {
+  const device = '0190f000-0000-7000-8000-0000000000d1';
+  const session = (task: string) => `session-${task}`;
+  const row = (t: TaskWorld, task: string, state = 'working') =>
+    taskRow(t, { task_id: task, state, main_session_id: session(task) });
+  const operation = (t: TaskWorld, task: string, operationId: string) => ({
+    operation_id: operationId,
+    org_id: t.org,
+    wg_id: t.wg,
+    task_id: task,
+    session_id: session(task),
+    device_id: device,
+    actor_id: device,
+    type: 'human.question',
+    state: 'succeeded',
+    error_code: null,
+    retryable: false,
+    duplicate_of: null,
+    attempt: 1,
+    params_event_id: null,
+    result_event_id: null,
+    created_at: at(0),
+    decided_at: null,
+    started_at: null,
+    finished_at: null,
+  });
+  const questionEvent = (t: TaskWorld, task: string, operationId: string, seq: number): EventEntry =>
+    event(
+      t,
+      t.wg,
+      seq,
+      { kind: 'operation.params', task, ref: operationId, author: device },
+      { operation_id: operationId, type: 'human.question', params: { question: `Question for ${task}?` } },
+    );
+
   it('shows a cached waiting question only in the authoritative Waiting stage', async () => {
     const t = await taskWorld();
     const waitingTask = 'waiting-question';
+    const waitingWithoutAttention = 'waiting-without-attention';
+    const waitingWithWorkingAttention = 'waiting-with-working-attention';
     const workingTask = 'working-with-stale-question';
     const noAgentTask = 'no-agent-with-stale-question';
     const waitingOperation = '0190f000-0000-7000-8000-0000000000b1';
     const workingOperation = '0190f000-0000-7000-8000-0000000000b2';
-    const device = '0190f000-0000-7000-8000-0000000000d1';
-    const session = (task: string) => `session-${task}`;
-    const row = (task: string, state = 'working') =>
-      taskRow(t, { task_id: task, state, main_session_id: session(task) });
-    const operation = (task: string, operationId: string) => ({
-      operation_id: operationId,
-      org_id: t.org,
-      wg_id: t.wg,
-      task_id: task,
-      session_id: `session-${task}`,
-      device_id: device,
-      actor_id: device,
-      type: 'human.question',
-      state: 'succeeded',
-      error_code: null,
-      retryable: false,
-      duplicate_of: null,
-      attempt: 1,
-      params_event_id: null,
-      result_event_id: null,
-      created_at: at(0),
-      decided_at: null,
-      started_at: null,
-      finished_at: null,
-    });
-    const questionEvent = (task: string, operationId: string, seq: number): EventEntry =>
-      event(
-        t,
-        t.wg,
-        seq,
-        { kind: 'operation.params', task, ref: operationId, author: device },
-        { operation_id: operationId, type: 'human.question', params: { question: `Question for ${task}?` } },
-      );
 
     putEvents(t.store, t.wg, [
-      questionEvent(waitingTask, waitingOperation, 1),
-      questionEvent(workingTask, workingOperation, 2),
+      questionEvent(t, waitingTask, waitingOperation, 1),
+      questionEvent(t, workingTask, workingOperation, 2),
     ]);
-    putOperations(t.store, [operation(waitingTask, waitingOperation), operation(workingTask, workingOperation)]);
+    putOperations(t.store, [operation(t, waitingTask, waitingOperation), operation(t, workingTask, workingOperation)]);
     act(() => {
       setActiveOrg(t.store, t.org);
       queueAttention(t.store, attention(waitingTask, { ref_id: waitingOperation }));
+      queueAttention(t.store, attention(waitingWithWorkingAttention, { category: 'working', reason: 'working' }));
       queueAttention(t.store, attention(workingTask, { ref_id: workingOperation }));
       queueAttention(t.store, attention(noAgentTask));
       flushAttention(t.store);
@@ -1073,9 +1224,13 @@ describe('board question adornment', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
       const params = new URL(target, 'https://hub.example').searchParams;
       const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
-      if (stage === 'waiting') return { tasks: [row(waitingTask)], next_before: null };
-      if (stage === 'working') return { tasks: [row(workingTask)], next_before: null };
-      if (stage === 'no_agent') return { tasks: [row(noAgentTask, 'failed')], next_before: null };
+      if (stage === 'waiting')
+        return {
+          tasks: [row(t, waitingTask), row(t, waitingWithoutAttention), row(t, waitingWithWorkingAttention)],
+          next_before: null,
+        };
+      if (stage === 'working') return { tasks: [row(t, workingTask)], next_before: null };
+      if (stage === 'no_agent') return { tasks: [row(t, noAgentTask, 'failed')], next_before: null };
       return { tasks: [], next_before: null };
     });
 
@@ -1084,13 +1239,16 @@ describe('board question adornment', () => {
     const waitingStage = await screen.findByTestId('tasks.board.stage.waiting');
     const workingStage = await screen.findByTestId('tasks.board.stage.working');
     const noAgentStage = await screen.findByTestId('tasks.board.stage.no-agent');
-    await waitFor(() => expect(within(waitingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
+    await waitFor(() => expect(within(waitingStage).getAllByTestId('tasks.board.card')).toHaveLength(3));
     await waitFor(() => expect(within(workingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
     await waitFor(() => expect(within(noAgentStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
     expect(within(waitingStage).getByTestId('tasks.board.question')).toHaveTextContent(`Question for ${waitingTask}?`);
     expect(within(workingStage).queryByTestId('tasks.board.question')).toBeNull();
 
-    fireEvent.click(within(waitingStage).getByTestId('tasks.board.card.title'));
+    const waitingCard = within(waitingStage)
+      .getAllByTestId('tasks.board.card')
+      .find((card) => card.getAttribute('data-task') === waitingTask)!;
+    fireEvent.click(within(waitingCard).getByTestId('tasks.board.card.title'));
     expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
       'Question for you',
     );
@@ -1106,5 +1264,32 @@ describe('board question adornment', () => {
     expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
       'Failed',
     );
+  });
+
+  it('shows a cached waiting question with the answer situation filter', async () => {
+    const t = await taskWorld();
+    const task = 'answer-filtered-question';
+    const operationId = '0190f000-0000-7000-8000-0000000000b3';
+    putEvents(t.store, t.wg, [questionEvent(t, task, operationId, 1)]);
+    putOperations(t.store, [operation(t, task, operationId)]);
+    act(() => {
+      setActiveOrg(t.store, t.org);
+      queueAttention(t.store, attention(task, { ref_id: operationId }));
+      flushAttention(t.store);
+    });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      return {
+        tasks: params.get('situation') === 'answer' && params.get('overview') === 'waiting' ? [row(t, task)] : [],
+        next_before: null,
+      };
+    });
+
+    mount(t, 'en', '?view=board');
+    fireEvent.change(screen.getByTestId('tickets.filter.overview'), { target: { value: 'answer' } });
+
+    const waitingStage = await screen.findByTestId('tasks.board.stage.waiting');
+    await waitFor(() => expect(within(waitingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
+    expect(within(waitingStage).getByTestId('tasks.board.question')).toHaveTextContent(`Question for ${task}?`);
   });
 });

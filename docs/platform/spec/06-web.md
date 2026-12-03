@@ -408,9 +408,11 @@ at every supported width; the four overview tiles use two columns below 768 px.
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The provider list inside the
   card grows to at most 480 px and then scrolls; the heading of the card stays put. The card links the page
-  `/subscriptions`: the same three levels with "Fable" at the top (off by default; ADR-091 §3a: off, no Fable
-  information anywhere – the week of Fable is left out – and everything counted on 5 hours × week; on, every figure on
-  all three levels computed only on what is left for Fable: per subscription 5 hours × week of Fable, usable or not and
+  `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
+  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
+  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
+  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
+  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
   with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
@@ -822,15 +824,20 @@ the look of Claude Code started locally.
 - Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
+second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
 protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
 the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
+writes into the session with Enter) and sees
 `task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
 sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
 (`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
-starts a platform session).
+sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
+`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
+(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
+a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
+session ended the tabs are as for every task (a prompt starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
@@ -1531,7 +1538,10 @@ stored credentials (§8.2) shows the record with its length.
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts).
+  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
+  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
+  memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
+  with a memory alarm in a sample that is not stale, also while their device is closed.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
@@ -1678,7 +1688,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 - Mobile-first Tailwind uses breakpoints `sm` 640, `md` 768 and `lg` 1024 px. Below `md`, a slim brand-and-bell top bar
   also shows the joined notice. Bottom navigation offers Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks
-  (the overview of §5.1a), Notifications and More, with Monitoring under More. Screens are full-width and drawers open
+  (the overview of §5.1a), Notifications and More, with Monitoring and Subscriptions ("Abos", the page "My
+  subscriptions" of ADR-091, its own entry in every navigation) under More. Screens are full-width and drawers open
   as full-screen sheets. Every other discovered navigation entry, the organization switcher, credit and
   platform-invitation controls, and the security page are reachable from More; without an active organization the
   organization switcher, every applicable header control and Settings stay in the top bar because there is no bottom

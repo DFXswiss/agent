@@ -28,7 +28,7 @@ function SideLinks({ entries, org }: { readonly entries: readonly NavEntry[]; re
             <NavLink
               className="dw-nav-link"
               to={to}
-              end
+              end={entry.nested !== true}
               data-testid={entry.id === 'settings' ? 'shell.settings' : `shell.nav.${entry.id}`}
             >
               <span data-testid={entry.id === 'settings' ? 'shell.nav.settings' : undefined}>{t(entry.labelKey)}</span>

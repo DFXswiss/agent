@@ -9,14 +9,12 @@ import {
   dismissToast,
   frames,
   isNotificationRow,
-  isUnreadCount,
   markAllRead,
   markRead,
   MAX_TOASTS,
   profileUnread,
   putPage,
   receive,
-  reconcileUnread,
   selectUnread,
   setListError,
   setListLoading,
@@ -51,16 +49,6 @@ describe('rows', () => {
 });
 
 describe('unread count', () => {
-  it('accepts only non-negative safe integer counts', () => {
-    expect([isUnreadCount(0), isUnreadCount(Number.MAX_SAFE_INTEGER)]).toEqual([true, true]);
-    expect([
-      isUnreadCount(-1),
-      isUnreadCount(1.5),
-      isUnreadCount(Number.MAX_SAFE_INTEGER + 1),
-      isUnreadCount('1'),
-    ]).toEqual([false, false, false, false]);
-  });
-
   it('starts from the profile and counts new unread live rows once', () => {
     const store = createStore();
     expect(selectUnread(store.getState())).toBe(0);
@@ -98,22 +86,6 @@ describe('unread count', () => {
     expect(selectUnread(store.getState())).toBe(0);
     expect(Object.values(store.getState().notifications.rows).every((row) => row.read_at !== null)).toBe(true);
     expect(store.getState().notifications.rows.n3!.read_at).toBe('x');
-  });
-
-  it('reconciles only the unchanged unread state with a valid profile count', () => {
-    const store = createStore();
-    setProfile(store, { unread_notifications: 1 });
-    receive(store, notification('n1'));
-    const expected = store.getState().notifications.unread;
-    reconcileUnread(store, -1, expected);
-    expect(selectUnread(store.getState())).toBe(2);
-    reconcileUnread(store, 0, expected);
-    expect(selectUnread(store.getState())).toBe(0);
-
-    const stale = store.getState().notifications.unread;
-    receive(store, notification('n2'));
-    reconcileUnread(store, 0, stale);
-    expect(selectUnread(store.getState())).toBe(1);
   });
 });
 

@@ -97,10 +97,12 @@ describe('the order of a list (ADR-108 section 2)', () => {
 
 describe('the overview of the open tasks (ADR-108)', () => {
   it('keys the overview before the order and says which lists are filtered by it', () => {
-    const key = filterKey({ overview: 'merge', order: 'urgency', status: 'todo' });
-    expect(key).toBe('status=todo&overview=merge&order=urgency');
+    const key = filterKey({ overview: 'merge', board: 'waiting', order: 'urgency', status: 'todo' });
+    expect(key).toBe('status=todo&overview=merge&board=waiting&order=urgency');
     expect(parseFilter(key).overview).toBe('merge');
+    expect(parseFilter(key).board).toBe('waiting');
     expect(byOverview(key)).toBe(true);
+    expect(byOverview('board=no_agent')).toBe(true);
     expect(byOverview('status=todo')).toBe(false);
     expect(byOverview(null)).toBe(false);
     // the situations of the open tasks, the start page's tiles (HOT-53); the hub's query parameter is `situation`
@@ -117,7 +119,7 @@ describe('the overview of the open tasks (ADR-108)', () => {
     ]);
     const params = new URLSearchParams();
     filterParams(key, params);
-    expect(params.toString()).toBe('status=todo&situation=merge&order=urgency');
+    expect(params.toString()).toBe('status=todo&situation=merge&overview=waiting&order=urgency');
   });
 });
 

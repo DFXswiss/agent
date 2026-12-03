@@ -3,6 +3,7 @@
 // server paging with "Load more", memoized rows, ARIA set positions and the live region after user actions only.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { memo, useEffect, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // the chat timeline's labels of the list (area `chat-list`, added lazily by the timeline)
 import '../../../src/core/i18n/lazy/chat-list';

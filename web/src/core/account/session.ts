@@ -26,7 +26,6 @@ import { INTERVAL_MS } from '../jobs/catch-up';
 import { applyFrame } from '../net/frames';
 import { connectLive, type LiveConnection, type LiveWiring } from '../net/live';
 import { hostOf, RENEW_BEFORE_MS, type Session, type SessionNotice, SignedClient } from '../net/signedFetch';
-import { refreshUnread } from '../notifications/actions';
 import type { Persist, StoredSession } from '../persist';
 import type { DeviceKeys } from '../persist/device-key';
 import { isRecord } from '../registry';
@@ -498,11 +497,7 @@ export class AppSession {
       monitoring: this.#monitoring.has(org),
       onFrame: (type, data) => {
         if (this.#browsers?.dispatch(type, data) === true) return;
-        const unread = this.store.getState().notifications.unread;
         applyFrame(this.store, type, data, this.#now());
-        if (type === 'notification' && this.store.getState().notifications.unread !== unread) {
-          refreshUnread({ store: this.store, client: this.client });
-        }
         // the bulk events of the open views were not pulled after `resync`: they read their newest page
         if (type === 'resync') refreshShown(this.store);
       },
