@@ -16,7 +16,7 @@ import {
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useFieldDefs, useNewest, valueError } from './fieldkit';
+import { readError, useFieldDefs, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
@@ -258,9 +258,8 @@ export function FieldsDialog({
   const [name, setName] = useState('');
   const [type, setType] = useState<FieldType>('text');
   const [working, setBusy] = useState(false);
-  const [failed, setCode] = useState<string | null>(null);
+  const [code, setCode] = useState<string | null>(null);
   const busy = working || newest.status !== 'ready';
-  const code = failed ?? (newest.status === 'error' ? newest.code : null);
   const fields = draft ?? stored;
   const change = (next: readonly FieldDef[]) => {
     setDraft(next);
@@ -354,6 +353,11 @@ export function FieldsDialog({
       {newest.status === 'loading' && (
         <p className="text-sm text-gray-600" data-testid="fields.loading">
           {t('ticketing.newest.loading')}
+        </p>
+      )}
+      {newest.status === 'error' && (
+        <p className="text-sm text-red-800" role="alert" data-testid="fields.load-error" data-code={newest.code}>
+          {readError(t, (item) => error(item).title, newest.code)}
         </p>
       )}
       {code !== null && (

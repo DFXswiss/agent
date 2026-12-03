@@ -182,12 +182,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the groupings: five built-ins and the single-choice fields of one topic (at most 50, ADR-455 ' +
       'section 5a)',
   },
-  'src/ui/screens/tasks/ViewsBar.tsx': {
-    count: 1,
-    reason:
-      'native <option>s of the saved views: at most PICKER_LIMIT (20) views matching its search field, and the ' +
-      'applied one',
-  },
   'src/ui/screens/task/TaskCustomFields.tsx': {
     count: 3,
     reason:

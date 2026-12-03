@@ -236,7 +236,7 @@ describe('task dashboard', () => {
     ]);
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: VIEW } });
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
     // both organizations and both workgroups apply, not only the first of each
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('*several');

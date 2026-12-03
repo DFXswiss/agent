@@ -256,6 +256,10 @@ export function valueError(
   }
 }
 
+/** The text of a failed read of the newest version a dialog would change (`useNewest`): a read, never a save. */
+export const readError = (t: T, title: (code: string) => string, code: string): string =>
+  t('ticketing.newest.failed', { reason: title(code) });
+
 /** The text of a value (option labels, yes/no); `def` null: a field no definition names. */
 export function valueText(t: T, def: FieldDef | null, value: FieldValue): string {
   const option = (id: string) => def?.options?.find((item) => item.id === id)?.label ?? t('ticketing.option.unknown');

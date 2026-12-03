@@ -768,11 +768,12 @@ and workgroup it names; with several the choices read "N chosen"), mode, columns
 the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" / "Make private"
 and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
 someone else). A view of another member is never changed: an event of another author on its `ref` is ignored (an
-agent of the owner writes for the owner). The choice lists at most 20 views (a search field narrows them beyond that,
-ADR-086) and always the applied one. While an own view is applied, its newest `view.profile` is read from the hub
+agent of the owner writes for the owner). The views are the shared searchable picker (`views.option`, "No saved view" first; at
+most 20 at a time, a search narrows them, ADR-086); the applied one is marked (`aria-pressed`). While an own view is applied, its newest `view.profile` is read from the hub
 (`GET /v1/scopes/{org}/events?kinds=view.profile`, newest first until its `ref` is met or the start is reached; "Reading
 the newest version …", `views.loading`), and every change reads it again and is built on that newest version – never
-on the bounded pull; nothing is written while it is unknown. The body is `body_view_profile` of
+on the bounded pull; nothing is written while it is unknown (a failed read says "The newest version could not be
+read: …", `views.load-error`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
 workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
 and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search, the table's
@@ -903,8 +904,10 @@ the task keeps working.
   the topic in the readable workgroups is listed (hub filter `topic`, every page to the end) and their `task.fields`
   opened; a value another task holds (trimmed, any case) is refused, and when the scan cannot read every task of the
   topic – a list or a `task.fields` page fails, or another task's newest set is locked – nothing is written ("could not
-  be checked for uniqueness", also in "Capture task" and the table); a value two
-  tasks hold already shows "not unique". Values of
+  be checked for uniqueness", also in "Capture task" and the table). Opening the page scans nothing: a value two tasks
+  hold already shows "not unique" from the tasks of the topic the browser holds (`selectNotUnique`); "Check
+  uniqueness" (`task.custom.check`) scans the whole topic on request and says "not unique", "No other task of the topic
+  holds this value." or that not every task could be read (`task.custom.checked`). Values of
   fields the current topic does not define stay under "Fields of another topic". "Fields of this topic" opens the
   definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
   archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
@@ -914,7 +917,8 @@ the task keeps working.
   20), "Manage labels" (create, rename, color, archive; a name another label has already, in any case, is refused);
   the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" first
   read the newest `topic.fields` / `label.profile` of what they change from the hub (newest first until each `ref` is
-  met or the start is reached; "Reading the newest version …" and no change meanwhile, the reason when it fails), and
+  met or the start is reached; "Reading the newest version …" and no change meanwhile; a failed read is "The newest version could not be
+  read: …", never a failed save), and
   every write reads it again and builds on it. A change of a topic's fields, a label or a view whose newest event this
   browser cannot open is refused, as by the agent tool (`definitions_locked`, `label_locked`, `view_locked`: "Its
   newest version is sealed with a key this browser does not hold …"). A hub that refuses one of the kinds

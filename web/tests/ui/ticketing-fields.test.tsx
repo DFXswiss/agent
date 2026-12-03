@@ -8,6 +8,8 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { FieldDef, FieldValue } from '../../src/core/tasks/fields';
+import { filterKey } from '../../src/core/tasks/filters';
+import { loadTasks } from '../../src/core/tasks/list';
 import type { Label } from '../../src/core/tasks/labels';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskCustomFields } from '../../src/ui/screens/task/TaskCustomFields';
@@ -485,7 +487,11 @@ describe('fields of this topic', () => {
     // a failed read: the reason, and nothing can be changed or saved
     fail = true;
     mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId('fields.error')).toHaveAttribute('data-code', 'unavailable'));
+    await waitFor(() => expect(screen.getByTestId('fields.load-error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(screen.getByTestId('fields.load-error').textContent).toBe(
+      'The newest version could not be read: Service unavailable',
+    );
+    expect(screen.queryByTestId('fields.error')).toBeNull();
     expect(screen.getByTestId('fields.new.name')).toBeDisabled();
     expect(screen.getByTestId('fields.save')).toBeDisabled();
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
@@ -596,12 +602,60 @@ describe('the custom fields and labels of a task', () => {
     expect(line('f-old')).toHaveTextContent('Old (archived)');
     expect(hints('f-old')).toEqual(['archived-field']);
     expect(within(line('f-old')).queryByTestId('task.custom.edit')).toBeNull();
-    // another task of the topic holds the unique value already (trimmed, any case)
+    // another task of the topic holds the unique value already (trimmed, any case): opening the page scans nothing,
+    // "Check uniqueness" scans the topic on request and shows it
+    const topicReads = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes(`topic=${TOPIC}`));
+    await act(async () => undefined);
+    expect(topicReads()).toEqual([]);
+    expect(hints('f-code')).toEqual([]);
+    expect(within(line('f-points')).queryByTestId('task.custom.check')).toBeNull();
+    const check = within(line('f-code')).getByTestId('task.custom.check');
+    expect(check).toHaveAccessibleName('Check whether Code is unique');
+    fireEvent.click(check);
     await waitFor(() => expect(hints('f-code')).toEqual(['duplicate']));
+    expect(topicReads().length).toBeGreaterThan(0);
+    expect(within(line('f-code')).queryByTestId('task.custom.checked')).toBeNull();
     const others = screen.getAllByTestId('task.custom.other');
     expect(others.map((node) => node.textContent)).toEqual(['LegacyL', 'Unknown fieldZ']);
     expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Bug', 'Label']);
     expect(screen.queryByTestId('task.labels.empty')).toBeNull();
+  });
+
+  it('shows "not unique" from the tasks of the topic the browser holds, and says when a check finds none', async () => {
+    const { t, row } = await world({ 'f-code': 'C-1' });
+    fieldSet(t, 31, OTHER, { 'f-code': 'c-1' });
+    // the topic's list is in the store already (read by another screen): the hint shows without a scan
+    await loadTasks(t.context, t.wg, filterKey({ topic: TOPIC }));
+    const reads = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).length;
+    await panel(t, row);
+    await waitFor(() => expect(hints('f-code')).toEqual(['duplicate']));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(reads);
+    // the other task's value changes: no longer held twice; the check confirms it over the whole topic
+    act(() => fieldSet(t, 32, OTHER, { 'f-code': 'C-2' }));
+    await waitFor(() => expect(hints('f-code')).toEqual([]));
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
+    expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveTextContent('Checking …');
+    expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
+      'No other task of the topic holds this value.',
+    );
+    expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveTextContent('Check uniqueness');
+    // a new value: the old result no longer applies
+    act(() => fieldSet(t, 33, TASK, { 'f-code': 'C-7' }));
+    await waitFor(() => expect(within(line('f-code')).queryByTestId('task.custom.checked')).toBeNull());
+  });
+
+  it('says when a check could not read every task of the topic', async () => {
+    const { t, row } = await world({ 'f-code': 'C-1' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await panel(t, row);
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
+    expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
+      'Not every task of the topic could be read, so the value could not be checked.',
+    );
+    expect(hints('f-code')).toEqual([]);
   });
 
   it('edits a value: saves, refuses what does not fit, a duplicate and a failed write, cancels', async () => {
@@ -854,6 +908,8 @@ describe('the custom fields and labels of a task', () => {
     const row = taskRow(t, { org_id: STRANGER, state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
     const first = await panel(t, row);
     expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-1');
+    // no readable workgroup: nothing to check
+    expect(within(line('f-code')).queryByTestId('task.custom.check')).toBeNull();
     await act(async () => undefined);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
     first.view.unmount();
@@ -876,10 +932,14 @@ describe('the custom fields and labels of a task', () => {
     const own = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
     await panel(t, own);
     fail = true;
-    // a newer value starts the duplicate check again; it fails and shows nothing
+    // a check that fails says the value could not be checked, and shows no hint
     act(() => fieldSet(t, 50, TASK, { 'f-code': 'C-5' }));
     await act(async () => undefined);
     expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-5');
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
+    expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
+      'Not every task of the topic could be read, so the value could not be checked.',
+    );
     expect(hints('f-code')).toEqual([]);
     fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
     fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-3' } });

@@ -4,15 +4,16 @@
 //   an archived field shows only where the task holds a value; a value whose field or option is archived, or that no
 //   longer fits the definition, is shown with a hint and kept until someone changes it;
 // - a unique text field: before a value is written every task of the topic in the readable workgroups is scanned
-//   (`checkUnique`); a value another task holds is refused, as is any value when the scan could not finish, and a value
-//   two tasks hold already (a race) shows "not unique";
+//   (`checkUnique`); a value another task holds is refused, as is any value when the scan could not finish. A value two
+//   tasks hold already (a race) shows "not unique" from the tasks of the topic the browser holds (no scan when the page
+//   opens); "Check uniqueness" scans the whole topic on request and says what it found;
 // - an archived field takes no new value; "Clear" removes the value it holds;
 // - the values of fields the topic does not define (the task moved to another topic) under "Fields of another topic";
 // - "Fields of this topic" opens the definitions (`FieldsDialog.tsx`), any member;
 // - the labels as chips, "Edit labels" for writers and "Manage labels" (`LabelsDialog.tsx`).
 // The values and labels are the task's own newest `task.fields`, read from the hub (`useTaskFieldSet`): until it is
 // read the section says "Loading", a failed read says why, and nothing can be changed while the set is unknown.
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import {
   type FieldDef,
@@ -22,9 +23,12 @@ import {
   EMPTY_SET,
   findHolders,
   inputValue,
+  selectNotUnique,
+  type TopicScope,
   withLabels,
   withValue,
 } from '../../../core/tasks/fields';
+import { useStore } from '../../hooks/useStore';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { taskTopic } from '../../../core/tasks/tickets';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -57,37 +61,69 @@ function useReadable(org: string): readonly string[] {
   return useMemo(() => (state === null || userId === null ? [] : readableWorkgroups(state, userId)), [state, userId]);
 }
 
-/** Whether another task of the topic holds the task's unique value already (null while unknown or not unique). */
-function useDuplicate(row: TaskRow, def: FieldDef, value: FieldValue | undefined): boolean {
+/** What the explicit "Check uniqueness" found: another task holds the value, none does, or not every task was read. */
+type Checked = 'duplicate' | 'unique' | 'unchecked';
+
+/**
+ * "Not unique" of the task's unique value without a scan: from the tasks of the topic already in the store
+ * (`selectNotUnique`, the loaded rows). The topic-wide scan runs only when the user asks – "Check uniqueness"
+ * (`check`, `findHolders` over every task of the topic in the readable workgroups) – or writes a value (`checkUnique`).
+ */
+function useDuplicate(row: TaskRow, topic: string, def: FieldDef, value: FieldValue | undefined) {
   const { app } = useAppEnv();
   const wgs = useReadable(row.org_id);
-  const topic = taskTopic(row);
-  const [found, setFound] = useState<string | null>(null);
-  const text = typeof value === 'string' ? value : null;
-  const key = JSON.stringify([wgs, topic, def.id, text]);
-  useEffect(() => {
-    if (def.unique !== true || text === null || topic === null || wgs.length === 0) return;
-    let live = true;
-    findHolders(app.tasks, { wgs, topic, field: def.id, value: text, task: row.task_id })
-      .then((holders) => {
-        if (live && holders.tasks.length > 0) setFound(key);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [app, wgs, topic, def.id, def.unique, text, row.task_id, key]);
-  return found === key;
+  const text = def.unique === true && typeof value === 'string' ? value : null;
+  const scopes = useMemo((): TopicScope[] => [{ org: row.org_id, topic }], [row.org_id, topic]);
+  const loaded = useStore(
+    useMemo(() => selectNotUnique(scopes), [scopes]),
+    app.store,
+  );
+  // the result of a check belongs to the value it checked
+  const key = JSON.stringify([topic, def.id, text]);
+  const [checked, setChecked] = useState<{ readonly key: string; readonly found: Checked } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const found = checked?.key === key ? checked.found : null;
+  const check = async () => {
+    setChecking(true);
+    try {
+      const holders = await findHolders(app.tasks, {
+        wgs,
+        topic,
+        field: def.id,
+        value: text!,
+        task: row.task_id,
+      });
+      setChecked({
+        key,
+        found: holders.tasks.length > 0 ? 'duplicate' : holders.complete ? 'unique' : 'unchecked',
+      });
+    } catch {
+      setChecked({ key, found: 'unchecked' });
+    } finally {
+      setChecking(false);
+    }
+  };
+  return {
+    duplicate: text !== null && (found === 'duplicate' || loaded.get(def.id)?.has(row.task_id) === true),
+    /** The check can run: a unique value and readable workgroups. */
+    checkable: text !== null && wgs.length > 0,
+    checking,
+    found,
+    check,
+  };
 }
 
 function FieldLine({
   row,
+  topic,
   def,
   value,
   writer,
   onSave,
 }: {
   readonly row: TaskRow;
+  /** The task's topic (a field line exists only for the fields of a topic). */
+  readonly topic: string;
   readonly def: FieldDef;
   readonly value: FieldValue | undefined;
   readonly writer: boolean;
@@ -100,15 +136,14 @@ function FieldLine({
   const [raw, setRaw] = useState<RawValue | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  const duplicate = useDuplicate(row, def, value);
-  const hints = [...(value === undefined ? [] : valueHints(def, value)), ...(duplicate ? ['duplicate'] : [])];
+  const unique = useDuplicate(row, topic, def, value);
+  const hints = [...(value === undefined ? [] : valueHints(def, value)), ...(unique.duplicate ? ['duplicate'] : [])];
   const save = async (input: RawValue) => {
     setBusy(true);
     setCode(null);
     try {
       const next = inputValue(def, input, value);
-      const topic = taskTopic(row);
-      if (def.unique === true && typeof next === 'string' && topic !== null) {
+      if (def.unique === true && typeof next === 'string') {
         await checkUnique(app.tasks, { wgs, topic, field: def.id, value: next, task: row.task_id });
       }
       await onSave(next);
@@ -152,6 +187,29 @@ function FieldLine({
             >
               {t('ticketing.value.edit')}
             </button>
+          )}
+          {/* the topic-wide check of a unique value, only on request */}
+          {unique.checkable && (
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={unique.checking}
+              onClick={() => void unique.check()}
+              aria-label={t('ticketing.value.check-named', { name: def.name })}
+              data-testid="task.custom.check"
+            >
+              {t(unique.checking ? 'ticketing.value.checking' : 'ticketing.value.check')}
+            </button>
+          )}
+          {unique.found === 'unique' && (
+            <span className="text-xs text-gray-700" role="status" data-testid="task.custom.checked">
+              {t('ticketing.value.unique')}
+            </span>
+          )}
+          {unique.found === 'unchecked' && (
+            <span className="text-xs text-red-800" role="status" data-testid="task.custom.checked">
+              {t('ticketing.value.check-failed')}
+            </span>
           )}
           {/* an archived field takes no new value, but the one it holds can be cleared */}
           {writer && def.archived === true && value !== undefined && (
@@ -304,6 +362,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
             <FieldLine
               key={def.id}
               row={row}
+              topic={topic!}
               def={def}
               value={set.values[def.id]}
               writer={writer}

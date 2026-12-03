@@ -3,7 +3,6 @@
 // rename, share or keep private and delete; "Save as" saves the current dashboard as a new view (also a copy of a
 // shared view of someone else). Views are sealed `view.profile` events on the hub (the same views in every browser).
 import { useEffect, useId, useMemo, useState } from 'react';
-import { formatNumber } from '../../../core/i18n';
 import { sendErrorCode } from '../../../core/tasks/send';
 import {
   changeView,
@@ -19,12 +18,41 @@ import {
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { PICKER_LIMIT } from '../../lists/Picker';
-import { NO_REFS, useNewest, valueError } from './fieldkit';
+import { Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
+import { NO_REFS, readError, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
+const CHOICE =
+  'min-h-11 rounded border border-gray-300 px-3 text-left text-sm aria-pressed:border-blue-700 aria-pressed:bg-blue-50 disabled:opacity-50';
+
+/** One saved view to choose (a row of the `Picker`). */
+interface Choice {
+  readonly view: SavedView;
+  readonly text: string;
+  /** The applied view. */
+  readonly pressed: boolean;
+  readonly disabled: boolean;
+  readonly pick: () => void;
+}
+
+function ViewChoice({ item }: RowProps<Choice>) {
+  return (
+    <button
+      type="button"
+      className={CHOICE}
+      aria-pressed={item.pressed}
+      disabled={item.disabled}
+      onClick={item.pick}
+      data-testid="views.option"
+      data-view={item.view.id}
+    >
+      {item.text}
+    </button>
+  );
+}
 
 /** The views `user` sees in `org`; pulls them once. */
 export function useViews(org: string, user: string | null): readonly SavedView[] {
@@ -56,20 +84,32 @@ export function ViewsBar({
   readonly onActive: (id: string | null) => void;
 }) {
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const id = useId();
   const views = useViews(org, userId);
   const chosen = views.find((view) => view.id === active) ?? null;
   const own = chosen !== null && chosen.author === userId;
-  // the choice lists at most PICKER_LIMIT views (a search narrows them, ADR-086 section 1) and always the applied one
-  const [query, setQuery] = useState('');
-  const needle = query.trim().toLocaleLowerCase(locale);
-  const matching = needle === '' ? views : views.filter((view) => view.name.toLocaleLowerCase(locale).includes(needle));
-  const first = matching.slice(0, PICKER_LIMIT);
-  const listed = chosen === null || first.includes(chosen) ? first : [...first, chosen];
   const [naming, setNaming] = useState<Naming | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const pick = (view: SavedView | null) => {
+    setNaming(null);
+    setConfirm(false);
+    if (view === null) onActive(null);
+    else onApply(view);
+  };
+  const choices = views.map((view): Choice => ({
+    view,
+    text:
+      view.author === userId
+        ? view.shared
+          ? t('ticketing.views.own-shared', { name: view.name })
+          : view.name
+        : t('ticketing.views.shared', { name: view.name }),
+    pressed: view.id === active,
+    disabled: busy,
+    pick: () => pick(view),
+  }));
   const [code, setCode] = useState<string | null>(null);
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -98,59 +138,42 @@ export function ViewsBar({
     });
     if (done) setNaming(null);
   };
-  const shown = code ?? (own && newest.status === 'error' ? newest.code : null);
   return (
     <div className="flex flex-col gap-2" data-testid="views">
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
-          <label htmlFor={`${id}-view`} className="text-sm">
+          <span id={`${id}-view`} className="text-sm">
             {t('ticketing.views.label')}
-          </label>
-          <select
-            id={`${id}-view`}
-            className={`${INPUT} sm:max-w-xs`}
-            value={active ?? ''}
-            disabled={busy}
-            onChange={(event) => {
-              const view = views.find((item) => item.id === event.target.value);
-              setNaming(null);
-              setConfirm(false);
-              if (view === undefined) onActive(null);
-              else onApply(view);
-            }}
+          </span>
+          {/* the saved views as the shared searchable Picker (at most PICKER_LIMIT at a time, ADR-086 section 1) */}
+          <div
+            role="group"
+            aria-labelledby={`${id}-view`}
+            className="flex flex-col gap-1 sm:max-w-xs"
             data-testid="views.select"
+            data-active={active ?? ''}
           >
-            <option value="">{t('ticketing.views.none')}</option>
-            {/* at most PICKER_LIMIT views matching the search, and the applied one */}
-            {listed.map((view) => (
-              <option key={view.id} value={view.id}>
-                {view.author === userId
-                  ? view.shared
-                    ? t('ticketing.views.own-shared', { name: view.name })
-                    : view.name
-                  : t('ticketing.views.shared', { name: view.name })}
-              </option>
-            ))}
-          </select>
-          {views.length > PICKER_LIMIT && (
-            <input
-              type="search"
-              className={INPUT}
-              aria-label={t('ticketing.views.search')}
-              placeholder={t('lists.picker.search')}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              data-testid="views.search"
-            />
-          )}
-          {matching.length > PICKER_LIMIT && (
-            <p className="text-sm text-gray-700" data-testid="views.more">
-              {t('ticketing.views.more', {
-                shown: formatNumber(PICKER_LIMIT, locale),
-                total: formatNumber(matching.length, locale),
-              })}
-            </p>
-          )}
+            <button
+              type="button"
+              className={CHOICE}
+              aria-pressed={active === null}
+              disabled={busy}
+              onClick={() => pick(null)}
+              data-testid="views.none"
+            >
+              {t('ticketing.views.none')}
+            </button>
+            {choices.length > 0 && (
+              <Picker
+                items={choices}
+                getKey={(item) => item.view.id}
+                text={(item) => item.view.name}
+                Row={ViewChoice}
+                testId="views.picker"
+                label={t('ticketing.views.search')}
+              />
+            )}
+          </div>
         </div>
         {own && (
           <button
@@ -301,9 +324,15 @@ export function ViewsBar({
           {t('ticketing.newest.loading')}
         </p>
       )}
-      {shown !== null && (
-        <p className="text-sm text-red-800" role="alert" data-testid="views.error" data-code={shown}>
-          {valueError(t, (failed) => error(failed).title, shown, {
+      {/* the newest version could not be read: a failed read, never a failed save */}
+      {own && newest.status === 'error' && (
+        <p className="text-sm text-red-800" role="alert" data-testid="views.load-error" data-code={newest.code}>
+          {readError(t, (failed) => error(failed).title, newest.code)}
+        </p>
+      )}
+      {code !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="views.error" data-code={code}>
+          {valueError(t, (failed) => error(failed).title, code, {
             invalid: 'ticketing.views.invalid',
             failed: 'ticketing.views.failed',
           })}

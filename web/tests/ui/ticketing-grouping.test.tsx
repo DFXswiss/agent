@@ -274,7 +274,7 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(4));
     // the saved view: a table grouped by status with "Completed" collapsed
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: VIEW } });
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
     expect(screen.getByTestId('tasks.group.by')).toHaveValue('status');
     await waitFor(() =>

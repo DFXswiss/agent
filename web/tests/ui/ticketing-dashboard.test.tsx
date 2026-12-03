@@ -137,6 +137,19 @@ async function written(t: TaskWorld): Promise<Record<string, unknown>[]> {
 
 const titles = () => screen.getAllByTestId('tasks.row.title').map((item) => item.textContent);
 
+/** The saved views offered ("No saved view" first, then the buttons of the views Picker). */
+const viewChoices = () =>
+  [screen.getByTestId('views.none'), ...screen.queryAllByTestId('views.option')].map((node) => node.textContent);
+/** Chooses the saved view `id` ("" chooses "No saved view"). */
+const chooseView = (id: string) =>
+  fireEvent.click(
+    id === ''
+      ? screen.getByTestId('views.none')
+      : screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === id)!,
+  );
+/** The ID of the applied view ("" for none). */
+const appliedView = () => screen.getByTestId('views.select').getAttribute('data-active');
+
 describe('the dashboard of ADR-455', () => {
   it('filters the list by label and switches to the table with the fields of the topic filter', async () => {
     const { t } = await world();
@@ -198,7 +211,7 @@ describe('the dashboard of ADR-455', () => {
     ]);
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    chooseView(OWN);
     await waitFor(() =>
       expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name▲', 'Key']),
     );
@@ -241,7 +254,7 @@ describe('the dashboard of ADR-455', () => {
     ]);
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    chooseView(OWN);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
     fireEvent.click(screen.getByTestId('views.save-as'));
@@ -326,10 +339,10 @@ describe('the dashboard of ADR-455', () => {
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
     // the title filter of a view narrows the list (contained, any case)
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: TITLED } });
+    chooseView(TITLED);
     await waitFor(() => expect(titles()).toEqual(['Audit logs']));
     // "Only not unique": A and C hold one key over the whole topic
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: DOUBLED } });
+    chooseView(DOUBLED);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     await waitFor(() => expect([...titles()].sort()).toEqual(['Rotate certificates', 'Rotate keys']));
     // the table gives the same rows
@@ -372,14 +385,11 @@ describe('the dashboard of ADR-455', () => {
     const { t } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    const select = screen.getByTestId('views.select');
-    expect(
-      within(select)
-        .getAllByRole('option')
-        .map((item) => item.textContent),
-    ).toEqual(['No saved view', 'Team table (shared with you)']);
+    expect(viewChoices()).toEqual(['No saved view', 'Team table (shared with you)']);
+    expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
     // a view of someone else: applied, not changed
-    fireEvent.change(select, { target: { value: SHARED } });
+    chooseView(SHARED);
+    expect(screen.getByTestId('views.option')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
     await waitFor(() =>
@@ -402,14 +412,8 @@ describe('the dashboard of ADR-455', () => {
       columns: ['title', fieldColumn(FIELD)],
     });
     expect((bodies[0]!.filters as Record<string, unknown>).topic).toBe(TOPIC);
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId('views.select'))
-          .getAllByRole('option')
-          .map((item) => item.textContent),
-      ).toEqual(['No saved view', 'My table', 'Team table (shared with you)']),
-    );
-    expect(screen.getByTestId('views.select')).not.toHaveValue('');
+    await waitFor(() => expect(viewChoices()).toEqual(['No saved view', 'My table', 'Team table (shared with you)']));
+    expect(appliedView()).not.toBe('');
     // the own view: save, rename, share, make private, delete
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     fireEvent.click(screen.getByTestId('views.save'));
@@ -425,9 +429,7 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'false'));
     fireEvent.click(screen.getByTestId('views.share'));
     await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'true'));
-    expect(within(screen.getByTestId('views.select')).getAllByRole('option')[1]).toHaveTextContent(
-      'Our table (shared)',
-    );
+    expect(viewChoices()[1]).toBe('Our table (shared)');
     fireEvent.click(screen.getByTestId('views.share'));
     await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'false'));
     bodies = await written(t);
@@ -451,12 +453,13 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('views.delete.yes')).toBeInTheDocument();
     t.client.on('POST /v1/events', store);
     fireEvent.click(screen.getByTestId('views.delete.yes'));
-    await waitFor(() => expect(screen.getByTestId('views.select')).toHaveValue(''));
+    await waitFor(() => expect(appliedView()).toBe(''));
     expect((await written(t)).at(-1)).toMatchObject({ name: 'Our table', deleted: true });
-    expect(within(screen.getByTestId('views.select')).getAllByRole('option')).toHaveLength(2);
+    expect(viewChoices()).toHaveLength(2);
     // choosing "No saved view" leaves the dashboard as it is
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: SHARED } });
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: '' } });
+    chooseView(SHARED);
+    chooseView('');
+    expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
   });
 
@@ -480,7 +483,7 @@ describe('the dashboard of ADR-455', () => {
     ]);
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: PLAIN } });
+    chooseView(PLAIN);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     expect(screen.getByTestId('tasks.order')).toHaveValue('created');
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
@@ -603,10 +606,7 @@ describe('the dashboard of ADR-455', () => {
     cleanup();
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    const option = within(screen.getByTestId('views.select'))
-      .getAllByRole('option')
-      .find((node) => node.textContent === 'Ranges') as HTMLOptionElement;
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: option.value } });
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.textContent === 'Ranges')!);
     await waitFor(() => expect(screen.getAllByTestId('table.row').map((row) => row.dataset.task)).toEqual([B]));
     expect(screen.getByTestId('table.filter.number.min')).toHaveValue(2);
     expect(screen.getByTestId('table.filter.created.min')).toHaveValue('2026-11-21');
@@ -631,7 +631,7 @@ describe('the dashboard of ADR-455', () => {
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
     hold = true;
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    chooseView(OWN);
     expect(screen.getByTestId('views.loading').textContent).toBe('Reading the newest version from the hub …');
     expect(screen.getByTestId('views.save')).toBeDisabled();
     expect(screen.getByTestId('views.rename')).toBeDisabled();
@@ -662,9 +662,13 @@ describe('the dashboard of ADR-455', () => {
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
       throw new HubError('unavailable', 503);
     });
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
-    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'unavailable'));
-    expect(screen.getByTestId('views.error').textContent).toBe('The view could not be saved: Service unavailable');
+    chooseView(OWN);
+    // a failed read, never a failed save
+    await waitFor(() => expect(screen.getByTestId('views.load-error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(screen.getByTestId('views.load-error').textContent).toBe(
+      'The newest version could not be read: Service unavailable',
+    );
+    expect(screen.queryByTestId('views.error')).toBeNull();
     for (const control of ['views.save', 'views.rename', 'views.share', 'views.delete']) {
       expect(screen.getByTestId(control)).toBeDisabled();
     }
@@ -672,7 +676,7 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('views.save-as')).toBeEnabled();
   });
 
-  it('lists at most 20 views, narrowed by a search, and always the applied one', async () => {
+  it('lists at most 20 views in the shared Picker, narrowed by a search', async () => {
     const { t } = await world();
     const id = (index: number) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
     putEvents(
@@ -689,18 +693,18 @@ describe('the dashboard of ADR-455', () => {
     );
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    const options = () =>
-      within(screen.getByTestId('views.select'))
-        .getAllByRole('option')
-        .map((node) => node.textContent);
-    // "No saved view" and the first 20 by name (the shared "Team table" sorts after them)
-    expect(options()).toHaveLength(21);
-    expect(screen.getByTestId('views.more').textContent).toBe('20 of 26 views listed – type to narrow the list.');
-    fireEvent.change(screen.getByTestId('views.search'), { target: { value: 'view 24' } });
-    expect(options()).toEqual(['No saved view', 'View 24']);
-    expect(screen.queryByTestId('views.more')).toBeNull();
-    fireEvent.change(screen.getByTestId('views.select'), { target: { value: id(24) } });
-    fireEvent.change(screen.getByTestId('views.search'), { target: { value: 'view 01' } });
-    expect(options()).toEqual(['No saved view', 'View 01', 'View 24']);
+    // "No saved view" and the first 20 of the 26 views by name
+    expect(viewChoices()).toHaveLength(21);
+    expect(screen.getByTestId('views.picker.more').textContent).toBe('Showing 20 of 26 – type to narrow the list');
+    fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: 'view 24' } });
+    expect(viewChoices()).toEqual(['No saved view', 'View 24']);
+    expect(screen.queryByTestId('views.picker.more')).toBeNull();
+    chooseView(id(24));
+    expect(appliedView()).toBe(id(24));
+    expect(screen.getByTestId('views.option')).toHaveAttribute('aria-pressed', 'true');
+    // a search that leaves the applied view out keeps it applied
+    fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: 'view 01' } });
+    expect(viewChoices()).toEqual(['No saved view', 'View 01']);
+    expect(appliedView()).toBe(id(24));
   });
 });

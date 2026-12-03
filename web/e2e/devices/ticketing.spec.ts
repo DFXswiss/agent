@@ -57,6 +57,12 @@ async function capture(
   return TASK_PATH.exec(href)![1]!;
 }
 
+/** The saved view of the views Picker named `text` exactly. */
+const view = (page: Page, text: string) =>
+  page.getByTestId('views.option').filter({ hasText: new RegExp(`^${text.replace(/[()]/g, '\\$&')}$`) });
+/** The applied saved view. */
+const applied = (page: Page) => page.locator('[data-testid="views.option"][aria-pressed="true"]');
+
 /** The custom field `name` of the task page's panel. */
 const field = (page: Page, name: string) => page.getByTestId('task.custom.field').filter({ hasText: name });
 
@@ -253,12 +259,12 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.getByTestId('views.name').fill('Security list');
   await page.getByTestId('views.shared').check();
   await page.getByTestId('views.submit').click();
-  await expect(page.getByTestId('views.select').locator('option:checked')).toHaveText('Security list (shared)');
+  await expect(applied(page)).toHaveText('Security list (shared)');
   await page.reload();
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
-  await page.getByTestId('views.select').selectOption({ label: 'Security list (shared)' });
+  await view(page, 'Security list (shared)').click();
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
   // the view kept the column names and the order too: Dringlichkeit descending
   await expect(page.getByTestId('table.header')).toHaveText([
@@ -428,7 +434,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await item('Points').getByTestId('table.columns.wider').click();
   await page.getByTestId('table.columns').click();
   await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
-  const chosen = page.getByTestId('views.select').locator('option:checked');
+  const chosen = applied(page);
   await page.getByTestId('views.save-as').click();
   await page.getByTestId('views.name').fill('Mine');
   await expect(page.getByTestId('views.shared')).not.toBeChecked();
@@ -441,13 +447,14 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await page.reload();
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
-  await page.getByTestId('views.select').selectOption({ label: 'Ops board' });
+  await view(page, 'Ops board').click();
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
   await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
   await expect(table).toHaveCount(2);
   await page.getByTestId('views.delete').click();
   await page.getByTestId('views.delete.yes').click();
-  await expect(page.getByTestId('views.select').locator('option', { hasText: 'Ops board' })).toHaveCount(0);
+  await expect(view(page, 'Ops board')).toHaveCount(0);
+  await expect(page.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
 
   // a link, then the history of "Patch the server": the status from old to new and the link
   await cellOf(runbook, 'title').getByTestId('table.value').click();

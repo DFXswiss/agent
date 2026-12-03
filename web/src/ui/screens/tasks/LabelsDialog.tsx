@@ -15,7 +15,7 @@ import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { labelClass, useLabels, useNewest, valueError } from './fieldkit';
+import { labelClass, readError, useLabels, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
@@ -191,10 +191,7 @@ export function LabelsDialog({ org, onClose }: { readonly org: string; readonly 
       )}
       {newest.status === 'error' && (
         <p className="text-sm text-red-800" role="alert" data-testid="labels.load-error" data-code={newest.code}>
-          {valueError(t, (item) => error(item).title, newest.code, {
-            invalid: 'ticketing.labels.invalid',
-            failed: 'ticketing.labels.failed',
-          })}
+          {readError(t, (item) => error(item).title, newest.code)}
         </p>
       )}
       <div className="flex flex-col gap-2" data-testid="labels.list">

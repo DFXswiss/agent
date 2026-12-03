@@ -128,6 +128,9 @@ describe('the labels of the organization', () => {
     });
     const first = mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId('labels.load-error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(screen.getByTestId('labels.load-error').textContent).toBe(
+      'The newest version could not be read: Service unavailable',
+    );
     const bug = () => screen.getAllByTestId('labels.item').find((node) => node.getAttribute('data-label') === 'l1')!;
     expect(within(bug()).getByTestId('labels.item.name')).toBeDisabled();
     first.view.unmount();
