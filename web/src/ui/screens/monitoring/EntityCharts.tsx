@@ -9,6 +9,7 @@ import {
   chartsOf,
   type ChartSpec,
   DEFAULT_RANGE,
+  type Metric,
   RANGES,
   rangeOf,
   seriesKey,
@@ -22,6 +23,10 @@ import { useAppEnv } from '../../shell/context';
 import { Chart } from '../../charts/Chart';
 import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useUnits } from './units';
+import '../../../core/i18n/lazy/vm-memory';
+
+/** A series #385 already names: its label in #385's words (MemAvailable is "Available in the VM" everywhere). */
+const LABELS: Readonly<Partial<Record<Metric, string>>> = { guest_mem_available_bytes: 'vm-memory.available' };
 
 function ChartOf(props: {
   readonly kind: EntityKind;
@@ -47,7 +52,7 @@ function ChartOf(props: {
       id={props.spec.id}
       title={title}
       data={chart.data}
-      labels={props.spec.metrics.map((metric) => t(`monitoring.metric.${metric}`))}
+      labels={props.spec.metrics.map((metric) => t(LABELS[metric] ?? `monitoring.metric.${metric}`))}
       format={units.of(props.spec.unit)}
       formatTime={(seconds) => units.time(seconds * 1000)}
       formatTick={units.tick}

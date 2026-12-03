@@ -24,6 +24,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Toggle } from './parts';
 import { useUnits } from './units';
+import '../../../core/i18n/lazy/consumption';
 import '../../../core/i18n/lazy/testrun';
 import '../../../core/i18n/lazy/vm-memory';
 
@@ -37,7 +38,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm" data-testid="job.memory.peak">
-          {t('testrun.peak', { value: peak === null ? '–' : units.bytes(peak) })}
+          {t('consumption.memory.short', { peak: peak === null ? '–' : units.bytes(peak) })}
         </span>
         {timeline.oom_killed && (
           <span className="rounded bg-red-100 px-2 text-sm font-medium text-red-900" data-testid="job.memory.oom">
@@ -67,7 +68,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         formatTick={units.tick}
       />
       <span className="text-sm" data-testid="job.cpu.peak">
-        {t('testrun.peak', { value: peakCores === null ? '–' : units.cores(peakCores) })}
+        {t('consumption.memory.short', { peak: peakCores === null ? '–' : units.cores(peakCores) })}
       </span>
       <Chart
         id="job-cpu"

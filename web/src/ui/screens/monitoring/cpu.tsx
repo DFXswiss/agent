@@ -15,6 +15,13 @@ const COLORS: Readonly<Record<CpuState, string>> = {
   full: 'bg-red-100 text-red-900',
 };
 
+/** The level's words: `ok` in #385's words of its light, `tight` and `full` in the CPU's own (#385's say "Memory"). */
+const LEVEL: Readonly<Record<CpuState, string>> = {
+  ok: 'vm-memory.state.ok',
+  tight: 'monitoring.cpu-state.tight',
+  full: 'monitoring.cpu-state.full',
+};
+
 /** The badge of the CPU state ("CPU: tight"); nothing without a state. */
 export function CpuStateBadge(props: { readonly state: CpuState | null; readonly prefix: string }) {
   const { t } = useI18n();
@@ -25,7 +32,7 @@ export function CpuStateBadge(props: { readonly state: CpuState | null; readonly
       data-testid={`${props.prefix}.cpu-state`}
       data-level={props.state}
     >
-      {t('monitoring.cpu-state', { level: t(`monitoring.cpu-state.${props.state}`) })}
+      {t('monitoring.cpu-state', { level: t(LEVEL[props.state]) })}
     </span>
   );
 }

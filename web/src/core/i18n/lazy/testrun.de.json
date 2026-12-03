@@ -34,7 +34,6 @@
   "memory.open": "Speicherverlauf",
   "memory.title": "Speicher des Laufs",
   "memory.none": "Für diesen Lauf gibt es (noch) keinen Speicherverlauf: er kommt einige Sekunden nach dem Ende.",
-  "peak": "Spitze {value}",
   "memory.job": "Lauf",
   "pressure.peak": "Höchster Druck {value}",
   "pressure.title": "Speicherdruck in der VM",

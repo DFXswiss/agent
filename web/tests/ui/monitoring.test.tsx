@@ -645,6 +645,7 @@ describe('CPU health of VMs and work VMs', () => {
       metrics.push(metric);
       if (metric === 'cpu_psi_some_avg10') return { points: [[iso(t.now), 25]] };
       if (metric === 'cpu_busy_ratio') return { points: [[iso(t.now), 0.5]] };
+      if (metric === 'guest_mem_available_bytes') return { points: [[iso(t.now), 2 * 2 ** 30]] };
       return { points: [] };
     });
     await screen.findAllByTestId('monitoring.device');
@@ -678,6 +679,10 @@ describe('CPU health of VMs and work VMs', () => {
     );
     // the memory inside the VM over time (available against total), beside the host's footprint in "memory"
     expect(within(chart('inside')!).getByRole('heading')).toHaveTextContent('Memory in the VM');
+    // MemAvailable in #385's words, as on the row and in a job's timeline
+    expect(await within(chart('inside')!).findByTestId('monitoring.chart.sparkline')).toHaveTextContent(
+      'Available in the VM: 2.0 GiB · Total: no data',
+    );
     expect(metrics).toEqual(expect.arrayContaining(['guest_mem_available_bytes', 'guest_mem_total_bytes']));
     expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
     expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25%');

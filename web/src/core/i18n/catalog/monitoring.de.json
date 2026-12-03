@@ -84,7 +84,6 @@
   "tree.top": "Zurück zum Anfang",
   "chart.table.cut": "Angezeigt werden die neuesten {shown} von {total} Punkten.",
   "cpu-state": "CPU: {level}",
-  "cpu-state.ok": "genug Reserve",
   "cpu-state.tight": "knapp",
   "cpu-state.full": "voll",
   "chart.busy": "CPU-Auslastung",
@@ -96,6 +95,5 @@
   "metric.cpu_psi_some_total_usec": "Wartend",
   "metric.load1": "Last (1 min)",
   "chart.inside": "Arbeitsspeicher in der VM",
-  "metric.guest_mem_available_bytes": "Verfügbar",
   "metric.guest_mem_total_bytes": "Gesamt"
 }
