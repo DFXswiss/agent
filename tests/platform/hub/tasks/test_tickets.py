@@ -18,6 +18,7 @@ from agent_hub.device import pull
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import kind_rule
+from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks import links, requests
@@ -260,6 +261,42 @@ def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None
     assert _links(writer, hidden).status_code == 404
     assert _links(writer, new_id()).status_code == 404
     assert _links(writer, "not-a-task").status_code == 404
+
+
+def test_a_link_never_crosses_organizations(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The organization check stands on its own: even for a caller the rights let read and write both tasks, a task of
+    another organization is unknown (`404`), and nothing is stored."""
+    context: HubContext = desk.hub.app.state.hub
+    writer = UUID(desk.scene.writer.id)
+    first, second = _capture(desk), _capture(desk)
+    foreign = _capture(Desk(Scene.build(desk.scene.world)))
+    monkeypatch.setattr(rights, "can", lambda *_args, **_kwargs: True)
+    with pytest.raises(HubError) as error:
+        links.create(context, writer, UUID(first), link_id=UUID(new_id()), to_task_id=UUID(foreign), kind="relates")
+    assert error.value.code == "not_found"
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE to_task_id = %s", foreign) == [(0,)]
+    # the same rights within one organization: linked
+    made = links.create(context, writer, UUID(first), link_id=UUID(new_id()), to_task_id=UUID(second), kind="relates")
+    assert made["link"]["to_task_id"] == second
+
+
+def test_the_checks_and_the_cascade_of_the_link_table(desk: Desk) -> None:
+    """Migration `0074_task_links`: a kind of the closed list, never a task to itself, and a link goes with either of
+    its tasks."""
+    first, second = _capture(desk), _capture(desk)
+    insert = (
+        "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, now())"
+    )
+    writer = desk.scene.writer.id
+    for target, kind in ((second, "parent"), (first, "relates")):
+        with desk.hub.pool.connection() as connection, pytest.raises(psycopg.errors.CheckViolation):
+            connection.execute(insert, (new_id(), desk.org, first, target, kind, writer))
+    with desk.hub.pool.connection() as connection:
+        connection.execute(insert, (new_id(), desk.org, first, second, "blocks", writer))
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE from_task_id = %s", first) == [(1,)]
+    assert desk.rows("DELETE FROM hub.task WHERE id = %s RETURNING id::text", second) == [(second,)]
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE from_task_id = %s", first) == [(0,)]
 
 
 def test_deleting_a_link(desk: Desk) -> None:
