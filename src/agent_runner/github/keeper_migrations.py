@@ -42,7 +42,8 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   `TEXT_MAX` (it is not read), is named in the note.
 - **Note** (`note`): the paragraph the keeper adds to its notice and, after a rename, to its merge commit message: what
   was renamed, where references were updated and where they were left alone, or - when the keeper did not rename -
-  which number or ID each migration takes, and what only the session can fix. After a rename a `requires` finding is
+  which number or ID each migration takes, and what only the session can fix; after a merge, the held renames of a
+  numbered series are still named with the number to take and their order. After a rename a `requires` finding is
   named as it stands on the renamed tree (`Plan.requires_after`): one the rename fixed is not named again, one that
   stays is named with the new file name. `migration_numbers.describe` words the
   status of a pull request in at most 140 characters about its first finding; a notice names every finding and every
@@ -561,9 +562,9 @@ def note(
     left: Iterable[str] = (),
 ) -> str:
     """The paragraph of the notice (module docstring); "" when the branch's migrations fit the base. `merged` with the
-    renames `done` says what the keeper renamed and which of the branch's own files still name an old name (`left`);
-    otherwise each finding is named with the number or ID to take, in the branch's order also while a rename is
-    held."""
+    renames `done` says what the keeper renamed and which of the branch's own files still name an old name (`left`),
+    and names the held renames of a numbered series with their numbers and order; otherwise each finding is named with
+    the number or ID to take, in the branch's order also while a rename is held."""
     findings = plan.assessment.findings
     if not findings:
         return ""
