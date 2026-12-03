@@ -114,20 +114,22 @@ class Local:
         folder = self.private
         with contextlib.suppress(FileExistsError):
             os.mkdir(folder, 0o700)
-        if not self.private_safe():
+        if self.private_state() != "safe":
             raise PlatformError("local_unavailable", reason="window_socket_dir_unsafe")
         return folder / SOCKET_NAME
 
-    def private_safe(self) -> bool:
-        """Whether the private directory is this account's own: a directory, no link, owned by this account and closed
-        to group and others. False when it is missing, cannot be read or is anything else - then nothing in it is
-        trusted."""
+    def private_state(self) -> str:
+        """The private directory, decided once from `os.lstat`: `safe` when it is this account's own (a directory, no
+        link, owned by this account, closed to group and others), `missing` when there is none, `unsafe` for anything
+        else - a link, another owner, open to others, or one that cannot be read; nothing in it is trusted then."""
         try:
             info = os.lstat(self.private)
+        except FileNotFoundError:
+            return "missing"
         except OSError:
-            return False
+            return "unsafe"
         unsafe = stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
-        return not (unsafe or info.st_uid != self.uid() or info.st_mode & 0o077)
+        return "unsafe" if unsafe or info.st_uid != self.uid() or info.st_mode & 0o077 else "safe"
 
     def tmux(self) -> str | None:
         """The tmux to use: the first of Homebrew and the system, else the one on `PATH`; None without tmux."""
@@ -197,7 +199,7 @@ def retire_local_session(local: Local) -> list[str]:
     `DFX Agent.command` (only that file), the old tmux server of local sessions (`kill-server`, which ends the Claude
     Code sessions in it) and the process that holds the old bridge's lock (SIGTERM). The windows' own server in the
     same directory is not touched. The server and the lock are trusted only in a safe private directory
-    (`Local.private_safe`): in `/tmp` another account could prepare that directory, so that a foreign server or a lock
+    (`Local.private_state`): in `/tmp` another account could prepare that directory, so that a foreign server or a lock
     held by other processes would be ended; a real old installation only ran in a safe one. What it ended, in the order
     it was ended."""
     ended: list[str] = []
@@ -206,11 +208,12 @@ def retire_local_session(local: Local) -> list[str]:
         icon.unlink()
         ended.append("icon")
         local.say(f'Removed the old icon "DFX Agent" from the desktop: {COMMAND_FILE} replaces it.\n')
-    if not local.private_safe():
-        if local.private.is_symlink() or local.private.exists():
+    state = local.private_state()
+    if state != "safe":
+        if state == "unsafe":
             local.say(
-                f"Left {local.private} alone: it is not this account's private directory (a link, another owner or"
-                " open to others), so nothing in it is ended.\n"
+                f"Left {local.private} alone: it is not this account's private directory (a link, another owner, open"
+                " to others or unreadable), so nothing in it is ended.\n"
             )
         return ended
     binary = local.tmux()

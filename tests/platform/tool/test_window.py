@@ -238,11 +238,11 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
 
 
 def test_install_trusts_no_private_directory_another_account_could_have_prepared(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """In `/tmp` another account may create the private directory first: open to others or as a link, its server and
-    its lock (a link to a file many processes hold open) are not trusted - nothing is ended, and the window says why. A
-    missing directory holds nothing of an old installation."""
+    """In `/tmp` another account may create the private directory first: open to others, as a link or unreadable, its
+    server and its lock (a link to a file many processes hold open) are not trusted - nothing is ended, and the window
+    says why. A missing directory holds nothing of an old installation."""
     mac = Mac(tmp_path)
     account_ = signed_in(tool)
     mac.present |= {str(mac.private / "tmux"), str(mac.private / "bridge.lock"), LSOF}
@@ -257,9 +257,21 @@ def test_install_trusts_no_private_directory_another_account_could_have_prepared
     elsewhere.mkdir(mode=0o700)
     mac.private.symlink_to(elsewhere)
     assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    mac.private.unlink()
+    mac.private.mkdir(mode=0o700)
+    real_lstat = os.lstat
+
+    def unreadable(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and Path(path) == mac.private:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(window.os, "lstat", unreadable)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    monkeypatch.undo()
     assert mac.calls == []
     assert mac.killed == []
-    assert mac.text().count(f"Left {mac.private} alone: it is not this account's private directory") == 2
+    assert mac.text().count(f"Left {mac.private} alone: it is not this account's private directory") == 3
 
 
 @dataclass

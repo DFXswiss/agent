@@ -145,9 +145,9 @@ icon on the desktop.
   old icon …", "Ended the local sessions …", "Ended the old bridge … (process N)"; `ended` in the answer). The windows'
   own server in the same directory (`window`) is not touched. Without `lsof` the bridge is not looked for; it ends by
   itself once its sessions are gone. The server and the lock are trusted only in a safe private directory
-  (`Local.private_safe`, the check of the windows' own socket: a directory, no link, this account's, closed to group
-  and others); another account could prepare one in `/tmp` so that `window install` would end foreign processes, so
-  an unsafe one is left alone and named in words.
+  (`Local.private_state`, the check of the windows' own socket: a directory, no link, this account's, closed to group
+  and others, decided once from `lstat`); another account could prepare one in `/tmp` so that `window install` would
+  end foreign processes, so an unsafe or unreadable one is left alone and named in words, a missing one silently.
 - **Hub.** `POST /v1/tasks` takes no `local_session` any more (an old `local start` is refused, `400 request_invalid`);
   `POST /v1/sessions/{session}/local` and `/input`, the job `localsessions.unreachable`, the kept control of a local
   session, `409 session_local`, `403 input_forbidden`, `409 session_ended` and the attention rule for a local main
