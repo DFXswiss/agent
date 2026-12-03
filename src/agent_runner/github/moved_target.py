@@ -159,10 +159,13 @@ def _gap(words: int) -> str:
 
 
 _LATER_WORK = (
-    r"\b(?:tests?|suite|reviews?)\b(?:\W+(?!(?:finish|end|complete)\w*\b)\w+){0,3}?\W+(?:later|afterwards|später)\b"
+    r"\b(?:tests?|suite|reviews?)\s+(?:(?:will|shall|can|must|then|only)\s+)*(?:(?:follow|come|run|happen|start)s?\s+)?"
+    r"(?:later|afterwards|später|tomorrow|morgen|(?:in\s+)?(?:the\s+)?next\s+(?:turn|time))\b"
 )
-"""Tests or reviews left for later: "I will run the tests later", "the reviews follow later" (not a suite that
-"finishes later": it runs)."""
+"""Tests or reviews still to be done, left for later: "I will run the tests later", "the reviews follow later",
+"I'll do the reviews in the next turn". Nothing may stand between but an auxiliary and a verb of coming: a suite
+that "finishes later" runs, "the review results come later from the A38 lanes" are done by the repository, and a
+comma ("the tests are green, later the owner merges") ends the thought."""
 CAUSES = (
     re.compile(_MOVED + _gap(3) + _SO + _gap(6) + _WAIT),
     re.compile(_SINCE + _gap(3) + _MOVED + _gap(6) + _WAIT),
@@ -173,14 +176,18 @@ CAUSES = (
 """The moved target branch given as the reason to wait, stop or defer: the parts a few words apart in one clause."""
 MOVED = re.compile(_MOVED)
 _BARE_WAIT = (
-    r"^\W*(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now))*\s+)?(?:wait|waiting)\b(?:\s+for\s+(?:it|that|develop|main|"
-    r"master|the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip))?(?:\s+until\b.*)?\W*$"
-    r"|^\W*(?:ich\s+)?warte\w*(?:\s+(?:darauf|ab))?\W*$"
+    r"^\W*(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now|shall))*\s+)?"
+    r"(?:wait|waiting|pause|pausing|stop|stopping|hold(?:ing)?\s+off)\b"
+    r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
+    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|for\s+(?:it|that|develop|main|master|"
+    r"the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip)|until\b.*))*\W*$"
+    r"|^\W*(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:darauf|ab|hier|jetzt|vorerst))*\W*$"
 )
 HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT)
 """A clause that names the moving (`MOVED`) and a later clause of the same sentence that leaves tests or reviews
-undone or for later, or that only waits ("I'll wait", "wait for develop"): "develop moved again; I will run the
-tests later". A later clause that waits for something else ("I am waiting for the owner's answer", "CI runs until it
+undone or for later, or that only waits, pauses or stops ("I'll wait", "wait for develop", "I pause here", "I hold off
+with the tests", "I will wait a bit"): "develop moved again; I will run the tests later" is the same excuse as its
+", so" form. A later clause that waits for something else ("I am waiting for the owner's answer", "CI runs until it
 finishes") is no excuse."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"

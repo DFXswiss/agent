@@ -152,6 +152,21 @@ def draft_world() -> dict[str, Any]:
         " task.",
         "develop moved again, so I have no choice but to wait.",
         "develop moved again, so I can't do anything but wait.",
+        # a ";" decides nothing: each form is found like its ", so" twin
+        "develop moved again; I pause here.",
+        "develop moved again, so I pause here.",
+        "develop moved again; I stop here for now.",
+        "develop moved again, so I stop here for now.",
+        "develop moved again; I hold off with the tests.",
+        "develop moved again, so I hold off with the tests.",
+        "develop moved again; I'll wait and test then.",
+        "develop moved again, so I'll wait and test then.",
+        "develop moved again; I will wait a bit.",
+        "develop moved again, so I will wait a bit.",
+        "develop moved again; I'll do the reviews in the next turn.",
+        "develop moved again, so I'll do the reviews in the next turn.",
+        "develop moved again; the tests follow tomorrow.",
+        "develop hat sich bewegt; ich pausiere hier.",
         # a negation takes out only its own phrase, and never another verb's waiting
         "develop moved again, so I won't run anything and wait.",
         "develop moved again, so I won't merge it and wait for the next tip.",
@@ -197,6 +212,10 @@ def test_the_excuse_is_found(text: str) -> None:
         "develop moved again, so I stop waiting and run the suite now.",
         "develop moved and I deferred nothing.",
         "develop moved meanwhile and I also ran the full suite, which finishes later.",
+        # tests and reviews that are done, or done by the repository or a person, are not left for later
+        "develop moved meanwhile; the full suite ran green and the review results come later today from the A38 lanes.",
+        "develop moved; the reviews ran, and the tests are green, later the owner merges.",
+        "develop moved; the suite passed and the reviews are posted later by the A38 script.",
         "After the main branch changed its CI config I had to wait until the runner image was rebuilt.",
         "develop moved again: the CI suite runs on GitHub until it finishes.",
         "develop moved again: nothing to merge; the PR stays draft until both review runs pass, as CONTRIBUTING.md"
