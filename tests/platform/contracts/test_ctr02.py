@@ -78,7 +78,7 @@ SPEC_GUEST = {
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action", ""),
-    ("POST", "/v1/sessions/{id}/files/import"): ("dir replace", "files bytes"),
+    ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
     # context checkpoints: contracts/changes/KOR-33.md
@@ -269,8 +269,9 @@ SPEC_TOOLS = {
     "get_task_messages": ("task_id after limit", "messages=seq,kind,author_id,ts,text next_after"),
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
-    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of"),
-    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of"),
+    # HOT-52: a pending answer names its GitHub wait (`waiting`)
+    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of waiting"),
+    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
     # list_audit and list_workgroup_operations (rows or groups) are in SPEC_NESTED
@@ -332,7 +333,10 @@ SPEC_TOOLS = {
     "browser_download": ("target url path snapshot", BROWSER_ANSWER),
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
     # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
-    "dfx_debug": ("table select where groupBy orderBy limit offset", "operation_id status result error duplicate_of"),
+    "dfx_debug": (
+        "table select where groupBy orderBy limit offset",
+        "operation_id status result error duplicate_of waiting",
+    ),
 }
 BROWSER_TOOLS = frozenset(tool for tool in SPEC_TOOLS if tool.startswith("browser_"))
 WORKVM_TOOLS = (
@@ -438,6 +442,8 @@ SPEC_NESTED = {
     " subagent_max_total subagent_max_runtime_seconds",
     ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
+    # HOT-52: why a pending operation waits for GitHub and until when
+    ("mcp/objects.json", "/$defs/operation_waiting"): "reason until message",
     # ADR-097 section 3 (KOR-53): the rows of the analysis reads
     ("mcp/objects.json", "/$defs/output_get_usage/properties/total/anyOf/0"): "sessions tasks requests input_tokens"
     " output_tokens cache_read_tokens cache_write_tokens cost_micro_usd charged_micro_usd runtime_ms operations"

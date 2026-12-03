@@ -62,7 +62,7 @@ def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | 
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The four fields for the device of `request` (module docstring)."""
+    """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
         " COALESCE(u.model_access, 'auto'), u.model_id,"

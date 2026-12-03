@@ -3,6 +3,7 @@
 // `TreeRow` carries (memoized by
 // `WindowedList` with `sameRow`); the screen gives the org and the toggle through `TreeContext`, the ages count in
 // their own cells (`Age`).
+import '../../../core/i18n/lazy/vm-memory';
 import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { contextShare, costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';

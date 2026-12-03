@@ -3,6 +3,7 @@
 // items, a search field filters them (case-insensitive, anywhere in the item's text) and a note says how many match
 // ("Showing 20 of 312 – type to narrow the list"). The choices themselves live in the dialog's state, so an item that
 // is filtered out keeps its choice. Not a `WindowedList`: a dialog control is searched, not scrolled through.
+import '../../core/i18n/lazy/lists';
 import { type ComponentType, Fragment, useMemo, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';

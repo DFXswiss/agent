@@ -8,6 +8,7 @@
 // single-use, so a new passkey after a cancelled one begins the recovery again with the code.
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { APP_START } from '../login/StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { signIn } from '../../../core/account/login';
 import { credentialBytes } from '../../../core/account/passkeys';
@@ -182,7 +183,7 @@ export function RecoverScreen() {
     setStep({ ...current, saved: true, failed: null });
   };
 
-  if (step.step === 'done') return <Navigate to="/" replace />;
+  if (step.step === 'done') return <Navigate to={APP_START} replace />;
 
   const notice = (text: string | null) =>
     text !== null && (

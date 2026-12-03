@@ -208,6 +208,16 @@ class OKit:
         assert found is not None
         return found
 
+    async def gave_up(self, op: records.Operation) -> records.Operation:
+        """An operation whose pre-check met GitHub unreachable or failing is held (`github_unavailable`, HOT-52) and
+        checked again later; this one is brought to the end of its wait, where it is rejected with the code of the
+        failure. The hold is asserted, so a test that names this keeps saying it is held, not rejected at once."""
+        assert (op.state, op.held_reason, op.answer) == ("received", "github_unavailable", None), op
+        async with self.env.pool.connection() as conn:
+            await records.update(conn, op.id, held_until=datetime(2000, 1, 1, tzinfo=UTC))
+        await self.pipeline.process(op.id)
+        return await self.op(op.id)
+
     async def age(self, op_id: str, seconds: float) -> None:
         async with self.env.pool.connection() as conn:
             await conn.execute(

@@ -73,7 +73,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   const running = await working(await task('Run the nightly build'));
 
   // after the sign-in: the overview is the first thing of the start page and the only set of tiles
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await expect(page.getByTestId('overview')).toBeVisible();
@@ -155,7 +155,7 @@ test('every card of the start page shows exactly one state in plain words, "Agen
   await walk(await working(await task('Rest after the work')), ['idle']);
   const running = await working(await task('Run the nightly build'));
 
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 0);
