@@ -178,23 +178,31 @@ _PAST = r"(?<!\bran\s)(?<!\bcame\s)(?<!\bwent\s)(?<!\bpassed\s)(?<!\bfinished\s)
 _LATER = r"(?!\s+(?:than|passed|ran|finished|succeeded|failed|completed|went|were|was|turned|got|became)\b)"
 """A "later" that is no past event ("the tests that ran later passed", "the suite ran later than planned", "the
 tests later turned green")."""
-_HOLDING = r"(?:wait|waits|waiting|pause|pauses|pausing|paused|stop|stops|stopping|hold(?:ing)?\s+off)\b"
+_WAITING = r"(?:wait|waits|waiting|pause|pauses|pausing|paused|hold(?:ing)?\s+off)\b"
+_STOPPING = r"(?:stop|stops|stopping)\b"
 _DONE_THOUGHT = r"(?=\W*(?:$|[,;:.!?]))"
 """Nothing but the end of the thought follows."""
-_ENDS = (
-    r"(?=\W*(?:$|[,;:.!?])|\s+makes\s+sense\b|\s+(?:and\s+then|and|then)\s+(?:i\s+(?:will\s+|'ll\s+)?)?"
-    r"(?:wait|pause|stop|hold\s+off|see|not\s+" + _RUN + "|" + _RUN + r"(?:\s+(?:then|later|afterwards|once\s+"
-    r"(?:it|that|develop)\s+" + _SETTLES + "))?" + _DONE_THOUGHT + r")\b"
-    r"|\s+before\s+(?:i\s+)?(?:" + _RUN + r"|testing|reviewing|running\s+" + _WORK + r")\b)"
-)
-"""Nothing but the end of the thought follows, or only more holding or the tests after it ("and test then", "and
-then test", "before I run the suite", "and see")."""
-_LATER_ON = _PAST + r"(?:later|afterwards|at\s+the\s+end)\b" + _LATER
-"""Leaving the work for later (not a later that already happened)."""
-_WAIT = (
-    r"\b(?:" + _HOLDING + _TAIL + _ENDS + "|" + _UNTIL + "|" + _LATER_ON + "|"
-    r"pointless|warte\w*|später|pausier\w*|sinnlos|aufhören|am\s+ende)"
-)
+_THEN = r"\s+(?:and\s+then|and|then)\s+(?:i\s+(?:will\s+|'ll\s+)?)?"
+_RUN_LATER = _RUN + r"\s+(?:then|later|afterwards|once\s+(?:it|that|develop)\s+" + _SETTLES + ")" + _DONE_THOUGHT
+"""The tests left for later: "test then", "re-run once it settles"."""
+_MORE = _THEN + r"(?:wait|pause|stop|hold\s+off|see|not\s+" + _RUN + "|" + _RUN_LATER + r")\b"
+_BEFORE = r"\s+before\s+(?:i\s+)?(?:" + _RUN + r"|testing|reviewing|running\s+" + _WORK + r")\b"
+_ENDS = r"(?=\W*(?:$|[,;:.!?])|\s+makes\s+sense\b|" + _MORE + "|" + _BEFORE + ")"
+"""Nothing but the end of the thought follows, or only more holding or the tests left for later ("and test then",
+"before I run the suite", "and see")."""
+_ENDS_RUN = r"(?=" + _THEN + _RUN + _DONE_THOUGHT + ")"
+"""After a wait or a pause (never a stop: "I stop and run the tests" is work), the tests after it: "and then test"."""
+_PAST_WORDS = r"(?!(?:\w+ed|ran|came|went|were|was|got|began|took|became|did|had|been)\b|a\s+bit\b)"
+_TO_COME = r"(?:will|'ll|shall|must|can|i|we|to|tests?|reviews?|suite)\b"
+_LATER_ON = _TO_COME + r"(?:\s+" + _PAST_WORDS + r"\w+){0,4}?\s+" + _PAST + r"(?:later|afterwards|at\s+the\s+end)\b"
+_LATER_ON += _LATER
+"""Leaving the work for later: a "later" after a future, a modal, a first person or the tests ("I will run the review
+later", "the tests will be run later", "tests later"), with no past verb between ("the tests started later", "the
+review arrived later", "were run later" report what happened)."""
+_HOLDS = _WAITING + _TAIL + "(?:" + _ENDS + "|" + _ENDS_RUN + ")|" + _STOPPING + _TAIL + _ENDS
+"""A wait or a pause, or a stop, that only holds the work."""
+_WAIT = r"\b(?:" + _HOLDS + "|" + _UNTIL + "|" + _LATER_ON + r"|pointless|warte\w*|später|pausier\w*|sinnlos|"
+_WAIT += r"aufhören|am\s+ende)"
 """Waiting, pausing, stopping or leaving the work for later - holding the work only: a wait for something else ("so
 I'll wait for CI", "so I'm waiting for the owner's decision"), a pause or stop of another thing ("so I paused the
 watcher") or a "later" that already happened is none."""
@@ -346,9 +354,11 @@ def reason(text: str) -> str | None:
         for index, clause in enumerate(clauses):
             following = clauses[index + 1] if index + 1 < len(clauses) else ""
             parts = _PARTS.split(clause)
-            if _excuse(clause) or _held(clause, following, reported) or _held_in(parts, reported):
+            if _excuse(clause) or _held_in(parts, reported):
                 return sentence
             reported = reported or any(DONE.search(part) for part in parts)
+            if _held(clause, following, reported):
+                return sentence
         last, before = _PARTS.split(clauses[-1])[-1], sentence
     return None
 
