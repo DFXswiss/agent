@@ -15,7 +15,7 @@ import pytest
 
 from agent_runner.github import gitobj, merge_base
 from agent_runner.github import keeper_migrations as km
-from agent_runner.github.migration_numbers import SERIES_PATH, Change, Finding, Series
+from agent_runner.github.migration_numbers import IDS_PATH, SERIES_PATH, Change, Finding, Series
 
 RUNNER = Series("runner", "db/runner")
 HUB = Series("hub", "db/hub")
@@ -276,6 +276,105 @@ def test_the_declaration_of_the_base_tree() -> None:
     broken = b"{}"
     other: Any = Blobs(broken)
     assert asyncio.run(km.declared(other, "o/r", {SERIES_PATH: (MODE, gitobj.blob_sha(broken))})) == ()
+
+
+# -- series with IDs (ADR-504 section 6) -----------------------------------------------------------------------------
+
+ID = 20261203101530
+IDS = frozenset({"runner", "hub"})
+ID_BASE = {**BASE, f"db/runner/{ID}_theirs.sql": entry("theirs id"), f"db/hub/{ID + 5}_hub.sql": entry("hub id")}
+
+
+def test_numbered_migrations_of_a_branch_get_ids_in_their_order(tmp_path: Path) -> None:
+    head = branch(
+        db__runner__0002_create_sql="CREATE",
+        db__runner__0003_alter_sql="ALTER",
+        db__hub__0002_h2_sql="H",
+    )
+    plan = km.check(SERIES, ORIGIN, head, ID_BASE, ids=IDS)
+    assert plan.renames == (
+        ("db/runner/0002_create.sql", f"db/runner/{ID + 6}_create.sql"),
+        ("db/runner/0003_alter.sql", f"db/runner/{ID + 7}_alter.sql"),
+        ("db/hub/0002_h2.sql", f"db/hub/{ID + 8}_h2.sql"),
+    )
+    assert (plan.held, plan.unrewritten) == ((), ())
+    told = km.note(plan, "develop", merged=False)
+    assert (
+        "runner 0002_create.sql: it has no ID <id>_<name>.sql (scripts/new_migration.py --convert);"
+        f" rename it to {ID + 6}_create.sql"
+    ) in told
+    texts = {"db/runner/0002_create.sql": b"CREATE", "docs/mine.md": b"after 0002_create\n"}
+    store = store_of(tmp_path, *texts.values())
+    result = {
+        **{path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()},
+        "db/runner/0003_alter.sql": entry("ALTER"),
+    }
+    out, edited, done, _left = km.apply(plan, result, {}, store)
+    assert out[f"db/runner/{ID + 6}_create.sql"] == result["db/runner/0002_create.sql"]  # the bytes stay
+    assert store.read(out["docs/mine.md"][1]) == f"after {ID + 6}_create\n".encode()
+    assert edited == ["docs/mine.md"]
+    merged = km.note(plan, "develop", merged=True, edited=edited, done=done)
+    assert merged.startswith(
+        "Migration numbers: the new migrations of this branch need IDs that no other migration has (ADR-504), so the"
+        f" platform gave them IDs in the merge commit, in their order: db/runner/0002_create.sql -> db/runner/{ID + 6}"
+    )
+
+
+def test_an_id_used_twice_is_restamped_with_the_later_ones_and_others_stay() -> None:
+    head = {
+        **ORIGIN,
+        f"db/runner/{ID - 10}_early.sql": entry("early"),  # before the duplicate: stays
+        f"db/runner/{ID}_mine.sql": entry("mine"),  # the base has this ID
+        f"db/runner/{ID + 20}_later.sql": entry("later"),
+        f"db/hub/{ID + 30}_hub_ok.sql": entry("hub"),
+    }
+    plan = km.check(SERIES, ORIGIN, head, ID_BASE, ids=IDS)
+    assert plan.renames == (
+        (f"db/runner/{ID}_mine.sql", f"db/runner/{ID + 31}_mine.sql"),
+        (f"db/runner/{ID + 20}_later.sql", f"db/runner/{ID + 32}_later.sql"),
+    )
+    told = km.note(plan, "develop", merged=False)
+    assert f"runner {ID}_mine.sql: its ID is used on develop or by another new migration" in told
+    # a file that does not fit by name is only named, with an ID to give
+    odd = km.check(SERIES, ORIGIN, {**ORIGIN, "db/hub/Bad.sql": entry("b")}, ID_BASE, ids=IDS)
+    assert odd.renames == ()
+    assert (
+        f"hub Bad.sql: it has no ID <id>_<name>.sql (scripts/new_migration.py --convert); give it the ID {ID + 6}"
+        in (km.note(odd, "develop", merged=False))
+    )
+    # the finding requires is named with its reason; without IDs the old reason texts stay
+    finding = Finding("hub", "requires", f"{ID}_x.sql")
+    assert "a -- requires: line is malformed" in km._finding(finding, "develop", {}, set(), IDS)
+    assert km._finding(Finding("hub", "requires", "0002_x.sql"), "develop", {}, set(), frozenset()).startswith(
+        "hub 0002_x.sql: a -- requires: line"
+    )
+
+
+def test_an_old_name_that_names_another_migration_is_renamed_and_its_references_are_left(tmp_path: Path) -> None:
+    """Hub and runner both add `0002_quota`: both get IDs, references to the shared old name are the session's."""
+    head = branch(db__runner__0002_quota_sql="r", db__hub__0002_quota_sql="h")
+    plan = km.check(SERIES, ORIGIN, head, ID_BASE, ids=IDS)
+    assert [new for _old, new in plan.renames] == [f"db/runner/{ID + 6}_quota.sql", f"db/hub/{ID + 7}_quota.sql"]
+    assert (plan.held, plan.unrewritten) == ((), ("0002_quota",))
+    texts = {"db/runner/0002_quota.sql": b"r", "db/hub/0002_quota.sql": b"h", "docs/q.md": b"0002_quota\n"}
+    store = store_of(tmp_path, *texts.values())
+    result = {path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()}
+    out, edited, done, left = km.apply(plan, result, {}, store)
+    assert (out["docs/q.md"], edited, left, len(done)) == (result["docs/q.md"], [], [], 2)
+    merged = km.note(plan, "develop", merged=True, done=done)
+    assert "References to 0002_quota were left alone because that name also names another migration" in merged
+
+
+def test_the_declaration_of_ids_of_the_base_tree() -> None:
+    raw = b'{"series": ["runner"]}'
+    base = {IDS_PATH: (MODE, gitobj.blob_sha(raw))}
+    client: Any = Blobs(raw)
+    assert asyncio.run(km.declared_ids(client, "o/r", base, SERIES)) == frozenset({"runner"})
+    assert asyncio.run(km.declared_ids(client, "o/r", {}, SERIES)) == frozenset()
+    assert asyncio.run(km.declared_ids(client, "o/r", base, ())) == frozenset()
+    wrong = b'{"series": ["web"]}'  # names a series the base does not declare
+    broken: Any = Blobs(wrong)
+    assert asyncio.run(km.declared_ids(broken, "o/r", {IDS_PATH: (MODE, gitobj.blob_sha(wrong))}, SERIES)) == set()
 
 
 def test_long_lists_are_cut() -> None:

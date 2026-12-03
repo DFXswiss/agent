@@ -17,6 +17,12 @@ commit - nobody gives numbers by hand.
   the session. Nothing is renamed (`Plan.held`) while an old or new name `NNNN_<name>` also names another migration in
   any series of the head or the base, or two renames share an old or a new name: a reference to it could not be told
   apart. The notice still names the numbers those renames would take (`Plan.proposed`).
+- **IDs** (ADR-504 section 6): a series named in `.agent/migration-ids.json` of the base tree (`declared_ids`) is never
+  renumbered. The branch's new numbered migrations there are converted to IDs in their order, bytes unchanged
+  (`scripts/new_migration.py --convert`); a new migration whose ID is used twice is restamped together with the
+  branch's later new migrations of that series (`--restamp`); the IDs are consecutive above every ID of the base and
+  the branch. Nothing is held: an old name that also names another migration is renamed all the same, and only the
+  references to it are left to the session (`Plan.unrewritten`, named in the note).
 - **Apply** (`apply`, only for a merge the keeper commits itself): the renames on the merged tree, all at once; a
   renamed migration keeps its bytes, so its checksum stays. The old names are then replaced by the new ones, as whole
   words, in the branch's own regular text files - every path whose merged entry differs from the base's, except every
@@ -41,6 +47,7 @@ from agent_runner.github import gitobj, merge_base
 from agent_runner.github.client import GitHubClient
 from agent_runner.github.migration_numbers import (
     FILE_RE,
+    IDS_PATH,
     SERIES_PATH,
     Assessment,
     Change,
@@ -48,8 +55,11 @@ from agent_runner.github.migration_numbers import (
     Series,
     SeriesError,
     assess,
+    id_of,
+    parse_ids,
     parse_series,
 )
+from agent_runner.store.migration_files import FIRST_ID, version_text
 
 Files = dict[str, tuple[str, str]]
 RENUMBERABLE = frozenset({"taken", "duplicate", "gap"})
@@ -69,6 +79,9 @@ class Plan:
     """The renames `held` stopped, in order: the notice still names the numbers they would take."""
     dirs: tuple[str, ...] = ()
     """The series directories: a migration there that is not renamed keeps its bytes."""
+    unrewritten: tuple[str, ...] = ()
+    """Old names `<version>_<name>` of migrations given an ID that also name another migration: renamed all the same
+    (a new ID is never ambiguous), but references to them are left to the session (ADR-504 section 6)."""
 
 
 async def declared(client: GitHubClient, repo: str, base: Mapping[str, tuple[str, str]]) -> tuple[Series, ...]:
@@ -80,6 +93,20 @@ async def declared(client: GitHubClient, repo: str, base: Mapping[str, tuple[str
         return parse_series(await merge_base.blob(client, repo, entry[1]))
     except SeriesError:
         return ()
+
+
+async def declared_ids(
+    client: GitHubClient, repo: str, base: Mapping[str, tuple[str, str]], series: tuple[Series, ...]
+) -> frozenset[str]:
+    """The series with IDs the base tree names in `.agent/migration-ids.json` (ADR-504 section 6); none without the
+    file, without series or with a file that does not fit (the keeper then renumbers as before)."""
+    entry = base.get(IDS_PATH)
+    if entry is None or not series:
+        return frozenset()
+    try:
+        return parse_ids(await merge_base.blob(client, repo, entry[1]), series)
+    except SeriesError:
+        return frozenset()
 
 
 def own_changes(o: Mapping[str, tuple[str, str]], head: Mapping[str, tuple[str, str]]) -> list[Change]:
@@ -110,8 +137,52 @@ def _stem(path: str) -> str:
 
 
 def _order(name: str) -> tuple[int, str]:
-    """Version, then name, of a well-named migration (`FILE_RE`: four digits first)."""
-    return (int(name[:4]), name)
+    """Version, then name, of a well-named migration (a number or an ID before the first `_`)."""
+    return (int(name.partition("_")[0]), name)
+
+
+def _fresh(entry: Series, o: Mapping[str, tuple[str, str]], head: Iterable[str], base: Iterable[str]) -> list[str]:
+    """The branch's own new `*.sql` files of a series: in the head, neither at the merge base nor on the base tip."""
+    gone = set(o) | set(base)
+    return [name for name in _names(entry.dir, head) if name.endswith(".sql") and f"{entry.dir}/{name}" not in gone]
+
+
+def _given_ids(
+    series: tuple[Series, ...],
+    o: Mapping[str, tuple[str, str]],
+    head: Mapping[str, tuple[str, str]],
+    base: Mapping[str, tuple[str, str]],
+    assessment: Assessment,
+) -> list[tuple[str, str]]:
+    """ADR-504 section 6, in each series with IDs: the branch's new numbered migrations converted to IDs in their order
+    (`scripts/new_migration.py --convert`: the bytes stay), and a new migration whose ID is used twice restamped
+    together with the branch's later new migrations of the series (`--restamp`). The IDs are consecutive, above every
+    ID of the base and of the branch (`Assessment.ceiling`), so they are unique across the series."""
+    following = max(assessment.ceiling, FIRST_ID - 1)
+    renames: list[tuple[str, str]] = []
+    for entry in series:
+        if entry.name not in assessment.ids:
+            continue
+        fresh = _fresh(entry, o, head, base)
+        for name in sorted((name for name in fresh if FILE_RE.fullmatch(name)), key=_order):
+            following += 1
+            renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{following}{name[4:]}"))
+        twice = [
+            _order(item.file)[0]
+            for item in assessment.findings
+            if item.series == entry.name and item.code == "duplicate"
+        ]
+        if not twice:
+            continue
+        for name in sorted((name for name in fresh if _is_id(name)), key=_order):
+            if _order(name)[0] >= min(twice):
+                following += 1
+                renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{following}_{name.partition('_')[2]}"))
+    return renames
+
+
+def _is_id(name: str) -> bool:
+    return id_of(name) is not None
 
 
 def check(
@@ -119,11 +190,16 @@ def check(
     o: Mapping[str, tuple[str, str]],
     head: Mapping[str, tuple[str, str]],
     base: Mapping[str, tuple[str, str]],
+    *,
+    ids: frozenset[str] = frozenset(),
 ) -> Plan:
-    """The findings of the branch against the base tip and the renames that fix what they can (module docstring)."""
-    assessment = assess(series, listing(series, base), own_changes(o, head))
+    """The findings of the branch against the base tip and the renames that fix what they can (module docstring);
+    `ids` names the series with IDs (`declared_ids`)."""
+    assessment = assess(series, listing(series, base), own_changes(o, head), ids=ids)
     renames: list[tuple[str, str]] = []
     for entry in series:
+        if entry.name in ids:
+            continue
         own = [name for name in _names(entry.dir, head) if FILE_RE.fullmatch(name)]
         fresh = [name for name in own if f"{entry.dir}/{name}" not in o and f"{entry.dir}/{name}" not in base]
         new = sorted(fresh, key=_order)
@@ -135,7 +211,8 @@ def check(
             target = f"{free + index:04d}{name[4:]}"
             if target != name:
                 renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{target}"))
-    moved = {old for old, _ in renames}
+    given = _given_ids(series, o, head, base, assessment)
+    moved = {old for old, _ in renames + given}
     others: set[str] = set()
     for entry in series:
         for name in _names(entry.dir, set(head) | set(base)):
@@ -145,10 +222,12 @@ def check(
     news = [_stem(new) for _, new in renames]
     twice = {stem for stem in olds if olds.count(stem) > 1} | {stem for stem in news if news.count(stem) > 1}
     held = sorted(((set(olds) | set(news)) & others) | twice)
+    given_olds = [_stem(old) for old, _ in given]
+    unrewritten = sorted({stem for stem in given_olds if stem in others or given_olds.count(stem) > 1})
     dirs = tuple(entry.dir for entry in series)
     if held:
-        return Plan(assessment, (), tuple(held), tuple(renames), dirs)
-    return Plan(assessment, tuple(renames), dirs=dirs)
+        return Plan(assessment, tuple(given), tuple(held), tuple(renames), dirs, tuple(unrewritten))
+    return Plan(assessment, tuple(renames + given), dirs=dirs, unrewritten=tuple(unrewritten))
 
 
 def _bare(line: bytes) -> bytes:
@@ -165,13 +244,16 @@ def apply(
     moving = [(old, new) for old, new in plan.renames if old in out]
     staying = set(out) - {old for old, _ in moving}
     targets = [new for _, new in moving]
-    stems = {_stem(old).encode(): _stem(new).encode() for old, new in moving}
-    distinct = len(stems) == len({_stem(new) for new in targets}) == len(moving)
+    rewritten = [(_stem(old), _stem(new)) for old, new in moving if _stem(old) not in plan.unrewritten]
+    stems = {old.encode(): new.encode() for old, new in rewritten}
+    distinct = len(stems) == len(rewritten) and len({_stem(new) for new in targets}) == len(moving)
     if not moving or not distinct or len(set(targets)) != len(targets) or staying & set(targets):
         return out, [], [], []
     entries = {old: out.pop(old) for old, _ in moving}
     for old, new in moving:
         out[new] = entries[old]
+    if not stems:
+        return out, [], moving, []
     words = re.compile(rb"(?<![A-Za-z0-9_])(" + b"|".join(re.escape(stem) for stem in stems) + rb")(?![A-Za-z0-9_])")
     edited: list[str] = []
     left: list[str] = []
@@ -233,7 +315,15 @@ def _pair(old: str, new: str, held: set[str]) -> str:
     return f"{old} -> {new}"
 
 
-def _finding(item: Finding, base_ref: str, targets: Mapping[str, str], held: set[str]) -> str:
+ID_REASONS = {
+    "name": "it has no ID <id>_<name>.sql (scripts/new_migration.py --convert)",
+    "duplicate": "its ID is used on {base} or by another new migration (scripts/new_migration.py --restamp)",
+    "requires": "a -- requires: line is malformed, names no migration of the series or a newer one",
+}
+"""The reasons of the findings in a series with IDs (ADR-504 section 6)."""
+
+
+def _finding(item: Finding, base_ref: str, targets: Mapping[str, str], held: set[str], ids: frozenset[str]) -> str:
     target = targets.get(item.file)
     reason = {
         "taken": f"{item.file[:4]} is taken on {base_ref}",
@@ -241,14 +331,33 @@ def _finding(item: Finding, base_ref: str, targets: Mapping[str, str], held: set
         "gap": f"{item.file[:4]} leaves a gap after the last number on {base_ref}",
         "name": "the name is not NNNN_<name>.sql",
         "changed": f"it is on {base_ref} already and must not change - undo the change and add a new migration instead",
+        "requires": ID_REASONS["requires"],
     }[item.code]
+    if item.series in ids and item.code in ID_REASONS:
+        reason = ID_REASONS[item.code].format(base=base_ref)
     if target is not None and _held(item.file, target, held):
         return f"{item.series} {item.file}: {reason}; give it the number {target[:4]} {ANOTHER_NAME}"
     if target is not None:
         return f"{item.series} {item.file}: {reason}; rename it to {target}"
+    if item.free is not None and item.series in ids:
+        return f"{item.series} {item.file}: {reason}; give it the ID {version_text(item.free)}"
     if item.free is not None:
         return f"{item.series} {item.file}: {reason}; give it the number {item.free:04d}"
     return f"{item.series} {item.file}: {reason}"
+
+
+def _done(renamed: list[tuple[str, str]], base_ref: str) -> str:
+    """The sentence about the renames the keeper made in its merge commit: IDs given, or numbers taken by the base."""
+    pairs = _named([f"{old} -> {new}" for old, new in renamed])
+    if any(_is_id(new.rpartition("/")[2]) for _, new in renamed):
+        return (
+            "the new migrations of this branch need IDs that no other migration has (ADR-504), so the platform gave"
+            f" them IDs in the merge commit, in their order: {pairs}."
+        )
+    return (
+        f"{base_ref} took the numbers of new migrations of this branch, so the platform renumbered them in the merge"
+        f" commit, in their order: {pairs}."
+    )
 
 
 def note(
@@ -272,11 +381,12 @@ def note(
     targets = {old.rpartition("/")[2]: new.rpartition("/")[2] for old, new in wanted}
     parts = [HEADING]
     if renamed:
-        pairs = [f"{old} -> {new}" for old, new in renamed]
-        parts.append(
-            f"{base_ref} took the numbers of new migrations of this branch, so the platform renumbered them in the"
-            f" merge commit, in their order: {_named(pairs)}."
-        )
+        parts.append(_done(renamed, base_ref))
+        if plan.unrewritten:
+            parts.append(
+                f"References to {_named(list(plan.unrewritten))} were left alone because that name also names another"
+                " migration; update each reference by hand where it means this branch's migration."
+            )
         changed = sorted(edited)
         if changed:
             parts.append(f"References to the old names were updated in the branch's own files: {_named(changed)}.")
@@ -306,7 +416,7 @@ def note(
     elif plan.held:
         parts.append(f"{_named(list(plan.held))} also names another migration, so check every reference to it:")
     if rest:
-        items = [_finding(item, base_ref, targets, held) for item in rest]
+        items = [_finding(item, base_ref, targets, held, plan.assessment.ids) for item in rest]
         more = f"; and {len(items) - NAMED_MAX} more" if len(items) > NAMED_MAX else ""
         parts.append("; ".join(items[:NAMED_MAX]) + more + ".")
         parts.append(

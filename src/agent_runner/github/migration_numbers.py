@@ -250,14 +250,14 @@ def _versions(names: Iterable[str]) -> dict[int, str]:
     return found
 
 
-def _id_of(name: str) -> int | None:
+def id_of(name: str) -> int | None:
     """The ID of a file name `<id>_<name>.sql` (the loaders' rule, `migration_files.FILE_RE`), else None."""
     match = MIGRATION_RE.fullmatch(name)
     return None if match is None or int(match["version"]) < FIRST_ID else int(match["version"])
 
 
 def _ids(names: Iterable[str]) -> set[int]:
-    return {version for version in map(_id_of, names) if version is not None}
+    return {version for version in map(id_of, names) if version is not None}
 
 
 def _sorted_changes(
@@ -372,7 +372,7 @@ def assess(
     for index, entry in enumerate(with_ids):
         for change in new[entry.name]:
             name = _split(change.path)[1]
-            ident = _id_of(name)
+            ident = id_of(name)
             if ident is None:
                 findings.append(Finding(entry.name, "name", name))
             else:
@@ -622,7 +622,7 @@ def to_read(series: Sequence[Series], ids: Collection[str], changes: Iterable[Ch
             and change.sha is not None
             and member is not None
             and member[0].name in ids
-            and _id_of(member[1]) is not None
+            and id_of(member[1]) is not None
         ):
             found.append(change)
     return tuple(found)
