@@ -253,7 +253,5 @@ class AppGitHub:
         return found
 
     async def blob(self, repository: Repository, sha: str) -> bytes:
-        found: bytes = await self._call(
-            repository, lambda client: merge_base.blob(client, repository.repo, sha)
-        )
+        found: bytes = await self._call(repository, lambda client: merge_base.blob(client, repository.repo, sha))
         return found

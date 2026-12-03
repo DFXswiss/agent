@@ -373,6 +373,11 @@ describe('row variants', () => {
         { series: 'runner', code: 'name', file: '0066_quota.sql', free: 20261203130001 },
         { series: 'runner', code: 'duplicate', file: '20261203130000_x.sql', free: 20261203130002 },
         { series: 'hub', code: 'requires', file: '20261203130000_y.sql', free: null },
+        // a code that has one text keeps it, also with an ID
+        { series: 'hub', code: 'gap', file: '0009_z.sql', free: 20261203130003 },
+        // an ID series without a suggestion (no ID exists yet)
+        { series: 'hub', code: 'name', file: '0010_y.sql', free: null },
+        { series: 'hub', code: 'duplicate', file: '20261203130000_w.sql', free: null },
       ],
       added: [{ series: 'runner', version: 20261203130000 }],
       overlaps: [{ number: 4, series: 'runner', version: 20261203130000 }],
@@ -398,6 +403,11 @@ describe('row variants', () => {
     expect(findings[1]).toHaveTextContent('runner: the ID of 20261203130000_x.sql is not unique');
     expect(findings[1]).toHaveTextContent('for example 20261203130002.');
     expect(findings[2]).toHaveTextContent('hub: 20261203130000_y.sql requires a migration that is missing');
+    expect(findings[3]).toHaveTextContent('hub: 0009_z.sql leaves a gap; use 20261203130003.');
+    expect(findings[4]).toHaveTextContent(
+      'hub: 0010_y.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py --convert).',
+    );
+    expect(findings[5]).toHaveTextContent('give it a new ID (scripts/new_migration.py --restamp).');
     expect(within(first).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
       '#4 adds runner 20261203130000 as well – the pull request with the lower number keeps the ID',
     );

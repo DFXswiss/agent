@@ -1,7 +1,8 @@
 """The branch keeper's refusals and fallbacks (`agent_runner.github.keeper`, HOT-43 and HOT-54) with in-memory
 stand-ins: a pull request it leaves alone, a workspace it does not trust, a merge commit GitHub answers differently, an
 import or a notice that fails, an identity it cannot use, too many contents to read, renames it cannot apply and a base
-ref it cannot read. The rounds against the GitHub double are in `test_keeper.py`."""
+ref it cannot read; and, in a series that takes IDs (ADR-504 section 6), a conversion in the keeper's merge and a later
+notice named from the trees. The rounds against the GitHub double are in `test_keeper.py`."""
 
 from __future__ import annotations
 
@@ -309,6 +310,7 @@ class Stage:
     asked: list[set[str]] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
     computed: list[keeper.Computed] = field(default_factory=list)
+    conflicts: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.head = {**self.origin, "db/0002_mine.sql": mig(b"mine"), "docs/n.md": mig(b"0002_mine\n")}
@@ -322,7 +324,7 @@ class Stage:
         store = merge_base.Store(self.tmp_path / f"blobs{len(self.computed)}")
         for text in (b"a", b"mine", b"0002_mine\n", b"theirs"):
             store.put(text)
-        found = keeper.Computed(self.head, self.base, dict(self.result), {}, store, self.origin)
+        found = keeper.Computed(self.head, self.base, dict(self.result), dict(self.conflicts), store, self.origin)
         self.computed.append(found)
         return found
 
@@ -467,7 +469,11 @@ def test_a_numbered_migration_in_an_id_series_is_converted_in_the_merge(
     async def with_ids(*_args: Any) -> tuple[Series, ...]:
         return (Series("db", "db", ids=True),)
 
+    async def no_rivals(*_args: Any, **_kwargs: Any) -> keeper_migrations.Rivals:
+        return keeper_migrations.Rivals()  # the reads of `rivals` run against the double in test_keeper.py
+
     monkeypatch.setattr(keeper_migrations, "declared", with_ids)
+    monkeypatch.setattr(keeper_migrations, "rivals", no_rivals)
     outcome, sha, _paths, told = stage.act()
     assert (outcome, sha) == (keeper.MERGED, C)
     assert "db/0002_mine.sql -> db/20261203190000_mine.sql" in told
@@ -489,10 +495,32 @@ def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.
     async def with_ids(*_args: Any) -> tuple[Series, ...]:
         return (Series("db", "db", ids=True),)
 
+    async def no_rivals(*_args: Any, **_kwargs: Any) -> keeper_migrations.Rivals:
+        return keeper_migrations.Rivals()
+
     monkeypatch.setattr(merge_base, "tree_files", tree_files)
     monkeypatch.setattr(keeper_migrations, "declared", with_ids)
+    monkeypatch.setattr(keeper_migrations, "rivals", no_rivals)
     row = keeper.Row(keeper.FINDINGS, None, [], datetime(2026, 12, 3, tzinfo=UTC), False)
     client: Any = None
     told = run(keeper.recall(client, ITEM, PULL, row))
     assert "db 0002_mine.sql: the name is not <id>_<name>.sql" in told
     assert "rename it to 20261203101531_mine.sql" in told
+
+
+def test_a_conflict_is_told_although_the_other_pull_requests_cannot_be_read(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-504 section 6: the tie-break reads the other open pull requests; when that fails, a conflict is still told
+    (without the tie-break), and a round without a conflict fails as a whole and is retried."""
+
+    async def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitHubError("server_error", status=502)
+
+    monkeypatch.setattr(keeper_migrations, "rivals", unreadable)
+    stage.conflicts["src/app.py"] = "content"
+    outcome, sha, paths, _told = stage.act()
+    assert (outcome, sha, paths) == (keeper.CONFLICT, None, ["src/app.py"])
+    stage.conflicts.clear()
+    with pytest.raises(GitHubError):
+        stage.act()

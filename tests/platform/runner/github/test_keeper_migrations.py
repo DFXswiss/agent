@@ -18,6 +18,7 @@ import pytest
 
 from agent_runner.github import gitobj, merge_base
 from agent_runner.github import keeper_migrations as km
+from agent_runner.github.client import GitHubError
 from agent_runner.github.migration_numbers import IDS_PATH, SERIES_PATH, Change, Finding, Series
 
 RUNNER = Series("runner", "db/runner")
@@ -348,10 +349,10 @@ def test_an_id_that_is_not_unique_is_restamped_with_the_later_ones() -> None:
         (f"db/runner/{T1}_mine.sql", f"db/runner/{T1 + 6}_mine.sql"),
         (f"db/runner/{T1 + 5}_next.sql", f"db/runner/{T1 + 7}_next.sql"),
     )
-    told = km.note(km.Plan(plan.assessment), "develop", merged=False)
+    told = km.note(plan, "develop", merged=False)
     assert (
         f"runner {T1}_mine.sql: its ID is not unique (develop, this branch or an open pull request with a lower number"
-        f" has it); give it the ID {T1 + 6}" in told
+        f" has it); rename it to {T1 + 6}_mine.sql" in told
     )
     # an open pull request with a lower number adds the ID too: it keeps it, this branch moves above both
     rival = km.Rivals(others=((3, (T1 + 50,)), (40, (T1 + 50, T1 + 90))))
@@ -385,12 +386,12 @@ def test_requirements_are_named_and_never_renamed_away() -> None:
         (f"db/runner/{T1 + 5}_y.sql", f"db/runner/{S + 1}_y.sql"),
     )
     # before the rename the requirement names a numbered file of the branch, which is no migration of the series yet
-    assert (plan.requires_after, [item.code for item in plan.assessment.findings]) == ((), ["name", "requires"])
+    assert (plan.after, [item.code for item in plan.assessment.findings]) == ((), ["name", "requires"])
     assert "Still to fix" not in km.note(plan, "main", merged=True, done=plan.renames)
     # a requirement that was wrong before the rename is still wrong after it, under the new name
     wrong = km.Rivals(requires={f"db/runner/{T1 + 5}_y.sql": ("0009_gone",)})
     plan = km.check(ID_SERIES, ORIGIN, chain, ID_BASE, found=wrong, now=NOW)
-    assert plan.requires_after == (Finding("runner", "requires", f"{S + 1}_y.sql"),)
+    assert plan.after == (Finding("runner", "requires", f"{S + 1}_y.sql"),)
     assert f"Still to fix: runner {S + 1}_y.sql: a -- requires: line" in km.note(
         plan, "main", merged=True, done=plan.renames
     )
@@ -440,14 +441,17 @@ def test_apply_rewrites_the_requirements_of_restamped_migrations(tmp_path: Path)
     )
     assert out[f"db/runner/{T1 + 6}_mine.sql"] == result[f"db/runner/{T1}_mine.sql"]
     assert left == []
-    # a converted migration that requires a renamed one keeps its bytes and is named
+    # a converted migration that requires a renamed one keeps its bytes, is named and stays a finding to fix
     numbered = {"db/runner/0002_a.sql": b"-- a\n", "db/runner/0003_b.sql": b"-- requires: 0002_a\n"}
     store = store_of(tmp_path / "n", *numbered.values())
     result = {path: (MODE, gitobj.blob_sha(text)) for path, text in numbered.items()}
-    plan = km.check(ID_SERIES, ORIGIN, {**ORIGIN, **result}, ID_BASE, now=NOW)
-    out, _edited, _done, left = km.apply(plan, result, ID_BASE, store)
+    found = km.Rivals(requires={"db/runner/0002_a.sql": (), "db/runner/0003_b.sql": ("0002_a",)})
+    plan = km.check(ID_SERIES, ORIGIN, {**ORIGIN, **result}, ID_BASE, found=found, now=NOW)
+    out, _edited, done, left = km.apply(plan, result, ID_BASE, store)
     assert left == [f"db/runner/{S + 1}_b.sql"]
     assert out[f"db/runner/{S + 1}_b.sql"] == result["db/runner/0003_b.sql"]
+    assert plan.after == (Finding("runner", "requires", f"{S + 1}_b.sql"),)
+    assert f"Still to fix: runner {S + 1}_b.sql: a -- requires: line" in km.note(plan, "main", merged=True, done=done)
     # a moved file whose content is not at hand is left as it is
     bare = km.apply(plan, result, ID_BASE, store_of(tmp_path / "e"))
     assert bare[3] == []
@@ -482,6 +486,29 @@ def test_a_numbered_series_next_to_an_id_series_keeps_its_hold() -> None:
     assert "Still to fix: to keep their order, rename also db/hub/0003_more.sql -> db/hub/0004_more.sql;" in done
 
 
+def test_only_header_requirements_follow_and_a_bad_name_is_only_named(tmp_path: Path) -> None:
+    """A `-- requires:` line below the header is no requirement (the loader reads only the header) and keeps its text;
+    a file that is neither numbered nor an ID cannot be converted and is named with the way to create one."""
+    texts = {
+        f"db/runner/{T1}_mine.sql": b"-- mine\n",
+        f"db/runner/{T1 + 5}_next.sql": f"-- requires: {T1}_mine\nSELECT 1;\n-- requires: {T1}_mine\n".encode(),
+        "db/runner/Bad.sql": b"SELECT 2;\n",
+    }
+    store = store_of(tmp_path, *texts.values())
+    result = {path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()}
+    plan = km.check(ID_SERIES, ORIGIN, {**ORIGIN, **result}, ID_BASE)
+    out, _edited, _done, _left = km.apply(plan, result, ID_BASE, store)
+    assert store.read(out[f"db/runner/{T1 + 7}_next.sql"][1]) == (
+        f"-- requires: {T1 + 6}_mine\nSELECT 1;\n-- requires: {T1}_mine\n".encode()
+    )
+    assert out["db/runner/Bad.sql"] == result["db/runner/Bad.sql"]
+    told = km.note(plan, "main", merged=False)
+    assert (
+        "runner Bad.sql: the name is not <id>_<name>.sql: name a new migration of this series with"
+        " scripts/new_migration.py, or <UTC timestamp>_<name>.sql" in told
+    )
+
+
 class FakeGitHub:
     """`GET /git/blobs`, `GET /pulls` and the files of a pull request (`items`) in memory."""
 
@@ -500,7 +527,13 @@ class FakeGitHub:
         return type("Answer", (), {"data": data})()
 
     async def items(self, path: str, max_pages: int) -> list[Any]:
-        return self.files[int(path.split("/")[-2])]
+        if "/pulls?" not in path:
+            return self.files[int(path.split("/")[-2])]
+        self.asked.append((path, max_pages))
+        if not isinstance(self.pulls, list):  # as `GitHubClient.items` refuses an answer that is no list
+            raise GitHubError("invalid_response")
+        found: list[Any] = self.pulls
+        return found
 
 
 def test_rivals_reads_the_requirements_and_the_other_pull_requests() -> None:
@@ -520,17 +553,22 @@ def test_rivals_reads_the_requirements_and_the_other_pull_requests() -> None:
         km.rivals(client, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="develop", number=9)
     )
     assert found == km.Rivals({f"db/runner/{T1 + 1}_a.sql": ("0001_a",)}, ((3, (T1 + 1,)),))
-    assert ("/repos/o/r/pulls", {"state": "open", "base": "develop", "per_page": "100"}) in client.asked
+    assert ("/repos/o/r/pulls?state=open&base=develop", km.OTHERS_PAGES) in client.asked  # every page, through items
     plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE, found=found, number=9)
     assert plan.renames == ((f"db/runner/{T1 + 1}_a.sql", f"db/runner/{T1 + 2}_a.sql"),)
-    # an answer that is no list names no other pull request; a branch without new IDs reads nothing
+    # a list that cannot be read fails the round: the keeper never renames on a partial list
     odd: Any = FakeGitHub({"a": text}, {"message": "x"}, {})
-    assert (
-        asyncio.run(
-            km.rivals(odd, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="develop", number=9)
-        ).others
-        == ()
-    )
+    with pytest.raises(GitHubError):
+        asyncio.run(km.rivals(odd, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="r/1", number=9))
+    assert odd.asked[-1] == ("/repos/o/r/pulls?state=open&base=r%2F1", km.OTHERS_PAGES)  # the base ref is quoted
+    # only numbered new migrations: their requirements (the keeper converts them), no other pull request
+    numbered = {**ORIGIN, "db/runner/0002_n.sql": (MODE, gitobj.blob_sha(text))}
+    alone: Any = FakeGitHub({"a": text}, [], {})
+    assert asyncio.run(
+        km.rivals(alone, "o/r", ID_SERIES, o=ORIGIN, head=numbered, base=ID_BASE, base_ref="develop", number=9)
+    ) == km.Rivals({"db/runner/0002_n.sql": ("0001_a",)})
+    assert not any("/pulls" in path for path, _ in alone.asked)
+    # a branch without new migrations reads nothing
     quiet: Any = FakeGitHub({}, [], {})
     assert (
         asyncio.run(km.rivals(quiet, "o/r", ID_SERIES, o=ORIGIN, head=ORIGIN, base=ID_BASE, base_ref="d", number=1))
@@ -556,3 +594,18 @@ def test_the_declaration_with_the_ids_file() -> None:
     assert asyncio.run(km.declared(client, "o/r", base)) == (RUNNER_IDS,)
     broken = {**base, IDS_PATH: (MODE, gitobj.blob_sha(b"{}"))}
     assert asyncio.run(km.declared(client, "o/r", broken)) == ()
+
+
+def test_a_suggestion_after_a_merge_lies_above_the_ids_the_keeper_gave() -> None:
+    """An ID of the branch at or above the round's time moves the conversion's IDs up; a file the keeper cannot rename
+    is then told an ID above those, not one the keeper just gave."""
+    later = S + 100
+    head = branch(**{"db__runner__0002_a_sql": "A", f"db__runner__{later}_c_sql": "C", "db__runner__bad_sql": "B"})
+    plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE, now=NOW)
+    assert plan.renames == (
+        ("db/runner/0002_a.sql", f"db/runner/{later + 1}_a.sql"),
+        (f"db/runner/{later}_c.sql", f"db/runner/{later + 2}_c.sql"),
+    )
+    merged = km.note(plan, "main", merged=True, done=plan.renames)
+    assert "runner bad.sql: the name is not <id>_<name>.sql" in merged
+    assert f"give it the ID {later + 3}" in merged

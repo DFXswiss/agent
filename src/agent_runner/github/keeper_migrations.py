@@ -28,9 +28,9 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   open pull requests that add one of the branch's IDs, whichever is larger - one counter over all ID series, so the IDs
   stay unique across them. A new ID is never ambiguous, so these renames are never held; an old name that also names
   another migration (`Plan.ambiguous`) is renamed all the same, and only the references to it are left to the session.
-- A file the base has is never moved; `changed` (a migration of the base was edited), `name` in a numbered series (no
-  `NNNN_<name>.sql`) and `requires` (a requirement on a migration that is missing or not older) are only named - they
-  need the session.
+- A file the base has is never moved; `changed` (a migration of the base was edited), `name` for a file that is not
+  `NNNN_<name>.sql` in a numbered series or neither numbered nor `<id>_<name>.sql` in an ID series, and `requires` (a
+  requirement on a migration that is missing or not older) are only named - they need the session.
 - **Apply** (`apply`, only for a merge the keeper commits itself): the renames on the merged tree, all at once; a
   renamed migration keeps its bytes, so its checksum stays - except that a restamped ID migration's `-- requires:` lines
   that name another renamed migration take its new name (a converted one keeps its bytes and is named in the note
@@ -43,9 +43,9 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
 - **Note** (`note`): the paragraph the keeper adds to its notice and, after a rename, to its merge commit message: what
   was renamed, where references were updated and where they were left alone, or - when the keeper did not rename -
   which number or ID each migration takes, and what only the session can fix; after a merge, the held renames of a
-  numbered series are still named with the number to take and their order. After a rename a `requires` finding is
-  named as it stands on the renamed tree (`Plan.requires_after`): one the rename fixed is not named again, one that
-  stays is named with the new file name. `migration_numbers.describe` words the
+  numbered series are still named with the number to take and their order. After a rename the findings are named as
+  they stand on the renamed tree (`Plan.after`): what the rename fixed is not named again, what stays is named with the
+  new file name, and a suggested ID lies above the IDs the keeper just gave. `migration_numbers.describe` words the
   status of a pull request in at most 140 characters about its first finding; a notice names every finding and every
   rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording.
 """
@@ -57,6 +57,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 from agent_runner.github import gitobj, merge_base
 from agent_runner.github.client import GitHubClient
@@ -85,9 +86,11 @@ RENUMBERABLE = frozenset({"taken", "duplicate", "gap"})
 TEXT_MAX = 2 * 1024 * 1024
 NAMED_MAX = 20
 HEADING = "Migration numbers:"
-OTHERS_MAX = 100
-"""Open pull requests on the base whose new IDs a round reads at most (one page)."""
+OTHERS_PAGES = 10
+"""Pages of 100 open pull requests a round reads at most; a base with more fails the round (it is retried)."""
 REQUIRES_LINE = re.compile(rb"^([ \t]*--[ \t]*requires:[ \t]*)(\S+)", re.MULTILINE)
+"""A requirement line; only those in a migration's header (its leading comment and empty lines) count, as the loader
+reads them (`migration_files.requirements`)."""
 
 
 @dataclass(frozen=True)
@@ -103,8 +106,8 @@ class Plan:
     """The series directories: a migration there that is not renamed keeps its bytes."""
     ambiguous: tuple[str, ...] = ()
     """Old names of renames in ID series that also name another migration: renamed, their references left alone."""
-    requires_after: tuple[Finding, ...] = ()
-    """The `requires` findings that remain once the renames are applied, with the new names (the merge note)."""
+    after: tuple[Finding, ...] = ()
+    """The findings that remain once the renames are applied, with the new names (the merge note)."""
     series_of: tuple[tuple[str, str], ...] = ()
     """`(directory, series name)` of each series: a finding names its series, a rename its path."""
 
@@ -191,26 +194,29 @@ async def rivals(
     base_ref: str,
     number: int,
 ) -> Rivals:
-    """For a branch with new ID migrations in an ID series: their requirements (one blob each) and the IDs the other
-    open pull requests on `base_ref` add (their files, through the response cache, at most `OTHERS_MAX` of them);
-    empty otherwise, without a read."""
+    """For a branch with new migrations in an ID series: their requirements (one blob each, also of a numbered one the
+    keeper converts) and, when one of them has an ID, the IDs the other open pull requests on `base_ref` add (all of
+    them, page by page, and their files, through the response cache; an answer that does not fit, or more than
+    `OTHERS_PAGES` pages, fails the round instead of renaming on a partial list); empty otherwise, without a read."""
     own = [
         f"{entry.dir}/{name}"
         for entry in series
         if entry.ids
         for name in _fresh(entry, o, head, base)
-        if ID_FILE_RE.fullmatch(name)
+        if ANY_FILE_RE.fullmatch(name)
     ]
     if not own:
         return Rivals()
     requires = {path: requirements_of(await merge_base.blob(client, repo, head[path][1])) for path in own}
-    answer = await client.request(
-        "GET", f"/repos/{repo}/pulls", params={"state": "open", "base": base_ref, "per_page": str(OTHERS_MAX)}
+    if not any(_id_name(path) for path in own):
+        return Rivals(requires)
+    listed = await client.items(
+        f"/repos/{repo}/pulls?state=open&base={quote(base_ref, safe='')}", max_pages=OTHERS_PAGES
     )
     numbers = sorted(
         {
             item["number"]
-            for item in (answer.data if isinstance(answer.data, list) else [])
+            for item in listed
             if isinstance(item, dict) and isinstance(item.get("number"), int) and item["number"] != number
         }
     )
@@ -344,16 +350,14 @@ def check(
     held = sorted(((set(olds) | set(news)) & (others | set(id_olds))) | twice)
     dirs = tuple(entry.dir for entry in series)
     renames = with_ids if held else numbered + with_ids
-    after = _requires_after(series, (o, head, base), renames, ambiguous=set(ambiguous), extra=extra, number=number)
+    after = _after(series, (o, head, base), renames, ambiguous=set(ambiguous), extra=extra, number=number)
     series_of = tuple((entry.dir, entry.name) for entry in series)
     if held:
         return Plan(assessment, tuple(with_ids), tuple(held), tuple(numbered), dirs, tuple(ambiguous), after, series_of)
-    return Plan(
-        assessment, tuple(renames), dirs=dirs, ambiguous=tuple(ambiguous), requires_after=after, series_of=series_of
-    )
+    return Plan(assessment, tuple(renames), dirs=dirs, ambiguous=tuple(ambiguous), after=after, series_of=series_of)
 
 
-def _requires_after(
+def _after(
     series: tuple[Series, ...],
     trees: tuple[Mapping[str, tuple[str, str]], Mapping[str, tuple[str, str]], Mapping[str, tuple[str, str]]],
     renames: Sequence[tuple[str, str]],
@@ -362,9 +366,9 @@ def _requires_after(
     extra: Rivals,
     number: int | None,
 ) -> tuple[Finding, ...]:
-    """The `requires` findings of the branch once `renames` are applied to its head (`trees`: merge base, head, base
-    tip): a restamped migration's requirements on renamed migrations take their new names (as `apply` rewrites them), a
-    converted one keeps its bytes."""
+    """The findings of the branch once `renames` are applied to its head (`trees`: merge base, head, base tip): a
+    restamped migration's requirements on renamed migrations take their new names (as `apply` rewrites them), a
+    converted one keeps its bytes, and a suggested ID lies above the IDs the renames gave."""
     if not renames:
         return ()
     o, head, base = trees
@@ -378,11 +382,22 @@ def _requires_after(
     again = assess(
         series, listing(series, base), own_changes(o, renamed), requires=requires, number=number, others=extra.others
     )
-    return tuple(item for item in again.findings if item.code == "requires")
+    return again.findings
 
 
 def _bare(line: bytes) -> bytes:
     return line.rstrip(b"\r\n")
+
+
+def _header_end(data: bytes) -> int:
+    """The end of a migration's header: its leading lines that are empty or comments."""
+    end = 0
+    for line in data.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped and not stripped.startswith(b"--"):
+            break
+        end += len(line)
+    return end
 
 
 def _requirements(
@@ -396,7 +411,9 @@ def _requirements(
         if sha not in store.known or not stems:
             continue
         data = store.read(sha)
-        changed = REQUIRES_LINE.sub(lambda found: found.group(1) + stems.get(found.group(2), found.group(2)), data)
+        end = _header_end(data)
+        header = REQUIRES_LINE.sub(lambda found: found.group(1) + stems.get(found.group(2), found.group(2)), data[:end])
+        changed = header + data[end:]
         if changed == data:
             continue
         if ID_FILE_RE.fullmatch(old.rpartition("/")[2]) is None:
@@ -500,6 +517,11 @@ def _reason(item: Finding, base_ref: str, ids: bool) -> str:
             "a -- requires: line names a migration that is not in this series or not older - fix the line, or give this"
             " migration a new ID with scripts/new_migration.py --restamp"
         )
+    if ids and item.code == "name" and FILE_RE.fullmatch(item.file) is None:
+        return (
+            "the name is not <id>_<name>.sql: name a new migration of this series with scripts/new_migration.py, or"
+            " <UTC timestamp>_<name>.sql"
+        )
     if ids:
         return {
             "name": "the name is not <id>_<name>.sql: a new migration of this series takes an ID"
@@ -591,9 +613,7 @@ def note(
                 f"References to {_named(list(plan.ambiguous))} were left alone because each also names another"
                 " migration; update a reference by hand where it means this branch's migration."
             )
-        moved = {_key(old, series_of) for old, _ in renamed}
-        rest = [item for item in findings if (item.series, item.file) not in moved and item.code != "requires"]
-        rest.extend(plan.requires_after)
+        rest = list(plan.after)
         if rest:
             parts.append("Still to fix:")
     else:

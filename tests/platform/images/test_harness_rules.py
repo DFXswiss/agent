@@ -246,7 +246,10 @@ MANDATORY = [
     "otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits",
     "When a migration builds on another one, name it in a header line `-- requires: <stem>`.",
     "Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement",
-    "`scripts/new_migration.py --restamp <file>`, which moves the branch's later migrations of that series with it.",
+    "together with the branch's later migrations of that series, in their order: with the repository's tool where it"
+    " has one (`scripts/new_migration.py --restamp <file>`), otherwise by hand.",
+    "When a notice says the platform gave a migration a new ID in a merge commit already, nothing is needed for that"
+    " migration; follow the rest of the notice, for example check out the branch again when it says so.",
     # ADR-497: a moved target branch is never a reason to wait
     "## A moved target branch is never a reason to wait",
     "A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work"

@@ -48,9 +48,10 @@ every series it does not name, keeps the numbers above. For a series it names th
   smaller; a malformed requirement line is a `requires` finding too.
 
 `taken` and `gap` do not exist there. For `name` and `duplicate`, `free` is a suggested ID: consecutive from one above
-every ID of the base, of the pull request and of the other open pull requests that add one of its IDs. A new ID below
-the highest ID of its series on the base is late: no finding, only information (`Assessment.late`, "applies after
-<id> on existing databases"). `overlaps` matches IDs across all ID series, numbers within their series.
+every ID of the base, of the pull request and of the other open pull requests that add one of its IDs - none (null)
+while no ID exists anywhere yet, since only the time of creation makes a first ID, or when it would not fit 14 digits.
+A new ID below the highest ID of its series on the base is late: no finding, only information (`Assessment.late`,
+"applies after <id> on existing databases"). `overlaps` matches IDs across all ID series, numbers within their series.
 
 **Reads** (`read_series`, `read_listing`, `read_changes`, `read_requires`): `GET /repos/{r}/contents/<path>?ref=<base>`,
 `GET /repos/{r}/pulls/{n}/files` and, for the new files of an ID series, `GET /repos/{r}/git/blobs/{sha}`
@@ -65,13 +66,16 @@ import base64
 import binascii
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from agent_runner.github import merge_base
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.store.migration_files import FIRST_ID, requirements, version_text
+
+LAST_ID = 99_999_999_999_999
+"""The largest ID: 14 digits."""
 
 SERIES_PATH = ".agent/migrations.json"
 IDS_PATH = ".agent/migration-ids.json"
@@ -344,7 +348,10 @@ def _with_ids(
             else:
                 good.append((entry, int(match["version"]), name))
     top = max([*base_ids, *(version for _entry, version, _name in good), *sharing, FIRST_ID - 1])
-    suggested = iter(range(top + 1, top + 1 + len(good) + len(bad)))
+    count = len(good) + len(bad)
+    # no ID anywhere yet (the switch), or none left below 14 digits: no suggestion, the tool takes the time
+    usable = top >= FIRST_ID and top + count <= LAST_ID
+    suggested: Iterator[int | None] = iter(range(top + 1, top + 1 + count) if usable else [None] * count)
     findings: list[Finding] = []
     added: list[tuple[str, int]] = []
     late: list[tuple[str, int, int]] = []
@@ -652,11 +659,3 @@ class Reader:
             base[entry.name] = self.listed[where]
         requires = await read_requires(self.client, repo, series, changes)
         return Inputs(series, base, changes, requires)
-
-    async def check(self, repo: str, number: int, base_ref: str) -> Assessment | None:
-        """The assessment of one pull request against its base alone (no tie-break); None when the base declares no
-        series."""
-        found = await self.inputs(repo, number, base_ref)
-        if found is False:
-            return None
-        return settle({number: found if isinstance(found, Inputs) else None})[number]

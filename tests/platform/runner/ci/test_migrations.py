@@ -292,15 +292,29 @@ def test_ids_a_blob_that_cannot_be_read_waits_for_the_next_poll() -> None:
 
 
 def test_ids_an_unread_pull_request_holds_every_status_of_its_base() -> None:
-    """#21 and #22 share an ID; while #21 cannot be read, #22 is not judged as if #21 did not exist."""
-    pulls = [Pull(21, SHA, "develop"), Pull(22, NEW, "develop")]
-    for call in ("blob", "changes", "listing"):
+    """#21 and #22 share an ID; while #21 cannot be read, #22 is not judged as if #21 did not exist. #24 adds no ID and
+    #9 no migration: they do not depend on #21 and get their status."""
+    pulls = [
+        Pull(21, SHA, "develop"),
+        Pull(22, NEW, "develop"),
+        Pull(24, "e" * 40, "develop"),
+        Pull(9, OTHER, "develop"),
+    ]
+    for call in ("blob", "changes"):
         gate, reads, _logs, _failed = _ids_gate()
+        reads.files[9] = (Change("README.md", "modified"),)
         reads.fail = {call: ["server_error"]}
         _poll(gate, pulls)
-        assert reads.statuses == [], call
+        assert [(status[0], status[2]) for status in reads.statuses] == [("e" * 40, "failure"), (OTHER, "success")], (
+            call
+        )
         _poll(gate, pulls)
-        assert [status[2] for status in reads.statuses] == ["success", "failure"], call
+        assert [status[2] for status in reads.statuses[2:]] == ["success", "failure"], call
+    # the base's directory cannot be read: nothing that touches it is assessed
+    gate, reads, _logs, _failed = _ids_gate()
+    reads.fail = {"listing": ["server_error"]}
+    _poll(gate, pulls[:2])
+    assert reads.statuses == []
 
 
 def test_the_app_reads_a_blob() -> None:

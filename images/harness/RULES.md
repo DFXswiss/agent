@@ -424,11 +424,13 @@ migrations, references and ADRs that are on the base branch stay as they are:
   to an ADR that is on the base branch, as above.
 - When a migration builds on another one, name it in a header line `-- requires: <stem>`.
 - Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement - in the status
-  `agent/migrations` of the pull request, on the "Pull requests" page or in a notice of the platform about the branch:
-  `scripts/new_migration.py --restamp <file>`, which moves the branch's later migrations of that series with it. A
-  numbered migration of your branch that is not on the base takes an ID with `scripts/new_migration.py --convert
-  <file>...`. Update the references to a renamed migration in files your branch adds or changes. When a notice says the
-  platform converted or restamped a migration in a merge commit already, nothing is needed for that migration.
+  `agent/migrations` of the pull request, on the "Pull requests" page or in a notice of the platform about the branch -
+  together with the branch's later migrations of that series, in their order: with the repository's tool where it has
+  one (`scripts/new_migration.py --restamp <file>`), otherwise by hand. A numbered migration of your branch that is not
+  on the base takes an ID the same way (`scripts/new_migration.py --convert <file>...`). Update the references to a
+  renamed migration in files your branch adds or changes. When a notice says the platform gave a migration a new ID in
+  a merge commit already, nothing is needed for that migration; follow the rest of the notice, for example check out
+  the branch again when it says so.
 
 ## When the platform has no work VM for you
 

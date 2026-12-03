@@ -636,9 +636,14 @@ async def act(
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
     series = await keeper_migrations.declared(client, item.repo, found.b)
-    rivals = await keeper_migrations.rivals(
-        client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
-    )
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if not found.conflicts:
+            raise
+        rivals = keeper_migrations.Rivals()  # a conflict is told now, without the tie-break of the other pull requests
     now = datetime.fromtimestamp(env.wall(), UTC)
     plan = keeper_migrations.check(series, found.o, head, found.b, found=rivals, number=item.number, now=now)
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)

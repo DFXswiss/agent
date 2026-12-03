@@ -19,7 +19,7 @@ The CI controller (`controller.Controller.poll`) hands each repository's open pu
 It runs nothing of the repository and reads only names and the headers of new ID migrations, so it covers every open
 pull request - also one the controller refuses to check because no session of the platform created it. A read that
 fails leaves the pull request as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`) - on a
-base with an ID series every pull request of that base, since the unread one could share an ID with any of them; log
+base with an ID series every pull request of that base that adds an ID, since the unread one could share it; log
 lines name numbers and codes, no repository or file.
 """
 
@@ -163,7 +163,8 @@ class MigrationGate:
     ) -> dict[int, Assessment]:
         """The assessments of the pull requests whose reads succeeded, per base with the tie-break among them. On a
         base with an ID series, a pull request that could not be read (`unread`: its files, the base's directory or a
-        blob) could share an ID with any other one, so no pull request of that base is assessed in this poll."""
+        blob) could share an ID with any other one, so no pull request of that base that adds an ID is assessed in this
+        poll; the others do not depend on it."""
         listings: dict[tuple[str, str], tuple[str, ...] | None] = {}
         groups: dict[str, dict[int, Inputs | None]] = {}
         for pull, followed in ready:
@@ -194,8 +195,10 @@ class MigrationGate:
                     group[pull.number] = Inputs(series, base, followed.changes, dict(requires))
         assessed: dict[int, Assessment] = {}
         for ref, group in groups.items():
-            if ref not in unread or not any(entry.ids for entry in declared[ref]):
-                assessed.update(settle(group))
+            settled = settle(group)
+            if ref in unread and any(entry.ids for entry in declared[ref]):
+                settled = {number: item for number, item in settled.items() if not item.new_ids}
+            assessed.update(settled)
         return assessed
 
     async def _post(self, repository: Repository, followed: Followed, want: tuple[str, str]) -> None:
