@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,27 +39,22 @@ class Library:
 
 def test_the_threads_of_the_process_are_counted_as_the_system_counts_them() -> None:
     """Linux: the entries of `/proc/self/task`; macOS (the runner's CI runs there too): `proc_pidinfo` of the real
-    libproc. The interpreter's threads are a part of them, and a new thread is counted at once. Other threads of the
-    process (an idle `bulkio` thread of an earlier test) may end meanwhile, so no two reads are compared exactly."""
+    libproc. The interpreter's threads are a part of them, a new thread is counted at once, and an ended one is no
+    longer counted once the system has removed it (`join` returns a moment before that, review 2 of this change).
+    Other threads of the process (an idle `bulkio` thread of an earlier test) may end meanwhile, so no two reads are
+    compared exactly."""
     bulkio.shutdown()
-    started = threading.Event()
     done = threading.Event()
     extra = 50
-
-    def wait() -> None:
-        started.set()
-        done.wait(10)
 
     if sys.platform == "darwin":
         assert threads.libproc_threads() is not None  # the real libproc answers (the count comes from it)
     else:
         assert threads.libproc_threads() is None  # the C library of Linux has no `proc_pidinfo`
     assert threads.count() >= threading.active_count()
-    workers = [threading.Thread(target=wait) for _ in range(extra)]
-    before = threads.count()
+    workers = [threading.Thread(target=done.wait, args=(10,)) for _ in range(extra)]
     for worker in workers:
-        worker.start()
-    assert started.wait(10)
+        worker.start()  # returns once the thread runs
     during = threads.count()
     assert during >= threading.active_count() >= extra
     if sys.platform != "darwin":
@@ -66,8 +62,12 @@ def test_the_threads_of_the_process_are_counted_as_the_system_counts_them() -> N
     done.set()
     for worker in workers:
         worker.join()
-    assert during - threads.count() >= extra - 8  # the fifty are no longer counted
-    assert during - before >= extra - 8
+    deadline = time.monotonic() + 10
+    after = threads.count()
+    while during - after < extra - 8 and time.monotonic() < deadline:  # the system removes ended threads shortly
+        time.sleep(0.02)
+        after = threads.count()
+    assert during - after >= extra - 8  # the fifty are no longer counted
 
 
 def test_without_proc_the_count_comes_from_libproc(tmp_path: Path) -> None:
