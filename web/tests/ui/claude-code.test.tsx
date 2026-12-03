@@ -241,107 +241,20 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(screen.queryByTestId('task.terminal')).toBeNull();
   });
 
-  describe('a local session (KONZEPT E-47, ADR-308)', () => {
-    const local = (t: TaskWorld, extra: Record<string, unknown> = {}) => ({
-      session: { local_session: true, triggered_by: t.me.id, ...extra },
+  it('reads an ended local session of KONZEPT E-47 like any other: its text log, and prompts for writers', async () => {
+    // the local session is removed (ADR-484): an old row may still name `local_session`, its stored messages read as
+    // prompts, and a writer's prompt starts the task again on the platform
+    const t = await taskWorld();
+    await taskPage(t, {
+      session: { state: 'failed', state_reason: 'local_session_removed', local_session: true, triggered_by: t.me.id },
     });
-
-    it('lets its starter write text messages here: session.input events, no prompt, refusals shown', async () => {
-      const t = await taskWorld();
-      await taskPage(t, local(t));
-      await waitFor(() =>
-        expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'true'),
-      );
-      const line = screen.getByTestId('task.terminal.local-session');
-      expect(line).toHaveTextContent(`agent-platform local open ${MAIN}`);
-      expect(line).toHaveTextContent('write to it here or in the tab Chat');
-      expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
-      expect(screen.queryByTestId('chat.read-only')).toBeNull();
-      // the one input of the tab writes text messages to the session, as the chat does (ADR-105 addendum)
-      expect(screen.getByTestId('terminal.input')).toBeInTheDocument();
-      expect(document.querySelectorAll('textarea')).toHaveLength(1);
-      const posted: { event: { header: Record<string, unknown> } }[] = [];
-      t.client.on(`POST /v1/sessions/${MAIN}/input`, (body) => {
-        posted.push(body as (typeof posted)[number]);
-        return { scope_seq: 3 };
-      });
-      const field = screen.getByTestId('chat.composer.prompt');
-      fireEvent.change(field, { target: { value: 'Run the tests again.' } });
-      fireEvent.keyDown(field, { key: 'Enter' });
-      await waitFor(() => expect(posted).toHaveLength(1));
-      expect(posted[0]!.event.header).toMatchObject({ kind: 'session.input', session: MAIN, task: TASK });
-      await waitFor(() => expect(field).toHaveValue(''));
-      expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(0);
-      t.client.on(`POST /v1/sessions/${MAIN}/input`, () => {
-        throw new HubError('input_forbidden', 403);
-      });
-      fireEvent.change(field, { target: { value: 'again' } });
-      fireEvent.keyDown(field, { key: 'Enter' });
-      expect(await screen.findByTestId('terminal.input.failure')).toHaveAttribute('data-code', 'input_forbidden');
-      expect(field).toHaveValue('again');
-    });
-
-    it('says so to every other reader; prompts come back after it ended', async () => {
-      const t = await taskWorld();
-      await taskPage(t, local(t, { triggered_by: 'someone-else' }));
-      await waitFor(() =>
-        expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'false'),
-      );
-      expect(screen.getByTestId('task.terminal.local-session')).toHaveTextContent('only the person who started it');
-      expect(screen.queryByTestId('terminal.input')).toBeNull();
-      act(() =>
-        putSession(
-          t.store,
-          sessionRow(t, { state: 'stopped', local_session: true, triggered_by: t.me.id }) as never,
-          [],
-          0,
-        ),
-      );
-      // ended: the writer's prompt input is back (a prompt starts a platform session)
-      await waitFor(() => expect(screen.getByTestId('terminal.input')).toBeInTheDocument());
-      expect(screen.getByTestId('task.terminal.local-session')).toHaveAttribute('data-typing', 'false');
-    });
-
-    it('lets its starter write text messages in the chat: session.input events, no files, refusals shown', async () => {
-      const t = await taskWorld();
-      await taskPage(t, { ...local(t), search: '?tab=chat' });
-      const composer = await screen.findByTestId('chat.composer');
-      expect(composer).toHaveAttribute('data-local', 'true');
-      expect(screen.queryByTestId('chat.composer.attach')).toBeNull();
-      expect(screen.queryByTestId('chat.composer.attachments')).toBeNull();
-      const prompt = screen.getByTestId('chat.composer.prompt');
-      expect(prompt).toHaveAttribute('placeholder', 'Message to Claude Code on your Mac');
-      const posted: { event: { header: Record<string, unknown> } }[] = [];
-      t.client.on(`POST /v1/sessions/${MAIN}/input`, (body) => {
-        posted.push(body as (typeof posted)[number]);
-        return { scope_seq: 3 };
-      });
-      // blank text is not sent
-      fireEvent.change(prompt, { target: { value: '   ' } });
-      expect(screen.getByTestId('chat.composer.send')).toBeDisabled();
-      fireEvent.change(prompt, { target: { value: 'Run the tests again.' } });
-      fireEvent.click(screen.getByTestId('chat.composer.send'));
-      await waitFor(() => expect(posted).toHaveLength(1));
-      expect(posted[0]!.event.header).toMatchObject({ kind: 'session.input', session: MAIN, task: TASK });
-      await waitFor(() => expect(prompt).toHaveValue(''));
-      expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(0);
-      t.client.on(`POST /v1/sessions/${MAIN}/input`, () => {
-        throw new HubError('input_forbidden', 403);
-      });
-      fireEvent.change(prompt, { target: { value: 'again' } });
-      fireEvent.click(screen.getByTestId('chat.composer.send'));
-      expect(await screen.findByTestId('chat.composer.error')).toHaveAttribute('data-code', 'input_forbidden');
-      expect(prompt).toHaveValue('again');
-    });
-
-    it('shows every other reader in the chat that only its starter writes', async () => {
-      const t = await taskWorld();
-      await taskPage(t, { ...local(t, { triggered_by: 'someone-else' }), search: '?tab=chat' });
-      expect(await screen.findByTestId('chat.local-session')).toHaveTextContent(
-        'only the person who started it can write here',
-      );
-      expect(screen.queryByTestId('chat.composer.prompt')).toBeNull();
-    });
+    await waitFor(() => expect(screen.getByTestId('terminal.input')).toBeInTheDocument());
+    expect(screen.queryByTestId('task.terminal.local-session')).toBeNull();
+    expect(screen.queryByTestId('chat.read-only')).toBeNull();
+    const field = screen.getByTestId('chat.composer.prompt');
+    fireEvent.change(field, { target: { value: 'Go on in the cloud.' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(1));
   });
 });
 

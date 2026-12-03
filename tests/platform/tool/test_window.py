@@ -23,8 +23,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import local as localcmd
-from agent_platform import localhost, tasks, window
+from agent_platform import tasks, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
@@ -55,8 +54,11 @@ class Mac:
     tty: bool = True
     present: set[str] = field(default_factory=lambda: {TMUX})
     slept: list[float] = field(default_factory=list)
+    killed: list[tuple[int, int]] = field(default_factory=list)
+    gone: set[int] = field(default_factory=set)
+    """Processes that ended before the signal (`ProcessLookupError`)."""
 
-    def make(self) -> localcmd.Local:
+    def make(self) -> window.Local:
         def ask(question: str) -> str:
             self.said.append(question)
             answer = self.answers.pop(0) if self.answers else EOFError
@@ -71,7 +73,12 @@ class Mac:
             word = next((part for part in argv if part in self.codes), None)
             return subprocess.CompletedProcess(argv, self.codes[word] if word else 0, self.stdout, "")
 
-        return localcmd.Local(
+        def kill(pid: int, number: int) -> None:
+            if pid in self.gone:
+                raise ProcessLookupError(pid)
+            self.killed.append((pid, number))
+
+        return window.Local(
             {"HOME": str(self.root / "home"), "PATH": "/usr/bin"},
             run=run,
             execv=lambda program, argv: self.execs.append([program, *argv]),
@@ -84,11 +91,16 @@ class Mac:
             program=PROGRAM,
             ask=ask,
             say=self.said.append,
+            kill=kill,
         )
 
     @property
+    def private(self) -> Path:
+        return self.root / f"dfx-agent-{os.getuid()}"
+
+    @property
     def socket(self) -> str:
-        return str(localhost.socket_path(os.getuid(), self.root).parent / "window")
+        return str(self.private / "window")
 
     def text(self) -> str:
         return "".join(self.said)
@@ -180,6 +192,106 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     assert "Which one are new tasks of the DFX Cloud Task program for?" in asked.text()
     assert "local sessions" not in asked.text()
     assert chosen["org_id"] in hub.orgs
+
+
+LSOF = "/usr/sbin/lsof"
+
+
+def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-484 (the local session is removed): `window install` removes the old icon `DFX Agent.command` - only that
+    file -, ends the old tmux server of local sessions with the Claude Code in it and the process holding the old
+    bridge's lock, says each in words, and touches neither the windows' own server nor another file."""
+    mac = Mac(tmp_path)
+    old_server, lock = str(mac.private / "tmux"), str(mac.private / "bridge.lock")
+    mac.present |= {old_server, lock, LSOF}
+    mac.stdout = f"4242\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
+    desktop = tmp_path / "home" / "Desktop"
+    desktop.mkdir(parents=True)
+    (desktop / "DFX Agent.command").write_text("#!/bin/sh\nexec agent-platform local start --attach\n")
+    (desktop / "DFX Agent copy.command").write_text("kept")
+    account_ = signed_in(tool)
+    done = window.window_install(account_, mac.make(), None, None)
+    assert done["ended"] == ["icon", "local_sessions", "bridge:4242"]
+    assert sorted(path.name for path in desktop.iterdir()) == ["DFX Agent copy.command", "DFX Cloud Task.command"]
+    assert mac.calls == [[TMUX, "-S", old_server, "kill-server"], [LSOF, "-t", "--", lock]]
+    assert mac.killed == [(4242, signal.SIGTERM)]
+    said = mac.text()
+    assert 'Removed the old icon "DFX Agent" from the desktop: DFX Cloud Task.command replaces it.' in said
+    assert 'Ended the local sessions of the old "DFX Agent" on this computer' in said
+    assert "Ended the old bridge of the local sessions (process 4242)." in said
+    # nothing left: no server (tmux says so), the bridge gone already, no lock; a link named like the icon goes, its
+    # target and a directory of that name stay
+    target = tmp_path / "elsewhere.command"
+    target.write_text("kept")
+    (desktop / "DFX Agent.command").symlink_to(target)
+    mac.codes["kill-server"] = 1
+    mac.gone = {4242}
+    mac.said.clear()
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == ["icon"]
+    assert target.read_text() == "kept"
+    (desktop / "DFX Agent.command").mkdir()
+    mac.present -= {lock}
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    assert (desktop / "DFX Agent.command").is_dir()
+    assert mac.killed == [(4242, signal.SIGTERM)]
+
+
+@dataclass
+class Places:
+    """An account's organizations and their workgroups, as `choose_workgroup` reads them (the names of the company
+    organization cannot be read)."""
+
+    orgs: dict[str, list[str]]
+
+    def me(self) -> dict[str, Any]:
+        return {"orgs": [{"org_id": org} for org in self.orgs]}
+
+    def org_log(self, org: str) -> Any:
+        return argparse.Namespace(state=argparse.Namespace(default_wg=self.orgs[org][0]))
+
+    def names(self, org: str) -> Any:
+        if org == next(iter(self.orgs)):
+            raise PlatformError("hub_refused")
+        return argparse.Namespace(org="Private")
+
+
+def test_the_workgroup_is_named_or_chosen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The person is in two organizations (the company and the private one): `--org` and `--wg` name the place,
+    otherwise a terminal asks and an agent gets the candidates (moved here from the removed `local install`)."""
+    company, private, company_wg, other_wg, private_wg = (uuid7() for _ in range(5))
+    places = Places({company: [company_wg, other_wg], private: [private_wg]})
+    monkeypatch.setattr(window, "find_org", lambda _account, wg: company if wg in (company_wg, other_wg) else private)
+    account_ = places  # stands in for the account: only what `choose_workgroup` reads
+    mac = Mac(tmp_path)
+    made = mac.make()
+    assert window.choose_workgroup(account_, made, None, other_wg) == (company, other_wg)  # type: ignore[arg-type]
+    assert window.choose_workgroup(account_, made, company, other_wg) == (company, other_wg)  # type: ignore[arg-type]
+    assert window.choose_workgroup(account_, made, private, None) == (private, private_wg)  # type: ignore[arg-type]
+    mac.answers = ["2"]
+    assert window.choose_workgroup(account_, mac.make(), None, None) == (private, private_wg)  # type: ignore[arg-type]
+    assert f"  1. {company} ({company})\n" in mac.said
+    assert f"  2. Private ({private})\n" in mac.said
+    for org, wg, reason in (("nope", None, None), (None, "7", None), (private, company_wg, "wg_not_in_org")):
+        with pytest.raises(PlatformError) as refused:
+            window.choose_workgroup(account_, made, org, wg)  # type: ignore[arg-type]
+        assert refused.value.fields.get("reason") == reason
+    mac.answers = ["9"]
+    with pytest.raises(PlatformError) as wrong:
+        window.choose_workgroup(account_, mac.make(), None, None)  # type: ignore[arg-type]
+    assert (wrong.value.fields.get("reason"), wrong.value.fields.get("orgs")) == ("org_ambiguous", [company, private])
+    mac.tty = False
+    with pytest.raises(PlatformError) as ambiguous:
+        window.choose_workgroup(account_, mac.make(), None, None)  # type: ignore[arg-type]
+    assert ambiguous.value.to_json()["orgs"] == [company, private]
+    assert "`agent-platform window install` asks" in str(ambiguous.value.to_json()["next"])
+    with pytest.raises(PlatformError) as none:
+        window.choose_workgroup(Places({}), made, None, None)  # type: ignore[arg-type]
+    assert none.value.code == "no_org"
+
+
+def test_local_for_reads_the_environment(tmp_path: Path) -> None:
+    found = window.local_for({"HOME": str(tmp_path)})
+    assert (found.home, found.private.name) == (tmp_path, f"dfx-agent-{os.getuid()}")
 
 
 # --- a new task ---
@@ -285,9 +397,9 @@ def test_open_any_readable_task_and_several_side_by_side(
     window.window_open(signed_in(tool), mac.make(), second)
     assert [argv[6] for argv in mac.execs] == [f"={'w-' + task}", f"={'w-' + second}"]
     # without a terminal a Terminal window opens and runs `window open`
-    lone = Mac(tmp_path, tty=False, present={TMUX, localcmd.OSASCRIPT})
+    lone = Mac(tmp_path, tty=False, present={TMUX, window.OSASCRIPT})
     assert window.window_open(signed_in(tool), lone.make(), task)["opened"] == "terminal"
-    assert lone.calls[0][0] == localcmd.OSASCRIPT
+    assert lone.calls[0][0] == window.OSASCRIPT
     assert f'do script "{PROGRAM} window open {task}"' in lone.calls[0][2]
     # no terminal and no Terminal app: the command that opens it, nothing run
     linux = Mac(tmp_path, tty=False)
@@ -636,7 +748,7 @@ def test_commands_run_the_window_on_this_computer(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mac = Mac(tmp_path, codes={"has-session": 1})
-    monkeypatch.setattr(localcmd, "local_for", lambda _environ: mac.make())
+    monkeypatch.setattr(window, "local_for", lambda _environ: mac.make())
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
     code, made = tool.run("window", "new", "--wg", wg, "--text", "-", stdin="From stdin")
     assert code == 0, made
@@ -778,7 +890,7 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     program.chmod(stat.S_IRWXU)
     environ = {**tool.env, "HOME": str(short_root), "TERM": "xterm-256color", "PYTHONPATH": os.pathsep.join(sys.path)}
     execs: list[list[str]] = []
-    made = localcmd.Local(
+    made = window.Local(
         environ,
         execv=lambda _program, argv: execs.append(argv),
         exists=lambda _path: False,
@@ -788,7 +900,7 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
         program=str(program),
     )
     assert window.window_open(signed_in(tool), made, task)["opened"] == "attached"
-    socket = str(localhost.socket_path(os.getuid(), short_root).parent / "window")
+    socket = str(short_root / f"dfx-agent-{os.getuid()}" / "window")
     name = f"w-{task}"
 
     def tmux(*args: str) -> subprocess.CompletedProcess[str]:
@@ -826,3 +938,59 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     assert f"/v1/tasks/{task}/prompts" in writes
     assert tool.run("task", "prompt", "--task", task, "--text", "Still there?")[0] == 0
     assert chat(tool, task)[-1] == "Still there?"
+
+
+REAL_LSOF = shutil.which("lsof")
+HOLD_LOCK = (
+    "import fcntl, os, sys, time\n"
+    "descriptor = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+    "fcntl.flock(descriptor, fcntl.LOCK_EX)\n"
+    "print('locked', flush=True)\n"
+    "time.sleep(600)\n"
+)
+"""The old bridge of the local sessions as it held its lock (`fcntl.flock` on `bridge.lock`) while it ran."""
+
+
+@pytest.mark.skipif(not BINARIES or REAL_LSOF is None, reason="no tmux or lsof on this machine")
+@pytest.mark.parametrize("binary", BINARIES)
+def test_with_a_real_tmux_install_ends_the_old_local_sessions(
+    short_root: Path, binary: str, tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-484 on a real tmux and lsof: the old private server of local sessions with a Claude Code stand-in in it and
+    the process holding the old bridge's lock end; a window on the windows' own server in the same directory goes
+    on."""
+    private = short_root / f"dfx-agent-{os.getuid()}"
+    private.mkdir(mode=0o700)
+    old, own = str(private / "tmux"), str(private / "window")
+    session = f"s-{uuid7()}"
+    for socket, name in ((old, session), (own, f"w-{uuid7()}")):
+        started = subprocess.run([binary, "-S", socket, "new-session", "-d", "-s", name, "sleep", "600"], check=False)
+        assert started.returncode == 0
+    claude = int(subprocess.run(
+        [binary, "-S", old, "list-panes", "-t", f"={session}:", "-F", "#{pane_pid}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip())  # fmt: skip
+    bridge = subprocess.Popen(
+        [sys.executable, "-c", HOLD_LOCK, str(private / "bridge.lock")], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert bridge.stdout is not None
+        assert bridge.stdout.readline() == "locked\n"
+        mac = window.Local(
+            {"HOME": str(short_root), "PATH": os.environ.get("PATH", "")},
+            exists=lambda path: path not in window.TMUX_CANDIDATES and os.path.exists(path),
+            which={"tmux": binary, "lsof": REAL_LSOF}.get,
+            isatty=lambda: False,
+            socket_root=short_root,
+            program="/opt/dfx/agent-platform",
+            say=lambda _text: None,
+        )
+        done = window.window_install(signed_in(tool), mac, None, None)
+        assert done["ended"] == ["local_sessions", f"bridge:{bridge.pid}"]
+        assert bridge.wait(10) == -signal.SIGTERM
+    finally:
+        bridge.kill()
+        bridge.wait()
+    assert subprocess.run([binary, "-S", old, "has-session"], capture_output=True, check=False).returncode != 0
+    wait_for(lambda: not _alive([claude]), 15)
+    assert subprocess.run([binary, "-S", own, "has-session"], capture_output=True, check=False).returncode == 0

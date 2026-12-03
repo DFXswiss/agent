@@ -641,10 +641,6 @@
             }
           ],
           "description": "a subagent's place below its main agent (ADR-095 section 1): handle #<task number>.<agent_path>; null for a main session"
-        },
-        "local_session": {
-          "type": "boolean",
-          "description": "a local session on its starter's own computer, on no device (ADR-308): its starter writes text messages into it; absent from an older hub: false"
         }
       },
       "required": [

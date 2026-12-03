@@ -201,8 +201,8 @@ describe('chat timeline and items', () => {
     expect(statuses[0]).toHaveTextContent(`Session failed: ${createI18n('en').error('unavailable').title}`);
     expect(statuses[1]).toHaveTextContent('Session state: working');
     expect(statuses[2]).toHaveTextContent('Session state:');
-    // a local session the bridge on the person's computer did not take over says so, not "could not start" (ADR-308)
-    expect(statuses[3]).toHaveTextContent('The local session was not taken over (options_mismatch).');
+    // a stored status of a local session that was not taken over (KONZEPT E-47, removed by ADR-484) reads as its reason
+    expect(statuses[3]).toHaveTextContent(`Session failed: ${createI18n('en').error('agent_start_failed').title}`);
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

@@ -28,7 +28,6 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows, hints
-from tests.platform.hub.tasks.test_local import _local, _report
 
 FAILOVER = DEFAULT_DEVICE_FAILOVER_SECONDS
 
@@ -694,18 +693,3 @@ def test_an_unchanged_task_is_not_touched_by_later_sweeps(two: Desk) -> None:
     two.hub.clock.advance(60)
     sweep(two)
     assert two.task(task)["last_activity_at"] == before
-
-
-def test_a_local_session_is_never_moved(two: Desk) -> None:
-    """A local session (ADR-308 second revision) runs on no device: a failed device leaves it as it is - not
-    interrupted, not ended, no successor."""
-    response, _ = _local(two, two.scene.writer)
-    assert response.status_code == 200, response.text
-    task, session = response.json()["task"]["task_id"], response.json()["session"]["session_id"]
-    assert _report(two.scene.writer, session, "working").status_code == 200
-    fail(two, two.scene.device)
-    assert sweep(two) == 0
-    row = two.session(session)
-    assert (row["state"], row["interrupted_at"]) == ("working", None)
-    assert two.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
-    assert two.task(task)["state"] != "scheduling"

@@ -96,6 +96,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "vm_set_aside",
         "stalled",
         "local_unreachable",
+        "local_session_removed",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""

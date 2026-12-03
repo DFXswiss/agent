@@ -17,9 +17,7 @@
    b. an operation that ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
    (ref: the operation);
-4. task `scheduling` → the newest main session is local (`Inputs.main_local`, ADR-308 second revision: its starter's
-   computer is no device) → `working/starting`; a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except
-   `device_offline`
+4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
 5. task `starting` → `working/starting`; task `working` → an operation of the task `accepted` or `executing` →
@@ -161,8 +159,6 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "keys_pending": (WORKING, "queued"),
     }
 )
-LOCAL_STARTING: Outcome = (WORKING, "starting")
-"""Rule 4 for a local main session (ADR-308 second revision): its starter's agent takes it, no device is involved."""
 WG_DEVICE_REASONS = frozenset({"device_offline"})
 """Waiting reasons about the devices assigned to the workgroup itself (checked after the assignment)."""
 IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
@@ -313,9 +309,6 @@ class Inputs:
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
     pulls_open: bool = False
     """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
-    main_local: bool = False
-    """The newest main session is a local session: it runs on its starter's own computer, which is no device (ADR-308
-    second revision), so no device of the workgroup matters for it (rule 4)."""
 
 
 @dataclass(frozen=True)
@@ -362,9 +355,6 @@ def _working(inputs: Inputs) -> Attention:
 
 
 def _scheduling(inputs: Inputs) -> Attention:
-    if inputs.main_local:
-        # the starter's agent takes it on the person's own computer: no device is missing, it is starting
-        return Attention(*LOCAL_STARTING)
     known = SCHEDULING_REASONS.get(inputs.task_reason or "")
     # a reason of the workgroup's own devices yields to a missing assignment (the reason may be older than it);
     # the other reasons also cover devices given to the whole organization (KOR-41) and stand as they are

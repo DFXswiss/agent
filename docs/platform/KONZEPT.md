@@ -1122,8 +1122,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
-  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions sind nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
-  [ADR-308](adr/308-local-agent-desktop-launcher.md)); die Prüfung gegen Rückfall ist
+  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
   `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
 
 <a id="e-47"></a>
@@ -1162,8 +1162,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
   Plattform-VMs gelten §6 Punkt 7 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
   lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
-- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01); nach E-46 auf Textprotokoll
-  und Texteingabe umgestellt (LCL-02).
+- **Umsetzung:** **ersetzt durch [E-51](#e-51)** (2026-12-02, der Owner auf die Frage nach dem Icon „DFX Agent“: „das
+  kann weg“): Die lokale Session ist entfernt, das Programm „DFX Cloud Task“ tritt an die Stelle ihres Icons
+  ([ADR-484](adr/484-cloud-task-window.md), Abschnitt „The local session is removed“; `window install` beendet, was von
+  ihr auf dem Rechner übrig ist, der Hub beendet ihre noch laufenden Sessions mit dem Grund `local_session_removed`).
+  Vorher gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01, jetzt abgelöst); nach E-46 auf
+  Textprotokoll und Texteingabe umgestellt (LCL-02).
 
 <a id="e-49"></a>
 
@@ -1275,7 +1279,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Rechner braucht das gekoppelte Agentenwerkzeug.
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
-  wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
+  wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge. Die lokale Session von E-47 ist
+  entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
+  beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0070_local_sessions_removed`).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

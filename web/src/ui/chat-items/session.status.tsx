@@ -1,6 +1,5 @@
 // Chat item `session.status` (06-web.md section 5.2): system rows – session errors (`session.status` events with the
-// failure reason from the catalog; a local session that was not taken over, `local: not_adopted` in its `details`, with its own
-// text and `details.cause`), the transitions `suspended`/`stopped`/`failed` and the close of the task. A valid
+// failure reason from the catalog), the transitions `suspended`/`stopped`/`failed` and the close of the task. A valid
 // `waiting` event (KOR-25) is the waiting card (`waiting/WaitingCard.tsx`); a `waiting` body the contract does not allow
 // stays a neutral row that shows nothing of it.
 import { isRecord } from '../../core/registry';
@@ -18,13 +17,8 @@ function Status({ item }: ChatItemProps) {
   if (waiting !== undefined) return <WaitingCard item={item as TimelineItem} card={waiting} />;
   const state = isRecord(body) && typeof body.state === 'string' ? body.state : '';
   const reason = isRecord(body) && typeof body.reason === 'string' ? body.reason : null;
-  // a local session the bridge on the person's computer did not take over (ADR-308): Claude Code may run on there
-  const details = isRecord(body) && isRecord(body.details) ? body.details : null;
-  const local = details?.local === 'not_adopted';
-  const cause = local && typeof details?.cause === 'string' ? details.cause : 'unknown';
   let text: string;
-  if (state === 'failed' && local) text = t('task.chat.status.local_not_adopted', { cause });
-  else if (state === 'failed') text = t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title });
+  if (state === 'failed') text = t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title });
   else if (PLAIN.has(state)) text = t(`task.chat.status.${state}`);
   else text = t('task.chat.status.other', { state });
   return (

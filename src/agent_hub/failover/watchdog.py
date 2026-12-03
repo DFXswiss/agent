@@ -10,7 +10,7 @@ every hub process) ends a session that stays longer:
 - **Age** of the state: the hub time of the session's newest transition; for `requested` the time the scheduler placed
   it on a device (`session.placed_at`, else its creation; a session still waiting for a device is not placed - its
   task is `scheduling` with the scheduler's reason - and is not watched).
-- **Not watched:** a local session on its starter's own Mac (ADR-308), a session marked interrupted and a session whose
+- **Not watched:** a session marked interrupted and a session whose
   device is not online - a device that is away is the device failure's (`agent_hub.failover.sweep`, ADR-087), which
   moves or keeps its sessions.
 - **A start, resume or delivery that does not end:** the hub ends the session `failed` with the reason `stalled` (actor
@@ -86,7 +86,7 @@ _HOLDS = "(s.wait_until IS NOT NULL OR COALESCE(s.state_reason, '') = ANY(%s))"
 _WATCHED = (
     f"SELECT s.id, s.task_id, s.state, {SINCE_SQL} FROM hub.session s WHERE (s.state = ANY(%s)"
     f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {_HOLDS} AND {SINCE_SQL} <= %s))"
-    f" AND s.device_id IS NOT NULL AND NOT s.local_session AND NOT {INTERRUPTED_SQL}"
+    f" AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.last_heartbeat_at > %s)"
     " ORDER BY s.created_at, s.id"
 )

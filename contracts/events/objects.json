@@ -691,7 +691,7 @@
     },
     "body_session_input": {
       "type": "object",
-      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the starter's agent on the starter's own computer (`agent-platform local bridge`, ADR-308 second revision) writes it into the tmux session and presses Enter; no control characters but line break and tab (an ESC, a carriage return or the end of a bracketed paste would act as keys)",
+      "description": "a text message the starter of a local session wrote in the browser (ADR-308, KONZEPT E-46: text, no keystrokes); the local session is removed (ADR-484): the hub takes no new one, the stored ones stay readable; no control characters but line break and tab (an ESC, a carriage return or the end of a bracketed paste would act as keys)",
       "properties": {
         "text": {
           "type": "string",

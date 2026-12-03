@@ -24,7 +24,7 @@ export const GAPS: Readonly<Record<string, Gap>> = {};
  */
 export const UNSEEDABLE: Readonly<Record<string, string>> = {
   'chat:session.input':
-    'a session.input is stored only for a live local session of its starter (ADR-308); the volume data set has no local session',
+    'the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none',
 };
 
 /** The known gap of `key` in the running test's project, if listed. */

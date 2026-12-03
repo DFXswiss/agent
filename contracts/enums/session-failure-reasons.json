@@ -22,6 +22,7 @@
     "device_failed",
     "vm_set_aside",
     "stalled",
-    "local_unreachable"
+    "local_unreachable",
+    "local_session_removed"
   ]
 }

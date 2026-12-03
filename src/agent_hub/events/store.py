@@ -20,7 +20,9 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    active principal at `lh` and not a decertified platform device, E3 kind/scope/author matrix and header rules, E8
    size, E4 signature, E5 right at `lh` **and** at receipt, E6 current epoch or the previous one within 600 s after
    the rotation (receipt time of the newest `scope_epoch` row; never for removed authors), E7 the session of a session
-   kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup). A person
+   kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup); the text
+   log of a local session by its starter (KONZEPT E-47, removed by ADR-484) is no longer taken: the hub names no
+   starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A person
    of the support roster of the verified platform log (ADR-096) may author the support kinds of a workgroup released
    with `write`; its event is stored with author kind `user` and audited as `support.write`.
 
@@ -178,16 +180,6 @@ def session_device(connection: Connection, header: Mapping[str, object]) -> str 
     return str(record[0])
 
 
-def session_starter(connection: Connection, header: Mapping[str, object]) -> str | None:
-    """E7 for the text log of a local session (ADR-308, second revision): the person who started the header's session
-    when it is a local session of the header's task and workgroup; None for every other session."""
-    record = connection.execute(
-        "SELECT triggered_by FROM hub.session WHERE id = %s AND task_id = %s AND wg_id = %s AND local_session",
-        (header["session"], header["task"], header["scope_id"]),
-    ).fetchone()
-    return None if record is None or record[0] is None else str(record[0])
-
-
 class _Logs:
     """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
 
@@ -242,7 +234,6 @@ def _check(
     log, excluded = registry.log(_org_of(header))
     scope, scope_id = cast(str, header["scope"]), cast(str, header["scope_id"])
     device = session_device(connection, header) if header["kind"] in SESSION_KINDS else None
-    starter = session_starter(connection, header) if header["kind"] in SESSION_KINDS else None
     roster = support.roster(registry.platform())
     check_event_hub(
         event,
@@ -252,7 +243,6 @@ def _check(
         session_device=device,
         excluded=excluded,
         support=roster,
-        session_starter=starter,
     )
     author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)

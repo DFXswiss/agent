@@ -2,11 +2,13 @@
 
 Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7) (in the form of
 [E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47), and the `via_agent` mark
-of a window prompt below are for the owner to confirm with the merge
+of a window prompt below are for the owner to confirm with the merge; amended 2026-12-02: **the local session of
+[E-47](../KONZEPT.md#e-47) is removed** and this program takes its place (section "The local session is removed");
+[ADR-308](308-local-agent-desktop-launcher.md) is superseded
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. No hub, runner, guest or web change, no migration.
+- Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. The local session of E-47 (ADR-308) is removed: `window install` ends what of it is left on the computer, and the hub ends its live sessions (migration `0070_local_sessions_removed`).
 
 Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pull request, `adr/README.md`.)
 
@@ -23,7 +25,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   (`POST /v1/tasks/{task}/prompts`, the composer's route and the hub's queue of waiting instructions),
   `tasks.task_follow` (the task's text log, E-46) and `tasks.task_answer` / `diagnose.task_next` (state, reason and
   next step). The private tmux directory of the local sessions (`localhost`, 0700) and the choice of the workgroup and
-  the desktop file of `local install` (`local.choose_workgroup`, `local.Local`) exist as well.
+  the desktop file of `local install` (`local.choose_workgroup`, `local.Local`) existed as well; with the removal of the
+  local session they moved into `agent_platform.window` (`Local`, `choose_workgroup`).
 
 ## Decision
 1. **The task is a normal task.** `window new` calls `tasks.task_create` with the person's text and nothing else (no
@@ -34,8 +37,10 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    the browser: signed by the person, queued by the same queue, and marked `via_agent` by the hub as every prompt of
    the person's agent tool (see "What this changes"). There is no other path into the session.
 2. **The program.** `window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
-   `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once as for `local install`.
-   Without tmux it runs `brew install tmux`. Nothing else is installed: no device, no LaunchAgent, no service.
+   `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once (`--wg`, else the default
+   workgroup of `--org` or of the only organization, else a numbered list in a terminal). Without tmux it runs
+   `brew install tmux`. Nothing else is installed: no device, no LaunchAgent, no service. It ends what the removed
+   local session left on the computer (section "The local session is removed").
 3. **The text.** `window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
    line ending in `\` goes on in the next line (as in Claude Code), and the lines of a paste, which arrive in one burst
    (the next line is there within 50 ms), stay one text; the terminal's line editor (`readline`, where Python has it)
@@ -44,15 +49,15 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    there and its window opens; only an answer `not_found` sends it again, and any other answer is said and asked
    again. So it is never created twice: the hub answers a known task ID only for byte-identical events, which a second
    sealing does not give (`id_conflict`).
-4. **The window.** A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (the 0700 directory of
-   ADR-308, so local sessions and windows never meet), two panes running the agent tool as the person:
+4. **The window.** A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (a 0700 directory of
+   the account; the removed local sessions had their own server `tmux` in it), two panes running the agent tool as the person:
    `window log <task>` above and `window input <task>` below (6 rows), `remain-on-exit on` so a pane that ended keeps
    its last words, and the task in the status line. `window open <task>` becomes the tmux client (`execv`): when the
    window does not run, one attached `new-session` creates it with its panes and options; when it runs, the client
    attaches to it. Both set `destroy-unattached on` in the same command chain, after the client is attached: closing the
    Terminal window (or detaching) ends the window and its two processes, and a client that cannot attach creates
    nothing – nothing of the platform stays on the computer. Without a terminal it opens Terminal with
-   `window open <task>` (osascript), as `local open` does, and without Terminal (no Mac) it names that command. Any task
+   `window open <task>` (osascript), and without Terminal (no Mac) it names that command. Any task
    the person may read can be opened (the hub's read check, `GET /v1/tasks/{task}`, comes first), also from another
    computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.** `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
@@ -109,16 +114,52 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 - **[E-46](../KONZEPT.md#e-46)** unchanged: the platform still stores and transmits text only; the window prints the
   text log the hub already holds and sends text prompts. It reads no screen and records nothing (no `pipe-pane`, no
   `capture-pane`).
-- **The local session of [E-47](../KONZEPT.md#e-47) / [ADR-308](308-local-agent-desktop-launcher.md)** unchanged: the icon "DFX Agent" and
-  `local install|start|bridge|list|open|input` stay as they are, as a second way of working (own Claude Code on the
-  own computer). The new program is a second icon, "DFX Cloud Task". Whether the local session stays is the owner's
-  decision; nothing here depends on it.
+- **The local session of [E-47](../KONZEPT.md#e-47) / [ADR-308](308-local-agent-desktop-launcher.md)** is removed
+  (section "The local session is removed"); ADR-308 is superseded.
 - **[E-32](../KONZEPT.md#e-32)** made concrete: on the computer runs only the window, while it is open – less than the
   one Claude session E-32 allows.
 - **[§10](../KONZEPT.md#k-10)** unchanged: the session runs in a platform VM with harness and hooks; nothing on the
   computer executes anything for the session.
 - **[E-50](../KONZEPT.md#e-50)**: another computer needs the paired agent tool to open a window; that is the open
   deviation "Kopplung und Schlüssel eines lokalen Agenten" of [KONZEPT part D](../KONZEPT.md#d-offen), not a new one.
+
+## The local session is removed
+The owner, 2026-12-02, asked whether the icon "DFX Agent" of the local session stays for now: "das kann weg". So the
+local session of [E-47](../KONZEPT.md#e-47) – the person's own Claude Code in a tmux session on the person's own
+computer, carried to the platform by a bridge of the agent tool – is removed, and this program takes the place of its
+icon on the desktop.
+
+- **Agent tool.** `local install|start|bridge|list|open|input` and their modules (`local`, `localbridge`,
+  `localtranscript`, `localhost`) are gone. What the window used of them is in `agent_platform.window`: `Local` (this
+  computer as the commands see it), `choose_workgroup`, the Homebrew and tmux lookup (`Local.first`, `Local.tmux`) and
+  the 0700 private directory (`Local.socket`). The errors `tmux_missing` and `local_unavailable` name the window and
+  `window install`.
+- **An existing installation ends cleanly.** `window install` (`window.retire_local_session`) removes the icon
+  `~/Desktop/DFX Agent.command` (that file only; a directory of that name and every other file stay), ends the old
+  private tmux server of local sessions (`tmux -S /tmp/dfx-agent-<uid>/tmux kill-server`, which ends the Claude Code
+  sessions running in it) and sends SIGTERM to the process that holds the old bridge's lock
+  (`/tmp/dfx-agent-<uid>/bridge.lock`, found with `lsof`; never this process), and says each in words ("Removed the
+  old icon …", "Ended the local sessions …", "Ended the old bridge … (process N)"; `ended` in the answer). The windows'
+  own server in the same directory (`window`) is not touched. Without `lsof` the bridge is not looked for; it ends by
+  itself once its sessions are gone.
+- **Hub.** `POST /v1/tasks` takes no `local_session` any more (an old `local start` is refused, `400 request_invalid`);
+  `POST /v1/sessions/{session}/local` and `/input`, the job `localsessions.unreachable`, the kept control of a local
+  session, `409 session_local`, `403 input_forbidden`, `409 session_ended` and the attention rule for a local main
+  session are gone. The hub no longer names the starter of a local session to the check of an event (E7): a person's
+  `session.output`, `session.tool` or `session.status` is refused (`author_not_writer`), and `POST /v1/events` refuses
+  `session.input` as before; the rules of both stay in the log's kind matrix, so the events of ended local sessions
+  stay readable and verifiable in every client. Migration `0070_local_sessions_removed` ends every local session that is
+  still live `failed` with the new session failure reason `local_session_removed` (a transition of the hub), fails its
+  task with the same reason when that session is its newest main session and nothing else works in it (a prompt then
+  starts the task on the platform), and lets `attention.backfill` derive their attention records again. The columns
+  `local_session`, `local_seen_at` and `local_control` stay as history; nothing writes them.
+- **Web.** No local-session input in the chat or the tab "Claude Code" and no line about it; an ended local session
+  reads like every other session (its text log; a stored `session.input` reads as a prompt). The reasons
+  `local_session_removed` and `local_unreachable` are said in words.
+- **Contracts.** `api/session-local.*`, `api/session-input.*` and their fixtures, `local_session` of
+  `tasks-create.request` and of the session row, `local` of the audit `task.create`, and the three error codes are
+  removed; `local_session_removed` is added (`contracts/changes/ADR-484.md`). The event kind `session.input` and the
+  right `local_session_starter` stay (stored events).
 
 ## Acceptance
 | Point | How | Test |
@@ -130,10 +171,14 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 | 5. reopen later, any task, other computer, several | `window open <task>` | `test_open_any_readable_task_and_several_side_by_side`, real tmux test |
 | 6. everything else as for a normal task | the same routes and events as `task create` / `task prompt` | `test_a_prompt_of_the_window_is_the_prompt_of_task_prompt` |
 | 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent`, `test_times_are_the_local_time_of_this_computer`, `test_the_window_names_its_own_install_for_tmux_and_the_directory` |
+| removal: an existing installation ends cleanly | `retire_local_session` | `test_install_ends_what_the_local_session_left`, `test_with_a_real_tmux_install_ends_the_old_local_sessions` |
+| removal: live local sessions end with a reason | migration `0070_local_sessions_removed` | `tests/platform/hub/sessions/test_local_sessions_removed.py` |
 
 ## Rollout
-Only the agent tool changes: a new release of the tool (`agent-platform` on the person's Mac, then `window install`).
-No hub, runner, guest or web deployment and no migration; the order does not matter.
+Hub first: the migration ends the live local sessions with their reason, and the old routes are gone (an old bridge's
+calls are refused, an old `local start` creates nothing). Then the web client (no local-session input any more; with
+the old web an attempt to write to a local session is refused by the hub). Then the agent tool: a new release on the
+person's Mac, then `window install`, which ends what the local session left there. Runner and guest are unchanged.
 
 ## Alternatives considered
 - **Stream the session's terminal into the window** (tmux of the VM attached over a relay): a keystroke path into a
@@ -142,6 +187,9 @@ No hub, runner, guest or web deployment and no migration; the order does not mat
 - **Extend the local session (ADR-308) to run Claude Code in the cloud**: the bridge, the transcript reader and
   `session.input` exist for a session on the computer; a cloud session has its text log and prompts already, so the
   bridge would only duplicate `task follow` and `task prompt`.
+- **Keep the local session beside the program**: the owner decided against it ("das kann weg").
+- **Drop the history of local sessions** (their columns, the kind `session.input`): stored logs and rows would no longer
+  read or verify; the removal keeps them as history and takes nothing new.
 - **A hidden flag on the task** ("created by the program"): the owner wants the same rules as a normal task; a flag
   would be the first difference.
 - **Keep the tmux session after the Terminal window closes** (reattach instantly): two processes would stay and poll

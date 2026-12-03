@@ -399,12 +399,6 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform local install                     # this Mac: tmux and the "DFX Agent" icon on the desktop, no device
-agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
-agent-platform local bridge                      # follows this account's local sessions (local start runs it)
-agent-platform local list                        # the local sessions of this Mac
-agent-platform local open <session_id>           # attach a terminal to a local session again
-agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere
 agent-platform window install                    # this Mac: tmux and the "DFX Cloud Task" program on the desktop
 agent-platform window new --text "Fix the login bug."   # a normal task that runs on the platform, in a tmux window here
 agent-platform window open <task_id>             # the tmux window of any task you may read, again or on another Mac
@@ -430,8 +424,9 @@ reachable, when the task waits for a place to run and why, and when the session 
 request waits for the merge, it waits for model quota, nobody started it yet, finished its turn, failed or the task
 closed; a text longer than a prompt may be (65,536 characters) is refused at once. Closing the
 window, sleep or a switched-off computer do not touch the task; `window open <task_id>` shows it again, also for a task
-created elsewhere. `local …` is the other way: your user's own Claude Code on this
-computer (ADR-308).
+created elsewhere. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
+removed: `window install` removes that icon and ends its old tmux server with the Claude Code in it and its bridge,
+and says what it ended.
 
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`). None is ever on by itself; choose one only when your user asks for it.

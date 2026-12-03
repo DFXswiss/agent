@@ -241,9 +241,6 @@
         "agent_gen_mismatch",
         "placement_forbidden",
         "placement_invalid",
-        "input_forbidden",
-        "session_ended",
-        "session_local",
         "identity_forbidden",
         "not_watched",
         "orchestrator_unavailable",
@@ -316,7 +313,8 @@
         "device_failed",
         "vm_set_aside",
         "stalled",
-        "local_unreachable"
+        "local_unreachable",
+        "local_session_removed"
       ],
       "description": "enums/session-failure-reasons.json"
     },

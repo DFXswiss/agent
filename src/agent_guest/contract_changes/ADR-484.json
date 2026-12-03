@@ -1,0 +1,6 @@
+{
+  "summary": "The session failure reason local_session_removed of the removed local session (ADR-484); no guest is ever given it, local sessions never ran in a guest.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason"
+  ]
+}

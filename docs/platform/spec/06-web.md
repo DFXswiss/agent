@@ -759,21 +759,11 @@ the look of Claude Code started locally.
   catalog error and "Retry" for writers).
 - Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
-second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
-protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
-the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
-writes into the session with Enter) and sees
-`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
-sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
-(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
-`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
-(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
-a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
-session ended the tabs are as for every task (a prompt starts a platform session).
+**Local sessions ([E-47](../KONZEPT.md#e-47), removed by [ADR-484](../adr/484-cloud-task-window.md)).** The web has no
+input of its own for a local session any more: an ended local session shows its text protocol like every other
+session (a stored `session.input` reads as a prompt, a stored `session.status` that was not taken over reads as its
+failure reason), and writers have the prompt input, whose prompt starts the task on the platform. The reasons
+`local_session_removed` and `local_unreachable` are said in words from the error catalog.
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 

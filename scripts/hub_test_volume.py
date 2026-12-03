@@ -224,8 +224,7 @@ def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
 
 NEVER_SEEDED = {
     "chat:session.input": (
-        "a session.input is stored only for a live local session of its starter (ADR-308); the volume data set has no"
-        " local session"
+        "the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none"
     ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""

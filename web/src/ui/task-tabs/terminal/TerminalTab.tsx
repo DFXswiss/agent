@@ -14,18 +14,12 @@
 // The tab is the full view of the session in text (ADR-105 addendum, the owner's decision of 2026-12-01: "ich will das
 // volle claude code, aber in text"): the same text log as the chat (`selectTimeline`), plus every hook decision and the
 // summaries of the routine ones (`full`), which the chat leaves out. Long tool inputs and results are folded; their
-// whole text is shown on demand ("Show more", "Download").
-//
-// A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac and is never recorded as a terminal
-// (KONZEPT E-46): this tab shows its text protocol like every other. While it lives it takes no prompts (the hub
-// refuses them, `session_local`); its starter writes text messages in the same input (`useComposer` sends them as
-// `session.input`, as the chat does) and sees the command that reopens the session locally; every other reader gets
-// no input and a line saying who may write.
+// whole text is shown on demand ("Show more", "Download"). An ended local session of KONZEPT E-47 (removed by ADR-484)
+// shows its text protocol like every other.
 import { useMemo } from 'react';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline } from '../../../core/chat/timeline';
-import { localSession } from '../../../core/sessions/input';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { settled } from '../../../core/tasks/countdown';
 import { retryPrompt } from '../../../core/tasks/send';
@@ -61,9 +55,6 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const failed = main === null ? task.state === 'failed' : main.row.state === 'failed';
   const starting = !settled(task, main) || failed;
   const muted = 'px-2 font-mono text-sm';
-  const { local, live, typing } = localSession(main, userId);
-  // a live local session takes no prompts (the hub refuses them, `session_local`), only its starter's text messages
-  const prompting = writer && !live;
   return (
     <section
       className="claude-protocol flex min-h-0 flex-1 flex-col"
@@ -105,20 +96,8 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
       </div>
       <ModelAccessCard task={task} main={main} userId={userId} />
       <PromptQueue task={task} writer={writer} prompts={promptCount(items)} />
-      {(prompting || typing) && <ClaudeInput composer={composer} />}
-      {local && (
-        <p
-          className={muted}
-          style={{ color: RULE_COLOR }}
-          data-testid="task.terminal.local-session"
-          data-typing={typing}
-        >
-          {typing
-            ? t('task.terminal.local-session.reopen', { session: task.main_session_id! })
-            : t('task.terminal.local-session.read-only')}
-        </p>
-      )}
-      {!writer && !local && (
+      {writer && <ClaudeInput composer={composer} />}
+      {!writer && (
         <p className={muted} style={{ color: RULE_COLOR }} data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>

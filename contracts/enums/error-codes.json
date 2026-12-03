@@ -767,30 +767,6 @@
       "source": "ADR-075"
     },
     {
-      "code": "input_forbidden",
-      "statuses": [
-        403
-      ],
-      "origin": "hub",
-      "source": "ADR-308"
-    },
-    {
-      "code": "session_ended",
-      "statuses": [
-        409
-      ],
-      "origin": "hub",
-      "source": "ADR-308"
-    },
-    {
-      "code": "session_local",
-      "statuses": [
-        409
-      ],
-      "origin": "hub",
-      "source": "ADR-308"
-    },
-    {
       "code": "identity_forbidden",
       "statuses": [
         403

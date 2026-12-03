@@ -5,7 +5,7 @@ The vector org (the main log of 27 entries, the platform log prefix of the case)
 hub stores it; the case's `now` is the receipt time, its `rotated_at` the receipt time of the scope's current epoch
 (`scope_epoch.created_at`) and its `session_device` the device of the header's session (`hub.session`, a row of the
 tasks area), its `session_starter` the person who started it as a local session (no device, ADR-308 second
-revision). Differences that follow from the hub being the receiver, not a reader:
+revision; since ADR-484 the hub takes no text log of a local session, so those cases are refused). Differences that follow from the hub being the receiver, not a reader:
 
 - `log_fork` (an `lh` beyond the head) is `header_invalid` at the hub (decision HUB-05, 7);
 - reader cases run with the hub's own checks as well (E5 at receipt, E6, E7); a reader-valid event whose epoch is not
@@ -158,7 +158,10 @@ def _append(hub: HubHarness, event: Json, now: datetime) -> list[StoredEvent]:
         return append_events(connection, [event], author, now=now, root_key=hub.config.platform_root_key)
 
 
-HUB_VALID = EVENTS["hub_valid"]
+HUB_VALID = [case for case in EVENTS["hub_valid"] if "session_starter" not in case["args"]]
+LOCAL_SESSION = [case for case in EVENTS["hub_valid"] if "session_starter" in case["args"]]
+"""The text log of a local session by its starter: valid for the check of an event, which stays for the stored events
+of ended local sessions, but the hub takes no new one since the local session is removed (ADR-484)."""
 INVALID = [case for case in EVENTS["invalid"] if case["op"] != "check_replay"]
 
 
@@ -168,6 +171,16 @@ def test_hub_valid_vector_is_stored(vector_hub: HubHarness, case: Json) -> None:
     [stored] = _append(vector_hub, case["args"]["event"], now)
     assert (stored.scope_seq, stored.replayed) == (1, False)
     assert _append(vector_hub, case["args"]["event"], now)[0].replayed
+
+
+@pytest.mark.parametrize("case", LOCAL_SESSION, ids=[case["name"] for case in LOCAL_SESSION])
+def test_the_text_log_of_a_local_session_is_no_longer_taken(vector_hub: HubHarness, case: Json) -> None:
+    """ADR-484: the hub names no starter of a local session any more, so its starter's `session.output` fails E7 even
+    for a local session the hub still has a row of."""
+    now = _prepare(vector_hub, case["args"])
+    with pytest.raises(HubError) as refused:
+        _append(vector_hub, case["args"]["event"], now)
+    assert refused.value.code == "author_not_writer"
 
 
 @pytest.mark.parametrize("case", INVALID, ids=[case["name"] for case in INVALID])
