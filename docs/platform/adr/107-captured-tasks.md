@@ -221,8 +221,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
    its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
    "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
    presets the person to the creator.
-7. **Existing tasks.** Migration `0072_task_assignee_owner` (the next free number of the hub series; it also adds the
-   two columns of point 8 and the link columns of point 9) sets
+7. **Existing tasks.** Migration `0074_task_assignee_owner` (the next free number of the hub series on develop
+   `5718208`, 2026-12-03; the implementing pull request takes the number that is free at its time and renames the
+   file when the platform reports a conflict; it also adds the two columns of point 8 and the link columns of point
+   9) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
 8. **The start page filter and the stored view (KONZEPT E-50).** The start page ("All tasks – n open", the situation
@@ -236,7 +238,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
    `task_view_assignee` (`all` or `me`, default `all`) and `task_view_wgs` (workgroup IDs, empty = all), two new
    columns of `hub.user_settings`, read with `GET /v1/me` (its `settings`) and written with `PUT /v1/me/settings`
    (`user` right; IDs and codes only, nothing sealed is needed). The view is the default of every web list on every
-   device and browser; a filter chosen on a page changes only that page until it is left. A stored workgroup the person no longer reads is ignored.
+   device and browser; a filter chosen on a page changes only that page until it is left. A stored workgroup the
+   person no longer reads is ignored.
    The view filters, it never widens: rights stay as they are.
 9. **`pr list` in one call, in seconds (owner, 2026-12-02: "muss in 10 sekunden erfolgen sowas").** Without an
    argument `pr list` answers the open pull requests of the default of point 3 (an agent: its person's) across every
