@@ -107,7 +107,9 @@ def git_base_files(root: Path, base: str, directory: str) -> set[str]:
 
 
 def git_merge_order(root: Path, base: str, directory: str) -> dict[str, int]:
-    """The position of the first commit of `base` that added each file of `directory` (`git log --diff-filter=A`)."""
+    """The position of the commit of `base` that brought each file of `directory` (`git log --diff-filter=A`), along
+    the first parents only, so a file merged with a pull request takes the position of its merge commit: the merge
+    order, not the time its own commit was made."""
     result = subprocess.run(
         [
             "git",
@@ -115,6 +117,8 @@ def git_merge_order(root: Path, base: str, directory: str) -> dict[str, int]:
             str(root),
             "log",
             "--reverse",
+            "--first-parent",
+            "--diff-merges=first-parent",
             "--diff-filter=A",
             "--format=%H",
             "--name-only",

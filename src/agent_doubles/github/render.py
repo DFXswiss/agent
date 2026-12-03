@@ -419,6 +419,8 @@ def file_change(urls: Urls, repo: Repo, change: FileChange, commit: str) -> dict
     }
     if change.patch is not None:
         item["patch"] = change.patch
+    if change.previous is not None:
+        item["previous_filename"] = change.previous
     return item
 
 

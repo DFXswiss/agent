@@ -60,3 +60,21 @@ def test_module_entry_point(hub_db: HubDatabase) -> None:
 def test_module_main_is_the_cli_main() -> None:
     module = importlib.import_module("agent_hub.db.__main__")
     assert module.main is cli.main
+
+
+def test_the_plan_reads_only_and_lists_on_request(
+    hub_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ADR-504 section 9: `agent-hub migrate --plan [--list]` prints the applied and the pending migrations."""
+    for name, value in hub_db.migrate_env().items():
+        monkeypatch.setenv(name, value)
+    count = len(load_migrations())
+    assert cli.main(["migrate", "--plan"]) == 0
+    assert cli.main(["migrate"]) == 0
+    assert cli.main(["migrate", "--plan", "--list"]) == 0
+    assert capsys.readouterr().out == f"plan 0 {count}\napplied {count}\nplan {count} 0\n"
+    assert cli.main(["migrate", "--list"]) == 2
+    assert capsys.readouterr().err == "--list goes with --plan\n"
+    monkeypatch.delenv("AGENT_HUB_OWNER_DATABASE")
+    assert cli.main(["migrate", "--plan"]) == 1
+    assert capsys.readouterr().err == "failed config\n"

@@ -28,6 +28,7 @@ from agent_hub.db.migrate import (
     load_migrations,
     pending,
     run_migrate,
+    run_plan,
 )
 from tests.platform.hub.conftest import HubDatabase
 
@@ -388,3 +389,28 @@ def test_output_never_contains_secrets(hub_db: HubDatabase, tmp_path: Path) -> N
     for line in lines:
         for secret in hub_db.secret_values():
             assert secret not in line
+
+
+def test_the_plan_names_applied_pending_and_late_migrations(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """ADR-504 section 9 (`agent-hub migrate --plan`): read-only; a pending ID below the newest applied one is late."""
+    env = hub_db.migrate_env()
+    directory = _copy_migrations(tmp_path / "m")
+    assert run_plan(env, directory=directory) == ([f"plan 0 {COUNT}"], 0)
+    (directory / f"{ID + 10}_later.sql").write_text("CREATE TABLE hub.plan_later (id int);\n", encoding="utf-8")
+    assert run_migrate(env, directory=directory) == (f"applied {COUNT + 1}", 0)
+    (directory / f"{ID}_earlier.sql").write_text("CREATE TABLE hub.plan_earlier (id int);\n", encoding="utf-8")
+    (directory / f"{ID + 20}_newer.sql").write_text("CREATE TABLE hub.plan_newer (id int);\n", encoding="utf-8")
+    before = _versions(hub_db)
+    assert run_plan(env, directory=directory, listing=True) == (
+        [f"plan {COUNT + 1} 2", f"{ID} late", f"{ID + 20}"],
+        0,
+    )
+    assert _versions(hub_db) == before  # nothing applied
+    # an applied migration the files do not have, a broken file, another role, no configuration
+    (directory / f"{ID + 10}_later.sql").unlink()
+    assert run_plan(env, directory=directory) == (["failed checksum"], 1)
+    (directory / "bad.sql").write_text("x", encoding="utf-8")
+    assert run_plan(env, directory=directory) == (["failed files"], 1)
+    writer = {**env, OWNER_VARIABLE: env[WRITER_VARIABLE], WRITER_VARIABLE: env[OWNER_VARIABLE]}
+    assert run_plan(writer) == (["failed owner"], 1)
+    assert run_plan({}) == (["failed config"], 1)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
@@ -442,3 +443,31 @@ def test_git_merge_order_reads_when_the_base_added_each_file(tmp_path: Path) -> 
     assert TOOL.git_merge_order(tmp_path, "main", "m") == {"0001_b.sql": 1, "0001_a.sql": 2}
     with pytest.raises(TOOL.ToolError, match="cannot read the history of m on nowhere"):
         TOOL.git_merge_order(tmp_path, "nowhere", "m")
+
+
+def test_git_merge_order_follows_the_merges_not_the_commit_times(tmp_path: Path) -> None:
+    """`0002_old` is committed first on branch `a`, `0002_new` later on branch `b`; `b` is merged first: the order is
+    the merge order (ADR-504 section 6), not the time of the commits."""
+
+    def git(*args: str, when: str = "2026-12-03T10:00:00Z") -> None:
+        env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True, env=env)
+
+    user = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    git("init", "-q", "-b", "main")
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "0001_a.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    git("add", "m")
+    git(*user, "commit", "-q", "-m", "base")
+    for branch, name, when in (
+        ("a", "0002_old.sql", "2026-12-03T11:00:00Z"),
+        ("b", "0002_new.sql", "2026-12-03T12:00:00Z"),
+    ):
+        git("checkout", "-q", "-b", branch, "main")
+        (tmp_path / "m" / name).write_text("SELECT 2;\n", encoding="utf-8")
+        git("add", "m")
+        git(*user, "commit", "-q", "-m", name, when=when)
+    git("checkout", "-q", "main")
+    git(*user, "merge", "-q", "--no-ff", "-m", "merge b", "b", when="2026-12-03T13:00:00Z")
+    git(*user, "merge", "-q", "--no-ff", "-m", "merge a", "a", when="2026-12-03T14:00:00Z")
+    assert TOOL.git_merge_order(tmp_path, "main", "m") == {"0001_a.sql": 1, "0002_new.sql": 2, "0002_old.sql": 3}
