@@ -44,6 +44,49 @@ rendering of the same data, such as a card list and a table of the same rows. Th
 
 A change that records, transmits or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.
 
+## Corrections develop needed again and again
+
+Each rule below names a mistake that merged pull requests had to correct afterwards, with the pull requests that show
+it. No test of this repository catches these mistakes. Each of these is a defect:
+
+- **Two implementations, one change.** A change to a calculation or decision that exists in Python and in TypeScript
+  changes only one of them, or tests the two with different cases. This covers the subscription figures
+  (`src/agent_platform/subhistory.py` and `subpreview.py` with `web/src/core/subscriptions/`) and device naming
+  (`src/agent_platform/ownmac.py` and `devices.py` with `web/src/core/org/`) (#338, #341, #474, #476).
+- **A new formula, old data.** A change to the formula of a figure that is also stored (samples, history points) does
+  not state and test what happens to the values stored under the old formula (#429, #443, #445).
+- **An added field breaks the older peer.** A field added to a contract between hub, runner, guest or web client is
+  required, although the other side of an older release does not send it yet, or no test reads a payload without it
+  (#243, #252, #273, #309, #316).
+- **A removed kind stays behind.** A change that removes or replaces a message, event or field leaves a producer,
+  consumer, fixture, vector, end-to-end spec or test of the old form behind, or adds no fixture that the old form is
+  refused (#357, #358, #395 removed what #357 left behind).
+- **A changed rule, an old text.** A change of a platform rule (placement, rights, a process) leaves the old statement
+  in a specification, ADR, guide or concept document. The change searches those for the old statement first (#486
+  and its follow-up #501, #261 and its follow-up #267).
+- **A continuation without its actor.** A turn the platform starts by itself (a continuation after credit, a model
+  switch or an interruption) does not act as the person of the turn it continues, for rights, credentials and audit
+  alike (#280, #312).
+- **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
+  already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
+- **Blocking work in the wrong place.** File, archive or network work, or a wait, runs on the runner's event loop or
+  inside a transaction that holds a shared lock; or a helper creates threads or files without a bound (#327, #362,
+  #499, #503).
+- **A rejection wider or narrower than its cause.** An item is rejected for an error that is not its own content (a
+  hub state, a database or an infrastructure error must fail the call instead), or a rejection leaves the two sides
+  in different states without the state the other side needs to reconcile (#326, #332, #355).
+- **An automatic write on uncertain data.** The platform writes something by itself (a name, a cleanup, a skip of a
+  report) where its data is incomplete, unreadable, pending or evicted. Absence from a verified projection does not
+  prove absence (#337, #338, #341, #401).
+- **A side effect before the preparation is complete.** An action of several parts starts its first side effect
+  (an upload, a send, taking work items) before every part is prepared, or does not put back what it took when it
+  ends early (#373, #494).
+- **A double that drifts from the real tool.** A change to how an adapter talks to an external program or service
+  does not change its double in the same pull request, or the double does not reproduce the behavior the change
+  relies on (screen redraws, redirects, keychain answers, pool sizes) (#236, #271, #293, #313).
+- **A background import without a catch.** A dynamic `import()` the web client starts without awaiting it has no
+  rejection handler (#368).
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement. Each of these is a defect:
