@@ -16,7 +16,9 @@ Not a store of its own: it joins two verified sources here.
 Entries come oldest first: `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}` - `actor`
 the person's name from the member directory (for an agent account the name of its person), `by_agent` for an agent
 account or a main agent or subagent, `field_id` the custom field's ID (None otherwise), `source` `audit` or `event`.
-A person is shown by name where the directory has one, a topic by its name, a choice by its option's label.
+A person is shown by name where the directory has one, a topic by its name, a choice by its option's label. The other
+task of a link is shown by its ID when this user reads it, `unreadable` after the hub's `404`, and `unchecked` beyond
+the `READS_MAX` tasks one history asks about (`links_checked: false`).
 """
 
 from __future__ import annotations
@@ -45,7 +47,10 @@ NOT_RECORDED = "not recorded"
 READS_MAX = 50
 """The most other tasks of links one history asks the hub about."""
 UNREADABLE = "unreadable"
-"""The other task of a link this user cannot read: never its ID."""
+"""The other task of a link this user cannot read (the hub answered `404`): never its ID."""
+UNCHECKED = "unchecked"
+"""The other task of a link beyond the `READS_MAX` tasks asked about: not known to be readable, so never its ID; the
+history says so with `links_checked: false`."""
 LOCKED = customfields.LOCKED
 AGENT_ACTORS = ("main_agent", "subagent")
 PLAIN = {"status": "status", "urgency": "urgency", "assignee_id": "person", "topic_id": "topic"}
@@ -77,6 +82,7 @@ class Join:
     def __init__(self, account: Account, org: str) -> None:
         self.account = account
         self.reads: dict[str, bool] = {}
+        self.links_checked = True
         self.state = account.org_log(org).state
         self.people = tickets.person_names(account, org)
         self.topics = tickets.topics(account, org)
@@ -172,18 +178,22 @@ class Join:
                 current[key] = detail[key]
 
     def link_row(self, at: object, actor: dict[str, Any], detail: Mapping[str, Any], linked: bool) -> None:
-        """A `task.link`/`task.unlink` row, the other task `unreadable` when this user cannot read it."""
+        """A `task.link`/`task.unlink` row, the other task `unreadable` when this user cannot read it and `unchecked`
+        when it was not asked about."""
         kind, direction, other = detail.get("kind"), detail.get("direction"), detail.get("other_task_id")
         relation = SEEN_IN.get(str(kind), kind) if direction == "in" else kind
-        shown = other if isinstance(other, str) and self.readable(other) else UNREADABLE
+        seen = self.readable(other) if isinstance(other, str) else False
+        shown = other if seen else UNCHECKED if seen is None else UNREADABLE
         link = {"link_id": detail.get("link_id"), "relation": relation, "task_id": shown}
         self.add(at, actor, "link", (None, link) if linked else (link, None), source="audit")
 
-    def readable(self, task: str) -> bool:
-        """Whether this user reads the task (`GET /v1/tasks/{task}`; a `404` means no), asked once per task and for at
-        most `READS_MAX` tasks of one history, as the web; beyond that a task counts as unreadable (never its ID)."""
+    def readable(self, task: str) -> bool | None:
+        """Whether this user reads the task (`GET /v1/tasks/{task}`; only a `404` means no), asked once per task and
+        for at most `READS_MAX` tasks of one history, as the web; beyond that it is not known (None, and
+        `links_checked` false)."""
         if task not in self.reads and len(self.reads) >= READS_MAX:
-            return False
+            self.links_checked = False
+            return None
         if task not in self.reads:
             try:
                 task_row(self.account, task)
@@ -289,6 +299,7 @@ def task_history(account: Account, task: str) -> dict[str, Any]:
         "wg_id": wg,
         "entries": join.sorted(),
         "complete": complete,
+        "links_checked": join.links_checked,
         "read_back_to": read_back_to,
         "unverified": unverified,
     }

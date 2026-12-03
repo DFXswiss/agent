@@ -5,6 +5,7 @@ either task, the refusals of an older hub and the entries of the history."""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -82,6 +83,45 @@ def test_newest_views_keep_the_owner() -> None:
     for newest in ({"ref": A, "author": "ada", "locked": True}, {"ref": A, "author": "ada", "body": {"name": "x"}}):
         held = taskviews.newest_views([*events, newest], same)
         assert (held[A]["name"], held[A]["locked"]) == ("Renamed", True)
+
+
+def test_view_owners_through_the_rule_of_the_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`views` with two real authors and the person rule of the organization's log: the first author of a view owns
+    it, the owner's agent account counts as the owner, another member's or an unknown author's event is ignored, and
+    `mine` is the reading user's own."""
+    ada, ada_agent, bob, device = (uuid7() for _ in range(4))
+
+    class State:
+        def __init__(self) -> None:
+            self.principals = {ada: "user", ada_agent: "agent", bob: "user"}
+
+        @staticmethod
+        def acting(principal: str) -> str:
+            return ada if principal == ada_agent else principal
+
+    events = [
+        {"ref": A, "author": ada, "body": {**VIEW, "name": "Ada's"}},
+        {"ref": A, "author": bob, "body": {**VIEW, "name": "Taken over"}},
+        {"ref": A, "author": ada_agent, "body": {**VIEW, "name": "By Ada's agent"}},
+        {"ref": A, "author": device, "body": {**VIEW, "name": "By a device"}},
+        {"ref": B, "author": bob, "body": {**VIEW, "name": "Bob's", "shared": False}},
+    ]
+    monkeypatch.setattr(taskviews, "new_kind_events", lambda *_args: events)
+    monkeypatch.setattr(taskviews, "open_item", lambda *args, **_kwargs: args[3])
+
+    def account(user: str) -> Any:
+        return SimpleNamespace(
+            user_id=user, org_log=lambda _org: SimpleNamespace(state=State()), keys=lambda _org: None
+        )
+
+    as_ada = taskviews.views(account(ada), C)
+    assert {ref: (view["name"], view["owner_id"], view["mine"]) for ref, view in as_ada.items()} == {
+        A: ("By Ada's agent", ada, True),
+        B: ("Bob's", bob, False),
+    }
+    as_bob = taskviews.views(account(bob), C)
+    assert (as_bob[A]["mine"], as_bob[B]["mine"]) == (False, True)
+    assert set(taskviews.listed(as_ada)) == {A}  # Bob's private view is not listed for Ada
 
 
 def test_listing_and_finding_views() -> None:
@@ -354,6 +394,33 @@ def test_parse_file() -> None:
     assert taskimport.columns_of([{"a": "1", "b": ""}, {"b": "", "c": ""}]) == ["a", "b", "c"]
 
 
+def test_the_forms_of_an_import_file(tmp_path: Path) -> None:
+    """The delimiter told by the header line, a header-only file, German status words, an empty repository cell and a
+    field named like a standard column (`field:<name>`)."""
+    assert taskimport.delimiter("a;b;c\n1;2;3") == ";"
+    assert taskimport.delimiter("a\tb\n1\t2") == "\t"
+    assert taskimport.delimiter('"x;y",b\n') == ","  # a delimiter inside quotes does not count
+    assert taskimport.delimiter("title\n") == ","
+    assert taskimport.parse_table("x.csv", "title;ID\nA;1\n") == (["title", "ID"], [{"title": "A", "ID": "1"}])
+    assert taskimport.parse_table("x.csv", "title\tID\n") == (["title", "ID"], [])  # the columns of a header-only file
+    assert taskimport.parse_table("x.json", '[{"a": "1"}]') == (["a"], [{"a": "1"}])
+    path = tmp_path / "only.csv"
+    path.write_text("title;Nope\n", encoding="utf-8")
+    assert taskimport.read_table(str(path)) == (["title", "Nope"], [])
+    known: Any = SimpleNamespace(people={}, account=SimpleNamespace(user_id="u1"))
+    words = (("In Arbeit", "inProgress"), ("BEGONNEN", "inProgress"), ("offen", "todo"), ("Erledigt", "completed"))
+    for word, status in words:
+        assert taskimport.plain_cell(known, "status", word) == ("status", status), word
+    # a field named like a standard column: the column keeps its name, the field is reached as field:<name>
+    status_field = {"id": F2, "name": "Status", "type": "text"}
+    mapped = taskimport.mapped_columns(["status", "field:Status"], [status_field], taskimport.Options())
+    assert mapped == {"status": "status", "field:Status": f"field:{F2}"}
+    assert taskimport.mapped_columns(["Zustand"], [status_field], taskimport.Options(mapping=("Zustand=field:status",)))
+    _refused("map_invalid", taskimport.mapped_columns, ["X"], [], taskimport.Options(mapping=("X=field:nope",)))
+    # the topic's only unique field is the key: the file must have its column
+    _refused("key_column_missing", taskimport.key_field, FIELDS, None, {"Title": "title"})
+
+
 def test_read_file(tmp_path: Path) -> None:
     path = tmp_path / "tasks.csv"
     path.write_bytes(b"\xef\xbb\xbf" + "title\nÄ\n".encode())
@@ -401,7 +468,6 @@ def test_columns_and_key() -> None:
         _refused("map_invalid", taskimport.mapped_columns, ["Kürzel"], FIELDS, taskimport.Options(mapping=(wrong,)))
     assert taskimport.key_field(FIELDS, None, mapped) == F1
     assert taskimport.key_field(FIELDS, "id", mapped) == F1
-    assert taskimport.key_field(FIELDS, None, {"Title": "title"}) is None
     assert taskimport.key_field([*FIELDS, {**FIELDS[0], "id": C, "name": "Other"}], None, mapped) is None
     _refused("key_invalid", taskimport.key_field, FIELDS, "Severity", mapped)
     _refused("key_invalid", taskimport.key_field, [{**FIELDS[0], "archived": True}], "ID", mapped)
@@ -579,6 +645,7 @@ def _join() -> taskhistory.Join:
     join.entries = []
     join.account = Hub({**_tasks(B), ("GET", f"/v1/tasks/{C}"): _missing()})  # type: ignore[assignment]
     join.reads = {}
+    join.links_checked = True
     return join
 
 
@@ -710,10 +777,21 @@ def test_the_history_asks_about_at_most_fifty_other_tasks() -> None:
     join = _join()
     join.reads = {uuid7(): True for _ in range(taskhistory.READS_MAX)}
     assert taskhistory.READS_MAX == 50
-    assert join.readable(B) is False  # not asked: counted as unreadable
+    # beyond the bound: not asked, not known (never its ID), and the history says so
+    assert (join.links_checked, join.readable(B), join.links_checked) == (True, None, False)
     assert join.account.calls == []  # type: ignore[attr-defined]
     known = next(iter(join.reads))
     assert join.readable(known) is True
+    # the link rows: unchecked beyond the bound, unreadable only after a 404
+    join.link_row("2026-12-01T10:00:00.000Z", {}, {"link_id": A, "kind": "relates", "other_task_id": B}, True)
+    join.reads = {}
+    join.link_row("2026-12-01T10:01:00.000Z", {}, {"link_id": A, "kind": "relates", "other_task_id": C}, False)
+    join.link_row("2026-12-01T10:02:00.000Z", {}, {"link_id": A, "kind": "relates", "other_task_id": 3}, False)
+    assert [entry["new"] or entry["old"] for entry in join.sorted()] == [
+        {"link_id": A, "relation": "relates", "task_id": "unchecked"},
+        {"link_id": A, "relation": "relates", "task_id": "unreadable"},
+        {"link_id": A, "relation": "relates", "task_id": "unreadable"},
+    ]
 
 
 def _event(seq: int, kind: str, body: dict[str, Any] | None, author: str = "u1") -> dict[str, Any]:

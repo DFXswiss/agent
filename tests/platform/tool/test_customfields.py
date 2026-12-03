@@ -15,7 +15,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.reader import Tail
 from agent_runner.crypto.ids import uuid7
 
-F1, F2, F3, O1, O2, L1, L2 = (uuid7() for _ in range(7))
+F1, F2, F3, O1, O2, O3, L1, L2 = (uuid7() for _ in range(8))
 
 
 def _reason(error: pytest.ExceptionInfo[PlatformError]) -> object:
@@ -115,6 +115,16 @@ def test_newest_definitions_and_values() -> None:
     # both keys are required (`body_task_fields`)
     assert cf.stored_values({"values": {}}) is None
     assert cf.stored_values({"labels": []}) is None
+    # the value forms of the contract: integer, text (an option ID, a text, a date), option IDs, boolean
+    every_form = {F1: 3, F2: "SEC-1", F3: [O1, O2], O1: True, O2: -(2**53 - 1)}
+    assert cf.stored_values({"values": every_form, "labels": []}) == cf.Stored(every_form, [])
+    for wrong in (2**53, 1.5, None, {"a": 1}, "", "a\nb", "x" * 1001, ["x"], [O1] * 101, [{"id": O1}]):
+        assert cf.stored_values({"values": {F1: wrong}, "labels": []}) is None, wrong
+    assert cf.stored_values({"values": {uuid7(): 1 for _ in range(cf.VALUES_MAX + 1)}, "labels": []}) is None
+    assert cf.stored_values({"values": {}, "labels": [uuid7() for _ in range(cf.LABELS_MAX + 1)]}) is None
+    # a malformed value never breaks the view or a filter
+    assert cf.display({**PHASE, "type": "multi"}, [O1, 3]) == ["Analyse", 3]
+    assert not cf.matches_rule({"options": [O1]}, [{"id": O1}])
     too_many = {uuid7(): 1 for _ in range(cf.VALUES_MAX + 1)}
     _refused("values_too_many", cf.write, None, ("o", "w", "t"), too_many, [])
 
@@ -148,10 +158,11 @@ def _values_hub(monkeypatch: pytest.MonkeyPatch, reads: list[tuple[object, objec
 
 def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-086: a few tasks are read each on its own, newest first; more are read from the newest event of the
-    workgroup back until every asked task has its newest one; the bound ends with `scan_incomplete`."""
+    workgroup back until every asked task has its newest one; beyond the bound the rest one by one. A newest one that
+    does not fit makes the task locked-like (`INVALID`), never one of its older ones."""
     reads: list[tuple[object, object]] = []
     values = _values_hub(monkeypatch, reads)
-    assert values.of([TA, TB, TD]) == {TA: cf.Stored({F1: 3}, []), TB: cf.Stored({F1: 2}, [L1]), TD: cf.EMPTY}
+    assert values.of([TA, TB, TD]) == {TA: cf.Stored({F1: 3}, []), TB: cf.Stored({F1: 2}, [L1]), TD: cf.INVALID}
     # A: its newest at once; B: the newest does not verify, the next older one is read
     assert reads == [(TA, None), (TB, None), (TB, 5), (TD, None)]
     # a list reads in bulk: pages of the workgroup, never a request per task
@@ -172,11 +183,13 @@ def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) 
     assert (scanned.done, scanned.read) == (True, 6)
     assert scanned.of(["later"]) == {"later": cf.EMPTY}  # read to the start already: nothing more to read
     assert scanned.read == 6
+    # beyond the bound no cut-off: the tasks still needed are read one by one
     monkeypatch.setattr(cf, "READ_MAX", 2)
-    with pytest.raises(PlatformError) as error:
-        _values_hub(monkeypatch, []).of([TA, TB, "other"])
-    assert (error.value.code, error.value.fields) == ("invalid_argument", {"reason": "scan_incomplete", "read": 2})
-    assert "narrow the command" in str(error.value.to_json()["next"])
+    bounded_reads: list[tuple[object, object]] = []
+    bounded = _values_hub(monkeypatch, bounded_reads).of([TA, TB, "other"])
+    assert bounded == {TA: cf.Stored({F1: 3}, []), TB: cf.Stored({F1: 2}, [L1]), "other": cf.EMPTY}
+    assert bounded_reads[:2] == [(None, None), (None, 6)]
+    assert [task for task, _before in bounded_reads[2:]] == [TA, TB, TB, "other"]
 
     def older(*_args: Any, **_kwargs: Any) -> Tail:
         raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
@@ -528,6 +541,66 @@ def test_a_writer_builds_on_the_newest_definitions(monkeypatch: pytest.MonkeyPat
     opened.append({"ref": topic, "locked": True})
     _refused("definitions_locked", cf.writable_definitions, None, "o", topic)
     assert cf.definitions(None, "o") == {topic: [SEVERITY]}  # type: ignore[arg-type]
+
+
+TOPIC = uuid7()
+
+
+def _definitions_hub(monkeypatch: pytest.MonkeyPatch, reads: list[list[dict[str, Any]]]) -> list[Any]:
+    """The definitions of `TOPIC` as each read answers them (the last one again for any further read); the posted
+    bodies are recorded."""
+    answers = iter(reads)
+    last: list[list[dict[str, Any]]] = []
+
+    def opened(*_args: Any) -> list[Any]:
+        last[:] = [next(answers, last[0] if last else [])]
+        return [{"ref": TOPIC, "body": {"fields": last[0]}}]
+
+    posted: list[Any] = []
+    monkeypatch.setattr(cf, "_opened_definitions", opened)
+    monkeypatch.setattr(cf, "_topic_name", lambda *_args: "Security")
+    monkeypatch.setattr(cf, "seal", lambda *args, **_kwargs: args[4])
+    monkeypatch.setattr(cf, "posted", lambda _account, event: posted.append(event["fields"]))
+    return posted
+
+
+def test_a_change_of_definitions_keeps_a_concurrent_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`topic field edit|add` read the newest definitions again right before writing and apply only their own change
+    to them, by IDs: a field or option another writer added in between stays."""
+    org, topic = uuid7(), TOPIC
+    concurrent = {**PHASE, "options": [*PHASE["options"], {"id": O3, "label": "Review"}]}
+    posted = _definitions_hub(monkeypatch, [[SEVERITY, PHASE], [SEVERITY, concurrent, KEY]])
+    change = cf.FieldChange(rename_options=("Analyse=Analysis",))
+    edited = cf.field_edit(None, org, topic, "Phase", change)  # type: ignore[arg-type]
+    assert [option["label"] for option in edited["field"]["options"]] == ["Analysis", "Fix", "Review"]
+    renamed = [{"id": O1, "label": "Analysis"}, *concurrent["options"][1:]]
+    assert posted == [[SEVERITY, {**concurrent, "options": renamed}, KEY]]
+    # the field was removed in between (only by a broken writer): nothing is posted
+    posted = _definitions_hub(monkeypatch, [[SEVERITY, PHASE], [SEVERITY]])
+    _refused("field_unknown", cf.field_edit, None, org, topic, "Phase", change)
+    assert posted == []
+    # a new field is added to the definitions read again
+    posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
+    added = cf.field_add(None, org, topic, cf.FieldSpec(name="Due", type="date"))  # type: ignore[arg-type]
+    assert [field["name"] for field in posted[0]] == ["Severity", "ID", "Due"]
+    assert added["field"]["name"] == "Due"
+
+
+def test_unique_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`topic field edit --unique|--not-unique`: only a text field may be unique (the web's switch)."""
+    org, topic = uuid7(), TOPIC
+    plain = {**KEY, "id": F3, "name": "Code"}
+    del plain["unique"]
+    _definitions_hub(monkeypatch, [[SEVERITY, plain]])
+    on = cf.field_edit(None, org, topic, "Code", cf.FieldChange(unique=True))  # type: ignore[arg-type]
+    assert on["field"]["unique"] is True
+    posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
+    off = cf.field_edit(None, org, topic, "ID", cf.FieldChange(unique=False))  # type: ignore[arg-type]
+    assert "unique" not in off["field"]
+    assert posted == [[SEVERITY, {key: value for key, value in KEY.items() if key != "unique"}]]
+    posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
+    _refused("unique_invalid", cf.field_edit, None, org, topic, "Severity", cf.FieldChange(unique=True))
+    assert posted == []
 
 
 def test_the_definitions_are_read_in_the_organization(monkeypatch: pytest.MonkeyPatch) -> None:

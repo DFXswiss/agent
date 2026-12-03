@@ -25,7 +25,7 @@ typed parsing from the command line (`task edit|capture --field`) and their view
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -54,7 +54,7 @@ PER_TASK = 10
 """Up to this many tasks the values are read task by task (`Values`)."""
 VALUES_PAGE = 200
 READ_MAX = 20_000
-"""The most `task.fields` events one scan reads before it stops with `scan_incomplete` (ADR-086)."""
+"""The most `task.fields` events one scan reads in pages before it reads the tasks still needed one by one."""
 INTEGER_MAX = 2**53 - 1
 YES = ("yes", "ja", "true")
 NO = ("no", "nein", "false")
@@ -309,7 +309,7 @@ def field_add(account: Account, org: str, topic: str, spec: FieldSpec) -> dict[s
     uuid_argument(org)
     name = _topic_name(account, org, uuid_argument(topic))
     field = new_field(spec)
-    fields = _post_definitions(account, org, topic, [*writable_definitions(account, org, topic), field])
+    fields = _fresh_change(account, org, topic, lambda fresh: [*fresh, field])
     return {"org_id": org, "topic_id": topic, "topic": name, "field": field, "fields": fields}
 
 
@@ -329,6 +329,8 @@ class FieldChange:
     archive_options: tuple[str, ...] = ()
     unarchive_options: tuple[str, ...] = ()
     archived: bool | None = None
+    unique: bool | None = None
+    """`--unique`/`--not-unique` of a text field (as the web's switch; another type is `unique_invalid`)."""
 
     def empty(self) -> bool:
         return self == FieldChange()
@@ -380,23 +382,41 @@ def changed_field(field: Mapping[str, Any], change: FieldChange) -> dict[str, An
     _change_options(options, change)
     if options or field.get("type") in CHOICES:
         found["options"] = options
-    if change.archived is not None:
-        found.pop("archived", None)
-        if change.archived:
-            found["archived"] = True
+    for key, flag in (("archived", change.archived), ("unique", change.unique)):
+        if flag is not None:
+            found.pop(key, None)
+            if flag:
+                found[key] = True
     return found
+
+
+def _fresh_change(
+    account: Account, org: str, topic: str, change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Posts `change` applied to the topic's newest definitions read again right before writing: a field or option
+    another writer added meanwhile is kept (everything goes by IDs), only the requested change is applied."""
+    return _post_definitions(account, org, topic, change(writable_definitions(account, org, topic)))
 
 
 def field_edit(account: Account, org: str, topic: str, ref: str, change: FieldChange) -> dict[str, Any]:
     """`topic field edit`: a changed field of the topic (renamed, other bounds, options added, renamed or archived,
-    the field archived or back); never removes anything."""
+    the field archived or back, unique or not); never removes anything. The change is checked on the definitions read
+    first and applied to those read again right before writing (`_fresh_change`)."""
     uuid_argument(org)
     name = _topic_name(account, org, uuid_argument(topic))
-    current = writable_definitions(account, org, topic)
-    target = find_field(current, ref)
-    field = changed_field(target, change)
-    fields = _post_definitions(account, org, topic, [field if f["id"] == target["id"] else f for f in current])
-    return {"org_id": org, "topic_id": topic, "topic": name, "field": checked_field(field), "fields": fields}
+    target = find_field(writable_definitions(account, org, topic), ref)
+    checked_field(changed_field(target, change))  # refused early, before anything is read again
+
+    def apply(fresh: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        current = next((field for field in fresh if field["id"] == target["id"]), None)
+        if current is None:
+            raise invalid("field_unknown")
+        changed = changed_field(current, change)
+        return [changed if field["id"] == target["id"] else field for field in fresh]
+
+    fields = _fresh_change(account, org, topic, apply)
+    field = next(found for found in fields if found["id"] == target["id"])
+    return {"org_id": org, "topic_id": topic, "topic": name, "field": field, "fields": fields}
 
 
 # --- values ---
@@ -409,17 +429,36 @@ class Stored:
     values: dict[str, Any]
     labels: list[str]
     locked: bool = False
+    invalid: bool = False
+    """The newest one opened but does not fit the contract: treated like a locked one (shown as locked, never
+    overwritten from an older one)."""
 
 
 EMPTY = Stored({}, [])
+INVALID = Stored({}, [], locked=True, invalid=True)
+
+
+def stored_value(value: object) -> bool:
+    """Whether a value has a form of `body_task_fields`: an integer within ±(2^53 - 1), a text of 1-1000 characters on
+    one line (an option ID, a text or a date), at most `OPTIONS_MAX` option IDs, or a boolean."""
+    if isinstance(value, bool) or _integer(value):
+        return True
+    if isinstance(value, str):
+        return TEXT_RE.fullmatch(value) is not None
+    return isinstance(value, list) and len(value) <= OPTIONS_MAX and all(is_uuid7(item) for item in value)
 
 
 def stored_values(body: Mapping[str, Any]) -> Stored | None:
-    """The values and labels of an opened `task.fields` body, None when it does not fit."""
+    """The values and labels of an opened `task.fields` body, None when it does not fit the contract (keys, value
+    types and bounds)."""
     values, labels = body.get("values"), body.get("labels")  # both required (`body_task_fields`)
     if not isinstance(values, dict) or not isinstance(labels, list):
         return None
-    if not all(is_uuid7(key) for key in values) or not all(is_uuid7(label) for label in labels):
+    if len(values) > VALUES_MAX or len(labels) > LABELS_MAX:
+        return None
+    if not all(is_uuid7(key) and stored_value(value) for key, value in values.items()):
+        return None
+    if not all(is_uuid7(label) for label in labels):
         return None
     return Stored(dict(values), list(labels))
 
@@ -427,14 +466,14 @@ def stored_values(body: Mapping[str, Any]) -> Stored | None:
 class Values:
     """The newest `task.fields` of tasks of one workgroup, read only as far as needed (the bounded scan of ADR-086).
 
-    For at most `PER_TASK` tasks each task is read on its own (hub filter `task`, newest first, until one event opens
-    or fits) - unless `bulk` (the lists, a view and the uniqueness scan: a few pages instead of a request per task,
-    which the hub's rate limit would refuse). For more, or with `bulk`, the workgroup's `task.fields` are read newest
-    first, a page of `VALUES_PAGE` at a time, until every asked task has its newest one or the start is reached; the
-    first event of a task seen is its newest. Beyond
-    `READ_MAX` events read it stops (`invalid_argument`, reason `scan_incomplete`) instead of answering with values it
-    did not see. What was read is kept for the next question (`read` counts the events). An older hub that refuses the
-    kind has none."""
+    For at most `PER_TASK` tasks each task is read on its own (hub filter `task`, newest first, until one event opens;
+    a newest one that does not fit makes the task locked-like, `INVALID`) - unless `bulk` (the lists, a view and the
+    uniqueness scan: a few pages instead of a request per task, which the hub's rate limit would refuse). For more, or
+    with `bulk`, the workgroup's `task.fields` are read newest first, a page of `VALUES_PAGE` at a time, until every
+    asked task has its newest one or the start is reached; the first event of a task seen is its newest. Beyond
+    `READ_MAX` events the tasks still needed are read one by one instead (no cut-off, ADR-455 section 2); only a hub
+    error stops it. What was read is kept for the next question (`read` counts the events). An older hub that refuses
+    the kind has none."""
 
     def __init__(self, account: Account, org: str, wg: str, bulk: bool = False) -> None:
         self.account, self.org, self.wg, self.bulk = account, org, wg, bulk
@@ -451,7 +490,8 @@ class Values:
         if opened.get("locked"):
             return str(opened["task"]), Stored({}, [], locked=True)
         stored = stored_values(_body(opened))
-        return None if stored is None else (str(opened["task"]), stored)
+        # a newest one that does not fit is never passed over for an older one: the task is then locked-like
+        return str(opened["task"]), INVALID if stored is None else stored
 
     def _page(self, query: dict[str, str], before: int | None) -> Tail:
         try:
@@ -478,7 +518,9 @@ class Values:
         missing = [task for task in wanted if task not in self.found]
         while missing and not self.done:
             if self.read >= READ_MAX:
-                raise PlatformError("invalid_argument", reason="scan_incomplete", read=self.read)
+                # no cut-off (ADR-455 section 2): the tasks still needed are read one by one (hub filter `task`)
+                self.found.update({task: self._one(task) for task in missing})
+                return
             tail = self._page({"kinds": VALUES_KIND}, self.before)
             self.read += len(tail.items)
             for item in reversed(tail.items):
@@ -596,7 +638,7 @@ def display(field: Mapping[str, Any] | None, value: object) -> object:
         return value
     labels = {option["id"]: option["label"] for option in field.get("options", [])}
     if isinstance(value, list):
-        return [labels.get(item, item) for item in value]
+        return [labels.get(item, item) if isinstance(item, str) else item for item in value]
     return labels.get(value, value) if isinstance(value, str) else value
 
 
@@ -728,7 +770,7 @@ def matches_rule(rule: Mapping[str, Any], value: object) -> bool:
         day = value if isinstance(value, str) and _date(value) is not None else None
         checks.append(day is not None and rule.get("from", day) <= day <= rule.get("to", day))
     if "options" in rule:
-        held = set(value) if isinstance(value, list) else {value}
+        held = {item for item in (value if isinstance(value, list) else [value]) if isinstance(item, str)}
         checks.append(bool(held & set(rule["options"])))
     if "text" in rule:
         checks.append(isinstance(value, str) and folded(rule["text"]) in folded(value))
@@ -859,6 +901,7 @@ def _edit(account: Account, args: Any, context: Context) -> dict[str, Any]:
         archive_options=tuple(args.archive_option or ()),
         unarchive_options=tuple(args.unarchive_option or ()),
         archived=True if args.archive else False if args.unarchive else None,
+        unique=True if args.unique else False if args.not_unique else None,
     )
     return field_edit(account, args.org, args.topic, args.field, change)
 
@@ -921,3 +964,8 @@ def register(tree: Tree) -> None:
     state = sub.add_mutually_exclusive_group()
     state.add_argument("--archive", action="store_true", help="archive the field (its values stay)")
     state.add_argument("--unarchive", action="store_true", help="offer the archived field again")
+    unique = sub.add_mutually_exclusive_group()
+    unique.add_argument(
+        "--unique", action="store_true", help="a text field whose value no two tasks of the topic share"
+    )
+    unique.add_argument("--not-unique", action="store_true", help="a text field whose value tasks may share again")

@@ -21,9 +21,17 @@ closes the task as usual) and `task.fields` (custom field values and labels).
   failed row's number with its reasons) and writes nothing.
 - **Idempotent on a unique field** (`--key <field name>`, default the topic's only unique text field): a row whose key a
   task of the topic holds updates that task - only the columns of the file, only where they differ - instead of
-  creating one; re-running the same file changes nothing. A row without a key value is an error (`key_empty`). A new
-  task gets its values (the key among them) right after it is created and before its status, so a run that fails in
-  between finds it again. Without a key field every row creates a task.
+  creating one; re-running the same file changes nothing. A row without a key value is an error (`key_empty`), a file
+  without the key column while the topic has its one unique field is `key_column_missing`. A new task gets its values
+  (the key among them) right after it is created and before its status. Without a key field every row creates a task.
+- **Writes** are repeated after a `429` or `5xx` (at most `RETRIES` times, waiting the hub's `Retry-After`); a write
+  that still fails stops the run with `stopped_at_row`, `rows_done` and, when the task was created before its values,
+  `orphan_task_id`. The next run completes such an orphan: an imported task of the topic in this workgroup without a
+  key value whose title is the row's is found as if by its key.
+- **More of the file**: the CSV delimiter (`,`, `;` or a tab) is told by the header line; a header-only file still
+  checks its columns; a custom field named like a standard column (`status`, `title`) is reached as `field:<name>`
+  (header or `--map`); an empty `repo` cell clears repository and organisation; statuses also `In Arbeit`,
+  `Begonnen`, `Offen`, `Erledigt` (any case).
 """
 
 from __future__ import annotations
@@ -31,17 +39,19 @@ from __future__ import annotations
 import csv
 import io
 import json
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from urllib.parse import urlencode
 
 from agent_platform import customfields, labels, tickets
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import post_event, seal, uuid_argument
+from agent_platform.eventio import post_event, rows_of, seal, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import uuid7
@@ -53,9 +63,12 @@ STATUS_WORDS = {
     "offen": "todo",
     "inprogress": "inProgress",
     "in progress": "inProgress",
+    "in arbeit": "inProgress",
+    "begonnen": "inProgress",
     "completed": "completed",
     "erledigt": "completed",
 }
+"""The status words of a cell, compared folded (any case)."""
 ROWS_MAX = 5000
 ACTIONS = ("create", "update", "unchanged", "error")
 
@@ -78,8 +91,23 @@ def _cell(value: object) -> str:
     raise invalid("file_invalid")
 
 
-def parse_file(name: str, text: str) -> list[dict[str, str]]:
-    """The rows of a CSV or JSON file (module docstring) as column -> text."""
+DELIMITERS = (",", ";", "\t")
+"""The delimiters of a CSV file, told apart by its header line (a spreadsheet of another locale writes `;`)."""
+
+
+def delimiter(text: str) -> str:
+    """The delimiter of a CSV text: the one of `DELIMITERS` its first line holds most often outside quotes (`,` when
+    none or a tie with `,`)."""
+    line = text.split("\n", 1)[0]
+    outside = "".join(part for index, part in enumerate(line.split('"')) if index % 2 == 0)
+    counts = {mark: outside.count(mark) for mark in DELIMITERS}
+    best = max(DELIMITERS, key=lambda mark: counts[mark])  # the first of a tie: `,` before `;` before a tab
+    return best if counts[best] else ","
+
+
+def parse_table(name: str, text: str) -> tuple[list[str], list[dict[str, str]]]:
+    """The columns and the rows of a CSV or JSON file (module docstring), each row column -> text; a CSV file of only a
+    header row still names its columns."""
     if name.lower().endswith(".json"):
         try:
             data = json.loads(text)
@@ -88,11 +116,12 @@ def parse_file(name: str, text: str) -> list[dict[str, str]]:
         if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
             raise invalid("file_invalid")
         rows = [{str(key): _cell(value) for key, value in item.items()} for item in data]
+        columns = columns_of(rows)
     else:
-        reader = csv.DictReader(io.StringIO(text))
-        header = list(reader.fieldnames or [])
-        for position, column in enumerate(header, start=1):
-            if column in header[: position - 1]:  # a second column of one name would hide the first
+        reader = csv.DictReader(io.StringIO(text), delimiter=delimiter(text))
+        columns = list(reader.fieldnames or [])
+        for position, column in enumerate(columns, start=1):
+            if column in columns[: position - 1]:  # a second column of one name would hide the first
                 raise PlatformError("invalid_argument", reason="column_duplicate", column=position)
         rows = []
         for item in reader:
@@ -101,15 +130,25 @@ def parse_file(name: str, text: str) -> list[dict[str, str]]:
             rows.append({str(key): value or "" for key, value in item.items()})
     if len(rows) > ROWS_MAX:
         raise invalid("file_too_large")
-    return rows
+    return columns, rows
 
 
-def read_file(path: str) -> list[dict[str, str]]:
+def parse_file(name: str, text: str) -> list[dict[str, str]]:
+    """The rows of a CSV or JSON file (`parse_table`)."""
+    return parse_table(name, text)[1]
+
+
+def read_table(path: str) -> tuple[list[str], list[dict[str, str]]]:
+    """The columns and rows of the file at `path` (UTF-8, a byte order mark allowed)."""
     try:
         text = Path(path).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         raise invalid("file_unreadable") from None
-    return parse_file(path, text)
+    return parse_table(path, text)
+
+
+def read_file(path: str) -> list[dict[str, str]]:
+    return read_table(path)[1]
 
 
 def columns_of(rows: Sequence[Mapping[str, str]]) -> list[str]:
@@ -140,8 +179,18 @@ def header(text: str) -> str:
     return folded(text).translate(UMLAUTS)
 
 
+FIELD_PREFIX = "field:"
+"""`field:<name>` (a header or a `--map` target) names a custom field explicitly: a field named like a standard column
+(`status`, `title`) is reached only so, the standard column keeps its name."""
+
+
 def _target(name: str, fields: Sequence[Mapping[str, Any]]) -> str | None:
-    """`name` (a header) as a standard column, a custom field (`field:<id>`) or an alias, None when it is none."""
+    """`name` (a header) as a standard column, a custom field (`field:<id>`; `field:<name>` explicitly) or an alias,
+    None when it is none."""
+    if name.startswith(FIELD_PREFIX):
+        wanted = name.removeprefix(FIELD_PREFIX).strip()
+        explicit = [item for item in fields if header(item["name"]) == wanted or item["id"] == wanted]
+        return f"field:{explicit[0]['id']}" if explicit else None
     if name in STANDARD:
         return name
     matches = [item for item in fields if header(item["name"]) == name or item["id"] == name]
@@ -178,7 +227,7 @@ def mapped_columns(columns: Sequence[str], fields: Sequence[Mapping[str, Any]], 
 
 def key_field(fields: Sequence[Mapping[str, Any]], key: str | None, mapped: Mapping[str, str]) -> str | None:
     """The ID of the key field: `key` (a unique text field of the topic whose column the file has), or the topic's only
-    unique text field when the file has its column; None without one."""
+    unique text field (`key_column_missing` when the file lacks its column); None when the topic has no single one."""
     unique = [item for item in fields if item.get("unique") and not item.get("archived")]
     targets = set(mapped.values())
     if key is not None:
@@ -188,7 +237,10 @@ def key_field(fields: Sequence[Mapping[str, Any]], key: str | None, mapped: Mapp
         if f"field:{chosen['id']}" not in targets:
             raise invalid("key_missing")
         return str(chosen["id"])
-    if len(unique) == 1 and f"field:{unique[0]['id']}" in targets:
+    if len(unique) == 1:
+        # the topic's only unique field is the key: a file without its column would create every task again
+        if f"field:{unique[0]['id']}" not in targets:
+            raise invalid("key_column_missing")
         return str(unique[0]["id"])
     return None
 
@@ -211,6 +263,11 @@ class Planned:
     action: str = "create"
     task_id: str | None = None
     changes: list[str] = field(default_factory=list)
+    """What an update changes, as the report names it (sealed fields, plaintext fields, custom field names, labels)."""
+    meta_changes: list[str] = field(default_factory=list)
+    """The sealed fields an update changes (`title`, `description`, `github_org`, `github_repo`)."""
+    plain_changes: list[str] = field(default_factory=list)
+    """The plaintext fields an update changes (`status`, `urgency`, `assignee_id`)."""
     custom: bool = False
     """An update changes custom field values or labels."""
 
@@ -229,6 +286,16 @@ class Known:
         self.labels = labels.labels(account, org)
         self.tasks = customfields.topic_tasks(account, org, topic)
         self.meta, self.meta_locked = tickets.meta_state(account, org, wg)
+
+    def imported(self, task: str) -> bool:
+        """Whether the task came from an import: its audit row `task.create` says `imported` (asked only for the few
+        tasks `orphans` considers)."""
+        query = urlencode({"task": task, "action": "task.create", "limit": "1"})
+        answer = self.account.call("GET", f"/v1/orgs/{segment(self.org)}/audit?{query}")
+        return any(
+            row.get("action") == "task.create" and isinstance(row.get("detail"), dict) and row["detail"].get("imported")
+            for row in rows_of(answer, "rows")
+        )
 
 
 def _reason(error: PlatformError) -> str:
@@ -305,6 +372,8 @@ def parse_row(
             elif target in SEALED:
                 value = repository(text, options.repo_owner) if target == "repo" else text
                 sealed[SEALED[target]] = value.strip()
+                if target == "repo" and not value.strip():
+                    sealed["github_org"] = ""  # an empty repository cell clears the organisation as well
             elif target == "labels":
                 planned.labels = label_names(context, text, options.create_labels)
             elif target.startswith("field:"):
@@ -341,23 +410,24 @@ def compare(context: Known, planned: Planned, held: tuple[dict[str, Any], custom
     row, stored = held
     task = str(row["task_id"])
     current = context.meta.get(task, {})
-    planned.changes = [name for name, value in planned.meta.items() if current.get(name, "") != value]
+    planned.meta_changes = [name for name, value in planned.meta.items() if current.get(name, "") != value]
     shown = {
         "status": tickets.status_of(row),
         "urgency": row.get("urgency") or "normal",
         "assignee_id": row.get("assignee_id"),
     }
-    planned.changes += [name for name, value in planned.plain.items() if shown[name] != value]
+    planned.plain_changes = [name for name, value in planned.plain.items() if shown[name] != value]
     custom = [context.by_id[key]["name"] for key, value in planned.values.items() if stored.values.get(key) != value]
     if planned.labels is not None:
         ids = label_ids(context, planned.labels)
         if None in ids or set(ids) != set(stored.labels):
             custom.append("labels")
     planned.custom = bool(custom)
-    planned.changes += custom
+    # the report names them together; the writes use the separate lists (a field may be named like a column)
+    planned.changes = [*planned.meta_changes, *planned.plain_changes, *custom]
     if stored.locked and (planned.values or planned.labels is not None):
         planned.fail("fields", "fields_locked")
-    if task in context.meta_locked and any(name in tickets.META_FIELDS for name in planned.changes):
+    if task in context.meta_locked and planned.meta_changes:
         planned.fail("meta", "meta_locked")
     planned.action = "update" if planned.changes else "unchanged"
 
@@ -385,6 +455,36 @@ def unique_texts(context: Known, item: Planned, unique: Sequence[Mapping[str, An
     return texts
 
 
+Held = tuple[str, dict[str, Any], customfields.Stored]
+
+
+def orphans(context: Known, item: Planned, key: str) -> list[Held]:
+    """The tasks a run stopped at before their key was written (`write`): imported tasks of the topic in this
+    workgroup without a value of the key field whose title is the row's (values this user opens)."""
+    title = item.meta.get("title")
+    return [
+        (wg, row, stored)
+        for wg, row, stored in context.tasks
+        if title
+        and wg == context.wg
+        and not stored.locked
+        and key not in stored.values
+        and context.meta.get(str(row.get("task_id")), {}).get("title") == title
+        and context.imported(str(row.get("task_id")))
+    ]
+
+
+def keyed(context: Known, item: Planned, key: str | None, texts: Mapping[str, str]) -> Held | None:
+    """The task the row's key finds (`key_ambiguous` when several hold it); without one, an orphan of a stopped run
+    with the row's title, which the row then completes."""
+    if key is None or key not in texts:
+        return None
+    found = holders(context, key, texts[key]) or orphans(context, item, key)
+    if len(found) > 1:
+        item.fail(context.by_id[key]["name"], "key_ambiguous")
+    return found[0] if len(found) == 1 else None
+
+
 def plan(
     context: Known, rows: Sequence[Mapping[str, str]], mapped: Mapping[str, str], options: Options, key: str | None
 ) -> list[Planned]:
@@ -402,14 +502,9 @@ def plan(
                 item.fail(context.by_id[field_id]["name"], "unique_duplicate")
                 del texts[field_id]
             seen.add((field_id, text))
-        held = None
         if key is not None and key in item.values and item.values[key] is None:
             item.fail(context.by_id[key]["name"], "key_empty")  # it would create a new task on every run
-        if key is not None and key in texts:
-            found = holders(context, key, texts[key])
-            if len(found) > 1:
-                item.fail(context.by_id[key]["name"], "key_ambiguous")
-            held = found[0] if len(found) == 1 else None
+        held = keyed(context, item, key, texts)
         for field_id, text in texts.items():
             others = [
                 row for _wg, row, _stored in holders(context, field_id, text) if held is None or row is not held[1]
@@ -439,6 +534,45 @@ def _label_map(context: Known, planned: Sequence[Planned]) -> dict[str, str]:
     return {**known, **labels.created(context.account, context.org, names.values())}
 
 
+RETRIES = 3
+"""How often a write of the import is repeated after a `429` or a `5xx` of the hub."""
+RETRY_WAIT_MAX_S = 30
+"""The longest wait before a repetition (the hub's `Retry-After`, else one second)."""
+
+
+def retry_wait(error: PlatformError) -> float | None:
+    """The seconds to wait before repeating a refused write (None: not to be repeated): a `429` or a `5xx`, waiting the
+    hub's `retry_after` (at most `RETRY_WAIT_MAX_S`)."""
+    status = error.fields.get("status")
+    if not isinstance(status, int) or not (status == 429 or status >= 500):
+        return None
+    after = error.fields.get("retry_after")
+    return float(min(after, RETRY_WAIT_MAX_S)) if isinstance(after, int) and after >= 0 else 1.0
+
+
+class Retrying:
+    """The account of the import's writes: a call refused with `429` or `5xx` is repeated up to `RETRIES` times
+    (each write is idempotent: a task, an event and the fields carry their own IDs or the full set)."""
+
+    def __init__(self, account: Account, sleep: Callable[[float], None] = time.sleep) -> None:
+        self._account, self._sleep = account, sleep
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._account, name)
+
+    def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
+        attempt = 0
+        while True:
+            try:
+                return self._account.call(method, path, body)
+            except PlatformError as error:
+                wait = retry_wait(error)
+                attempt += 1
+                if wait is None or attempt > RETRIES:
+                    raise
+                self._sleep(wait)
+
+
 def _create(context: Known, item: Planned, names: Mapping[str, str]) -> str:
     account, org, wg = context.account, context.org, context.wg
     task = uuid7()
@@ -449,6 +583,7 @@ def _create(context: Known, item: Planned, names: Mapping[str, str]) -> str:
         plain["assignee_id"] = item.plain["assignee_id"]
     meta = {name: value for name, value in item.meta.items() if value != ""}
     tickets.capture_request(account, (org, wg, task), meta, plain, True)
+    item.task_id = task  # created: a run that stops after this point names it (`orphan_task_id`)
     # the key first: a run that fails after this point finds the task again and updates it instead of a duplicate
     values = {key: value for key, value in item.values.items() if value is not None}
     found = [names[folded(name)] for name in item.labels or []]
@@ -466,24 +601,49 @@ def set_status(account: Account, task: str, status: str) -> None:
 
 def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
     account, org, wg, task = context.account, context.org, context.wg, str(item.task_id)
-    held = next((row, stored) for _wg, row, stored in context.tasks if row.get("task_id") == task)
-    changed = {name: item.meta[name] for name in tickets.META_FIELDS if name in item.changes}
+    changed = {name: item.meta[name] for name in item.meta_changes}
     if changed:
         # the task's own newest `task.meta`, read again: a locked one is refused, never merged over an older one
         merged = tickets.merged_meta(tickets.editable_meta(account, org, wg, task), changed)
         post_event(account, seal(account, org, (WG, wg), "task.meta", merged, wg=wg, task=task))
-    plain = {name: item.plain[name] for name in ("status", "urgency", "assignee_id") if name in item.changes}
+    plain = {name: item.plain[name] for name in item.plain_changes}
     if plain:
         tickets.answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", plain), task)
     if item.custom:
-        values = dict(held[1].values)
+        # read again right before the write: a value another writer set meanwhile is kept, only the file's columns
+        # change; values that cannot be opened (any more) are never overwritten
+        fresh = customfields.task_values(account, org, wg, [task])[task]
+        if fresh.locked:
+            raise invalid("fields_locked")
+        values = dict(fresh.values)
         for key, value in item.values.items():
             if value is None:
                 values.pop(key, None)
             else:
                 values[key] = value
-        found = held[1].labels if item.labels is None else [names[folded(name)] for name in item.labels]
+        found = fresh.labels if item.labels is None else [names[folded(name)] for name in item.labels]
         customfields.write(account, (org, wg, task), values, list(dict.fromkeys(found)))
+
+
+def write(context: Known, planned: Sequence[Planned], names: Mapping[str, str]) -> None:
+    """Writes the rows in order. A write that still fails after its repetitions stops the run with the hub's refusal and
+    what is known then: the row (`stopped_at_row`), the rows written (`rows_done`) and, for a new task created before
+    its values could be written, its ID (`orphan_task_id`; the next run finds it by its title and completes it)."""
+    done: list[int] = []
+    for item in planned:
+        try:
+            if item.action == "create":
+                _create(context, item, names)
+            elif item.action == "update":
+                _update(context, item, names)
+        except PlatformError as error:
+            orphan = item.task_id if item.action == "create" else None  # set once the task exists
+            stopped = PlatformError(error.code, **error.fields, stopped_at_row=item.row, rows_done=done)
+            if orphan is not None:
+                stopped.fields["orphan_task_id"] = orphan
+            stopped.detail = error.detail
+            raise stopped from None
+        done.append(item.row)
 
 
 def report(item: Planned, key: str | None) -> dict[str, Any]:
@@ -505,11 +665,11 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
     uuid_argument(topic)
     if topic not in tickets.topics(account, org):
         raise PlatformError("not_found", reason="topic_unknown")
-    rows = read_file(path)
+    columns, rows = read_table(path)
     if options.repo_owner is not None and tickets.GITHUB_ORG_RE.fullmatch(options.repo_owner) is None:
         raise invalid("github_org_invalid")
     context = Known(account, org, wg, topic)
-    mapped = mapped_columns(columns_of(rows), context.fields, options)
+    mapped = mapped_columns(columns, context.fields, options)
     key = key_field(context.fields, options.key, mapped)
     planned = plan(context, rows, mapped, options, key)
     counts = {action: sum(1 for item in planned if item.action == action) for action in ACTIONS}
@@ -522,12 +682,8 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
         raise PlatformError("invalid_argument", reason="rows_invalid", counts=counts, rows=failed)
     applied = options.apply
     if applied:
-        names = _label_map(context, planned)
-        for item in planned:
-            if item.action == "create":
-                item.task_id = _create(context, item, names)
-            elif item.action == "update":
-                _update(context, item, names)
+        context.account = cast(Account, Retrying(account))
+        write(context, planned, _label_map(context, planned))
     key_name = context.by_id[key]["name"] if key is not None else None
     return {
         "org_id": org,

@@ -282,6 +282,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A row of the import has no value in the key column, so it could not be matched to a task and would create a "
         "new one on every run: fill in the key (or choose another key with `--key`), then run the import again."
     ),
+    ("invalid_argument", "key_column_missing"): (
+        "The topic has one unique field, the key of the import, and the file has no column for it: every run would "
+        "create every task again. Add the key column (or name it with `--map`), then run the import again."
+    ),
     ("invalid_argument", "unique_taken"): (
         "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
         "with `agent-platform task list --org <org_id> --topic <topic_id>`."

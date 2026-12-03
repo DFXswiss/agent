@@ -34,7 +34,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from agent_platform import customfields, grouping, labels, tickets
+from agent_platform import customfields, grouping, labels, tickets, viewcheck
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
@@ -153,6 +153,8 @@ def stored_view(body: Mapping[str, Any]) -> dict[str, Any] | None:
     if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or mode not in MODES:
         return None
     if not isinstance(filters, dict) or not isinstance(columns, list) or not isinstance(sort, dict):
+        return None
+    if not viewcheck.filters_fit(filters):  # a filter of a newer client's own key is kept (`ignored_filters`)
         return None
     try:
         found_columns = [checked_column(column) for column in columns]
@@ -300,7 +302,7 @@ def parse_widths(given: Iterable[str]) -> dict[str, int]:
     found: dict[str, int] = {}
     for item in given:
         column, _sep, pixels = item.partition("=")
-        if not pixels.isdigit() or not WIDTH_MIN <= int(pixels) <= WIDTH_MAX:
+        if not (pixels.isascii() and pixels.isdigit()) or not WIDTH_MIN <= int(pixels) <= WIDTH_MAX:
             raise invalid("width_invalid")
         found[checked_column(column)] = int(pixels)
     return found
@@ -483,6 +485,11 @@ def own_view(account: Account, org: str, view: str) -> tuple[str, dict[str, Any]
 
 
 def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Posts a version of the view; a body the contract refuses (a bound such as more than 20 labels or 50 field
+    filters) is `view_invalid` with the key it names, and nothing is posted."""
+    problem = viewcheck.body_problem(body)
+    if problem is not None:
+        raise PlatformError("invalid_argument", reason="view_invalid", key=problem)
     posted(account, seal(account, org, (ORG, org), VIEW_KIND, body, ref=ref))
     return {"org_id": org, "view_id": ref, **body}
 

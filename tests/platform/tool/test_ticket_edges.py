@@ -113,6 +113,10 @@ class Known:
         self.tasks = tasks
         self.meta: dict[str, dict[str, str]] = {}
         self.meta_locked: set[str] = set()
+        self.from_import: set[str] = set()
+
+    def imported(self, task: str) -> bool:
+        return task in self.from_import
 
 
 def test_import_rows_against_a_race() -> None:
@@ -147,6 +151,10 @@ def test_import_rows_against_a_race() -> None:
     assert (here[0].action, here[0].task_id, here[0].changes) == ("update", T1, ["title"])
     there = _plan(Known([(T2, {"task_id": T1, "status": "todo"}, found)]), [{"ID": "K-1", "title": "New"}])
     assert [error["reason"] for error in there[0].errors] == ["key_other_workgroup"]
+    # an empty repository cell clears the repository and its organisation
+    options = taskimport.Options()
+    cleared = taskimport.parse_row(Known([]), 1, {"repo": " "}, {"repo": "repo"}, options)  # type: ignore[arg-type]
+    assert cleared.meta == {"github_repo": "", "github_org": ""}
     # a new task needs a title
     untitled = _plan(Known([]), [{"ID": "K-5"}])
     assert [(error["column"], error["reason"]) for error in untitled[0].errors] == [("title", "title_missing")]
@@ -207,6 +215,134 @@ def test_moving_a_task_checks_its_unique_values(monkeypatch: pytest.MonkeyPatch)
     assert _reason(error) == "unique_unchecked"
 
 
+def test_an_import_update_keeps_a_concurrent_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The update of `task import` reads the task's values again right before writing: a value another writer set
+    since the plan stays, only the file's columns change; values locked meanwhile are never overwritten."""
+    written: list[tuple[dict[str, Any], list[str]]] = []
+    monkeypatch.setattr(
+        customfields, "write", lambda _account, _place, values, labels: written.append((values, labels))
+    )
+    fresh = customfields.Stored({F1: "K-1", F2: "C-9", "extra": 3}, [L1])
+    monkeypatch.setattr(customfields, "task_values", lambda *_args, **_kwargs: {T1: fresh})
+    known = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.Stored({F1: "K-1"}, []))])
+    item = taskimport.Planned(1, values={F2: "C-2"}, task_id=T1, changes=["Code"], custom=True)
+    taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert written == [({F1: "K-1", F2: "C-2", "extra": 3}, [L1])]
+    cleared = taskimport.Planned(2, values={F2: None}, labels=["old"], task_id=T1, changes=["Code"], custom=True)
+    taskimport._update(known, cleared, {"old": L1})  # type: ignore[arg-type]
+    assert written[-1] == ({F1: "K-1", "extra": 3}, [L1])
+    fresh = customfields.Stored({}, [], locked=True)
+    with pytest.raises(PlatformError) as error:
+        taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert _reason(error) == "fields_locked"
+    assert len(written) == 2
+
+
+def _refusal(status: int, retry_after: int | None = None) -> PlatformError:
+    extra: dict[str, Any] = {} if retry_after is None else {"retry_after": retry_after}
+    return PlatformError("hub_refused", hub_error="rate_limited", status=status, **extra)
+
+
+def test_the_writes_of_an_import_are_repeated_on_429_and_5xx() -> None:
+    assert taskimport.retry_wait(_refusal(429, 2)) == 2.0
+    assert taskimport.retry_wait(_refusal(429, 600)) == float(taskimport.RETRY_WAIT_MAX_S)
+    assert taskimport.retry_wait(_refusal(503)) == 1.0
+    assert taskimport.retry_wait(_refusal(400)) is None
+    assert taskimport.retry_wait(PlatformError("hub_unreachable")) is None
+    waits: list[float] = []
+    answers: list[Any] = [_refusal(429, 3), _refusal(502), {"ok": True}]
+
+    def answer(*_args: object) -> dict[str, Any]:
+        found = answers.pop(0)
+        if isinstance(found, PlatformError):
+            raise found
+        return dict(found)
+
+    hub = Hub(answer)
+    retrying = taskimport.Retrying(hub, waits.append)  # type: ignore[arg-type]
+    assert retrying.call("POST", "/v1/tasks", {}) == {"ok": True}
+    assert (waits, len(hub.calls), retrying.user_id) == ([3.0, 1.0], 3, "u1")
+    # bounded: after `RETRIES` repetitions the refusal stands; another refusal is never repeated
+    answers[:] = [_refusal(503)] * (taskimport.RETRIES + 1)
+    with pytest.raises(PlatformError) as error:
+        retrying.call("POST", "/v1/tasks", {})
+    assert (error.value.fields["status"], len(waits)) == (503, 2 + taskimport.RETRIES)
+    answers[:] = [_refusal(409)]
+    with pytest.raises(PlatformError):
+        retrying.call("POST", "/v1/tasks", {})
+    assert len(waits) == 2 + taskimport.RETRIES
+
+
+def test_a_stopped_import_names_its_orphan_and_the_rows_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key's `task.fields` follows `POST /v1/tasks` as a second request: when it fails for good, the run stops with
+    the task it created (`orphan_task_id`) and the rows already written; the next run completes that orphan."""
+    monkeypatch.setattr(tickets, "capture_request", lambda *_args: {})
+    writes: list[str] = []
+
+    def write(_account: Any, place: tuple[str, str, str], values: Any, _labels: Any) -> None:
+        if values.get(F1) == "K-2":
+            raise _refusal(503)
+        writes.append(place[2])
+
+    monkeypatch.setattr(customfields, "write", write)
+    known = Known([])
+    rows = [
+        taskimport.Planned(1, meta={"title": "One"}, values={F1: "K-1"}),
+        taskimport.Planned(2, meta={"title": "Two"}, values={F1: "K-2"}),
+        taskimport.Planned(3, meta={"title": "Three"}, values={F1: "K-3"}),
+    ]
+    with pytest.raises(PlatformError) as error:
+        taskimport.write(known, rows, {})  # type: ignore[arg-type]
+    fields = error.value.fields
+    assert (error.value.code, fields["status"], fields["stopped_at_row"], fields["rows_done"]) == (
+        "hub_refused",
+        503,
+        2,
+        [1],
+    )
+    assert fields["orphan_task_id"] == rows[1].task_id
+    assert writes == [rows[0].task_id]
+    # an update that fails names no orphan
+    monkeypatch.setattr(taskimport, "_update", lambda *_args: (_ for _ in ()).throw(_refusal(500)))
+    with pytest.raises(PlatformError) as error:
+        taskimport.write(known, [taskimport.Planned(4, action="update")], {})  # type: ignore[arg-type]
+    assert "orphan_task_id" not in error.value.fields
+    assert error.value.fields["rows_done"] == []
+    # the next run: the orphan (imported, no key value, the row's title) is found as if by its key
+    orphan = str(rows[1].task_id)
+    known = Known([(WG, {"task_id": orphan, "status": "todo"}, customfields.EMPTY)])
+    known.meta = {orphan: {"title": "Two"}}
+    known.from_import = {orphan}
+    planned = _plan(known, [{"ID": "K-2", "title": "Two"}])
+    assert (planned[0].action, planned[0].task_id, planned[0].changes) == ("update", orphan, ["ID"])
+    # not imported, another title or a key value: no orphan, a new task
+    changes: list[dict[str, Any]] = [{"from_import": set()}, {"meta": {orphan: {"title": "Other"}}}]
+    for change in changes:
+        other = Known([(WG, {"task_id": orphan, "status": "todo"}, customfields.EMPTY)])
+        other.meta, other.from_import = {orphan: {"title": "Two"}}, {orphan}
+        vars(other).update(change)
+        assert _plan(other, [{"ID": "K-2", "title": "Two"}])[0].action == "create"
+    # two orphans of one title: ambiguous
+    twin = uuid7()
+    two = Known([(WG, {"task_id": task, "status": "todo"}, customfields.EMPTY) for task in (orphan, twin)])
+    two.meta, two.from_import = {orphan: {"title": "Two"}, twin: {"title": "Two"}}, {orphan, twin}
+    assert [error["reason"] for error in _plan(two, [{"ID": "K-2", "title": "Two"}])[0].errors] == ["key_ambiguous"]
+
+
+def test_an_import_reads_whether_a_task_was_imported() -> None:
+    rows: list[dict[str, Any]] = [
+        {"action": "task.create", "detail": {"imported": True}},
+        {"action": "task.create", "detail": "x"},
+    ]
+    known = object.__new__(taskimport.Known)
+    known.org = ORG
+    known.account = Hub(lambda *_args: {"rows": [rows[0]]})  # type: ignore[assignment]
+    assert known.imported(T1)
+    assert "action=task.create" in known.account.calls[0][1]  # type: ignore[attr-defined]
+    known.account = Hub(lambda *_args: {"rows": rows[1:]})  # type: ignore[assignment]
+    assert not known.imported(T1)
+
+
 def _meta_events(monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any] | None]) -> list[object]:
     """`scope_events` answers `events` (already opened: `open_item` passes them on); the writes are recorded."""
     monkeypatch.setattr(tickets, "scope_events", lambda *_args: events)
@@ -244,7 +380,7 @@ def test_a_locked_meta_is_never_merged_over(monkeypatch: pytest.MonkeyPatch) -> 
         tickets.task_edit(account, T1, tickets.Ticket(title="New"))  # type: ignore[arg-type]
     assert _reason(error) == "meta_locked"
     known = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.EMPTY)])
-    item = taskimport.Planned(1, meta={"title": "New"}, task_id=T1, changes=["title"])
+    item = taskimport.Planned(1, meta={"title": "New"}, task_id=T1, changes=["title"], meta_changes=["title"])
     with pytest.raises(PlatformError) as error:
         taskimport._update(known, item, {})  # type: ignore[arg-type]
     assert _reason(error) == "meta_locked"
