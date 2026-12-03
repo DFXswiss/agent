@@ -43,8 +43,8 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
 
 Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
 to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
-logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - it
-holds a `CK` of H from the platform key, or a certified platform device is a `cred` reader of H, ADR-470; judged again
+logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - a
+certified platform device is a `cred` reader of H and seals it, ADR-470; judged again
 on logs brought up to the hub's heads when the local copy says no; a refresh that fails or halts leaves the old answer,
 held). On any other device H's connection never arrives, whatever H connects: that is `identity_unavailable` at once
 (`NOT_READER`, not held), naming the causes and their repairs (no member here, no own workgroup access - also for an
@@ -83,13 +83,12 @@ from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.crypto.log.platform import CERTIFIED
-from agent_runner.crypto.log.wraps import CRED, cred_readers
+from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.github import fork, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.orgs.keys import PLATFORM
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -178,16 +177,16 @@ async def waiting_helps(context: Any, user: str) -> bool:
     while the platform key can bring H's key), judged again on logs brought up to the hub's heads when the local copy
     says no (H's join or agent may not have arrived here yet); a refresh that fails or halts keeps the operation
     waiting as before (module docstring)."""
-    return await receives(context, user) or not await _refreshed(context) or await receives(context, user)
+    return receives(context, user) or not await _refreshed(context) or receives(context, user)
 
 
-async def receives(context: Any, user: str) -> bool:
+def receives(context: Any, user: str) -> bool:
     """This device may receive H's `CK`: a `cred` reader of H in the verified logs (`cache.eligible`), or - on a
-    platform device the verified platform log certifies now (ADR-470) - while the platform key can actually bring it:
-    the device already holds a `CK` of H that came through the platform key, or a platform device the verified platform
-    log certifies now is a `cred` reader of H in the acting organizations, so it holds H's key and seals it for the
-    platform key (`platformkey.sync`). Nothing else seals for the platform key yet (ADR-470 section 6 b), so without
-    such a reader H's key never arrives here and the person must repair the membership (`NOT_READER`)."""
+    platform device the verified platform log certifies now (ADR-470) - while a platform device the verified platform
+    log certifies now is a `cred` reader of H in the acting organizations: it holds H's current key and seals every new
+    epoch for the platform key (`platformkey.sync`). Nothing else seals for the platform key yet (ADR-470 section 6 b),
+    and a key of H this device received earlier proves nothing about the epoch H's record needs, so without such a
+    reader H's key never arrives here and the person must repair the membership (`NOT_READER`)."""
     if cache.eligible(context, user):
         return True
     book = book_for(context)
@@ -197,14 +196,7 @@ async def receives(context: Any, user: str) -> bool:
     orgs = book.acting_orgs()
     states = [log.state for org in orgs if (log := book.log(org)) is not None]
     excluded = {device for org in orgs for device in book.excluded(org)}
-    if any(platform.status(device) == CERTIFIED for device in cred_readers(states, user, excluded)):
-        return True
-    async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT 1 FROM runner.scope_key WHERE scope = %s AND scope_id = %s AND source = %s LIMIT 1",
-            (CRED, user, PLATFORM),
-        )
-        return await cur.fetchone() is not None
+    return any(platform.status(device) == CERTIFIED for device in cred_readers(states, user, excluded))
 
 
 async def _refreshed(context: Any) -> bool:

@@ -2219,7 +2219,7 @@ Pipeline for every `request_operation`:
    organisation (KONZEPT A15); `mailbox` and the login kinds serve only that user's own device requests.
    **Held instead of rejected (KOR-25, ADR-066).** If the check of a `github.*` type fails with `github_not_connected` (no
    usable connection of the acting user, on a device that may receive that user's credential key: `credentials.cache.eligible`,
-   or a platform device the verified platform log certifies while the platform key can bring the key, i.e. it holds a `CK` of that user from the platform key or a certified platform device is a `cred` reader of that user, ADR-470, judged again after bringing the logs up to the hub's heads, `github.identity.waiting_helps`; on any other device the connection can never arrive and the check fails at once with `identity_unavailable`, not
+   or a platform device the verified platform log certifies while the platform key can bring the key, i.e. a certified platform device is a `cred` reader of that user and seals its key, ADR-470, judged again after bringing the logs up to the hub's heads, `github.identity.waiting_helps`; on any other device the connection can never arrive and the check fails at once with `identity_unavailable`, not
    held, naming the cause and the repair, ADR-082 section 9.1), the operation is not rejected but held locally before registration: state stays `received`,
    marked held with the reason and `until` = receipt + 15 min. The runner writes one `session.status`
    `{state:"waiting", waiting_for:"github_connection", operation_id, operation_type, repo?, for_user, until}`

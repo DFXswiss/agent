@@ -628,12 +628,13 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     assert "use the agent tool once" not in message
 
 
-def test_a_certified_platform_device_waits_only_while_the_platform_key_can_bring_the_key(
+def test_a_certified_platform_device_waits_only_while_a_certified_platform_reader_seals_the_key(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-470: on a certified platform device that is no `cred` reader of zed, zed's key can arrive only through the
     platform key - when a certified platform device is a `cred` reader of zed in the acting organizations (it seals
-    zed's key) or the device already holds a key of zed from the platform key; otherwise it never arrives, and the
+    zed's key); a key of zed it received earlier proves nothing about the epoch zed's record needs. Otherwise the key
+    never arrives, and the
     person gets `NOT_READER` (the repair) at once instead of a wait that never ends. An organization device, an
     uncertified device or one without a verified platform log depends on `cache.eligible` alone."""
 
@@ -656,15 +657,15 @@ def test_a_certified_platform_device_waits_only_while_the_platform_key_can_bring
         monkeypatch.setattr(identity, "cred_readers", lambda _states, _owner, _excluded: frozenset(readers))
         assert cache.eligible(env.context, ZED) is False
         monkeypatch.setattr(identity, "book_for", lambda _context: fake_book())
-        assert await identity.receives(env.context, ZED) is False  # nobody seals zed's key for the platform key
+        assert identity.receives(env.context, ZED) is False  # nobody seals zed's key for the platform key
         readers.add(other)
-        assert await identity.receives(env.context, ZED) is False  # a reader that is no certified platform device
+        assert identity.receives(env.context, ZED) is False  # a reader that is no certified platform device
         readers.add(sealer)
-        assert await identity.receives(env.context, ZED) is True  # a certified platform device holds and seals it
+        assert identity.receives(env.context, ZED) is True  # a certified platform device holds and seals it
         for found in (fake_book(org_device=True), fake_book(certified=False), fake_book(state=None)):
             monkeypatch.setattr(identity, "book_for", lambda _context, found=found: found)
-            assert await identity.receives(env.context, ZED) is False
-        # a key of zed that already came through the platform key
+            assert identity.receives(env.context, ZED) is False
+        # a key of zed received earlier through the platform key (an older epoch) proves nothing: no sealer, no wait
         readers.clear()
         monkeypatch.setattr(identity, "book_for", lambda _context: fake_book())
         async with env.context.pool.connection() as conn:
@@ -673,6 +674,6 @@ def test_a_certified_platform_device_waits_only_while_the_platform_key_can_bring
                 " VALUES ('cred', %s, 1, %s, 'platform')",
                 (ZED, b"sealed"),
             )
-        assert await identity.receives(env.context, ZED) is True
+        assert identity.receives(env.context, ZED) is False
 
     run(store_dsn, body)
