@@ -134,7 +134,10 @@ async function world({ named = true }: { named?: boolean } = {}) {
         params.get('order') === 'urgency'
           ? [...found].sort((a, b) => Number(b.urgency === 'urgent') - Number(a.urgency === 'urgent'))
           : found;
-      return { tasks: ranked, next_before: null };
+      // a list ordered by a consumption figure carries the six figures per row (ADR-477 section 4)
+      const figures = { tokens: 1, value: 0, core_time: null, memory_peak: null, runtime: 0, equivalent: 0 };
+      const tasks = params.get('order') === 'tokens' ? ranked.map((row) => ({ ...row, consumption: figures })) : ranked;
+      return { tasks, next_before: null };
     });
   }
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) =>
@@ -258,6 +261,12 @@ describe('task dashboard', () => {
     expect(
       t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?`) && call.target.includes('order=urgency')),
     ).toBe(true);
+    // by a consumption figure every row shows the figures; in another order the kept figures are not shown
+    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'tokens' } });
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row.consumption')).toHaveLength(3));
+    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'activity' } });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.queryAllByTestId('tasks.row.consumption')).toHaveLength(0);
   });
 
   it('loads the counters again after a changed row and a reconnect, and says when they fail', async () => {

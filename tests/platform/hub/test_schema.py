@@ -976,7 +976,6 @@ APPEND_ONLY = (
     "audit",
     "audit_checkpoint",
     "price_list",
-    "market_price",  # ADR-477 section 7, migration 0070_task_consumption
     "fx_rate",
     "credit_entry",
     "charge",
@@ -1404,7 +1403,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
             # pruned terminal output (HOT-37): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
-        elif table in APPEND_ONLY:
+        elif table in APPEND_ONLY or table == "market_price":
+            # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
+            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

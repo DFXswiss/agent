@@ -181,6 +181,10 @@ def test_capacity_of_an_item() -> None:
     assert capacity(body(vm_kind="work", size="xlarge")) == {"vcpu": 16, "memory": 32768, "disk": 200}
     assert capacity(body(vm_kind="work", size="tiny")) == {}
     assert capacity(body(vm_kind="mac", size="mac", cpus=8, memory_mib=8192)) == {"mac": 1}
+    # the capacity is left out or a number, never null (the contract has no null for it)
+    for name in ("cpus", "memory_mib", "disk_gib"):
+        with pytest.raises(ValueError, match="an optional field is null"):
+            body(**{name: None})
 
 
 def test_periods_and_shares() -> None:

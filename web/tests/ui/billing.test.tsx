@@ -1,5 +1,5 @@
 // U-WEB-billing (KOR-31): the section "Credit and usage", the credit badge in the header and the task tab "Costs".
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -113,7 +113,7 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     expect(link).toHaveAttribute('href', 'https://cloud.google.com/compute/vm-instance-pricing');
     expect(link).toHaveAccessibleName(/^vCPU price list of Google Cloud, valid from /);
     expect(screen.getByTestId('billing.market.missing')).toHaveTextContent(
-      'Without a price (shown as "no price", not in the total): Memory, Disk, Network egress, Dedicated Mac',
+      'Without a price (shown as "without a price", not in the total): Memory, Disk, Network egress, Dedicated Mac',
     );
     const again = async () => {
       cleanup();
@@ -152,6 +152,32 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     await again();
     cleanup();
     await act(async () => late());
+    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+  });
+
+  it('reads the prices again with "Reload" and keeps them when a re-read fails', async () => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
+    let answer: () => unknown = () => {
+      throw new HubError('unavailable', 503);
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => answer());
+    setActiveOrg(t.store, t.org);
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    expect(await screen.findByTestId('billing.market.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    // the failure passed and a price was added: "Reload" shows it
+    answer = () => ({ currency: 'USD', prices: [entry], in_force: inForce });
+    fireEvent.click(screen.getByTestId('billing.reload'));
+    expect(await screen.findByTestId('billing.market.prices')).toHaveTextContent('vCPU: 0.02290217 USD');
+    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+    // a re-read that fails keeps the list shown
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    fireEvent.click(screen.getByTestId('billing.reload'));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/market-prices`)).toHaveLength(3));
+    await act(async () => undefined);
+    expect(screen.getByTestId('billing.market.prices')).toBeVisible();
     expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
   });
 

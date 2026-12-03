@@ -23,8 +23,8 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   (`value_micro_usd`) plus the capacity the session's VMs reserved over the time they were held
   (`reservation_counter`, each part at the market price of its time, `agent_hub.consumption.prices`): per resource its
   quantity in the price's unit, the priced amount and the quantity no price was in force for (left out of the total,
-  named "no price"). `held_ms` is the VM time the sessions bore; network egress is not recorded (`not_recorded`). A
-  comparison value at market prices - never money spent, never the charges.
+  shown "without a price"). `held_ms` is the VM time the sessions bore; network egress is not recorded
+  (`not_recorded`). A comparison value at market prices - never money spent, never the charges.
 
 The breakdown is newest first (sessions by creation, work VMs by their last bucket), at most `ROWS_MAX` rows of each
 list (`truncated: true` when one was cut); the summary always covers everything.
@@ -101,32 +101,39 @@ integer: tokens, the comparison value in micro-USD, the CPU core time in core mi
 the runtime of the sessions in milliseconds and the USD equivalent in micro-USD; the CPU and the memory are null when
 never measured (`MEASURED`: never 0, ordered last)."""
 MEASURED = ("core_time", "memory_peak")
-_LIVE_ROLLUPS = (
-    "FROM hub.metric_rollup r WHERE r.ts >= coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor),"
-    " '-infinity') AND ((r.entity_kind = 'session' AND r.entity_id IN (SELECT s.id::text FROM hub.session s"
-    " WHERE s.task_id = t.id)) OR (r.entity_kind = 'workvm' AND r.entity_id IN (SELECT m.entity_id"
-    " FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm'"
-    " AND s.task_id = t.id)))"
+LIVE = (
+    "live AS (SELECT x.task_id,"
+    f" sum(r.cpu_ratio_avg::float8 * least(r.samples * {SAMPLE_SECONDS}, {BUCKET_SECONDS})) AS cpu,"
+    " max(r.mem_used_bytes_max)::bigint AS mem FROM hub.metric_rollup r"
+    " JOIN (SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.task_id FROM hub.session s"
+    " UNION SELECT DISTINCT 'workvm', m.entity_id, s.task_id FROM hub.metric_sample m"
+    " JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm') x"
+    " ON x.entity_kind = r.entity_kind AND x.entity_id = r.entity_id"
+    " WHERE r.ts >= coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor), '-infinity')"
+    " GROUP BY x.task_id)"
 )
+"""The CPU core seconds and the memory peak of the rollups after the fold cursor per task, computed once per statement
+(`WITH`): a task list ordered by a figure reads them with one pass over the live rollups, not one per task."""
+ORDER_FROM = "hub.task t LEFT JOIN live lv ON lv.task_id = t.id"
+"""The rows `order_figures` reads: the task `t` with its live rollups `lv` (`LIVE`)."""
 
 
 def order_figures(now: datetime) -> dict[str, str]:
-    """The SQL of each figure of `ORDERS` over the task row `t` (the same sums as `task_consumption`); `now` (the hub
-    clock, a formatted time, never input) ends the runtime of a running session."""
+    """The SQL of each figure of `ORDERS` over the task row `t` and its live rollups `lv` (`ORDER_FROM`; the same sums
+    as `task_consumption`); `now` (the hub clock, a formatted time, never input) ends the runtime of a running
+    session."""
     usage = "FROM hub.session s JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = t.id"
     stored = "FROM hub.metric_total k WHERE k.task_id = t.id"
-    covered = f"least(r.samples * {SAMPLE_SECONDS}, {BUCKET_SECONDS})"
     return {
         "tokens": f"(SELECT coalesce(sum({' + '.join(f'u.{name}' for name in TOKENS)}), 0) {usage})::bigint",
         "value": f"(SELECT coalesce(sum(u.cost_micro_usd), 0) {usage})::bigint",
         # null when never measured (the sum and the maximum of nothing), never 0
         "core_time": (
             f"round(1000 * (SELECT sum(part) FROM (SELECT k.cpu_core_seconds AS part {stored}"
-            f" UNION ALL SELECT r.cpu_ratio_avg::float8 * {covered} {_LIVE_ROLLUPS}) parts))::bigint"
+            " UNION ALL SELECT lv.cpu) parts))::bigint"
         ),
         "memory_peak": (
-            f"(SELECT max(part) FROM (SELECT k.mem_peak_bytes AS part {stored}"
-            f" UNION ALL SELECT r.mem_used_bytes_max::bigint {_LIVE_ROLLUPS}) parts)"
+            f"(SELECT max(part) FROM (SELECT k.mem_peak_bytes AS part {stored} UNION ALL SELECT lv.mem) parts)"
         ),
         "runtime": (
             "(SELECT coalesce(sum(floor(greatest(extract(epoch FROM coalesce(s.ended_at,"

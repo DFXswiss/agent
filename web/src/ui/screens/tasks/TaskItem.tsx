@@ -127,6 +127,9 @@ export interface TaskItemData {
   readonly topic?: string | null;
   /** The overview the list is filtered by (`waiting`, `working`, `no_agent`), null or absent: none. */
   readonly overview?: string | null;
+  /** The list is ordered by a consumption figure (ADR-477 section 4): only then the row shows the figures, which the
+   * store keeps from such a list (they are not refreshed in another order). */
+  readonly figures?: boolean;
 }
 
 export const taskKey = (item: TaskItemData): string => item.row.task_id;
@@ -141,6 +144,7 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.assignee === b.assignee &&
   a.topic === b.topic &&
   a.overview === b.overview &&
+  a.figures === b.figures &&
   sameTitle(a.title, b.title);
 
 export const taskRowAttributes = (item: TaskItemData): RowAttributes => ({
@@ -170,7 +174,7 @@ function Columns({
   readonly card?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null } = item;
+  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null, figures = false } = item;
   const activity = parseTime(row.last_activity_at);
   // the words of the start page: the task's record where the browser holds it, else what the list's overview filter
   // says of it, with the main session's state (the same word as the card, 06-web.md section 4.0)
@@ -208,7 +212,7 @@ function Columns({
             </span>
           )}
         </span>
-        <RowFigures row={row} />
+        {figures && <RowFigures row={row} />}
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
       {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (

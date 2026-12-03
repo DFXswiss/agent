@@ -172,7 +172,8 @@ sessions on own access there are never touched.
   hour), history of credits (the newest 100, with a note when older entries exist), consumption per day and per workgroup. No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
-  valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else.
+  valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else. The
+  section's "Reload" reads them again; a failed re-read keeps the list shown.
 - Task view: charges per session (tokens, runtime) and total (the sessions are a windowed list `task.charges`, ADR-086
   section 1, newest first, read page by page with "Load more"); a provider-key share without a session is visible in
   the organization's consumption only.

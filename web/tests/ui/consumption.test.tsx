@@ -472,13 +472,14 @@ describe('a task list row ordered by consumption', () => {
   it('shows the six figures, and nothing without them', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
-    const item = (consumption?: unknown) => ({
+    const item = (consumption?: unknown, ordered = true) => ({
       org: t.org,
       row: { ...row, consumption },
       title: { status: 'missing' as const },
       owner: null,
       workgroup: null,
       now: Date.parse('2026-11-21T12:00:00.000Z'),
+      figures: ordered,
     });
     const figures = {
       tokens: 6500,
@@ -509,6 +510,11 @@ describe('a task list row ordered by consumption', () => {
     );
     cleanup();
     mount(t, [{ path: '/', element: <TaskItem item={item()} /> }], '/');
+    expect(screen.queryByTestId('tasks.row.consumption')).toBeNull();
+    cleanup();
+    // a row the store kept the figures of shows none in a list of another order (they are not refreshed there)
+    mount(t, [{ path: '/', element: <TaskItem item={item(figures, false)} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
     expect(screen.queryByTestId('tasks.row.consumption')).toBeNull();
   });
 });

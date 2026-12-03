@@ -234,8 +234,8 @@ def _by_figure(
     named = ", ".join(f"{figures[name]} AS figure_{name}" for name in consumption.ORDERS)
     picked = ", ".join(f"f.figure_{name}" for name in consumption.ORDERS)
     found = connection.execute(
-        f"SELECT {rows.TASK_COLUMNS}, {picked} FROM hub.task t CROSS JOIN LATERAL (SELECT {named}) f"
-        f" WHERE {' AND '.join(clauses)} ORDER BY {key} DESC, t.id DESC LIMIT %s",
+        f"WITH {consumption.LIVE} SELECT {rows.TASK_COLUMNS}, {picked} FROM {consumption.ORDER_FROM}"
+        f" CROSS JOIN LATERAL (SELECT {named}) f WHERE {' AND '.join(clauses)} ORDER BY {key} DESC, t.id DESC LIMIT %s",
         params,
     ).fetchall()
     width = len(consumption.ORDERS)

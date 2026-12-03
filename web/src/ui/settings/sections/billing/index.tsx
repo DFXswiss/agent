@@ -135,9 +135,10 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
 
 /**
  * The market prices of the USD equivalent (ADR-477 section 7), each with its source, for an admin of the organization:
- * the hub answers `not_found` to anyone else, and then nothing is shown.
+ * the hub answers `not_found` to anyone else, and then nothing is shown. Read again with the section's "Reload"
+ * (`round`); a failed re-read keeps the list shown.
  */
-function MarketPriceList({ org }: { readonly org: string }) {
+function MarketPriceList({ org, round }: { readonly org: string; readonly round: number }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const reason = useReason();
@@ -151,12 +152,18 @@ function MarketPriceList({ org }: { readonly org: string }) {
     let live = true;
     loadMarketPrices(app.tasks, org).then(
       (value) => live && setRead({ org, value, error: null }),
-      (error: unknown) => live && setRead({ org, value: null, error: requestErrorCode(error) }),
+      (error: unknown) =>
+        live &&
+        setRead((last) =>
+          last !== null && last.org === org && last.value !== null
+            ? last
+            : { org, value: null, error: requestErrorCode(error) },
+        ),
     );
     return () => {
       live = false;
     };
-  }, [app, org]);
+  }, [app, org, round]);
   if (read === null || read.org !== org || read.error === 'not_found') return null;
   if (read.value === null)
     return (
@@ -234,9 +241,12 @@ export function BillingSection() {
     );
   }, [app, org]);
   useEffect(load, [load]);
+  // the market prices read again with every "Reload" (a newly added price, a failure that passed)
+  const [round, setRound] = useState(0);
   const reload = () => {
     setLoadError(null);
     load();
+    setRound((n) => n + 1);
   };
   return (
     <div className="flex flex-col gap-3" data-testid="billing.section">
@@ -250,7 +260,7 @@ export function BillingSection() {
         <p data-testid="billing.loading">{t('billing.loading')}</p>
       )}
       {billing !== null && <Details billing={billing} org={org!} />}
-      {org !== null && <MarketPriceList org={org} />}
+      {org !== null && <MarketPriceList org={org} round={round} />}
       <button
         type="button"
         className="min-h-11 self-start rounded border border-gray-400 px-4"
