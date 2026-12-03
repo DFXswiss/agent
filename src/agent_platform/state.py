@@ -53,7 +53,7 @@ PARALLEL_REASON = "confirmed in the browser while another pairing completed on t
 REVOKED_REASON = "revoked at the hub (key_revoked): its state and keys were deleted on this computer"
 """The journaled reason of a revoked state deleted after `key_revoked` (`Home.revoked_state`)."""
 SELF_REVOKED_REASON = "agents revoke: this agent revoked itself; its state and keys were deleted on this computer"
-"""The journaled reason of the state an agent deletes when it revokes itself (`revoke.run`, `Home.revoked_state`)."""
+"""The journaled reason of the state an agent deletes when it revokes itself (`revoke.agents_revoke`)."""
 KEYCHAIN_SERVICE = "agent-platform"
 DEFAULT_SECURITY = "/usr/bin/security"
 SECURITY_TIMEOUT_S = 30.0
