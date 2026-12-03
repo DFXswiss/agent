@@ -335,19 +335,19 @@ addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of 
 (migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
 `agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5), and
 `vm_cordon` – the workgroup VMs an operator closed for new sessions with `agent-runner vm cordon`, `(vm_id,
-cordoned_at)`, removed by `vm uncordon` or once the VM is deleted or replaced (migration `0058_vm_cordon`, ADR-075
+cordoned_at)`, removed by `vm uncordon` or once the VM is deleted or replaced (migration `0060_vm_cordon`, ADR-075
 addendum 10, `05-runner.md` §3.3); ADR-110 §6
 (migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
 only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_keeper` – one row per session, pull
 request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
-0057 `merging` while it moves the branch, since migration `0059_keeper_findings` `findings` for a finding of the branch's
+0057 `merging` while it moves the branch, since migration `0061_keeper_findings` `findings` for a finding of the branch's
 migrations the keeper renames nothing for; since ADR-497 a clean base without a finding of the branch's migration
 numbers gets no row), the merge commit, the conflicting paths, when the notice was handed over and, since migration
-`0059_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`), and the cause
+`0061_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`), and the cause
 `branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
-`0058_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
+`0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
-named in the answer and, since migration `0060_moved_target_turn_start`, the start of the turn the check read and
+named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks) and added columns are listed in
