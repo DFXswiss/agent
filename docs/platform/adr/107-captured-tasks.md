@@ -212,9 +212,12 @@ accepted this reading with the addendum; one setting turns it (point 3).
    `"assignee": "all"`, so the pull requests of another person's task stay visible on that task; an `assignee` it
    names still filters. The start page reads the links of a workgroup without `task` as the source of its
    pull-request lines (`ensureLinks`, `web/src/core/pulls/links.ts`, cached per workgroup); that read sends
-   `assignee=all`, because the cards are already filtered by the attention routes (point 8), so a card always shows
-   its pull requests whatever the page's filter or the stored view is, and the cache stays valid when the filter
-   changes. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is
+   `assignee=all`, because the cards are already filtered by the attention routes (point 8), and it keeps its answer
+   in a store list of its own instead of the workgroup's list `listKey(wg, null)` that the pull-request list
+   (`web/src/ui/pulls/LinkList.tsx`) reads with its person filter. So a card always shows its pull requests whatever
+   the page's filter or the stored view is, neither list overwrites the other, and the cache stays valid when the
+   filter changes. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and
+   is
    unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
@@ -282,16 +285,19 @@ accepted this reading with the addendum; one setting turns it (point 3).
      person or of another task stay as they are). Facts describe the pull request, not the task, so a request with
      them never changes a link itself: it names the pull request by its tag under every epoch key of the workgroup the
      device holds, newest first (`candidates`, a list of `{epoch, tag, facts}`), each `facts` sealed under the key of
-     the current epoch (`facts_epoch`, never a rotated-away key: an older one is `409 epoch_stale` as for a link) and
-     bound to that candidate. The hub applies the facts of the first candidate whose link exists in the workgroup,
-     whatever task it belongs to and whoever made it (this device, another device or a person with `pr link`); the
-     link's task, origin and epoch stay. Whether the hub may register a link is decided by `sealed`, as today: a
-     request with facts that also carries `sealed` with the top-level `epoch` and `tag` of its first candidate (the
-     runner sends this only after `github.create_pull_request`) registers that link for the operation's task when no
-     candidate exists, and then applies the facts; a request with facts without `sealed` (top-level `epoch` and `tag`
-     again the first candidate) only applies them where a link exists and otherwise changes nothing. So neither a key
-     rotation nor another device's link makes a second link of one pull request, and a push by one task to a pull
-     request linked to another still records its facts.
+     the current epoch (`facts_epoch`) and bound to that candidate. A rotated-away key is never used: an older
+     `facts_epoch` is `400 epoch_stale`, the error of a link a person makes under a rotated-away epoch, and on it the
+     item stays in the runner's journal and is sealed again under the current key, like a failed GitHub read. The hub
+     applies the facts of the first candidate whose link exists in the workgroup, whatever task it belongs to and
+     whoever made it (this device, another device or a person with `pr link`); the link's task, origin and epoch stay,
+     and the answer names the candidate it applied (`epoch`, `tag`), which the runner keeps in its journal for the
+     pull request. Whether a request with facts may register a link is decided by `sealed`: a request with facts
+     that also carries `sealed` with the top-level `epoch` and `tag` of its first candidate (the runner sends this
+     only after `github.create_pull_request`) registers that link for the operation's task when no candidate exists,
+     and then applies the facts; a request with facts without `sealed` (top-level `epoch` and `tag` again the first
+     candidate) only applies them where a link exists and otherwise changes nothing. So neither a key rotation nor
+     another device's link makes a second link of one pull request, and a push by one task to a pull request linked
+     to another still records its facts.
      `POST /v1/device/pr-outcomes` keeps reporting merged or closed. The runner sends such a request after each
      succeeded operation of the platform that changes them: `github.create_pull_request`,
      `github.update_pull_request`, `github.push`, `github.rebase` and a merge commit pushed to the head branch.
