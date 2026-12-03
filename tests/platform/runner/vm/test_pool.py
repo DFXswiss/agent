@@ -8,6 +8,7 @@ Lima parameter. The store is a real PostgreSQL database.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import stat
@@ -507,8 +508,30 @@ def test_instance_dir_and_client(harness: Harness) -> None:
         row = await manager.pool.fill_one(GOLDEN_REF)
         env.dirs.clear()
         path = await env.socket_path(row.lima_name)
+        # the token file is read in a worker thread, once per VM and token (2026-12-03: a read on the loop's thread
+        # stalled the daemon), and again for a row with another token
+        reads: list[str] = []
+        read, blocking = env.tokens.read, env.blocking
+
+        def counted(vm_id: str, expected: str) -> str:
+            reads.append(vm_id)
+            return read(vm_id, expected)
+
+        async def in_thread(function: Any, *args: Any) -> Any:
+            assert function is counted
+            return await blocking(function, *args)
+
+        env.tokens.read, env.blocking = counted, in_thread  # type: ignore[method-assign,assignment]
         client = await env.client(row)
         await client.aclose()
+        await (await env.client(row)).aclose()
+        assert reads == [row.id]
+        with pytest.raises(RunnerError) as other:
+            await env.client(dataclasses.replace(row, control_token_hash="0" * 64))
+        assert (reads, other.value.code) == ([row.id, row.id], "vm_token_invalid")
+        env.tokens.read, env.blocking = read, blocking  # type: ignore[method-assign]
+        await env.delete(row)
+        assert row.id not in env.tokens_read
         return missing.value.code, path, isinstance(client, GuestClient)
 
     code, path, is_client = harness.run(body)

@@ -6,7 +6,8 @@ migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS
 the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
 close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
 runs (`ExitWatchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
-`logstamp.Stamped`, HOT-42).
+`logstamp.Stamped`, HOT-42); while the event loop runs, the lines are written in a thread of their own
+(`logstamp.Background`), so a slow log never holds the loop.
 
 `uninstall_runner`: unload the service, call the registered cleaners (`<area>/uninstall.py:CLEANERS`, for example
 the VM deletion) while the store still exists, stop the cluster and delete the store and runner data; the
@@ -34,7 +35,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
-from agent_runner.logstamp import Stamped
+from agent_runner.logstamp import Background, Stamped
 from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_owner
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
@@ -304,7 +305,37 @@ async def _serve(
     open_files: tuple[int, int],
     arm_exit: Callable[[int], None] = lambda _code: None,
 ) -> int:
-    log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
+    # every line of the daemon log with its time (HOT-42), written beside the event loop (`logstamp.Background`)
+    out = Background(host.stderr)
+    log = cast(TextIO, Stamped(cast(TextIO, out)))
+    try:
+        return await _serve_logged(
+            config,
+            identity=identity,
+            host=host,
+            dsn=dsn,
+            specs=specs,
+            hooks=hooks,
+            open_files=open_files,
+            arm_exit=arm_exit,
+            log=log,
+        )
+    finally:
+        out.close()
+
+
+async def _serve_logged(
+    config: Config,
+    *,
+    identity: Identity | None,
+    host: Host,
+    dsn: str,
+    specs: list[registry.TaskSpec],
+    hooks: list[registry.ShutdownHook],
+    open_files: tuple[int, int],
+    arm_exit: Callable[[int], None],
+    log: TextIO,
+) -> int:
     pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=log)
     before = asyncio.all_tasks()  # the pool's workers: they end with `pool.close`
     code = EXIT_FAILURE

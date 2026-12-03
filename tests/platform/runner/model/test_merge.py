@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.model import merge, uncounted, usage
 from agent_runner.model.tasks import TASKS
+from agent_runner.sync import outbox
 
 from ..sessions.kit import desired, session_id
 from .kit import FLASH, OPUS, Env, attach
@@ -236,6 +237,51 @@ def test_only_deltas_of_the_same_model_and_access_merge(store_dsn: str) -> None:
         assert written[1]["access_origin"] == "platform"
         ((_, item, first),) = await pending(env)
         assert (item["access_origin"], first) == ("operator", START + 5)
+
+    run(store_dsn, body)
+
+
+def test_a_journal_page_and_the_flush_never_deadlock(store_dsn: str) -> None:
+    """2026-12-03 (`DeadlockDetected` of the journal reader and of `usage_merge`): both run in transactions that write
+    their outbox items at their end, so the outbox lock no longer orders their row locks. A journal page of a VM with
+    many sessions locks their pending rows in the order of its records; the flush locked the due rows in the order of
+    their first delta. Here the page holds the row of `first` and then needs the row of `second`, while the flush,
+    which takes `second` (the older delta) first, would wait for `first`: the old flush deadlocked with the page. The
+    flush passes over a row a page holds and writes it at its next tick."""
+
+    async def body(env: Env) -> None:
+        written: list[str] = []
+
+        async def enqueue(conn: Any, item_kind: str, item: Any) -> int:
+            written.append(item["session_id"])
+            return len(written)
+
+        wall = Wall()
+        fake = SimpleNamespace(wall=wall, outbox=SimpleNamespace(enqueue=enqueue))
+        first, second = session_id(1), session_id(2)
+        async with env.pool.connection() as conn:
+            for sid, at in ((first, START - 5), (second, START - 9)):  # both due, `second` older
+                await conn.execute(
+                    "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%s, %s, %s)",
+                    (sid, Jsonb({"session_id": sid, "delta": {"requests": 1}}), at),
+                )
+        wall.value = START + merge.WINDOW_S
+        delta = {"delta": {"requests": 1}, "model": OPUS, "access_origin": "platform"}
+        key = env.sync.storage_key
+        async with env.pool.connection() as page, page.transaction(), outbox.deferred(page, key):
+            await merge.add(page, fake, {**delta, "session_id": first})  # the page holds `first`
+
+            async def flush_now() -> int:
+                async with env.pool.connection() as conn, conn.transaction(), outbox.deferred(conn, key):
+                    return await merge.flush(conn, fake)
+
+            assert await asyncio.wait_for(flush_now(), 5) == 1  # `second` written, `first` passed over
+            await merge.add(page, fake, {**delta, "session_id": second})  # the page goes on: no deadlock
+        # the page wrote the old row of `first` (another model) before it started a new window; the flush wrote `second`
+        assert written == [first, second]
+        async with env.pool.connection() as conn, conn.transaction():
+            assert await merge.flush(conn, fake) == 2  # the next tick: the page let go (sessions this store lacks)
+        assert written == [first, second, first, second]
 
     run(store_dsn, body)
 

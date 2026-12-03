@@ -25,7 +25,13 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   runs it every `TICK_S`; rows left by a stopped daemon are written by the next one.
 
 Both take the outbox's transaction lock before a row lock (the lock order of `sessions.records`), or last in a
-transaction that writes its outbox items at its end (`sync.outbox.order_lock`, HOT-40). The totals the hub
+transaction that writes its outbox items at its end (`sync.outbox.order_lock`, HOT-40). In such a transaction - the
+journal page and the daemon task both run in one - the outbox lock no longer orders the row locks: a journal page
+locks the rows of the sessions in the order of its records (on 2026-12-03 one VM carried about 20 sessions, so one
+page touched many rows), `flush` locked the due rows in the order of their first delta, and the two waited for each
+other (`DeadlockDetected` of the journal reader and of `usage_merge`). `flush` therefore never waits for a row: it
+passes over a row a journal page holds (`SKIP LOCKED`) and writes it at its next tick, one second later; a row is
+due again then and nothing is lost. The totals the hub
 counts are unchanged; only the number of items falls (one per session and 10 s instead of one per request). The
 platform budget adds the cost of the pending rows (`model.uncounted`).
 """
@@ -106,7 +112,7 @@ async def flush(conn: AsyncConnection[Any], env: Any, every: bool = False) -> in
         "SELECT p.session_id::text, p.item FROM runner.usage_pending p"
         " LEFT JOIN runner.session s ON s.id = p.session_id"
         " WHERE %s OR p.first_wall <= %s OR s.id IS NULL OR s.state = ANY(%s)"
-        " ORDER BY p.first_wall, p.session_id FOR UPDATE OF p",
+        " ORDER BY p.first_wall, p.session_id FOR UPDATE OF p SKIP LOCKED",
         (every, float(env.wall()) - WINDOW_S, sorted(FINAL)),
     )
     rows = await cur.fetchall()

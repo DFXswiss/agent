@@ -8,11 +8,21 @@ keeps as `runner.err.log`. `Stamped` puts the wall-clock time in front of every 
 The value is RFC 3339 in UTC with milliseconds, so a line can be placed in time and parsed like its other fields (one
 `ts=` per line, also for a line written in several parts). Only lines of the daemon are stamped; what the interpreter
 itself writes to the stream (a traceback of a crash) is left as it is.
+
+`Background` writes the daemon log in a thread of its own: every area writes and flushes its fact lines on the event
+loop's thread, and a write to a stream whose disk or reader is slow held the whole daemon
+(`runner.loop stalled at=logstamp.py:48`, 2026-12-03). `write` hands the text to the thread and returns at once;
+`flush` asks for nothing (the thread flushes after every batch). At most `MAX_PENDING` texts wait; beyond, a text is
+dropped and the next batch reports `runner.log dropped count=<n>`. `close` writes what waits (bounded by its time).
+A daemon that cannot start one more thread writes directly, as before.
 """
 
 from __future__ import annotations
 
+import contextlib
+import queue
 import re
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -50,3 +60,77 @@ class Stamped:
 
     def flush(self) -> None:
         self.target.flush()
+
+
+MAX_PENDING = 100_000
+CLOSE_S = 5.0
+_END = None
+
+
+class Background:
+    """A text stream that writes to `target` in a thread of its own (module docstring)."""
+
+    def __init__(self, target: TextIO, *, max_pending: int = MAX_PENDING) -> None:
+        self.target = target
+        self.pending: queue.Queue[str | None] = queue.Queue(max_pending)
+        self.dropped = 0
+        self._lock = threading.Lock()
+        self.thread: threading.Thread | None = threading.Thread(target=self._run, name="daemon-log", daemon=True)
+        try:
+            self.thread.start()
+        except RuntimeError:  # no thread to be had (HOT-61): the old way
+            self.thread = None
+
+    def write(self, text: str) -> int:
+        if self.thread is None:
+            self.target.write(text)
+            self.target.flush()
+            return len(text)
+        try:
+            self.pending.put_nowait(text)
+        except queue.Full:
+            with self._lock:
+                self.dropped += 1
+        return len(text)
+
+    def flush(self) -> None:
+        """Nothing to wait for: the thread flushes after every batch (module docstring)."""
+
+    def _batch(self, first: str) -> tuple[str, bool]:
+        parts, ended = [first], False
+        while True:
+            try:
+                item = self.pending.get_nowait()
+            except queue.Empty:
+                break
+            if item is _END:
+                ended = True
+                break
+            parts.append(item)
+        with self._lock:
+            dropped, self.dropped = self.dropped, 0
+        if dropped:
+            parts.append(f"runner.log dropped count={dropped}\n")
+        return "".join(parts), ended
+
+    def _run(self) -> None:
+        while True:
+            item = self.pending.get()
+            if item is _END:
+                return
+            text, ended = self._batch(item)
+            with contextlib.suppress(OSError, ValueError):  # a stream that is gone: nothing else to tell it to
+                self.target.write(text)
+                self.target.flush()
+            if ended:
+                return
+
+    def close(self, timeout: float = CLOSE_S) -> None:
+        """Write what waits, at most `timeout` seconds, and end the thread."""
+        if self.thread is None:
+            return
+        try:
+            self.pending.put(_END, timeout=timeout)
+        except queue.Full:
+            return
+        self.thread.join(timeout)
