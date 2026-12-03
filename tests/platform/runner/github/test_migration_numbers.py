@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from agent_doubles.ci.github import CiGitHub, Installation
+from agent_runner.github import gitobj, merge_base
 from agent_runner.github import migration_numbers as mn
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.migration_numbers import (
@@ -432,7 +433,7 @@ def test_reads_with_ids_at_the_double() -> None:
     double = _double()
     double.files[(REPO, "develop", mn.IDS_PATH)] = b'{"series": ["runner"]}'
     header = b"-- 20261203130000_quota: the quota\n-- requires: 0048_step48\n"
-    sha = "d" * 40
+    sha = gitobj.blob_sha(header)
     double.blobs[(REPO, sha)] = header
     double.pull_files[(REPO, 10)] = [
         {"filename": f"{RUNNER.dir}/{T3}_quota.sql", "status": "added", "sha": sha},
@@ -446,7 +447,7 @@ def test_reads_with_ids_at_the_double() -> None:
             await reader.inputs(REPO, 10, "develop"),
             await reader.check(REPO, 10, "develop"),
             await reader.check(REPO, 9, "develop"),
-            await mn.read_blob(client, REPO, sha),
+            await merge_base.blob(client, REPO, sha),
         )
 
     series, inputs, check, nine, blob = _run(double, act)
@@ -468,7 +469,7 @@ def test_reads_with_ids_at_the_double() -> None:
         _run(double, series_of)
 
     async def missing(client: GitHubClient) -> Any:
-        return await mn.read_blob(client, REPO, "e" * 40)
+        return await merge_base.blob(client, REPO, "e" * 40)
 
     with pytest.raises(GitHubError):
         _run(double, missing)

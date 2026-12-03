@@ -53,10 +53,10 @@ the highest ID of its series on the base is late: no finding, only information (
 <id> on existing databases"). `overlaps` matches IDs across all ID series, numbers within their series.
 
 **Reads** (`read_series`, `read_listing`, `read_changes`, `read_requires`): `GET /repos/{r}/contents/<path>?ref=<base>`,
-`GET /repos/{r}/pulls/{n}/files` and, for the new files of an ID series, `GET /repos/{r}/git/blobs/{sha}` with the
-caller's client; they go through its response cache, so an unchanged answer is a `304` that GitHub does not count
-(HOT-52), and a blob, whose content never changes, is read once per content (ADR-370). A missing declaration or
-directory is empty, never an error.
+`GET /repos/{r}/pulls/{n}/files` and, for the new files of an ID series, `GET /repos/{r}/git/blobs/{sha}`
+(`merge_base.blob`, which checks the content against its SHA) with the caller's client; they go through its response
+cache, so an unchanged answer is a `304` that GitHub does not count (HOT-52), and a blob, whose content never changes,
+is read once per content (ADR-370). A missing declaration or directory is empty, never an error.
 """
 
 from __future__ import annotations
@@ -69,6 +69,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
+from agent_runner.github import merge_base
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.store.migration_files import FIRST_ID, requirements, version_text
 
@@ -588,12 +589,6 @@ async def read_changes(client: GitHubClient, repo: str, number: int) -> tuple[Ch
     return tuple(change for change in (_change(item) for item in items) if change is not None)
 
 
-async def read_blob(client: GitHubClient, repo: str, sha: str) -> bytes:
-    """The content of a blob (`GET /git/blobs/{sha}`)."""
-    answer = await client.request("GET", f"/repos/{repo}/git/blobs/{sha}")
-    return _contents(answer.data)
-
-
 def requirements_of(raw: bytes) -> tuple[str, ...] | None:
     """The stems a migration's header requires; None when it is not UTF-8 or a requirement line is malformed."""
     try:
@@ -625,7 +620,7 @@ async def read_requires(
     found: dict[str, tuple[str, ...] | None] = {}
     for change in wanted(series, changes):
         assert change.sha is not None  # `wanted` takes only files with a blob
-        found[change.path] = requirements_of(await read_blob(client, repo, change.sha))
+        found[change.path] = requirements_of(await merge_base.blob(client, repo, change.sha))
     return found
 
 

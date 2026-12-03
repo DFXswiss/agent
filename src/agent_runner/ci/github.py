@@ -14,7 +14,7 @@ JWT and the tokens are never written anywhere and never leave the controller.
   `description` (cut to 140 characters) and the optional `target_url`;
 - `series`, `listing`, `changes`, `blob` (HOT-54, ADR-504 section 6, `migrations.MigrationGate`): the base's
   `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base, the files
-  of a pull request and the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`,
+  of a pull request and the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`, `merge_base.blob`;
   `agent_runner.github.migration_numbers`).
 
 Permissions (manifest of `setup.py`): Pull requests read, Contents read, Commit statuses write. Every failure is
@@ -43,7 +43,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import migration_numbers, quota
+from agent_runner.github import merge_base, migration_numbers, quota
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -254,6 +254,6 @@ class AppGitHub:
 
     async def blob(self, repository: Repository, sha: str) -> bytes:
         found: bytes = await self._call(
-            repository, lambda client: migration_numbers.read_blob(client, repository.repo, sha)
+            repository, lambda client: merge_base.blob(client, repository.repo, sha)
         )
         return found

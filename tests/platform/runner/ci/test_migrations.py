@@ -21,6 +21,7 @@ from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import Repository
+from agent_runner.github import gitobj
 from agent_runner.github.migration_numbers import CONTEXT, SERIES_PATH, Change, Series, SeriesError
 
 from .kit import REPO, SHA, config
@@ -305,7 +306,8 @@ def test_ids_an_unread_pull_request_holds_every_status_of_its_base() -> None:
 def test_the_app_reads_a_blob() -> None:
     double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
     double.installations[11] = Installation({REPO}, {"pull_requests": "read", "contents": "read"})
-    double.blobs[(REPO.lower(), "f" * 40)] = b"-- requires: 0001_a\n"
+    content = b"-- requires: 0001_a\n"
+    double.blobs[(REPO.lower(), gitobj.blob_sha(content))] = content
 
     def handler(request: httpx.Request) -> httpx.Response:
         status, headers, body = double.handle(
@@ -322,6 +324,6 @@ def test_the_app_reads_a_blob() -> None:
     repository = config().repositories[0]
 
     async def main() -> bytes:
-        return await app.blob(repository, "f" * 40)
+        return await app.blob(repository, gitobj.blob_sha(content))
 
     assert asyncio.run(main()) == b"-- requires: 0001_a\n"
