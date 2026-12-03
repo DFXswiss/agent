@@ -155,7 +155,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   delivered, where Claude Code shows it: right after the last answer of the turn before its own (`deliveredOrder`).
   Claude Code numbers its turns by the prompts it received, in order (`session.output` `turn`), and the platform
   delivers waiting prompts in order, so the prompts between two answers take the next turns no prompt took yet; its
-  turn counts from the end of the one it waited for. A withdrawn prompt takes no turn and stays where it was written. A tool call after a
+  turn counts from the end of the one it waited for. A withdrawn prompt takes no turn and stays where it was written;
+  the tab knows it from the task's queue (`GET /v1/tasks/{task}/queue`), so until that queue is read – or when the read
+  fails – a withdrawn prompt after a turn's last answer counts as a turn's start, and the order corrects itself once
+  the queue is known. A tool call after a
   turn's last answer and before the next prompt's first answer counts to the next turn: the timeline cannot tell it
   from that turn's start, and Claude Code ends a turn with an answer. While the session works the spinner line, counted from the start of the running turn, stands above
   the input; the lines above the input take at most 40 % of the height and scroll on their own, so a long queued
