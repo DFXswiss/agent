@@ -396,13 +396,27 @@ describe('edits drawn once', () => {
       'session.hook',
       'session.output',
     ]);
-    // another session's item ends the batch
+    // another session's item in the batch is passed over
     const child = [
       file({ path: 'c.py' }),
-      file({ path: 'z.py' }, { sessionId: 'child' }),
+      item('session.output', { sessionId: 'child' }),
       edit('Edit', { file_path: 'c.py' }),
     ];
-    expect(withoutFileCalls(child)).toEqual(child);
+    expect(withoutFileCalls(child)).toEqual(child.slice(0, 2));
+  });
+
+  it("passes over a subagent's items between the call and its file item, never a prompt or the session's own work", () => {
+    const update = edit('Edit', { file_path: 'app.py' });
+    const subagent = [item('session.output', { sessionId: 'child' }), call('Bash', false, { sessionId: 'child' })];
+    const change = file({ path: 'app.py', op: 'edit' });
+    const items = [update, ...subagent, change];
+    expect([...editedFiles(items)]).toEqual([change.key]);
+    expect(withoutFileCalls(items)).toEqual([...subagent, change]);
+    // a prompt (also one journaled for another session) and a platform item without a session end the search
+    const prompted = [update, item('prompt', { sessionId: 'child' }), change];
+    expect(withoutFileCalls(prompted)).toEqual(prompted);
+    const platform = [update, item('operation.result', { sessionId: null }), change];
+    expect(withoutFileCalls(platform)).toEqual(platform);
   });
 
   it('gives one file item to one edit only', () => {

@@ -235,8 +235,9 @@ interface EditPairs {
  * `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and right after it as `session.file`
  * (`hook_addons/file_changes.py`), unless its scanner reported the change just before. So the call takes the first
  * unpaired file item of the same session naming its path in the unbroken run of file items and hook records of its
- * session directly after it, else the nearest one in such a run directly before it (the scanner's batch); a
- * checkout's or formatter's file item, which a tool call, an operation, a prompt or an answer separates from the edit,
+ * session directly after it, else the nearest one in such a run directly before it (the scanner's batch); the items of
+ * other sessions in between (a platform subagent working at the same time) are passed over. A checkout's or
+ * formatter's file item, which a prompt or the session's own tool call, operation or answer separates from the edit,
  * is never taken, also while the call's own file item has not arrived yet.
  */
 function editPairs(items: readonly TimelineItem[]): EditPairs {
@@ -247,12 +248,16 @@ function editPairs(items: readonly TimelineItem[]): EditPairs {
     const item = items[index]!;
     return !taken.has(index) && (item.sessionId ?? '') === session && filePaths(item).includes(path);
   };
+  // another session's own item (not a prompt): a subagent's event journaled between the call and its file item
+  const elsewhere = (item: TimelineItem, session: string): boolean =>
+    !PROMPTS.has(item.kind) && item.sessionId !== null && item.sessionId !== session;
   // the nearest file item naming the path in the run of file items and hook records of the session from `from` on,
   // walking by `step` (1: after the call, -1: before it)
   const nearest = (from: number, step: 1 | -1, session: string, path: string): number | null => {
     for (let index = from; index >= 0 && index < items.length; index += step) {
       const item = items[index]!;
-      if (!SCANNER_BATCH.has(item.kind) || (item.sessionId ?? '') !== session) return null;
+      if (elsewhere(item, session)) continue;
+      if (!SCANNER_BATCH.has(item.kind)) return null;
       if (names(index, session, path)) return index;
     }
     return null;

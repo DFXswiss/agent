@@ -8,6 +8,8 @@
 // - Use: Enter sends a signed prompt (it appears in the protocol and the chat), Shift+Enter starts a line, Esc
 //   interrupts the turn (`interrupt` control); a failed send and being offline are lines above the input (the browser
 //   half of the merged coverage, decision WEB-03 section 18c).
+// - Queue: a prompt sent while the session works is Claude Code's queued message above the input; a click on its text
+//   reaches the prompt bar drawn over the touch target of "Withdraw" below it, never the button.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -80,7 +82,7 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
   expect(await layoutProblems(page)).toEqual([]);
   // a prompt bar is positioned, so it is drawn over the touch target of a line button below it (`PromptBar`,
-  // `LINE_BUTTON`); a queued message uses the same `PromptBar` (its queue is checked in `queue.spec.ts`)
+  // `LINE_BUTTON`); a click on a queued message's bar is checked in the test of queued messages below
   const bar = protocol.getByTestId('chat.prompt.text').first();
   expect(await bar.evaluate((node) => getComputedStyle(node).position)).toBe('relative');
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
@@ -112,6 +114,47 @@ test('is used like Claude Code: Enter sends, Shift+Enter starts a line, Esc inte
   // the prompt is a signed prompt of the task, as from the chat
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Also cover the boundary with a test');
+});
+
+test('draws a queued message as Claude Code does, and a click on its text never withdraws it', async ({
+  page,
+  baseURL,
+}) => {
+  await freshUser(page, baseURL!, { poolReady: 2 });
+  const task = await sendPrompt(page, 'Long running work', 'terminal');
+  await walk((await mainSession(task)).session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await expect(page.getByTestId('claude.spinner')).toBeVisible();
+  const queued = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === `/v1/tasks/${task}/prompts`,
+  );
+  const field = page.getByTestId('chat.composer.prompt');
+  await field.fill('And now the tests');
+  await field.press('Enter');
+  expect((await queued).ok()).toBe(true);
+  // `❯ text` on the bar and `⎿ Queued · You · Waiting · Withdraw` below it, above the input
+  const row = page.getByTestId('claude.above-input').getByTestId('chat.queue.item').last();
+  await expect(row).toHaveAttribute('data-state', 'waiting');
+  const text = row.getByTestId('chat.queue.text');
+  await expect(text).toContainText('And now the tests');
+  await expect(row.getByTestId('chat.queue.author')).toHaveText('You');
+  const withdraw = row.getByTestId('chat.queue.withdraw');
+  await expect(withdraw).toBeVisible();
+  const withdrawals: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/withdraw')) withdrawals.push(request.url());
+  });
+  // a click on the bar right above "Withdraw", inside the button's touch target, reaches the bar
+  const bar = (await text.boundingBox())!;
+  const button = (await withdraw.boundingBox())!;
+  const point = { x: button.x + button.width / 2, y: bar.y + bar.height - 2 };
+  expect(point.y).toBeGreaterThan(button.y);
+  expect(await text.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point)).toBe(true);
+  await page.mouse.click(point.x, point.y);
+  // "Withdraw" itself withdraws (the device double cannot decide it, so the hub refuses with its reason)
+  await withdraw.click();
+  await expect(row.getByTestId('chat.queue.error')).toBeVisible();
+  expect(withdrawals).toHaveLength(1);
 });
 
 test('shows a send that failed and being offline as lines of the TUI above the input', async ({
