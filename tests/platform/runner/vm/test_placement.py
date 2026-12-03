@@ -203,15 +203,16 @@ def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> Non
 
 
 class Guest:
-    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, and the
-    sessions it has started (`reported`)."""
+    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, a 20 GiB
+    disk with 11 GiB free (room, ADR-541), and the sessions it has started (`reported`)."""
 
     def __init__(self, reported: list[str]) -> None:
         self.reported = reported
 
     async def metrics(self) -> dict[str, Any]:
-        vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
-        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "disk_total_bytes": 2, "load1": 0.4}
+        vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "uptime_seconds"), 1)
+        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "load1": 0.4}
+        vm |= {"disk_total_bytes": 20 * 1024 * MIB, "disk_used_bytes": 9 * 1024 * MIB}
         vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
         names = ("cpu_usage_usec", "tasks_current", "io_read_bytes", "io_write_bytes", "workspace_bytes")
         counts = dict.fromkeys(names, 1)

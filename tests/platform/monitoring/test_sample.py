@@ -34,8 +34,8 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
     # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
     # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
-    # start threads or open files
-    assert len(names) == 94
+    # start threads or open files + the free disk inside the workgroup VMs and whether it is short (ADR-541)
+    assert len(names) == 96
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
