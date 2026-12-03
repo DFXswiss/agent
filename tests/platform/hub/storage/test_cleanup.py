@@ -41,6 +41,8 @@ def backlog(store: Store) -> dict[str, Any]:
         store.receipt(seq, timedelta(hours=2))
     for age in (timedelta(hours=8), timedelta(hours=9), timedelta(hours=1)):
         store.sample(age)
+    # the rollup pass folded up to the raw retention's edge (ADR-477: the samples of a bucket not folded yet stay)
+    store.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s", store.now() - timedelta(hours=7))
     return {"old": old, "newest": newest, "closed": closed, "recent": recent, "session": session, "ended": ended}
 
 

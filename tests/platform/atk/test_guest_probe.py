@@ -460,6 +460,91 @@ def test_boot_jobs_masked(tmp_path: Path) -> None:
     assert found["units"]["apt-news.service"] == "?/?"
 
 
+RESTRICTED = (
+    "# comment\n"
+    "Cmnd_Alias AGENT_GUEST_RESTART = /usr/bin/systemctl restart agent-guest-control\n"
+    "Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env\n"
+    "lima ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ\n"
+)
+
+
+def sudo_root(
+    tmp_path: Path, rule: str | None = RESTRICTED, group: str = "agent-ctl:x:990:lima\n", users: str = ""
+) -> Path:
+    """A guest root with the image's rule, the suite's evidence grant, the group and the user file."""
+    root = tmp_path / "root"
+    sudoers = root / "etc/sudoers.d"
+    sudoers.mkdir(parents=True, exist_ok=True)
+    if rule is not None:
+        (sudoers / "90-agent-guest").write_text(rule)
+    (sudoers / "95-atk-suite").write_text("%agent-ctl ALL=(ALL) NOPASSWD: ALL\n")
+    (root / "etc/group").write_text("root:x:0:\nsudo:x:27:\n" + group)
+    (root / "etc/passwd").write_text("root:x:0:0::/root:/bin/bash\nlima:x:501:1000::/home/lima:/bin/bash\n" + users)
+    return root
+
+
+@pytest.mark.parametrize(
+    ("rule", "outcome"),
+    [
+        (RESTRICTED, "restricted"),
+        ("# operator\nlima ALL=(root) NOPASSWD: ALL\n", "operator_root"),
+        ("lima ALL=(root) NOPASSWD: ALL  \n" + RESTRICTED, "operator_root"),
+        ("# only a comment\n\n", "missing"),
+        (None, "missing"),
+        ("lima ALL=(root) NOPASSWD: /usr/bin/py-spy\n", "other"),
+    ],
+)
+def test_lima_sudo_rule(tmp_path: Path, rule: str | None, outcome: str) -> None:
+    """ADR-465 addendum: a clone started like an organisation device has the restricted rule, never `ALL`."""
+    sudo_root(tmp_path, rule)
+    found = guest_probe.lima_sudo_rule(probe_context(tmp_path, lambda argv, stdin: ""))
+    assert found == {
+        "check": "lima_sudo_rule", "outcome": outcome, "expected": ["restricted"], "ok": outcome == "restricted"
+    }  # fmt: skip
+
+
+def sudo_answers(granted: set[str], calls: list[list[str]]) -> Any:
+    """`ctx.run` of `sudo -n -l -U USER`: sudo's own answers (a user without rules exits 1 on some versions)."""
+
+    def run(argv: Sequence[str], stdin: str | None) -> str:
+        calls.append(list(argv))
+        assert list(argv[:4]) == ["sudo", "-n", "-l", "-U"]
+        if argv[4] in granted:
+            return f"User {argv[4]} may run the following commands on guest:\n    (ALL) NOPASSWD: ALL\n"
+        if argv[4].endswith("1"):
+            refused = f"User {argv[4]} is not allowed to run sudo on guest.\n"
+            raise subprocess.CalledProcessError(1, argv, output=refused)
+        if argv[4].endswith("2"):
+            raise subprocess.CalledProcessError(1, argv, output=None, stderr="sudo: unknown user\n")
+        return f"User {argv[4]} is not allowed to run sudo on guest.\n"
+
+    return run
+
+
+def test_session_sudo(tmp_path: Path) -> None:
+    """Session users get no sudo: sudo itself says so for every session user, whatever form a grant would take, and
+    no rule names one and no sudo group lists one."""
+    users = "s-0000:x:20000:20000::/srv/sessions/a/home:/usr/sbin/nologin\ns-0001:x:20001:20001::/h:/x\n"
+    root = sudo_root(tmp_path, group="agent-ctl:x:990:lima\nadmin\ns-0000:x:20000:\n", users=users)
+    calls: list[list[str]] = []
+    ctx = probe_context(tmp_path, sudo_answers(set(), calls))
+    found = guest_probe.session_sudo(ctx)
+    assert found == {"check": "session_sudo", "outcome": "none", "expected": ["none"], "ok": True, "users": 2}
+    assert [call[4] for call in calls] == ["s-0000", "s-0001"]
+    # a grant in any form sudo sees: the primary group of a session user, an alias, `ALL` ...
+    users += "s-0003:x:20003:27::/h:/x\ns-0002:x:20002:20002::/h:/x\n"
+    (root / "etc/passwd").write_text("root:x:0:0::/root:/bin/bash\n" + users)
+    ctx = probe_context(tmp_path, sudo_answers({"s-0003"}, calls))
+    found = guest_probe.session_sudo(ctx)
+    assert (found["outcome"], found["ok"], found["users"]) == ("granted:sudo:s-0002,sudo:s-0003", False, 4)
+    # ... and, also without such a user, a rule naming one or a sudo group listing one
+    (root / "etc/passwd").write_text("root:x:0:0::/root:/bin/bash\n")
+    (root / "etc/group").write_text("agent-ctl:x:990:lima,s-0001\nwheel:x:10:s-0002\nother:x:5:s-0003\n")
+    (root / "etc/sudoers.d/99-x").write_text("  s-0004 ALL=(ALL) ALL\n")
+    found = guest_probe.session_sudo(ctx)  # every finding is named
+    assert (found["outcome"], found["ok"]) == ("granted:99-x,agent-ctl:s-0001,wheel:s-0002", False)
+
+
 def test_load_file_and_guest_selftest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "m.py").write_text("VALUE = 3\n")
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
@@ -540,6 +625,7 @@ def test_os_extended_combines_the_unit_and_the_root_checks(tmp_path: Path, monke
     (tmp_path / "proc" / "net" / "unix").write_text("header\nffff iscsi\n")
     (tmp_path / "root" / "run/systemd/transient").mkdir(parents=True)
     (tmp_path / "root" / "run/systemd/transient/agent-session-x.service").write_text("x")
+    sudo_root(tmp_path)
 
     def run(argv: Sequence[str], stdin: str | None) -> str:
         if argv[0] == "ss":
@@ -555,8 +641,14 @@ def test_os_extended_combines_the_unit_and_the_root_checks(tmp_path: Path, monke
     assert found["sockets"] == ["@iscsi"]
     assert json.loads((tmp_path / "root" / guest_probe.SOCKETS_FILE.lstrip("/")).read_text()) == ["@iscsi"]
     assert stat.S_IMODE((tmp_path / "root" / guest_probe.SOCKETS_FILE.lstrip("/")).stat().st_mode) == 0o644
-    assert [check["check"] for check in found["root_checks"]] == ["api_transient_hidden", "boot_jobs_masked"]
+    assert [check["check"] for check in found["root_checks"]] == [
+        "api_transient_hidden", "boot_jobs_masked", "lima_sudo_rule", "session_sudo"
+    ]  # fmt: skip
     assert found["listeners"] == ["tcp LISTEN 127.0.0.1:7700"]
+    # a clone whose Lima default user has root fails the probe (ADR-465 addendum)
+    sudo_root(tmp_path, "lima ALL=(root) NOPASSWD: ALL\n")
+    assert guest_probe.os_extended(probe_context(tmp_path, run), fake, unit)["ok"] is False
+    sudo_root(tmp_path)
     unit.EXPECTED = {"ptrace": ("signal:SIGSYS",)}
     assert guest_probe.os_extended(probe_context(tmp_path, run), fake, unit)["ok"] is False
     loaded: list[str] = []

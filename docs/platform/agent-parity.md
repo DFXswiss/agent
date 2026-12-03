@@ -50,6 +50,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | settings-model | settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on) | `settings set --model-access --model --fallback --fallback-platform` | done |
 | settings-billing | settings/billing (credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
 | task-charges | screens/task (tab "Costs": charges per session and the total, KOR-31) | `task charges --task` | done |
+| task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, charges beside the comparison value, runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job; the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
+| task-order-consumption | screens/tasks (task overview and task list sorted by tokens, comparison value, CPU core time, memory peak, runtime or USD equivalent – `--order` `tokens`, `value`, `core_time`, `memory_peak`, `runtime` or `equivalent` – with the figures in each row; ADR-477 §4, §7) | `task overview --order`, `task list --order` | done |
+| market-prices | settings/billing (the market prices of the USD equivalent with their sources, for admins; ADR-477 §7) | `market-prices --org` | done |
 | credential-list | settings/credentials | `credentials list` | done |
 | credential-claude-login | settings/credentials | `claude connect`, `claude setup-token` | done |
 | credential-claude-relay | settings/credentials | `claude login --device --mode --request --code --wait` | done |
@@ -319,6 +322,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
+| `GET /v1/orgs/{org}/market-prices` | market-prices |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
 | `GET /v1/orgs/{org}` | key-rotation |
 | `GET /v1/orgs/{org}/catch-up` | key-catch-up |
@@ -352,6 +356,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `PUT /v1/tasks/{task}/fields` | task-fields |
 | `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details |
 | `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
+| `GET /v1/tasks/{task}/consumption` | task-consumption, task-details |
 | `POST /v1/tasks/{task}/close` | task-close |
 | `GET /v1/tasks/{task}/logs/{object}` | test-runs |
 | `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` | test-runs |
@@ -374,7 +379,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/vms/{vm}/switch` | wg-vm-switch |
-| `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard |
+| `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption |
 | `GET /v1/workgroups/{wg}/pr-links` | pr-view, task-details |
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |

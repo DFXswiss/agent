@@ -135,6 +135,16 @@
 # above the lowest of the hour two hours before: memory that is not given back
 # keeps accumulating (HOT-55). The lowest value of an hour ignores the short
 # peaks of large requests.
+#
+# agent-runner-threads-high (critical, 5m). The runner daemon process holds
+# more than 2048 threads (agent_runner_process_threads) for 5 minutes. A
+# steady daemon holds a few hundred; macOS refuses more than 16384 threads per
+# process, and from then on no subprocess and no work VM can start. On
+# 2026-12-02 a thread pool that kept every thread grew by about 140 threads a
+# minute and reached the limit two hours after the start; this rule fires
+# about 20 minutes after such a start, long before the limit. The runner log
+# line runner.alert threads_high names the count; a restart of the daemon
+# buys time, the cause is in the code.
 
 apiVersion: 1
 
@@ -1173,6 +1183,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [100000000] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-threads-high
+        title: Agent runner holds too many threads
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner daemon holds more than 2048 threads
+          description: >-
+            agent_runner_process_threads is above 2048 for 5 minutes. A steady
+            daemon holds a few hundred; macOS refuses more than 16384 threads
+            per process, and from then on no subprocess and no work VM can
+            start. The runner log line runner.alert threads_high names the
+            count; restarting the daemon buys time until the leak is fixed.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_process_threads)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2048] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

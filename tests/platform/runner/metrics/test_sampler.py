@@ -147,6 +147,7 @@ def check_textfile(path: Path, row: VmRow) -> None:
     assert "agent_runner_device_hub_connected 1" in text
     assert "agent_runner_device_outbox_held 3\n" in text
     assert "agent_runner_device_outbox_held_scopes 2\n" in text
+    assert "\nagent_runner_process_threads " in text  # the daemon's own threads, for `agent-runner-threads-high`
 
 
 def check_outbox(items: list[dict[str, Any]], row: VmRow) -> None:
@@ -218,6 +219,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert second.device.hub_connected is True
     assert second.device.values.ok is True
     assert (second.device.held, second.device.held_scopes) == (3, 2)
+    assert second.device.threads is not None
+    assert second.device.threads >= 1  # the threads of this test process, as the system counts them
 
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)

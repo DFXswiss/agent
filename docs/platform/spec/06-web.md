@@ -695,7 +695,11 @@ has no agent and counts as "No agent started"), then per status and per urgency
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
+the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
+(ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
+highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
+keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
+memory never measured, never 0, which comes last). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
 route's organization.
 
@@ -782,6 +786,12 @@ the task keeps working.
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
+- **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
+  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
+  charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
+  measured - as a link to the tab Consumption
+  (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
+  `forbidden` or `not_found`, any other failure an alert with "Reload").
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
@@ -791,6 +801,47 @@ the task keeps working.
   organisation, repository) as "–", as the panel shows them on the other tabs; the section of the pull requests appears,
   and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+
+### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
+
+What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
+when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
+and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+
+- **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
+  section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
+  resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each
+  with its amount, a quantity without a price named "without a price – not in the total", the VM time held, and what
+  the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
+  dedicated Macs and work VMs without a counter are not measured); then AI
+  tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
+  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged; the real
+  charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the last two from their sealed
+  `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
+  `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
+  peak, GiB-hours), each "not measured" when it never was; the time of the last measurement. The measured CPU and
+  memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
+  section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
+  tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
+  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
+  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
+  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
+  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. While it is open the
+  tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event
+  store keeps them before everything else; when the store drops some all the same, a line says so
+  (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload" and a resync read anew. A count
+  whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads
+  right.
+- **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
+  what no model was reported for.
+- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
+  newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
+  the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
+  tokens, comparison value, charges, CPU and memory per session; measured runtime, CPU and memory per work VM; per
+  test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
+  job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
+
+The tab "Costs" stays the page of the charges (per session the token and runtime charges, per person).
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
