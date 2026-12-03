@@ -132,11 +132,24 @@ def test_import_rows_against_a_race() -> None:
     assert [error["reason"] for error in planned[1].errors] == ["unique_duplicate"]
     # a task of the topic whose values cannot be opened may hold the key: the import fails before it writes
     locked = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.Stored({}, [], locked=True))])
-    with pytest.raises(PlatformError) as error:
-        _plan(locked, [{"ID": "K-1", "title": "T"}])
-    assert _reason(error) == "unique_unchecked"
-    # a row without a unique value needs no check (it fails on its own: no key)
-    assert [error["reason"] for error in _plan(locked, [{"title": "T"}])[0].errors] == ["key_empty"]
+    # a task of the topic whose values cannot be opened may hold any unique text: each row with one is an error on
+    # those columns, and the dry run still reports every row (`--apply` is refused with `rows_invalid`)
+    planned = _plan(locked, [{"ID": "K-1", "Code": "C-1", "title": "T"}, {"ID": "K-2", "title": "U"}, {"title": "V"}])
+    assert [(item.row, item.action) for item in planned] == [(1, "error"), (2, "error"), (3, "error")]
+    assert [[(error["column"], error["reason"]) for error in item.errors] for item in planned] == [
+        [("ID", "unique_unchecked"), ("Code", "unique_unchecked")],
+        [("ID", "unique_unchecked")],
+        [("ID", "key_empty")],  # a row without a unique value needs no check (it fails on its own: no key)
+    ]
+    # the key finds a task: in this workgroup an update, in another one an error
+    found = customfields.Stored({F1: "K-1"}, [])
+    here = _plan(Known([(WG, {"task_id": T1, "status": "todo"}, found)]), [{"ID": "K-1", "title": "New"}])
+    assert (here[0].action, here[0].task_id, here[0].changes) == ("update", T1, ["title"])
+    there = _plan(Known([(T2, {"task_id": T1, "status": "todo"}, found)]), [{"ID": "K-1", "title": "New"}])
+    assert [error["reason"] for error in there[0].errors] == ["key_other_workgroup"]
+    # a new task needs a title
+    untitled = _plan(Known([]), [{"ID": "K-5"}])
+    assert [(error["column"], error["reason"]) for error in untitled[0].errors] == [("title", "title_missing")]
 
 
 def test_import_compares_against_locked_values_and_meta() -> None:

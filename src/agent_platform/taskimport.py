@@ -363,10 +363,8 @@ def compare(context: Known, planned: Planned, held: tuple[dict[str, Any], custom
 
 
 def holders(context: Known, field_id: str, text: str) -> list[tuple[str, dict[str, Any], customfields.Stored]]:
-    """The tasks of the topic whose unique field `field_id` holds `text` (folded); `unique_unchecked` when a task of
-    the topic has values this user cannot open (it may hold the text: the import would create a duplicate)."""
-    if any(stored.locked for _wg, _row, stored in context.tasks):
-        raise invalid("unique_unchecked")
+    """The tasks of the topic whose unique field `field_id` holds `text` (folded), among those whose values this user
+    opens (`plan` marks the rows a task with locked values leaves unchecked)."""
     return [
         (wg, row, stored)
         for wg, row, stored in context.tasks
@@ -374,19 +372,31 @@ def holders(context: Known, field_id: str, text: str) -> list[tuple[str, dict[st
     ]
 
 
+def unique_texts(context: Known, item: Planned, unique: Sequence[Mapping[str, Any]], unchecked: bool) -> dict[str, str]:
+    """Field ID -> the folded text of each unique field the row sets; with `unchecked` (a task of the topic whose values
+    cannot be opened) each of them is the row's error `unique_unchecked`."""
+    texts = {
+        chosen["id"]: folded(item.values[chosen["id"]])
+        for chosen in unique
+        if isinstance(item.values.get(chosen["id"]), str)
+    }
+    for field_id in texts if unchecked else ():
+        item.fail(context.by_id[field_id]["name"], "unique_unchecked")
+    return texts
+
+
 def plan(
     context: Known, rows: Sequence[Mapping[str, str]], mapped: Mapping[str, str], options: Options, key: str | None
 ) -> list[Planned]:
-    """Every row checked and compared (module docstring)."""
+    """Every row checked and compared (module docstring). While a task of the topic has values this user cannot open,
+    it may hold any unique text: every row with a unique text gets `unique_unchecked` on those columns (the report stays
+    complete; `--apply` is refused like for any row error)."""
     planned = [parse_row(context, number, cells, mapped, options) for number, cells in enumerate(rows, start=1)]
     unique = [item for item in context.fields if item.get("unique")]
+    unchecked = any(stored.locked for _wg, _row, stored in context.tasks)
     seen: set[tuple[str, str]] = set()
     for item in planned:
-        texts = {
-            chosen["id"]: folded(item.values[chosen["id"]])
-            for chosen in unique
-            if isinstance(item.values.get(chosen["id"]), str)
-        }
+        texts = unique_texts(context, item, unique, unchecked)
         for field_id, text in list(texts.items()):
             if (field_id, text) in seen:
                 item.fail(context.by_id[field_id]["name"], "unique_duplicate")
