@@ -17,9 +17,9 @@ private keys in the keychain item `agent-platform` / `<pairing id>` where availa
 the paired state above stays untouched until the pairing completes.
 
 `replacements.jsonl` (`0600`, ADR-082 section 9.14) keeps one line per pairing that replaced the state of this
-computer, and per state deleted after `key_revoked`: when, the agent replaced, the new agent (null after
-`key_revoked`) and the reason given with `--replace --reason`. A new pairing and `delete` never remove it; it is
-checked like the other files.
+computer and per state deleted after `key_revoked` or by `agents revoke` of this agent: when, the agent replaced, the
+new agent (null for a deletion) and the reason - the one of `--replace --reason`, or a fixed one (`*_REASON`). A new
+pairing and `delete` never remove it; it is checked like the other files.
 
 The keychain is written with `security -i` and the command on standard input, so the private key never appears on a
 command line.
