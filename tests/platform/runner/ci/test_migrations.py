@@ -188,20 +188,20 @@ def test_ids_the_lower_number_keeps_a_shared_id_and_requirements_are_read_once()
     }
     reads.blobs[BLOB] = b"-- requires: 0002_b\nSELECT 1;\n"
     pulls = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop"), Pull(9, OTHER, "develop")]
-    reads.fail = {"blob": ["server_error"]}
-    _poll(gate, pulls)  # #7's text fails: #8 is judged without it
-    assert reads.statuses == [
-        (NEW, CONTEXT, "success", f"hub {ID + 500} free on develop"),
-        (OTHER, CONTEXT, "failure", f"not mergeable: runner 0003_numbered.sql has no ID, {CONVERT}, use {ID + 101}"),
-    ]
+    reads.fail = {"blob": ["server_error"], "changes": ["unreachable"]}
+    _poll(gate, pulls)  # #7's files fail: without #7, #8 would look free, so nothing is posted on the base
+    _poll(gate, pulls)  # #7's text fails: the same
+    assert reads.statuses == []
+    assert "ci.migrations_failed call=changes error=unreachable" in logs
     assert "ci.migrations_failed call=blob error=server_error" in logs
-    reads.statuses.clear()
     _poll(gate, pulls)
     assert reads.statuses == [
         (SHA, CONTEXT, "success", f"runner {ID + 500} free; #8 adds the same ID and restamps"),
         (NEW, CONTEXT, "failure", f"not mergeable: hub {ID + 500} is used twice, use {ID + 501}"),
+        (OTHER, CONTEXT, "failure", f"not mergeable: runner 0003_numbered.sql has no ID, {CONVERT}, use {ID + 101}"),
     ]
     _poll(gate, pulls)
+    assert len(reads.statuses) == 3
     assert [call for call in reads.calls if call[0] == "blob"] == [("blob", BLOB), ("blob", BLOB)]  # once per head
     # a declaration of IDs that does not fit or cannot be read leaves the base for the next poll
     reads.with_ids["develop"] = SeriesError("/series/0", ".agent/migration-ids.json")
@@ -209,7 +209,7 @@ def test_ids_the_lower_number_keeps_a_shared_id_and_requirements_are_read_once()
     _poll(gate, pulls)
     _poll(gate, pulls)
     assert "ci.migrations_failed call=ids error=declaration_invalid" in logs
-    assert failed == ["migrations_blob", "migrations_ids", "migrations_ids"]
+    assert failed == ["migrations_changes", "migrations_blob", "migrations_ids", "migrations_ids"]
 
 
 def test_the_controller_runs_the_gate_for_every_repository(tmp_path: Path) -> None:

@@ -18,8 +18,9 @@ The CI controller (`controller.Controller.poll`) hands each repository's open pu
 
 It runs nothing of the repository and reads only names and the texts of new migrations with IDs, so it covers every
 open pull request - also one the controller refuses to check because no session of the platform created it. A read
-that fails leaves the pull request as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`); log
-lines name numbers and codes, no repository or file.
+that fails leaves the pull request as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`); on a
+base with IDs it leaves every pull request of that base as it was, because the tie-break needs all of them (a pull
+request left out could turn the one that shares its ID green). Log lines name numbers and codes, no repository or file.
 """
 
 from __future__ import annotations
@@ -107,17 +108,20 @@ class MigrationGate:
             except (GitHubUnavailable, SeriesError) as error:
                 self._fail(call, error)
         ready: list[tuple[Pull, Followed]] = []
+        short: set[str] = set()
         for pull in pulls:
             if not declared.get(pull.base_ref, ((), frozenset()))[0]:
                 continue
             followed = await self._follow(repository, pull)
-            if followed is not None:
+            if followed is None:
+                short.add(pull.base_ref)
+            else:
                 ready.append((pull, followed))
-        assessed = await self._assess(repository, declared, ready)
+        assessed = await self._assess(repository, declared, ready, short)
         for pull, followed in ready:
             own = assessed.get(pull.number)
-            if own is None:
-                continue
+            if own is None or (declared[pull.base_ref][1] and pull.base_ref in short):
+                continue  # the tie-break of IDs needs every pull request of the base
             others = [
                 (other.number, assessed[other.number])
                 for other, _ in ready
@@ -144,7 +148,9 @@ class MigrationGate:
         repository: Repository,
         declared: dict[str, tuple[tuple[Series, ...], frozenset[str]]],
         ready: Sequence[tuple[Pull, Followed]],
+        short: set[str],
     ) -> dict[int, Assessment]:
+        """The assessments of `ready`; a base whose texts could not all be read is added to `short`."""
         listings: dict[tuple[str, str], tuple[str, ...] | None] = {}
         assessed: dict[int, Assessment] = {}
         for pull, followed in ready:
@@ -153,6 +159,7 @@ class MigrationGate:
                 assessed[pull.number] = Assessment()
                 continue
             if not await self._texts(repository, followed, to_read(series, ids, followed.changes)):
+                short.add(pull.base_ref)
                 continue
             base: dict[str, tuple[str, ...]] = {}
             for entry in series:

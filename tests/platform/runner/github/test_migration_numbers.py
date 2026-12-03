@@ -522,10 +522,16 @@ def test_a_blob_read() -> None:
     assert _run(double, blob) == b"-- requires: 0099_missing\n"
     double.faults["blobs"] = [(200, {"size": mn.MAX_BLOB_BYTES + 1, "encoding": "base64", "content": ""})]
     assert _run(double, blob) == mn.TOO_LARGE
-    double.faults["blobs"] = [(200, {"encoding": "utf-8"}), (404, {"message": "Not Found"})]
-    for _ in range(2):
-        with pytest.raises(GitHubError):
-            _run(double, blob)
+    double.faults["blobs"] = [(200, {"encoding": "utf-8"})]
+    with pytest.raises(GitHubError):
+        _run(double, blob)
+
+    async def unknown(client: GitHubClient) -> bytes:
+        return await mn.read_blob(client, REPO, "b" * 40)
+
+    with pytest.raises(GitHubError) as caught:
+        _run(double, unknown)
+    assert caught.value.kind == "not_found"
 
     async def ids(client: GitHubClient) -> frozenset[str]:
         return await mn.read_ids(client, REPO, "main", SERIES)

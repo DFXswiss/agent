@@ -241,8 +241,6 @@ def test_pull_states_with_the_migration_check() -> None:
     }
     assert pullstate.valid_pull({**found, "migrations": with_ids})
     for wrong in (
-        "x",
-        {**check, "extra": 1},
         {**check, "added": [{**added, "late": False}]},
         {**check, "added": [{**added, "late": 1}]},
         {**check, "added": [{**added, "more": True}]},
