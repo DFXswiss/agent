@@ -44,6 +44,8 @@ function Item({ item }: ChatItemProps) {
     ...(run.ready_ms > 0 ? [t('testrun.ready', { seconds: seconds(run.ready_ms) })] : []),
   ];
   const resources = run.resources === undefined ? null : resourcesText(run.resources);
+  // a tail of white space only has no line to show either
+  const tail = textLines(run.tail);
   return (
     <div data-testid="chat.test.run" data-run={run.run_id} data-state={shown.state}>
       <Meta at={at} who={null} />
@@ -73,12 +75,12 @@ function Item({ item }: ChatItemProps) {
           {resources.text}
         </Branch>
       )}
-      {run.tail === '' ? (
+      {tail.length === 0 ? (
         <Branch first={false} color={CLAUDE.inactive} testId="chat.test.run.no-tail">
           {t('testrun.tail.empty')}
         </Branch>
       ) : (
-        <FoldedLines lines={textLines(run.tail)} testId="chat.test.run.text" first={false} />
+        <FoldedLines lines={tail} testId="chat.test.run.text" first={false} />
       )}
       {run.log !== null && (
         <div className={`pl-[5ch] ${CLAUDE_LINES}`}>

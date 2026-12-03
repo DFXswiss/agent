@@ -409,7 +409,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
       event(
         t,
         'workvm.run',
-        job({ job_id: 'j-0123456789ae', state: 'killed', exit_code: null, output: '', output_bytes: 0 }),
+        job({ job_id: 'j-0123456789ae', state: 'killed', exit_code: null, output: '\n', output_bytes: 1 }),
       ),
       event(t, 'workvm.run', { odd: true }),
     );
@@ -429,7 +429,9 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[2]!).getByTestId('chat.workvm.run.text')).toHaveTextContent('a b c');
     fireEvent.click(within(runs[2]!).getByTestId('chat.workvm.run.text.more'));
     expect(within(runs[2]!).getByTestId('chat.workvm.run.text')).toHaveTextContent('a b c d e');
+    // output of white space only is no output, as Claude Code shows it
     expect(within(runs[3]!).getByTestId('chat.workvm.run.no-output')).toBeInTheDocument();
+    expect(within(runs[3]!).queryByTestId('chat.workvm.run.text')).toBeNull();
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
   });
 
@@ -481,7 +483,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
           ended_at: null,
           ready_ms: 0,
           summary: null,
-          tail: '',
+          tail: ' \n',
           log: { object_id: '0190f000-0000-7000-8000-00000000f002', bytes: 3, stored_bytes: 3, truncated: false },
         }),
       ),
@@ -513,7 +515,9 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[0]!).getByTestId('chat.test.run.state')).toHaveTextContent('Failed');
     expect(within(runs[0]!).getByTestId('chat.test.run.text')).toHaveTextContent('FAIL a.test.ts');
     expect(within(runs[0]!).getByTestId('chat.workvm.resources')).toBeInTheDocument();
+    // a tail of white space only is no tail
     expect(within(runs[1]!).getByTestId('chat.test.run.no-tail')).toBeInTheDocument();
+    expect(within(runs[1]!).queryByTestId('chat.test.run.text')).toBeNull();
     expect(within(runs[1]!).queryByTestId('chat.test.run.summary')).toBeNull();
     expect(within(runs[2]!).getByTestId('chat.test.run.reason')).toBeInTheDocument();
     expect(within(runs[3]!).getByTestId('chat.test.run.summary').style.color).toBe('');
