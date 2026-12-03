@@ -50,7 +50,7 @@ from agent_runner.store.migrate import (
 from agent_runner.store.pool import open_pool
 
 TABLES = {
-    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at"],
+    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at", "wrapped_by", "wrapper_seq"],
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],
@@ -513,7 +513,7 @@ TABLES = {
     ],
     # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
-    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at"],
+    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
@@ -546,9 +546,10 @@ def copy_migrations(target: Path) -> Path:
 
 def test_migration_files() -> None:
     migrations = load_migrations()
-    # later packages add numbered migrations (ADR-027 section 5); 0001 is the complete schema of RUN-01
+    # numbered migrations up to the switch of ADR-504, IDs after it; 0001 is the complete schema of RUN-01
     assert (migrations[0].version, migrations[0].name) == (1, "runner")
-    assert [m.version for m in migrations] == list(range(1, len(migrations) + 1))
+    numbered = [m.version for m in migrations if m.version < 10**13]
+    assert numbered == list(range(1, len(numbered) + 1))
     data = (MIGRATIONS_DIR / "0001_runner.sql").read_bytes()
     assert migrations[0].checksum == hashlib.sha256(data).hexdigest()
     assert ADVISORY_LOCK == 742180200
@@ -578,6 +579,30 @@ def test_mig01_every_table_and_column(runner_dsn: str) -> None:
     for table, column in rows:
         found.setdefault(table, []).append(column)
     assert found == TABLES
+
+
+def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn: str, tmp_path: Path) -> None:
+    """`0065_scope_key_wrapper` (ADR-470): a `CK` taken through the platform key before the wrapper was kept has no
+    known wrapper and is deleted (the next run takes it again with its wrapper); every other key stays."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0065_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    owner = uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+            " VALUES ('cred', %s, 1, %s, 'platform'), ('cred', %s, 2, %s, 'wrap')",
+            (owner, b"sealed", owner, b"sealed"),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
+        ).fetchall()
+    assert rows == [(2, "wrap", None)]
 
 
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:
@@ -712,6 +737,8 @@ def test_failing_migration_reports_the_step_only(runner_dsn: str, tmp_path: Path
         (["0001_a.sql", "0001_b.sql"], "0001_b"),
         (["1_a.sql"], "1_a.sql"),
         (["0001_A.sql"], "0001_A.sql"),
+        (["0001_a.sql", "20261203101530_x.sql", "20261203101530_y.sql"], "20261203101530_y"),
+        (["0001_a.sql", "02026120310153_x.sql"], "02026120310153_x.sql"),
     ],
 )
 def test_invalid_migration_sets(files: list[str], bad: str, tmp_path: Path) -> None:
@@ -721,6 +748,53 @@ def test_invalid_migration_sets(files: list[str], bad: str, tmp_path: Path) -> N
     with pytest.raises(RunnerError) as caught:
         load_migrations(tmp_path)
     assert (caught.value.code, caught.value.name) == ("migration_invalid", bad)
+
+
+def test_an_unmet_requirement_is_invalid(tmp_path: Path) -> None:
+    (tmp_path / "0001_a.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    (tmp_path / "20261203101530_x.sql").write_text("-- requires: 0002_b\nSELECT 1;\n", encoding="utf-8")
+    with pytest.raises(RunnerError) as caught:
+        load_migrations(tmp_path)
+    assert (caught.value.code, caught.value.name) == ("migration_invalid", "20261203101530_x")
+
+
+def _version_type(dsn: str) -> str:
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute(
+            "SELECT data_type FROM information_schema.columns"
+            " WHERE table_schema = 'runner' AND table_name = 'schema_version' AND column_name = 'version'"
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+def test_id_migrations_apply_in_version_order_also_late(runner_dsn: str, tmp_path: Path) -> None:
+    # ADR-504: IDs follow the numbers; an ID created earlier but merged later is applied after a newer one.
+    directory = copy_migrations(tmp_path / "m")
+    count = len(load_migrations())
+    (directory / "20261203101535_newer.sql").write_text("CREATE TABLE runner.id_newer (id int);\n", encoding="utf-8")
+    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=count + 1)
+    assert _version_type(runner_dsn) == "bigint"
+    (directory / "20261203101530_older.sql").write_text(
+        "-- requires: 0001_runner\nCREATE TABLE runner.id_older (id int);\n", encoding="utf-8"
+    )
+    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=1)
+    with psycopg.connect(runner_dsn) as conn:
+        versions = [row[0] for row in conn.execute("SELECT version FROM runner.schema_version ORDER BY version")]
+    assert versions[-2:] == [20261203101530, 20261203101535]
+    assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=count + 2)
+    with pytest.raises(RunnerError) as caught:
+        migrate(runner_dsn)
+    assert (caught.value.code, caught.value.name) == ("migration_unknown", "20261203101530")
+
+
+def test_an_integer_version_column_of_an_older_store_is_widened(runner_dsn: str) -> None:
+    assert migrate(runner_dsn).status == "applied"
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("ALTER TABLE runner.schema_version ALTER COLUMN version TYPE integer")
+    assert _version_type(runner_dsn) == "integer"
+    assert migrate(runner_dsn).status == "unchanged"
+    assert _version_type(runner_dsn) == "bigint"
 
 
 def test_unreachable_store() -> None:

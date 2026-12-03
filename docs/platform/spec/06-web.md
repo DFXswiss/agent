@@ -116,7 +116,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 
 | Route | Screen | Right |
 |---|---|---|
-| `/` | redirect: unauthenticated → `/login`; else the landing org (last used, else first not private) → `/o/:org` | – |
+| `/` | public landing page (§2.4a): presents the platform, "Sign in" top right → `/login`; on an unlocked browser "Open app" → where `/app` leads | anon |
+| `/app` | the way into the app: unauthenticated → `/login`; else the landing org (last used, else first not private) → `/o/:org`, without org `/settings` | – |
 | `/invite` (code in fragment `#…`) | invitation (§3.1), with the inviter's personal message of the package; with agent pairing parameters after the code: new account through the user's agent (`11-agent-access.md` §5.2), with the agent's request message (`t`) in the agent block | anon |
 | `/connect` (pairing in fragment `#…`) | confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote | anon → user |
 | `/login` | login and unlock (§3.4) | anon |
@@ -148,6 +149,41 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 
 The fragment of `/invite#<code>` is read once, then removed with `history.replaceState` so it does not remain in
 history; it is never sent to the hub, logged or stored.
+
+Every way into the app that used to name `/` names `/app`: the sign-in without `next`, "to my account" of an
+invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
+of the app's header while unlocked (anonymous: `/`) and the start URL of the installed app (§10.6).
+
+### 2.4a Landing page
+
+The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZEPT.md#a-23)).
+
+- **Look.** In the look of dfx.swiss: navy page (`dfx-navy #0a3055`), a deeper navy footer and bands (`dfx-deep
+  #072440`), panels `dfx-panel #0f3a63`, Inter; the DFX accent red `#f5516c` only for large text (4.0:1 on navy) and
+  marks, a darker red `#d42f4c` under white button text (4.8:1). The page has no app shell: its own sticky header with
+  the DFX logo in white letters and the word "Agent" on the left, anchors to the sections from `md`, and the button top
+  right; its own footer.
+- **Button.** "Sign in" → `/login` (after the sign-in `/app`); on an unlocked browser "Open app" → the landing org, else
+  `/settings` – the target of `/app`. The page never redirects: an unlocked browser stays on it until the button is used.
+  The same button stands in the hero and in the closing band.
+- **Sections, in this order.** Hero (title, lead, the button and "How it works") · how it works (passkey sign-in, a
+  task per request, decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
+  browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
+  execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
+  devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
+  VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
+  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown; each piece
+  of information is shown once (§12.3b): the hero names no single feature, the execution devices are named once in
+  security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in
+  the closing band.
+- **Footer.** As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
+  Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG. The
+  legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
+  written here.
+- **Drawings.** Own SVG drawings inline (hero: a main agent, its subagents and the checked line of the platform; line
+  icons of the features), decorative (`aria-hidden`); no mark other than DFX's.
+- **Weight.** The page and its texts (area `landing`, `core/i18n/lazy/landing.ts`) are a chunk of their own
+  (`build/chunks.ts`), loaded after the first load, without the screens chunk; nothing of a user is read before sign-in.
 
 ### 2.5 Internationalisation and messages
 
@@ -503,7 +539,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
-  quota – continues at 14:05") and needs nobody (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
+  waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
+  and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
@@ -1096,7 +1134,11 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 - **Queue (KOR-46, ADR-083 §3)**, above the composer for every reader: `GET /v1/tasks/{task}/queue`, reloaded when
   the task's prompts, sessions or the task change. "N instructions waiting" (none: nothing shown), the waiting prompts
   in event order with the sender's name ("you", "<name> (through their agent)") and their state: waiting, "waiting
-  for the device" (the session's device is offline) or "being withdrawn". Writers see **Withdraw** on their own
+  for the device" (the session's device is offline) or "being withdrawn". A prompt the hub marks `undelivered` (still
+  waiting 5 minutes after it was received) gets a line "Not delivered to the AI for over 5 minutes: <reason>" - the
+  device is offline, the session holds its instructions on purpose (a model-quota wait, a credit or budget stop),
+  another turn of the session is still running, the session is paused and has not been resumed, the session is still
+  starting, its device has not delivered it, or the session is stopping. Writers see **Withdraw** on their own
   waiting prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`; `peer_outdated` reads "the device has to be
   updated first"). The prompt bubble shows the outcome of a withdrawal: "Withdrawn", "Being withdrawn" or "Could
   not be withdrawn: it had already reached the AI".
@@ -1560,7 +1602,7 @@ English.
   `login_automation_failed`.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
-  (`AppSession.landingOrg`; also the target of `/`). The sections of the active org ("Model access of the
+  (`AppSession.landingOrg`; also the target of `/app`). The sections of the active org ("Model access of the
   organization", "Credit and usage") name it and let the user choose another in place (it becomes the active and the
   last used one); without any org they say so instead of loading. No section waits for an org that never comes.
 - **My own subscription** (section `quotas`, titled "Quotas" before KOR-68: the user's own subscription, the same in
@@ -1633,6 +1675,10 @@ stored credentials (§8.2) shows the record with its length.
   only a hint; the state shown is always the hub's list.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
+- "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or
+  disconnected had joined for the user (`unconfirmed` over the verified logs), each by its verified name; "Confirm"
+  opens a dialog that names the org again, and only its confirm button appends the user's `trust` entry. Until then
+  the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
   most 200 rendered, "Load more" with the hub's cursor).
@@ -1740,7 +1786,7 @@ how to compare the build hash with the published one; that execution devices pro
 ### 10.6 Installable app and push notifications
 
 - The website can be installed on a phone and on a desktop (request of 2026-12-02). The build writes
-  `manifest.webmanifest` (name, start URL `/`, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
+  `manifest.webmanifest` (name, start URL `/app` – the way into the app, §2.4 –, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
   (192, 512, a maskable 512 and the 180 px Apple touch icon) and the service worker `sw.js` next to `index.html`; all of
   them are listed in `build-manifest.json`. `index.html` links the manifest and the Apple touch icon and carries the
   meta lines of an installed app. The hub delivers the manifest and the worker revalidated (`no-cache`) and the icons
@@ -1845,7 +1891,10 @@ default workgroup (#334), the start page overview (#335) and the tab "Details" (
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
 and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
-HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
+`npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
+(its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
+and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
@@ -1865,6 +1914,9 @@ stay dark.
 Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
 The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
 Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
+The public landing page (§2.4a) has the `dfx` scale of its own: `navy #0a3055`, `deep #072440`, `panel #0f3a63`,
+`line #1f4c78`, `accent #f5516c` (large text and marks only) and `button #d42f4c` / `button-hover #b92640` under white
+text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
 Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and

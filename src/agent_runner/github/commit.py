@@ -603,9 +603,11 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
+        # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
+        # event loop's thread (HOT-52 point 6, `shutil.py rmtree <- github/snapshot.py`)
         progress.phase("github")
-        snapshot.sweep(context)
-        scratch = snapshot.fresh(context, op_id)
+        await bulkio.run(snapshot.sweep, context)
+        scratch = await bulkio.run(snapshot.fresh, context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
             progress.phase("export")
@@ -629,9 +631,9 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
             await bulkio.run(scan, scratch, uploaded)
-            snapshot.trim(scratch, set(upload))
+            await bulkio.run(snapshot.trim, scratch, set(upload))
         except BaseException:
-            snapshot.remove(context, op_id)
+            await bulkio.run(snapshot.remove, context, op_id)
             raise
     tracked = {**theirs, **base}
     data: dict[str, Any] = {
@@ -671,7 +673,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if entry["sha"] is None or (upload is not None and entry["sha"] not in upload):
             continue
         try:
-            content = snapshot.read_blob(scratch, entry["sha"])
+            content = await bulkio.run(snapshot.read_blob, scratch, entry["sha"])
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
         blob = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
@@ -760,15 +762,15 @@ async def _attributed(
 
 async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
-    if not scratch.is_dir():
+    if not await bulkio.run(scratch.is_dir):
         raise OperationFailed("not_found", message=SNAPSHOT_MISSING)
     try:
         result = await _create(ctx, github, scratch)
     except (GitHubError, OperationFailed) as error:
         if not error.retryable:
-            snapshot.remove(ctx.context, ctx.operation.id)
+            await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
         raise
-    snapshot.remove(ctx.context, ctx.operation.id)
+    await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
     return result
 
 

@@ -8,7 +8,8 @@
 // user. The log clean-up runs right after the revocation (`revokeAgent`: the log job of every org, the job `agents`
 // removes the agent with its rotations, the credential key is rotated); the dialog stays open meanwhile.
 // `?agent=connected|failed` (the agent's redirect after a pairing) is only a hint above the list; the state shown is
-// always the hub's. Where the agent runs: "Runs on another computer" (ADR-067), "On DFX hardware, in a session of one of your tasks" for the
+// always the hub's. Above the list, the organizations that wait for the user's explicit confirmation after a
+// re-pairing or a disconnect (`Unconfirmed`, ADR-082 section 9.1 as amended). Where the agent runs: "Runs on another computer" (ADR-067), "On DFX hardware, in a session of one of your tasks" for the
 // orchestrator session (ADR-082 section 6; revoked with the reason `session_ended` when the session ends) or, for
 // another agent with its own key, on its computer.
 import { useCallback, useEffect, useState } from 'react';
@@ -26,6 +27,7 @@ import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { SecurityActivity } from './SecurityActivity';
+import { Unconfirmed } from './Unconfirmed';
 import '../../../../core/i18n/lazy/agents';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
@@ -161,6 +163,7 @@ export function AgentsSection() {
           </button>
         </div>
       )}
+      <Unconfirmed />
       {agents.entries === null && agents.status !== 'error' && (
         <p data-testid="agents.loading">{t('agents.loading')}</p>
       )}

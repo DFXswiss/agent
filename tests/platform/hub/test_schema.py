@@ -30,7 +30,8 @@ R = "real"
 A = "ARRAY"
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
-    "schema_version": [("version", INT), ("name", T), ("checksum", T), ("applied_at", TS)],
+    # `version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)
+    "schema_version": [("version", BI), ("name", T), ("checksum", T), ("applied_at", TS)],
     # 2.1
     "principal": [("id", U), ("kind", T), ("created_at", TS), ("disabled_at", TS)],
     "user_identity": [
@@ -379,6 +380,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
         ("local_control", T),  # migration 0065: a control kept for that call
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
+        ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
+        ("github_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

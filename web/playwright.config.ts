@@ -20,6 +20,7 @@ const PHONES: [string, (typeof devices)[string]][] = [
 /** Specs that also run on the phones (outside `e2e/devices/`). */
 const MOBILE_SPECS = [
   'notfound.spec.ts',
+  'landing.spec.ts',
   'responsive.spec.ts',
   'a11y.spec.ts',
   'security.spec.ts',

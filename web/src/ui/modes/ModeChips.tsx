@@ -1,6 +1,7 @@
 // The working modes of a task in a task list and the situation view (ADR-098 section 3): small chips with the titles
 // in the user's language (the name while the catalogue is not known), shown only when the task has any. Spans with list
 // roles: the chips sit inside the row's text column (phrasing content, inside a link in the task lists).
+import '../../core/i18n/lazy/modes';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { modeTitle, taskModes } from '../../core/modes/modes';
 import { useI18n } from '../i18n';

@@ -1,5 +1,5 @@
 {
-  "description": "Closed list of the view types of the web client's anonymous UI health report (POST /v1/telemetry/ui, ADR-081 section 5, 03-api.md section 4.11, 08-monitoring.md section 6.1). A view type names a route pattern of web/src/ui/screens/*/routes.tsx (a task or session tab after the dot), never an ID. `patterns` maps each type to its route patterns (`#<tab>`: the tab of that screen); routes without a type (the start redirect, the not-found page) and every type a hub does not know yet are counted as `fallback`. `buckets_ms`: the longest blocked interval of a report is bucket i when it is at least buckets_ms[i] and below buckets_ms[i+1] (the last bucket is open). `limits`: the hub clamps count, blocked_ms and max_bucket of each view to these values, refuses more than views_per_report views or a body above body_bytes; a version other than the one the hub serves (its own version, the web client's config.version) is counted as `other`.",
+  "description": "Closed list of the view types of the web client's anonymous UI health report (POST /v1/telemetry/ui, ADR-081 section 5, 03-api.md section 4.11, 08-monitoring.md section 6.1). A view type names a route pattern of web/src/ui/screens/*/routes.tsx (a task or session tab after the dot), never an ID. `patterns` maps each type to its route patterns (`#<tab>`: the tab of that screen); routes without a type (the public landing page, the way into the app, the not-found page) and every type a hub does not know yet are counted as `fallback`. `buckets_ms`: the longest blocked interval of a report is bucket i when it is at least buckets_ms[i] and below buckets_ms[i+1] (the last bucket is open). `limits`: the hub clamps count, blocked_ms and max_bucket of each view to these values, refuses more than views_per_report views or a body above body_bytes; a version other than the one the hub serves (its own version, the web client's config.version) is counted as `other`.",
   "views": [
     "home",
     "tasks",
@@ -79,7 +79,7 @@
     "login": ["/login"],
     "recover": ["/recover"],
     "connect": ["/connect"],
-    "other": ["/", "*", "/support", "/support/:org/:wg", "/support/:org/:wg/:task", "/orchestrator"]
+    "other": ["/", "*", "/support", "/support/:org/:wg", "/support/:org/:wg/:task", "/orchestrator", "/app"]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],
   "limits": {

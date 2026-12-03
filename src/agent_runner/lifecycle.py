@@ -21,6 +21,7 @@ import contextlib
 import functools
 import os
 import shutil
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -44,6 +45,10 @@ DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", service.PLIST_NAME)
 # 05-runner.md section 1.1: exit within 10 s of SIGTERM. The supervisor gets 7 s; the teardowns still running (1 s),
 # the cancelled remaining tasks (0.5 s), closing the pool (at most 1 s) and the fast cluster stop use the rest.
 SUPERVISOR_STOP_S = 7.0
+SWITCH_INTERVAL_S = 0.0002
+"""`sys.setswitchinterval` of the daemon (CPython default 5 ms): a file walk in a worker thread gives the
+interpreter lock up at every system call and waited up to the whole interval for it while the loop was busy
+(HOT-52 stage 4, the same measurement as the guest's `control.SWITCH_SECONDS`)."""
 TEARDOWN_S = 1.0
 """How long the daemon waits for teardown tasks (`registry.TEARDOWN`, a shielded VM deletion) before it cancels them."""
 STRAY_TASKS_S = 0.5
@@ -160,6 +165,8 @@ def run_daemon(
                 )
                 return served[0]
 
+            interval = sys.getswitchinterval()
+            sys.setswitchinterval(SWITCH_INTERVAL_S)  # HOT-52 stage 4: file walks in threads beside the loop
             try:
                 code = asyncio.run(serve())
                 closed = True
@@ -172,6 +179,7 @@ def run_daemon(
                 started.write(f"runner.loop_close_failed code={served[0]} {describe(error)}\n")
                 return served[0]
             finally:
+                sys.setswitchinterval(interval)
                 # the event loop ended in time (or the daemon never decided to end): the process ends on its own way.
                 # After any failure once it was armed the watchdog stays: the executor's threads may never have been
                 # shut down, and the interpreter's exit would wait for one that hangs in a `limactl` call

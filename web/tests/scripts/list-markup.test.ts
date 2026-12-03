@@ -63,6 +63,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'attachments of one prompt (at most 10, ADR-109)',
   },
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
+  // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
+  'src/ui/screens/landing/LandingScreen.tsx': {
+    count: 5,
+    reason: 'the static anchors, steps, feature cards and points of the landing page',
+  },
+  'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
+  'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
     count: 3,
@@ -381,6 +388,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/agents/index.tsx': {
     count: 1,
     reason: 'agents the account paired, each an explicit pairing by the user',
+  },
+  'src/ui/settings/sections/agents/Unconfirmed.tsx': {
+    count: 1,
+    reason: 'organisations the user belongs to that wait for its confirmation (a handful)',
   },
   'src/ui/screens/community/MessageActions.tsx': { count: 1, reason: 'the actions on one message (closed list)' },
   'src/ui/screens/community/parts.tsx': {
