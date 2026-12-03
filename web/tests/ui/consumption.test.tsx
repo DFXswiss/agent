@@ -440,8 +440,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
       '0,05 $ – ein Vergleichswert zu Marktpreisen, kein ausgegebenes Geld (davon 0,00 $ KI-Token) · reservierte' +
         ' vCPUs in vCPU-Stunden: 2, 0,05 $ · dedizierte Macs in Stunden: 1 ohne Preis – nicht in der Summe ·' +
-        ' Netzwerk-Egress zählt die Modellanfragen der Sessions und was ihre Work-VMs gesendet haben; übriger Verkehr' +
-        ' der Workgroup-VMs, dedizierte Macs und Work-VMs ohne Zähler werden nicht gemessen',
+        ' Netzwerk-Egress zählt die Modellanfragen der Sessions und was ihre Arbeits-VMs gesendet haben; übriger' +
+        ' Verkehr der Arbeitsgruppen-VMs, dedizierte Macs und Arbeits-VMs ohne Zähler werden nicht gemessen',
     );
     expect(screen.queryByTestId('consumption.models')).toBeNull();
     expect(screen.getByTestId('consumption.truncated')).toBeVisible();
