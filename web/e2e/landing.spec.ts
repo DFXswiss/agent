@@ -1,8 +1,7 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42) on the desktop and both phone projects: visible
 // without sign-in under the hub CSP, in English and German, with the layout, touch-target and accessibility checks of
-// the other anonymous pages and a screenshot baseline per language and project; "Sign in" leads to the passkey sign-in
-// and from there into the app, an unlocked browser gets "Open app" instead.
-import type { Page } from '@playwright/test';
+// the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the passkey sign-in and from
+// there into the app, an unlocked browser gets "Open app" instead.
 import { CONTENT_SECURITY_POLICY } from './fixtures/headers.ts';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -19,12 +18,6 @@ const LANGUAGES = [
   },
 ] as const;
 
-/** The page with its fonts loaded, ready for a picture. */
-async function settled(page: Page): Promise<void> {
-  await expect(page.getByTestId('landing.footer')).toBeVisible();
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-}
-
 for (const { locale, lang, signin, title } of LANGUAGES) {
   test.describe(`in ${lang}`, () => {
     test.use({ locale });
@@ -38,9 +31,8 @@ for (const { locale, lang, signin, title } of LANGUAGES) {
       await expect(page.getByTestId('landing.header.signin')).toHaveText(signin);
       await expect(page.getByTestId('landing.header.signin')).toBeInViewport();
       await expect(page.getByTestId('shell.layout')).toHaveCount(0);
-      await settled(page);
+      await expect(page.getByTestId('landing.footer')).toBeVisible();
       expect(await layoutProblems(page)).toEqual([]);
-      await expect(page).toHaveScreenshot(`landing-${lang}.png`, { fullPage: true, animations: 'disabled' });
     });
   });
 }
