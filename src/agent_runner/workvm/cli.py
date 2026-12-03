@@ -198,7 +198,7 @@ def register(subparsers: Any) -> None:
     images = actions.add_parser("image", help="build and list the work images")
     image_actions = images.add_subparsers(dest="workvm_image_command", metavar="ACTION", required=True)
     build = image_actions.add_parser("build", help="build the work image from images/workvm.yaml (runner account)")
-    build.add_argument("--name", help="name suffix instead of <yyyymmdd>-<6 hex>")
+    build.add_argument("--name", help="name suffix instead of <yyyymmdd>-<source tag>")
     build.set_defaults(handler=cmd_image_build)
     listing = image_actions.add_parser("list", help="list the registered work images")
     listing.set_defaults(handler=cmd_image_list)

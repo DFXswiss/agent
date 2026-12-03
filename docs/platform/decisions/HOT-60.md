@@ -230,6 +230,9 @@ every other end must say why.
    `base_delete_failed` and again in the next pass); `image.base_suffix` is the one naming rule of `service.Bases` and
    that pass. The reason `stopped` named `systemctl stop`, which the
    unit refuses; it names `systemctl kill` or a shutdown. The open point (now 15) asked for a rebuild by hand against 4.; the PR text's lists are completed.
+   Second PR review with Claude Fable 5.2 of `3faff05`: the help of `workvm image build --name` still named
+   `<yyyymmdd>-<6 hex>` (now `<source tag>`), and the PR text's Added list lacked the helper's windows
+   `START_GRACE_MS` and the self-test's deadline for the probe's end.
 15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
    merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
    masked units. A restart of the runner still leaves
