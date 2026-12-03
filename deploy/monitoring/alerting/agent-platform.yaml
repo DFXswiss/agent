@@ -175,6 +175,13 @@
 # about 20 minutes after such a start, long before the limit. The runner log
 # line runner.alert threads_high names the count; a restart of the daemon
 # buys time, the cause is in the code.
+#
+# agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
+# account's request quota is left (agent_runner_github_rate_remaining over
+# agent_runner_github_rate_limit below 0.2, per account and resource; HOT-52,
+# ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
+# for the reset once it is used up. The panel "GitHub quota" of the devices
+# dashboard shows which type of work used it.
 
 apiVersion: 1
 
@@ -1440,6 +1447,62 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2048] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-github-quota-low
+        title: GitHub quota below 20 %
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Less than 20 % of a GitHub account's request quota is left
+          description: >-
+            agent_runner_github_rate_remaining over agent_runner_github_rate_limit
+            is below 0.2 for an account (account:<GitHub account ID>) and a
+            resource (core, graphql). The branch keeper waits while it is low;
+            once the quota is used up, GitHub steps of sessions wait for its
+            reset (HOT-52, ADR-370). The panel "GitHub quota" of the devices
+            dashboard shows the requests by type of work and endpoint.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)
+                and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.2] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

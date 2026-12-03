@@ -3,6 +3,7 @@
 // VM's RAM, the reserve, the memory pressure (PSI `some`/`full` over 60 s), the processes ended for lack of memory and
 // whether swap is set up. The host value of the VM (what the VM process holds on the host) is shown by the caller as
 // an extra, labelled as such (`vm-memory.host`).
+import '../../../core/i18n/lazy/vm-memory';
 import type { MetricSample } from '../../../core/monitoring/overview';
 import { availableShare, formatPsi, type MemoryState, vmMemory } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';

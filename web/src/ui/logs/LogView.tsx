@@ -2,6 +2,7 @@
 // one page (one chunk of at most 256 KiB of output) at a time – never the whole log in the DOM – with "Start",
 // "Previous part", "Next part" and "Jump to end", the note when only the last part was kept, and "Download", which
 // reads every chunk and saves a `.log` file. Reading, checking and decrypting is `core/logs`.
+import '../../core/i18n/lazy/logs';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type LogSource, locateEvent } from '../../core/logs/reader';
 import { LogViewer } from '../../core/logs/viewer';

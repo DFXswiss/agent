@@ -477,21 +477,20 @@ def certify_users(operator: Operator, users: Sequence[str], codes: Sequence[str]
 def key_bodies(
     log: VerifiedPlatformLog, current: dict[str, Any], root_seed: bytes, key: Ed25519PrivateKey
 ) -> tuple[dict[str, object] | None, int, list[dict[str, object]]]:
-    """The certificate to add (None while the newest epoch is still usable), the epoch to wrap and the root-signed wraps
-    of it for every device the verified log certifies now that has none (ADR-470). The keys come from the verified log,
-    never from the hub; every epoch is derived from the root seed, so nothing else is kept."""
+    """The certificate to add (None while the hub lists the current epoch), the epoch to wrap and the root-signed wraps
+    of it for every device the verified log certifies now that has none (ADR-470). The epoch is one more than the number
+    of device decertifications in the verified log, never taken from the hub's list: a hub that hides certificates can
+    never get an epoch a decertified device held certified again under a later `seq`. The keys come from the verified
+    log, never from the hub; every epoch is derived from the root seed, so nothing else is kept."""
     state = log.state
     certified = sorted(device for device in state.devices if state.status(device) == CERTIFIED)
-    certs = [platformkey.verify_certificate(ed25519_public_raw(key), item) for item in current["keys"]]
-    newest = max(certs, key=lambda body: cast(int, body["epoch"]), default=None)
-    ended = newest is not None and any(
-        c.decertified_seq is not None and c.decertified_seq > cast(int, newest["seq"])
-        for c in state.certifications.values()
-    )
+    certs = {
+        cast(int, body["epoch"])
+        for body in (platformkey.verify_certificate(ed25519_public_raw(key), item) for item in current["keys"])
+    }
+    epoch = 1 + sum(1 for c in state.certifications.values() if c.decertified_seq is not None)
     certificate: dict[str, object] | None = None
-    epoch = 0 if newest is None else cast(int, newest["epoch"])
-    if newest is None or ended:
-        epoch += 1
+    if epoch not in certs:
         certificate = platformkey.make_certificate(
             key, platformkey.derive_platform_key(root_seed, epoch), epoch=epoch, seq=state.seq
         )
@@ -511,9 +510,9 @@ def key_bodies(
 
 
 def sync_key(operator: Operator, out: TextIO) -> None:
-    """`key`: create the first or, after a decertification, the next epoch of the platform key and wrap the newest
-    epoch for every certified platform device that has no wrap of it (ADR-470). Run by itself after `certify-pending`
-    and `decertify`; repeating it changes nothing."""
+    """`key`: create the epoch of the platform key the verified log calls for (one more than its device
+    decertifications) when the hub does not list it, and wrap it for every certified platform device that has no wrap
+    of it (ADR-470). Run by itself after `certify-pending` and `decertify`; repeating it changes nothing."""
     log, _pending = operator.snapshot()
     if log is None:
         raise Refused("log_empty")

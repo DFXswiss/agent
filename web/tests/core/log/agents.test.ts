@@ -11,7 +11,7 @@ import { checkEvent } from '../../../src/core/log/events';
 import { asJson, checkBatch, losers, lost } from '../../../src/core/log/rotation';
 import { AGENT } from '../../../src/core/log/state';
 import { appendEntries, apply, type VerifiedLog } from '../../../src/core/log/verify';
-import { credReaders, revokedAgents, slotJson, slotOf, type WrapSlot } from '../../../src/core/log/wraps';
+import { credReaders, revokedAgents, slotJson, slotOf, unconfirmed, type WrapSlot } from '../../../src/core/log/wraps';
 import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import { actors, type Actor, EXPIRES, idOf, inviteFor, TS, World } from './world';
@@ -490,17 +490,66 @@ describe('credential readers and revoked agents', () => {
     );
     await two.admitDevice(carol, dev, [two.defaultWg]);
     expect(credReaders([one.state, two.state], bob.id)).toEqual(new Set([bob.id, bobBot.id, dev.id]));
-    const replaced = await append(two.log!, bob, [await agentAdd(bob, bobBot2, 2)]);
-    const revoked = revokedAgents([one.state, replaced.state]);
-    expect(revoked).toEqual(new Set([bobBot.id]));
-    // bobBot is superseded everywhere; org two was joined by it, so its device gets no credential key from there
-    expect(credReaders([one.state, replaced.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
-    expect(credReaders([replaced.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id]));
-    // the replay of the losses (KOR-35): the device counted for bob in org two until the agent that joined bob there
-    // was superseded, and so did that agent itself
-    const losses = credentialLosses([replaced], null, bob.id);
-    expect([...losses.keys()].sort()).toEqual([bobBot.id, dev.id].sort());
-    expect(losses.get(dev.id)!.at).toBe(Date.parse(replaced.entries.at(-1)!.body.ts as string));
+    // bobBot2 supersedes bobBot in org one only: org two, which bobBot joined for bob, gives no consent any more
+    const elsewhere = await append(one.log!, bob, [await agentAdd(bob, bobBot2, 2)]);
+    expect(revokedAgents([elsewhere.state, two.state])).toEqual(new Set([bobBot.id]));
+    expect(credReaders([elsewhere.state, two.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+    expect(two.state.principals.get(bob.id)!.joinAgent).toBe(bobBot.id);
+    expect(two.state.principals.get(bob.id)!.anchor).toBeNull();
+    expect(unconfirmed([elsewhere.state, two.state], bob.id)).toEqual([two.org]);
+    // ADR-082 section 9.1 as amended: no `agent_add` anchors the membership again, neither the successor's own nor
+    // bob's re-pair batch
+    for (const adder of [bob, bobBot2]) {
+      const added = await append(two.log!, adder, [await agentAdd(bob, bobBot2, 2)]);
+      expect(added.state.principals.get(bob.id)!.anchor).toBeNull();
+      expect(credReaders([added.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id]));
+      expect(unconfirmed([elsewhere.state, added.state], bob.id)).toEqual([two.org]);
+    }
+    // only bob's explicit confirmation (`trust`), signed by himself or by his current agent, anchors it again
+    const repaired = await append(two.log!, bob, [await agentAdd(bob, bobBot2, 2)]);
+    for (const signer of [bob, bobBot2]) {
+      const trusted = await append(repaired, signer, [{ type: 'trust', subject: bob.id }]);
+      expect(trusted.state.principals.get(bob.id)!.joinAgent).toBe(bobBot.id);
+      expect(trusted.state.principals.get(bob.id)!.anchor).toBe(signer.id);
+      expect(trusted.state.projection().members).toContainEqual(
+        expect.objectContaining({ principal_id: bob.id, join_agent: bobBot.id, anchor: signer.id }),
+      );
+      expect(credReaders([trusted.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+      expect(unconfirmed([elsewhere.state, trusted.state], bob.id)).toEqual([]);
+      // the replay of the losses (KOR-35): only the superseded agent lost the key, the device kept it
+      expect([...credentialLosses([trusted], null, bob.id).keys()]).toEqual([bobBot.id]);
+    }
+    // the confirmation of an agent that is superseded later gives no consent any more; bob's own stays
+    const [bobBot3] = await actors('bob bot 3');
+    const byAgent = await append(repaired, bobBot2, [{ type: 'trust', subject: bob.id }]);
+    const third = await append(elsewhere, bob, [await agentAdd(bob, bobBot3!, 3)]);
+    expect(unconfirmed([third.state, byAgent.state], bob.id)).toEqual([two.org]);
+    const byBob = await append(repaired, bob, [{ type: 'trust', subject: bob.id }]);
+    expect(unconfirmed([third.state, byBob.state], bob.id)).toEqual([]);
+    // the clean-up removing the superseded agent never blocks the later confirmation
+    const cleaned = await append(two.log!, bob, [{ type: 'remove', subject: bobBot.id }]);
+    expect(unconfirmed([elsewhere.state, cleaned.state], bob.id)).toEqual([two.org]);
+    const again = await append(await append(cleaned, bob, [await agentAdd(bob, bobBot2, 2)]), bob, [
+      { type: 'trust', subject: bob.id },
+    ]);
+    expect(unconfirmed([elsewhere.state, again.state], bob.id)).toEqual([]);
+    expect(credReaders([again.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+    // bob's own confirmation stays: bobBot, superseded elsewhere but still active in org two, cannot withdraw it
+    const ownTrust = await append(two.log!, bob, [{ type: 'trust', subject: bob.id }]);
+    const overwritten = await append(ownTrust, bobBot, [{ type: 'trust', subject: bob.id }]);
+    expect(overwritten.state.principals.get(bob.id)!.anchor).toBe(bob.id);
+    expect(unconfirmed([elsewhere.state, overwritten.state], bob.id)).toEqual([]);
+    // nobody else confirms for bob: another member, an admin, a device or another user's agent
+    for (const [signer, subject] of [
+      [carol, bob.id],
+      [bob, carol.id],
+      [bobBot2, carol.id],
+      [carol, dev.id],
+    ] as const) {
+      expect(await code(append(repaired, signer, [{ type: 'trust', subject }]))).toBe('log_rights');
+    }
+    // a membership the user joined by its own key needs no confirmation
+    expect(unconfirmed([one.state], bob.id)).toEqual([]);
   });
 });
 

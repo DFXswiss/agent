@@ -16,7 +16,7 @@ export function SkipLink() {
   return (
     <a
       href={`#${CONTENT_ID}`}
-      className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-30 focus:flex focus:min-h-11 focus:items-center focus:rounded focus:bg-white focus:px-4 focus:shadow"
+      className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-30 focus:flex focus:min-h-11 focus:items-center focus:rounded focus:bg-white focus:px-4 focus:text-gray-900 focus:shadow"
       onClick={skipToContent}
       data-testid="shell.skip"
     >

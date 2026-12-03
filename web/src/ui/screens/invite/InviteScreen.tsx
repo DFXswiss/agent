@@ -18,6 +18,7 @@
 // created: "Create passkey" stays disabled until it matches, so a wrong or missing code creates no account.
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { APP_START } from '../login/StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { createOrg, displayName, preparePrivateOrg } from '../../../core/account/genesis';
 import { signIn } from '../../../core/account/login';
@@ -215,7 +216,11 @@ export function InviteScreen() {
         <section className="flex flex-col gap-3" data-testid="invite.has-account">
           <h2 className="text-xl font-semibold">{t('invite.has-account.title')}</h2>
           <p>{t('invite.has-account.body')}</p>
-          <Link className={`${PRIMARY} flex items-center justify-center`} to="/" data-testid="invite.to-account">
+          <Link
+            className={`${PRIMARY} flex items-center justify-center`}
+            to={APP_START}
+            data-testid="invite.to-account"
+          >
             {t('invite.has-account.open')}
           </Link>
           <button
