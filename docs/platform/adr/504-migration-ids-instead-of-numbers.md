@@ -174,9 +174,11 @@ Two runs, both part of the cutover pull request and of every release dry run aft
 
 - **Schema**: `pg_dump --schema-only` of the production hub (owner role) plus the rows of `hub.schema_version` and of
   the tables a migration seeds (`pg_dump --data-only --table ...`), restored into an empty database, then the new
-  `agent-hub migrate`; its catalog snapshot (section 4) must equal that of a fresh database of the new release. Without
-  the rows of `schema_version` the run would start again at `0001_hub.sql`. This sees the order production really
-  applied, which an export cannot carry.
+  `agent-hub migrate`; its catalog snapshot (section 4) without the seeded rows must equal that of a fresh database of
+  the new release. Without the rows of `schema_version` the run would start again at `0001_hub.sql`; the seeded rows
+  are copied only so that migrations find them, and are not compared, because production changes them in normal
+  operation (`metric_rollup_cursor`) - whether migrations treat real rows correctly is the data run's question. This
+  sees the order production really applied, which an export cannot carry.
 - **Data**: the latest hub export restored into a database migrated to the production release, then the new
   `agent-hub migrate` on it; every migration must apply on real rows and the hub tests' data checks must pass.
 
@@ -197,13 +199,14 @@ there the findings become:
 - `duplicate` (the existing kind, new meaning): an ID that any ID series of the base or of the pull request already
   has - compared across all of them, so the uniqueness of section 1 holds also for a file named by hand; other open
   pull requests with the same ID are named as before (`overlaps`);
-- `requires`: a required stem that is neither on the base nor in the pull request, or has a larger ID.
+- `requires`: a required stem that is not in the same series on the base or in the pull request, or has a larger ID
+  (the loader's rule of section 3).
 
 `taken` and `gap` disappear for these series. A late migration is no finding; the status names it as information
-("applies after 20261203120000 on existing databases"). For `requires` the check reads the new migration files of a pull request
-(one blob per file and head, `GET /git/blobs/{sha}` through the response cache: the same content is never asked again,
-ADR-370); today it reads names only. The order test of section 4 runs with the test suite (on the merge result once
-ADR-386 §5 is built).
+("applies after 20261203120000 on existing databases"). For `requires` the check reads the new migration files of a
+pull request (one blob per file and head, `GET /git/blobs/{sha}` through the response cache: the same content is
+never asked again, ADR-370); today it reads names only. The order test of section 4 runs with the test suite (on the
+merge result once ADR-386 §5 is built).
 
 The branch keeper's renumbering (ADR-386 §3) becomes a conversion in an ID series: every new numbered migration of the
 branch that the base does not have - above the base's highest number or on a number the base already uses, such as
