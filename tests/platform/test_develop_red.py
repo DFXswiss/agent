@@ -1,9 +1,10 @@
 """The consistency suites as the required A38 job `platform-consistency` of .github/a38.json.
 
 The repository-wide consistency suites (the top-level tests of tests/platform, the contracts and the monitoring assets)
-check registries, contracts, documents and hygiene without a database or a VM. The only required A38 job used to be
-the legacy `pytest`, which leaves tests/platform out (`pytest_ignore_collect` of tests/platform/conftest.py), so develop
-had to be repaired after merges for red tests of these suites (#365, #395) and fails seven of them again.
+check registries, contracts, documents and hygiene without a database or a VM. The required A38 jobs used to be the
+legacy `pytest`, which leaves tests/platform out (`pytest_ignore_collect` of tests/platform/conftest.py), and
+`platform-static` (lint and types only), so develop had to be repaired after merges for red tests of these suites
+(#365, #395) and fails seven of them again.
 
 `tests/platform/develop-red.txt` lists exactly the tests develop fails; tests/platform/conftest.py marks them as strict
 expected failures, so the job guards every other test from now on, and a change that repairs one of them fails until
