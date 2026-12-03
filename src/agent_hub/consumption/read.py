@@ -49,6 +49,7 @@ from agent_hub.monitoring.rollup import (
     SAMPLE_SECONDS,
     egress_deltas,
     egress_price,
+    ran,
 )
 
 Connection = psycopg.Connection[Any]
@@ -91,8 +92,9 @@ _FIGURES_OF_TASK = (
 commits meanwhile is either wholly in the totals or wholly in the live part (never in neither)."""
 _NEWEST = (
     f"{_ENTITIES} SELECT max(m.ts) FROM ents JOIN hub.metric_sample m ON m.entity_kind = ents.entity_kind"
-    " AND m.entity_id = ents.entity_id"
+    f" AND m.entity_id = ents.entity_id AND {ran('m')}"
 )
+"""The newest sample of the task's entities that counts (`ran`: a stopped work VM's sample is no measurement)."""
 
 
 def live_egress(owners: str, owner: str, where: str) -> str:

@@ -219,7 +219,7 @@ def test_read_memory_of_a_work_vm() -> None:
     )
     assert found.psi_some_avg60 == 0.0
     assert shell.calls == [
-        (workvm_metrics.PROC_ARGV, {"stdin": None, "timeout": workvm_metrics.MEMORY_TIMEOUT_S, "limit": 64 * 1024})
+        (workvm_metrics.PROC_ARGV, {"stdin": None, "timeout": metrics_vm.GUEST_TIMEOUT_S, "limit": 64 * 1024})
     ]
     without_psi = asyncio.run(workvm_metrics.read_memory(answering(1, PROC.replace("some", "x").replace("full", "y"))))
     assert without_psi is not None

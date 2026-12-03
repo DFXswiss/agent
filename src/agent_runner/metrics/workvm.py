@@ -52,8 +52,6 @@ MIB = 1024 * 1024
 GIB = 1024 * MIB
 PROC_ARGV = ("cat", "/proc/meminfo", "/proc/pressure/memory", "/proc/vmstat")
 PROC_LIMIT = 64 * 1024
-MEMORY_TIMEOUT_S = 2.0
-"""The bound of the memory read of one work VM (the guest probe of a workgroup VM has the same 2 s)."""
 SAMPLED_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 RUNNING_STATES = frozenset({"starting", "running"})
 """States in which a work VM runs: only these have host values and a runtime."""
@@ -114,10 +112,11 @@ def start_seconds(phase: str) -> Callable[[Any, int], float]:
 
 async def read_memory(shell: Any) -> VmMemory | None:
     """Memory inside a running work VM: `/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` printed by one
-    `cat` (`cat` exits 1 when a kernel has no PSI file; the rest still counts), bounded by `MEMORY_TIMEOUT_S`; None
+    `cat` (`cat` exits 1 when a kernel has no PSI file; the rest still counts), bounded by the guest probe's limit
+    `vm.GUEST_TIMEOUT_S` (the read of the memory inside a VM, the same job for a work VM as for a workgroup VM); None
     when the VM does not answer in time or the output has no `MemAvailable`."""
     try:
-        result = await shell(PROC_ARGV, stdin=None, timeout=MEMORY_TIMEOUT_S, limit=PROC_LIMIT)
+        result = await shell(PROC_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=PROC_LIMIT)
     except OSError:
         return None
     if result.returncode not in (0, 1) or result.truncated:
