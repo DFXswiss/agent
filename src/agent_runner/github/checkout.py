@@ -38,7 +38,7 @@ from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.github import access, archives, gitobj, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.guestlink.errors import GuestError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -131,23 +131,49 @@ def listed(plain: Path) -> tuple[dict[str, str], frozenset[str]]:
     return files, frozenset(executable)
 
 
+def _open_read(path: Path) -> BinaryIO:
+    return path.open("rb")
+
+
 async def chunks(path: Path) -> AsyncGenerator[bytes]:
-    """The file's bytes in pieces of at most `CHUNK`, read in a worker thread."""
-    with path.open("rb") as source:
+    """The file's bytes in pieces of at most `CHUNK`; opened, read and closed in a worker thread (HOT-52)."""
+    source = await bulkio.run(_open_read, path)
+    try:
         while chunk := await asyncio.to_thread(source.read, CHUNK):
             yield chunk
+    finally:
+        await bulkio.run(source.close)
 
 
-async def import_tar(ctx: OperationContext, target: str, packed: Path) -> dict[str, Any]:
-    """Import a plain tar into the workspace directory `target` with `replace=true`; the guest's counts."""
+class ChangesRefused(Exception):
+    """The guest did not take an import of changes (an older guest, a workspace not as expected, no directory): the
+    caller imports the whole tree instead."""
+
+
+CHANGES_REFUSALS = frozenset({"request_invalid", "state_conflict", "not_found"})
+
+
+async def import_tar(ctx: OperationContext, target: str, packed: Path, *, changes: bool = False) -> dict[str, Any]:
+    """Import a plain tar into the workspace directory `target` with `replace=true`; the guest's counts. `changes`: the
+    tar holds only changes (`ChangesRefused` when the guest does not take them)."""
     try:
         guest = await snapshot.guest_for(ctx.env, ctx.session)
     except snapshot.NoGuest:
         raise OperationFailed("not_found", message="The session has no VM on this device.") from None
-    length = packed.stat().st_size
+    length = (await bulkio.run(packed.stat)).st_size
     try:
         async with guest, contextlib.aclosing(chunks(packed)) as stream:
-            answer = await guest.import_files(ctx.session.id, target, stream, replace=True, size=length)
+            if changes:
+                answer = await guest.import_files(
+                    ctx.session.id, target, stream, replace=True, size=length, changes=True
+                )
+            else:
+                answer = await guest.import_files(ctx.session.id, target, stream, replace=True, size=length)
+    except GuestRefused as error:
+        if changes and error.error in CHANGES_REFUSALS:
+            raise ChangesRefused from None
+        code, retryable = snapshot.guest_code(error)
+        raise OperationFailed(code, retryable=retryable, message="The workspace import failed.") from None
     except GuestError as error:
         code, retryable = snapshot.guest_code(error)
         raise OperationFailed(code, retryable=retryable, message="The workspace import failed.") from None

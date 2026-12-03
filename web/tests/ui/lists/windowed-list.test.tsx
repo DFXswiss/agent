@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { memo } from 'react';
 import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// the chat timeline's labels of the list (area `chat-list`, added lazily by the timeline)
+import '../../../src/core/i18n/lazy/chat-list';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { scrollParent, WindowedList, type WindowedListProps } from '../../../src/ui/lists/WindowedList';

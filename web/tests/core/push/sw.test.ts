@@ -191,7 +191,7 @@ describe('push', () => {
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
       lang,
-      data: { url: '/' },
+      data: { url: '/app' },
     });
     expect(w.setAppBadge).not.toHaveBeenCalled();
   });
@@ -258,17 +258,17 @@ describe('notificationclick', () => {
     ['an empty URL', ''],
     ['no URL', 7],
     ['a URL that cannot be parsed', 'http://['],
-  ])('opens the start page for %s', async (_name, url) => {
+  ])('opens the way into the app for %s', async (_name, url) => {
     const w = boot();
     await w.fire('notificationclick', click({ url }));
-    expect(w.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/`);
+    expect(w.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/app`);
   });
 
-  it('opens the start page without data', async () => {
+  it('opens the way into the app without data', async () => {
     const w = boot();
     await w.fire('notificationclick', click(undefined));
     await w.fire('notificationclick', click('text'));
-    expect(w.clients.openWindow!.mock.calls).toEqual([[`${ORIGIN}/`], [`${ORIGIN}/`]]);
+    expect(w.clients.openWindow!.mock.calls).toEqual([[`${ORIGIN}/app`], [`${ORIGIN}/app`]]);
   });
 
   it('navigates a window that does not answer, and opens a new one when it cannot navigate', async () => {

@@ -15,6 +15,7 @@
 //   offset when rows are added or dropped above it (no reliance on `overflow-anchor`, which iOS Safari lacks).
 // - Rows carry `aria-setsize`/`aria-posinset` of the whole list; the shown range is announced in a polite live region
 //   after a user action only, never on live inflow.
+import '../../core/i18n/lazy/lists';
 import {
   Component,
   type ComponentType,

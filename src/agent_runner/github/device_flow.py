@@ -317,7 +317,7 @@ async def _operator_account(flow: Flow) -> Account:
     settings = settings_for(flow.context)
     state = operator.state_for(flow.context)
     try:
-        token = operator.read_token(flow.context.config.operator_github_token_file, state, flow.service.line)
+        token = await operator.token(flow.context.config.operator_github_token_file, state, flow.service.line)
     except operator.Unusable as unusable:
         raise ConnectFailed("credential_missing", f"step=operator_file reason={unusable.reason}") from None
     async with settings.client(token, flow.user) as api:
