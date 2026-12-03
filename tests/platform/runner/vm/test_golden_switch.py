@@ -1193,7 +1193,8 @@ def test_a_stopped_vm_held_by_resting_children_of_a_resting_parent_moves_and_the
 
     assert hook.released == [sorted([first, second])]
     ops = harness.fake.ops()[calls:]
-    assert ops.count("start") == 1 and ops.index("start") > ops.index("clone")  # only the new VM starts
+    assert ops.count("start") == 1  # only the new VM starts
+    assert ops.index("start") > ops.index("clone")
     assert hook.flushed == []  # the stopped VM never ran again to end its children
     assert ("vm.golden_released", {"vm_id": old.id, "children": 2, "resting": 2}) in harness.logs
     [new] = harness.live()
@@ -1269,9 +1270,12 @@ def test_a_child_whose_end_fails_keeps_holding_the_vm(harness: Harness) -> None:
     child = child_of(harness, old.id, parent)
     hook = Checkpoints(harness)
     hook.kept.add(child)  # e.g. its parent resumed and instructed it meanwhile
+    calls = len(harness.fake.ops())
 
     assert run_pass(harness, hook) == []
     assert hook.released == [[child]]
+    assert "start" not in harness.fake.ops()[calls:]  # a child that still lives: never started for a refresh
+    assert hook.flushed == []
     assert ("vm.golden_released", {"vm_id": old.id, "children": 0, "resting": 1}) in harness.logs
     assert upgrades(harness, old.id)[-1]["holds"] == [
         {"reason": "subagent", "session_id": child, "since": "2026-11-21T12:00:00.000Z"}

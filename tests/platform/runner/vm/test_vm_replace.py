@@ -215,7 +215,8 @@ def test_a_requested_replacement_of_a_stopped_vm_ends_resting_children_and_waits
     assert replace(harness, hook) == [stopped.id]
     assert hook.released == [sorted([resting, working])]
     ops = harness.fake.ops()[calls:]
-    assert ops.count("start") == 1 and ops.index("start") > ops.index("clone")  # only the new VM starts
+    assert ops.count("start") == 1  # only the new VM starts
+    assert ops.index("start") > ops.index("clone")
     assert hook.flushed == []  # the stopped VM never ran again for it
     [new] = harness.live()
     assert (new["golden_version"], new["state"]) == ("g1", "running")
