@@ -81,6 +81,10 @@ gap), the branch's new migrations of that series are renumbered from the free nu
 commit, and the references to their old names are updated in the branch's own lines; the merge commit message and the
 notice say what was renamed. In every other case the notice names each collision with the number to take. A change of
 a migration that is on the base, a name that is not `NNNN_<name>.sql` and a name that also names another migration are
+only named. In a series the base names in `.agent/migration-ids.json` (ADR-504 section 6) the keeper instead converts
+the branch's new numbered migrations to IDs and restamps a new ID that is not unique - against the base, the branch or
+an open pull request with a lower number, whose files it reads for that (`keeper_migrations.rivals`) - from the time of
+the round (`SessionEnv.wall`), in the same merge commit; a requirement on a migration that is missing or not older is
 only named. A notice handed over in a later round (step 2) names the collisions again from the trees, or the renames
 from the merge commit message of a merge the keeper made (it carries the note whenever there is one).
 
@@ -115,7 +119,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -177,7 +181,10 @@ QUIET = "quiet"
 """The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
 notice."""
 SEEN_ATTRIBUTE = "github_keeper_seen"
-MESSAGE = "Merge {base} into {branch}\n\nKept current by the platform: the base took migration numbers of the branch."
+MESSAGE = (
+    "Merge {base} into {branch}\n\nKept current by the platform: migrations of the branch were renamed against the"
+    " base."
+)
 NEW_HEAD = (
     " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
     " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
@@ -186,15 +193,15 @@ NEW_HEAD = (
 """Every notice of a merge says exactly what the new head needs and that nothing else is to be done (ADR-497)."""
 TEXTS = {
     MERGED: (
-        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because {base} took"
-        " migration numbers of the branch (below): merge commit {sha}. Your workspace {dir} holds the merged state."
-        + NEW_HEAD
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because the"
+        " migrations of the branch had to be renamed against {base} (below): merge commit {sha}. Your workspace {dir}"
+        " holds the merged state." + NEW_HEAD
     ),
     STALE: (
-        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because {base} took"
-        " migration numbers of the branch (below): merge commit {sha}. Your workspace {dir} could not be updated: check"
-        " out the branch again (github.checkout with ref {branch}) before your next commit, or that commit would undo"
-        " the merge." + NEW_HEAD
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because the"
+        " migrations of the branch had to be renamed against {base} (below): merge commit {sha}. Your workspace {dir}"
+        " could not be updated: check out the branch again (github.checkout with ref {branch}) before your next"
+        " commit, or that commit would undo the merge." + NEW_HEAD
     ),
     CONFLICT: (
         "{base} no longer merges into the branch {branch} of pull request #{number} ({repo}) without conflicts."
@@ -216,10 +223,11 @@ TEXTS = {
         " the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     BEHIND: (
-        "{base} took migration numbers of the branch {branch} of pull request #{number} ({repo}) (below); it merges"
+        "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
+        " (below); it merges"
         " without conflicts, but your workspace holds work that is not on the branch, so the platform did not merge."
         " Push your work, then github.merge_base, github.commit with merge: true and github.push, with the migrations"
-        " renumbered as named below. Then run the checks your repository's rules require for the new head, and go on"
+        " renamed as named below. Then run the checks your repository's rules require for the new head, and go on"
         " with your work; never wait for {base} to stop moving."
     ),
 }
@@ -626,7 +634,11 @@ async def act(
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
     series = await keeper_migrations.declared(client, item.repo, found.b)
-    plan = keeper_migrations.check(series, found.o, head, found.b)
+    rivals = await keeper_migrations.rivals(
+        client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
+    )
+    now = datetime.fromtimestamp(env.wall(), UTC)
+    plan = keeper_migrations.check(series, found.o, head, found.b, found=rivals, number=item.number, now=now)
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     unmerged = told_only(found, plan, told)
     if unmerged is not None:
@@ -733,7 +745,11 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     base = await merge_base.tree_files(client, item.repo, pull.base_sha)
     series = await keeper_migrations.declared(client, item.repo, base)
-    return keeper_migrations.note(keeper_migrations.check(series, o, head, base), pull.base_ref, merged=False)
+    rivals = await keeper_migrations.rivals(
+        client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
+    )
+    plan = keeper_migrations.check(series, o, head, base, found=rivals, number=item.number)
+    return keeper_migrations.note(plan, pull.base_ref, merged=False)
 
 
 # -- notice ----------------------------------------------------------------------------------------------------------

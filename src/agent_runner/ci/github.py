@@ -12,8 +12,10 @@ JWT and the tokens are never written anywhere and never leave the controller.
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url`;
-- `series`, `listing`, `changes` (HOT-54, `migrations.MigrationGate`): the base's `.agent/migrations.json`, the file
-  names of a directory on the base and the files of a pull request (`agent_runner.github.migration_numbers`).
+- `series`, `listing`, `changes`, `blob` (HOT-54, ADR-504 section 6, `migrations.MigrationGate`): the base's
+  `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base, the files
+  of a pull request and the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`,
+  `agent_runner.github.migration_numbers`).
 
 Permissions (manifest of `setup.py`): Pull requests read, Contents read, Commit statuses write. Every failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
@@ -247,5 +249,11 @@ class AppGitHub:
     async def changes(self, repository: Repository, number: int) -> tuple[migration_numbers.Change, ...]:
         found: tuple[migration_numbers.Change, ...] = await self._call(
             repository, lambda client: migration_numbers.read_changes(client, repository.repo, number)
+        )
+        return found
+
+    async def blob(self, repository: Repository, sha: str) -> bytes:
+        found: bytes = await self._call(
+            repository, lambda client: migration_numbers.read_blob(client, repository.repo, sha)
         )
         return found

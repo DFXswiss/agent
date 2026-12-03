@@ -1,13 +1,16 @@
 """Migration numbers in the branch keeper (HOT-54, `agent_runner.github.keeper_migrations`): the check of a branch's own
 migrations against a moved base, the renumbering that keeps their order, hub and runner at once, names that also name
 another migration, references updated only in the branch's own lines, renamed migrations that keep their bytes, and
-the note of the notice. The keeper's rounds against the GitHub double are in `test_keeper.py`."""
+the note of the notice; in a series that takes IDs (ADR-504 section 6) the conversion of numbered migrations, the
+restamp of an ID that is not unique (also against an open pull request with a lower number), requirements and old
+names that also name another migration. The keeper's rounds against the GitHub double are in `test_keeper.py`."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +18,7 @@ import pytest
 
 from agent_runner.github import gitobj, merge_base
 from agent_runner.github import keeper_migrations as km
-from agent_runner.github.migration_numbers import SERIES_PATH, Change, Finding, Series
+from agent_runner.github.migration_numbers import IDS_PATH, SERIES_PATH, Change, Finding, Series
 
 RUNNER = Series("runner", "db/runner")
 HUB = Series("hub", "db/hub")
@@ -41,8 +44,8 @@ def test_own_changes_and_the_listing_of_the_base() -> None:
     head = {"db/runner/0002_mine.sql": entry("mine"), "docs/x.md": entry("y"), "db/hub/0001_h.sql": entry("h")}
     assert km.own_changes(ORIGIN, head) == [
         Change("db/runner/0001_a.sql", "removed"),
-        Change("db/runner/0002_mine.sql", "added"),
-        Change("docs/x.md", "modified"),
+        Change("db/runner/0002_mine.sql", "added", sha=entry("mine")[1]),
+        Change("docs/x.md", "modified", sha=entry("y")[1]),
     ]
     deeper = {**BASE, "db/runner/old/0009_x.sql": entry("o")}
     assert km.listing(SERIES, deeper) == {"runner": ["0001_a.sql", "0002_theirs.sql"], "hub": ["0001_h.sql"]}
@@ -286,3 +289,237 @@ def test_long_lists_are_cut() -> None:
     assert "runner Bad19.sql: the name is not NNNN_<name>.sql" in told
     assert "Bad20.sql" not in told
     assert "; and 2 more. Rename only" in told
+
+
+# -- series with IDs (ADR-504 section 6) -----------------------------------------------------------------------------
+
+RUNNER_IDS = Series("runner", "db/runner", ids=True)
+ID_SERIES = (RUNNER_IDS, HUB)
+T1 = 20261203101530
+NOW = datetime(2026, 12, 3, 18, 20, 0, tzinfo=UTC)
+S = 20261203182000
+ID_BASE = {**BASE, f"db/runner/{T1}_cordon.sql": entry("cordon")}
+
+
+def test_a_numbered_migration_is_converted_and_the_branchs_ids_move_after_it() -> None:
+    head = branch(
+        db__runner__0002_create_sql="CREATE",
+        db__runner__0003_alter_sql="ALTER",
+        db__runner__20261203100000_early_sql="EARLY",
+    )
+    plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE, now=NOW)
+    assert plan.renames == (
+        ("db/runner/0002_create.sql", f"db/runner/{S}_create.sql"),
+        ("db/runner/0003_alter.sql", f"db/runner/{S + 1}_alter.sql"),
+        ("db/runner/20261203100000_early.sql", f"db/runner/{S + 2}_early.sql"),
+    )
+    assert (plan.held, plan.ambiguous) == ((), ())
+    assert [item.code for item in plan.assessment.findings] == ["name", "name"]
+    merged = km.note(plan, "develop", merged=True, done=plan.renames)
+    assert merged == (
+        "Migration numbers: New migrations of this branch in a series that takes IDs on develop (ADR-504) had a number"
+        " or an ID that is not unique, so the platform gave them new IDs in the merge commit, in their order:"
+        f" db/runner/0002_create.sql -> db/runner/{S}_create.sql, db/runner/0003_alter.sql ->"
+        f" db/runner/{S + 1}_alter.sql, db/runner/20261203100000_early.sql -> db/runner/{S + 2}_early.sql."
+    )
+    told = km.note(plan, "develop", merged=False)
+    assert (
+        "runner 0002_create.sql: the name is not <id>_<name>.sql: a new migration of this series takes an ID"
+        f" (scripts/new_migration.py --convert); rename it to {S}_create.sql" in told
+    )
+    assert (
+        f"to keep their order, rename also db/runner/20261203100000_early.sql -> db/runner/{S + 2}_early.sql;" in told
+    )
+    # without the time of a round the IDs start above every ID
+    assert km.check(ID_SERIES, ORIGIN, head, ID_BASE).renames[0][1] == f"db/runner/{T1 + 1}_create.sql"
+    assert km.stamp(NOW) == S
+
+
+def test_an_id_that_is_not_unique_is_restamped_with_the_later_ones() -> None:
+    head = branch(
+        **{
+            "db__runner__20261203090000_older_sql": "OLD",
+            f"db__runner__{T1}_mine_sql": "MINE",
+            f"db__runner__{T1 + 5}_next_sql": "NEXT",
+        }
+    )
+    plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE)
+    assert plan.renames == (
+        (f"db/runner/{T1}_mine.sql", f"db/runner/{T1 + 6}_mine.sql"),
+        (f"db/runner/{T1 + 5}_next.sql", f"db/runner/{T1 + 7}_next.sql"),
+    )
+    told = km.note(km.Plan(plan.assessment), "develop", merged=False)
+    assert (
+        f"runner {T1}_mine.sql: its ID is not unique (develop, this branch or an open pull request with a lower number"
+        f" has it); give it the ID {T1 + 6}" in told
+    )
+    # an open pull request with a lower number adds the ID too: it keeps it, this branch moves above both
+    rival = km.Rivals(others=((3, (T1 + 50,)), (40, (T1 + 50, T1 + 90))))
+    shared = branch(**{f"db__runner__{T1 + 50}_r_sql": "R"})
+    moved = km.check(ID_SERIES, ORIGIN, shared, ID_BASE, found=rival, number=9)
+    assert moved.renames == ((f"db/runner/{T1 + 50}_r.sql", f"db/runner/{T1 + 91}_r.sql"),)
+    assert km.check(ID_SERIES, ORIGIN, shared, ID_BASE, found=rival, number=2).renames == ()
+
+
+def test_requirements_are_named_and_never_renamed_away() -> None:
+    head = branch(**{f"db__runner__{T1 + 1}_a_sql": "A"})
+    found = km.Rivals(requires={f"db/runner/{T1 + 1}_a.sql": ("0009_gone",)})
+    plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE, found=found)
+    assert plan.renames == ()
+    told = km.note(plan, "main", merged=False)
+    assert (
+        f"runner {T1 + 1}_a.sql: a -- requires: line names a migration that is not in this series or not older" in told
+    )
+    assert "scripts/new_migration.py --restamp." in told
+    # a requirement next to a restamp stays to fix after the merge
+    both = branch(**{f"db__runner__{T1}_a_sql": "A"})
+    plan = km.check(ID_SERIES, ORIGIN, both, ID_BASE, found=km.Rivals(requires={f"db/runner/{T1}_a.sql": None}))
+    merged = km.note(plan, "main", merged=True, done=plan.renames)
+    assert f"Still to fix: runner {T1}_a.sql: a -- requires: line" in merged
+
+
+def test_an_old_name_that_names_another_migration_is_renamed_without_its_references(tmp_path: Path) -> None:
+    hub_quota = {**ID_BASE, "db/hub/0002_quota.sql": entry("hub quota")}
+    texts = {
+        "db/runner/0002_quota.sql": b"-- 0002_quota\n",
+        "db/runner/0003_more.sql": b"-- requires: 0002_quota\n",
+        "docs/a.md": b"runner 0002_quota and 0003_more\n",
+    }
+    store = store_of(tmp_path, *texts.values())
+    result = {path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()}
+    plan = km.check(ID_SERIES, ORIGIN, {**ORIGIN, **result}, hub_quota, now=NOW)
+    assert plan.ambiguous == ("0002_quota",)
+    assert plan.renames == (
+        ("db/runner/0002_quota.sql", f"db/runner/{S}_quota.sql"),
+        ("db/runner/0003_more.sql", f"db/runner/{S + 1}_more.sql"),
+    )
+    out, edited, done, left = km.apply(plan, result, hub_quota, store)
+    assert done == list(plan.renames)
+    assert store.read(out["docs/a.md"][1]) == f"runner 0002_quota and {S + 1}_more\n".encode()
+    assert edited == ["docs/a.md"]
+    assert out[f"db/runner/{S + 1}_more.sql"] == result["db/runner/0003_more.sql"]  # converted: its bytes stay
+    assert left == []
+    merged = km.note(plan, "main", merged=True, edited=edited, done=done, left=left)
+    assert "References to 0002_quota were left alone because each also names another migration" in merged
+    # only ambiguous renames: renamed, nothing rewritten
+    lone = km.Plan(plan.assessment, (plan.renames[0],), dirs=plan.dirs, ambiguous=("0002_quota",))
+    out, edited, done, left = km.apply(lone, result, hub_quota, store)
+    assert (edited, done, left) == ([], [plan.renames[0]], [])
+
+
+def test_apply_rewrites_the_requirements_of_restamped_migrations(tmp_path: Path) -> None:
+    texts = {
+        f"db/runner/{T1}_mine.sql": b"-- mine\n",
+        f"db/runner/{T1 + 5}_next.sql": f"-- next\n-- requires: {T1}_mine\nSELECT 1;\n".encode(),
+    }
+    store = store_of(tmp_path, *texts.values())
+    result = {path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()}
+    plan = km.check(ID_SERIES, ORIGIN, {**ORIGIN, **result}, ID_BASE)
+    out, _edited, _done, left = km.apply(plan, result, ID_BASE, store)
+    assert (
+        store.read(out[f"db/runner/{T1 + 7}_next.sql"][1])
+        == f"-- next\n-- requires: {T1 + 6}_mine\nSELECT 1;\n".encode()
+    )
+    assert out[f"db/runner/{T1 + 6}_mine.sql"] == result[f"db/runner/{T1}_mine.sql"]
+    assert left == []
+    # a converted migration that requires a renamed one keeps its bytes and is named
+    numbered = {"db/runner/0002_a.sql": b"-- a\n", "db/runner/0003_b.sql": b"-- requires: 0002_a\n"}
+    store = store_of(tmp_path / "n", *numbered.values())
+    result = {path: (MODE, gitobj.blob_sha(text)) for path, text in numbered.items()}
+    plan = km.check(ID_SERIES, ORIGIN, {**ORIGIN, **result}, ID_BASE, now=NOW)
+    out, _edited, _done, left = km.apply(plan, result, ID_BASE, store)
+    assert left == [f"db/runner/{S + 1}_b.sql"]
+    assert out[f"db/runner/{S + 1}_b.sql"] == result["db/runner/0003_b.sql"]
+    # a moved file whose content is not at hand is left as it is
+    bare = km.apply(plan, result, ID_BASE, store_of(tmp_path / "e"))
+    assert bare[3] == []
+
+
+def test_a_numbered_series_next_to_an_id_series_keeps_its_hold() -> None:
+    """Hub (numbered) renumbers, runner (IDs) converts; the hub's rename is held when its old name names another
+    migration, the runner's conversion still happens."""
+    taken = {**ID_BASE, "db/hub/0002_x.sql": entry("x")}
+    head = branch(db__runner__0002_quota_sql="r", db__hub__0002_quota_sql="h")
+    plan = km.check(ID_SERIES, ORIGIN, head, taken, now=NOW)
+    assert plan.held == ("0002_quota",)
+    assert plan.proposed == (("db/hub/0002_quota.sql", "db/hub/0003_quota.sql"),)
+    assert plan.renames == (("db/runner/0002_quota.sql", f"db/runner/{S}_quota.sql"),)
+    assert plan.ambiguous == ("0002_quota",)
+    merged = km.note(plan, "main", merged=True, done=[])
+    assert "the platform renamed nothing of a numbered series because 0002_quota also names another migration" in merged
+
+
+class FakeGitHub:
+    """`GET /git/blobs`, `GET /pulls` and the files of a pull request (`items`) in memory."""
+
+    def __init__(self, blobs: dict[str, bytes], pulls: Any, files: dict[int, list[Any]]) -> None:
+        self.blobs = {gitobj.blob_sha(text): text for text in blobs.values()}
+        self.pulls = pulls
+        self.files = files
+        self.asked: list[Any] = []
+
+    async def request(self, method: str, path: str, params: Any = None) -> Any:
+        self.asked.append((path, params))
+        data: Any = self.pulls
+        if "/git/blobs/" in path:
+            content = self.blobs[path.rpartition("/")[2]]
+            data = {"encoding": "base64", "content": base64.b64encode(content).decode()}
+        return type("Answer", (), {"data": data})()
+
+    async def items(self, path: str, max_pages: int) -> list[Any]:
+        return self.files[int(path.split("/")[-2])]
+
+
+def test_rivals_reads_the_requirements_and_the_other_pull_requests() -> None:
+    text = b"-- requires: 0001_a\n"
+    head = {**ORIGIN, f"db/runner/{T1 + 1}_a.sql": (MODE, gitobj.blob_sha(text)), "db/hub/0002_h.sql": entry("h")}
+    files = {
+        3: [
+            {"filename": f"db/runner/{T1 + 1}_x.sql", "status": "added"},
+            {"filename": f"db/hub/{T1 + 2}_numbered_series.sql", "status": "added"},
+            {"filename": "db/runner/0009_numbered.sql", "status": "added"},
+            {"filename": f"db/runner/{T1 + 3}_old.sql", "status": "modified"},
+        ],
+        5: [{"filename": "README.md", "status": "modified"}],
+    }
+    client: Any = FakeGitHub({"a": text}, [{"number": 9}, {"number": 3}, {"number": 5}, {"x": 1}, "y"], files)
+    found = asyncio.run(
+        km.rivals(client, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="develop", number=9)
+    )
+    assert found == km.Rivals({f"db/runner/{T1 + 1}_a.sql": ("0001_a",)}, ((3, (T1 + 1,)),))
+    assert ("/repos/o/r/pulls", {"state": "open", "base": "develop", "per_page": "100"}) in client.asked
+    plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE, found=found, number=9)
+    assert plan.renames == ((f"db/runner/{T1 + 1}_a.sql", f"db/runner/{T1 + 2}_a.sql"),)
+    # an answer that is no list names no other pull request; a branch without new IDs reads nothing
+    odd: Any = FakeGitHub({"a": text}, {"message": "x"}, {})
+    assert (
+        asyncio.run(
+            km.rivals(odd, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="develop", number=9)
+        ).others
+        == ()
+    )
+    quiet: Any = FakeGitHub({}, [], {})
+    assert (
+        asyncio.run(km.rivals(quiet, "o/r", ID_SERIES, o=ORIGIN, head=ORIGIN, base=ID_BASE, base_ref="d", number=1))
+        == km.Rivals()
+    )
+    assert quiet.asked == []
+
+
+def test_the_declaration_with_the_ids_file() -> None:
+    declaration = json.dumps({"series": [{"name": "runner", "dir": "db/runner"}]}).encode()
+    ids = b'{"series": ["runner"]}'
+
+    class Two:
+        async def request(self, method: str, path: str) -> Any:
+            sha = path.rpartition("/")[2]
+            content = (
+                ids if sha == gitobj.blob_sha(ids) else declaration if sha == gitobj.blob_sha(declaration) else b"{}"
+            )
+            return type("Answer", (), {"data": {"encoding": "base64", "content": base64.b64encode(content).decode()}})()
+
+    client: Any = Two()
+    base = {SERIES_PATH: (MODE, gitobj.blob_sha(declaration)), IDS_PATH: (MODE, gitobj.blob_sha(ids))}
+    assert asyncio.run(km.declared(client, "o/r", base)) == (RUNNER_IDS,)
+    broken = {**base, IDS_PATH: (MODE, gitobj.blob_sha(b"{}"))}
+    assert asyncio.run(km.declared(client, "o/r", broken)) == ()

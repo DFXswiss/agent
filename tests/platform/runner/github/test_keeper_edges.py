@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -71,6 +72,9 @@ class Env:
 
     def log(self, text: str) -> None:
         self.lines.append(text)
+
+    def wall(self) -> float:
+        return 1_796_324_400.0  # 2026-12-03 19:00:00 UTC
 
     async def client(self, row: Any) -> Guest:
         return Guest()
@@ -452,3 +456,43 @@ def test_a_base_ref_that_cannot_be_read_counts_as_changed(monkeypatch: pytest.Mo
     assert run(keeper._head_unchanged(client, ITEM, None)) is True
     context = SimpleNamespace()
     assert keeper.quiet_heads(context) is keeper.quiet_heads(context)
+
+
+def test_a_numbered_migration_in_an_id_series_is_converted_in_the_merge(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-504 section 6: in a series the base names in `.agent/migration-ids.json` the keeper converts the branch's
+    numbered migration to an ID from the time of the round (`SessionEnv.wall`, 2026-12-03 19:00:00 UTC)."""
+
+    async def with_ids(*_args: Any) -> tuple[Series, ...]:
+        return (Series("db", "db", ids=True),)
+
+    monkeypatch.setattr(keeper_migrations, "declared", with_ids)
+    outcome, sha, _paths, told = stage.act()
+    assert (outcome, sha) == (keeper.MERGED, C)
+    assert "db/0002_mine.sql -> db/20261203190000_mine.sql" in told
+    assert "was not read): docs/n.md;" in told  # its base version is not in the stage's store
+    assert stage.messages == [told]
+
+
+def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A notice handed over in a later round (`keeper.recall`) for a row the keeper did not merge."""
+    trees = {
+        C: {"db/0001_a.sql": mig(b"a")},
+        A: {"db/0001_a.sql": mig(b"a"), "db/0002_mine.sql": mig(b"mine")},
+        B: {"db/0001_a.sql": mig(b"a"), "db/20261203101530_theirs.sql": mig(b"theirs")},
+    }
+
+    async def tree_files(_client: Any, _repo: str, sha: str) -> dict[str, tuple[str, str]]:
+        return trees[sha]
+
+    async def with_ids(*_args: Any) -> tuple[Series, ...]:
+        return (Series("db", "db", ids=True),)
+
+    monkeypatch.setattr(merge_base, "tree_files", tree_files)
+    monkeypatch.setattr(keeper_migrations, "declared", with_ids)
+    row = keeper.Row(keeper.FINDINGS, None, [], datetime(2026, 12, 3, tzinfo=UTC), False)
+    client: Any = None
+    told = run(keeper.recall(client, ITEM, PULL, row))
+    assert "db 0002_mine.sql: the name is not <id>_<name>.sql" in told
+    assert "rename it to 20261203101531_mine.sql" in told

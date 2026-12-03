@@ -1,7 +1,9 @@
 """The migration status of the CI controller (HOT-54, `agent_runner.ci.migrations`): every open pull request of a base
 that declares `.agent/migrations.json` gets `agent/migrations`, posted again only when it changes - for example when
-the base took the number meanwhile - and reads that fail leave the pull request for the next poll. The reads of the
-app (`AppGitHub.series`, `listing`, `changes`) against the CI GitHub double are at the end."""
+the base took the number meanwhile - and reads that fail leave the pull request for the next poll; in a series that
+takes IDs (ADR-504 section 6) the open pull request with the lowest number keeps a shared ID and the requirements of
+new migrations are read once per head. The reads of the app (`AppGitHub.series`, `listing`, `changes`, `blob`) against
+the CI GitHub double are at the end."""
 
 from __future__ import annotations
 
@@ -46,6 +48,7 @@ class FakeReads:
             8: (Change(f"{RUNNER.dir}/0003_theirs.sql", "added"),),
             9: (Change("README.md", "modified"),),
         }
+        self.blobs: dict[str, bytes] = {}
         self.fail: dict[str, list[str]] = {}
         self.calls: list[tuple[str, Any]] = []
         self.statuses: list[tuple[str, str, str, str]] = []
@@ -72,6 +75,11 @@ class FakeReads:
         self.calls.append(("changes", number))
         self._fail("changes")
         return self.files[number]
+
+    async def blob(self, repository: Repository, sha: str) -> bytes:
+        self.calls.append(("blob", sha))
+        self._fail("blob")
+        return self.blobs[sha]
 
     async def status(
         self,
@@ -217,3 +225,91 @@ def test_the_app_reads_the_declaration_directories_and_files() -> None:
         ("0001_a.sql",),
         (Change(f"{RUNNER.dir}/0002_x.sql", "added"),),
     )
+
+
+# -- series with IDs (ADR-504 section 6) -----------------------------------------------------------------------------
+
+T1, T3 = 20261203101530, 20261203130000
+
+
+def _ids_gate() -> tuple[MigrationGate, FakeReads, list[str], list[str]]:
+    gate, reads, logs, failed = _gate()
+    reads.declared["develop"] = (Series("runner", RUNNER.dir, ids=True), HUB)
+    reads.listings[("develop", RUNNER.dir)] = ("0001_a.sql", "0002_b.sql", f"{T1}_c.sql")
+    reads.blobs = {"1" * 40: b"-- requires: 0002_b\n", "2" * 40: b"-- requires: 0009_gone\n"}
+    reads.files = {
+        21: (Change(f"{RUNNER.dir}/{T3}_mine.sql", "added", sha="1" * 40),),
+        22: (Change(f"{RUNNER.dir}/{T3}_theirs.sql", "added"),),
+        23: (Change(f"{RUNNER.dir}/{T3 + 5}_broken.sql", "added", sha="2" * 40),),
+        24: (Change(f"{RUNNER.dir}/0003_numbered.sql", "added"),),
+    }
+    return gate, reads, logs, failed
+
+
+def test_ids_the_lowest_number_keeps_an_id_and_requirements_are_read_once_per_head() -> None:
+    gate, reads, _logs, _failed = _ids_gate()
+    pulls = [
+        Pull(21, SHA, "develop"),
+        Pull(22, NEW, "develop"),
+        Pull(23, OTHER, "develop"),
+        Pull(24, "e" * 40, "develop"),
+    ]
+    _poll(gate, pulls)
+    assert reads.statuses == [
+        (SHA, CONTEXT, "success", f"runner {T3} free; also added by #22: the lowest number keeps it"),
+        (NEW, CONTEXT, "failure", f"not mergeable: runner ID {T3} is not unique, use {T3 + 1}"),
+        (
+            OTHER,
+            CONTEXT,
+            "failure",
+            f"not mergeable: runner {T3 + 5}_broken.sql requires a migration that is missing or not older",
+        ),
+        (
+            "e" * 40,
+            CONTEXT,
+            "failure",
+            "not mergeable: runner 0003_numbered.sql is not <id>_<name>.sql (scripts/new_migration.py --convert),"
+            f" use {T1 + 1}",
+        ),
+    ]
+    assert [call for call in reads.calls if call[0] == "blob"] == [("blob", "1" * 40), ("blob", "2" * 40)]
+    reads.calls.clear()
+    _poll(gate, pulls)
+    assert [call for call in reads.calls if call[0] in ("blob", "changes")] == []
+    assert len(reads.statuses) == 4
+
+
+def test_ids_a_blob_that_cannot_be_read_waits_for_the_next_poll() -> None:
+    gate, reads, logs, failed = _ids_gate()
+    reads.fail = {"blob": ["server_error"]}
+    _poll(gate, [Pull(21, SHA, "develop")])
+    assert reads.statuses == []
+    assert "ci.migrations_failed call=blob error=server_error" in logs
+    assert failed == ["migrations_blob"]
+    _poll(gate, [Pull(21, SHA, "develop")])
+    assert reads.statuses == [(SHA, CONTEXT, "success", f"runner {T3} free on develop")]
+
+
+def test_the_app_reads_a_blob() -> None:
+    double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
+    double.installations[11] = Installation({REPO}, {"pull_requests": "read", "contents": "read"})
+    double.blobs[(REPO.lower(), "f" * 40)] = b"-- requires: 0001_a\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status, headers, body = double.handle(
+            request.method, request.url.path, dict(request.headers), request.url.query.decode(), request.content
+        )
+        return httpx.Response(status, headers=headers, content=body)
+
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    app = AppGitHub(
+        config(), lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: 1_800_000_000.0, sleep=sleep
+    )
+    repository = config().repositories[0]
+
+    async def main() -> bytes:
+        return await app.blob(repository, "f" * 40)
+
+    assert asyncio.run(main()) == b"-- requires: 0001_a\n"

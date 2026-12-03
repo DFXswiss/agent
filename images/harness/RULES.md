@@ -413,6 +413,21 @@ repository whose base branch declares `.agent/migrations.json`:
   branch; change one only when your instruction asks for it. A new ADR takes the number of its pull request where the
   repository says so.
 
+A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers; the numbered rules
+above apply only to the other series:
+
+- Create a new migration with the repository's tool where it has one (`scripts/new_migration.py <series> <name>
+  --purpose "<one line>"`), otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits
+  (`20261203101530_task_links.sql`). Refer to it everywhere by its full stem.
+- Never edit, rename or remove a migration that is on the base branch, as above.
+- When a migration builds on another one, name it in a header line `-- requires: <stem>`.
+- Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement - in the status
+  `agent/migrations` of the pull request, on the "Pull requests" page or in a notice of the platform about the branch:
+  `scripts/new_migration.py --restamp <file>`, which moves the branch's later migrations of that series with it. A
+  numbered migration of your branch that is not on the base takes an ID with `scripts/new_migration.py --convert
+  <file>...`. Update the references to a renamed migration in files your branch adds or changes. When a notice says the
+  platform converted or restamped a migration in a merge commit already, nothing is needed for that migration.
+
 ## When the platform has no work VM for you
 
 If a work VM call or `workvm.request` answers `unavailable` or `workvm_unavailable`, the platform has not switched

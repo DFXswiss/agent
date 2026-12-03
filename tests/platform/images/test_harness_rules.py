@@ -238,6 +238,13 @@ MANDATORY = [
     "follow the rest of the notice, for example check out the branch again when it says so",
     "While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base"
     " branch; change one only when your instruction asks for it.",
+    # ADR-504 section 6: series that take IDs instead of numbers
+    "A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers; the numbered"
+    " rules above apply only to the other series:",
+    "otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits",
+    "When a migration builds on another one, name it in a header line `-- requires: <stem>`.",
+    "Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement",
+    "`scripts/new_migration.py --restamp <file>`, which moves the branch's later migrations of that series with it.",
     # ADR-497: a moved target branch is never a reason to wait
     "## A moved target branch is never a reason to wait",
     "A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work"

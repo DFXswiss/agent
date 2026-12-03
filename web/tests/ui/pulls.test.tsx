@@ -350,7 +350,7 @@ describe('row variants', () => {
     ]);
     const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
     expect(first).toHaveAttribute('data-blocked', 'yes');
-    expect(first).toHaveTextContent('Not mergeable: migration numbers');
+    expect(first).toHaveTextContent('Not mergeable: migration numbers or IDs');
     const findings = within(first).getAllByTestId('pulls.migrations.finding');
     expect(findings[0]).toHaveTextContent(
       'runner: the number of 0049_quota.sql is taken on the base branch; use 0050.',
@@ -363,6 +363,51 @@ describe('row variants', () => {
       '#3 takes runner 0050 as well – whichever is merged second takes the next number.',
     );
     expect(within(item(refs[2]!)).queryByTestId('pulls.migrations')).toBeNull();
+  });
+
+  it('shows the migration check of a series with IDs: suggested IDs, requirements, late IDs (ADR-504)', async () => {
+    const refs = [1, 2].map((number) => ({ repo: 'o/r', number }));
+    const blocked = {
+      blocked: true,
+      findings: [
+        { series: 'runner', code: 'name', file: '0066_quota.sql', free: 20261203130001 },
+        { series: 'runner', code: 'duplicate', file: '20261203130000_x.sql', free: 20261203130002 },
+        { series: 'hub', code: 'requires', file: '20261203130000_y.sql', free: null },
+      ],
+      added: [{ series: 'runner', version: 20261203130000 }],
+      overlaps: [{ number: 4, series: 'runner', version: 20261203130000 }],
+    };
+    const late = {
+      blocked: false,
+      findings: [],
+      added: [
+        { series: 'hub', version: 20261203110000, late: 20261203120000 },
+        { series: 'hub', version: 20261203130000 },
+      ],
+      overlaps: [],
+    };
+    await rows([
+      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
+      [refs[1]!, ready(refs[1]!, { migrations: late })],
+    ]);
+    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
+    const findings = within(first).getAllByTestId('pulls.migrations.finding');
+    expect(findings[0]).toHaveTextContent(
+      'runner: 0066_quota.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py --convert), for example 20261203130001.',
+    );
+    expect(findings[1]).toHaveTextContent('runner: the ID of 20261203130000_x.sql is not unique');
+    expect(findings[1]).toHaveTextContent('for example 20261203130002.');
+    expect(findings[2]).toHaveTextContent('hub: 20261203130000_y.sql requires a migration that is missing');
+    expect(within(first).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
+      '#4 adds runner 20261203130000 as well – the pull request with the lower number keeps the ID',
+    );
+    expect(within(first).queryByTestId('pulls.migrations.late')).toBeNull();
+    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
+    expect(second).toHaveTextContent('Migrations: hub 20261203110000, hub 20261203130000');
+    expect(within(second).getAllByTestId('pulls.migrations.late')).toHaveLength(1);
+    expect(within(second).getByTestId('pulls.migrations.late')).toHaveTextContent(
+      'hub 20261203110000 applies after 20261203120000 on existing databases.',
+    );
   });
 
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
