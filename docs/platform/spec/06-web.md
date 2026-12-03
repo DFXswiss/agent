@@ -769,7 +769,9 @@ the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" 
 and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
 someone else). A view of another member is never changed: an event of another author on its `ref` is ignored (an
 agent of the owner writes for the owner). The views are the shared searchable picker (`views.option`, "No saved view" first; at
-most 20 at a time, a search narrows them, ADR-086); the applied one is marked (`aria-pressed`). While an own view is applied, its newest `view.profile` is read from the hub
+most 20 at a time, a search narrows them, ADR-086); the applied one is marked (`aria-pressed`). Whenever a view is applied, a line above the picker names it ("Applied view:"
+and its name, `views.applied`), also when the picker does not list it (beyond the first 20, or left out by a search), so it
+is always clear which view "Save view", "Rename", "Share" and "Delete" act on. While an own view is applied, its newest `view.profile` is read from the hub
 (`GET /v1/scopes/{org}/events?kinds=view.profile`, newest first until its `ref` is met or the start is reached; "Reading
 the newest version …", `views.loading`), and every change reads it again and is built on that newest version – never
 on the bounded pull; nothing is written while it is unknown (a failed read says "The newest version could not be

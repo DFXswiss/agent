@@ -693,18 +693,31 @@ describe('the dashboard of ADR-455', () => {
     );
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    // "No saved view" and the first 20 of the 26 views by name
+    // "No saved view" and the first 20 of the 26 views by name; no view applied, no line names one
     expect(viewChoices()).toHaveLength(21);
     expect(screen.getByTestId('views.picker.more').textContent).toBe('Showing 20 of 26 – type to narrow the list');
+    expect(screen.queryByTestId('views.applied')).toBeNull();
     fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: 'view 24' } });
     expect(viewChoices()).toEqual(['No saved view', 'View 24']);
     expect(screen.queryByTestId('views.picker.more')).toBeNull();
     chooseView(id(24));
     expect(appliedView()).toBe(id(24));
     expect(screen.getByTestId('views.option')).toHaveAttribute('aria-pressed', 'true');
-    // a search that leaves the applied view out keeps it applied
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: View 24');
+    // a search that leaves the applied view out keeps it applied, and the line still names it
     fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: 'view 01' } });
     expect(viewChoices()).toEqual(['No saved view', 'View 01']);
     expect(appliedView()).toBe(id(24));
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: View 24');
+    // without a search the applied view lies beyond the first 20 listed: the line names it all the same
+    fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: '' } });
+    expect(viewChoices()).toHaveLength(21);
+    expect(screen.queryAllByTestId('views.option').some((node) => node.getAttribute('data-view') === id(24))).toBe(
+      false,
+    );
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: View 24');
+    // "No saved view": the line is gone
+    chooseView('');
+    expect(screen.queryByTestId('views.applied')).toBeNull();
   });
 });

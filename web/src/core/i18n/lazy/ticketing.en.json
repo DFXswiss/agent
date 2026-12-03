@@ -9,6 +9,7 @@
   "newest.loading": "Reading the newest version from the hub …",
   "ref.locked": "Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.",
   "unsupported": "The hub does not support this yet.",
+  "views.applied": "Applied view: {name}",
   "views.search": "Search the saved views",
   "newest.failed": "The newest version could not be read: {reason}",
   "value.check": "Check uniqueness",

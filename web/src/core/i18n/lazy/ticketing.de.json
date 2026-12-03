@@ -9,6 +9,7 @@
   "newest.loading": "Die neueste Fassung wird vom Hub gelesen …",
   "ref.locked": "Die neueste Fassung ist mit einem Schlüssel versiegelt, den dieser Browser nicht hat; sie lässt sich hier nicht ändern.",
   "unsupported": "Der Hub unterstützt das noch nicht.",
+  "views.applied": "Angewendete Ansicht: {name}",
   "views.search": "Gespeicherte Ansichten durchsuchen",
   "newest.failed": "Die neueste Fassung konnte nicht gelesen werden: {reason}",
   "value.check": "Eindeutigkeit prüfen",

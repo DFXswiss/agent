@@ -145,6 +145,13 @@ export function ViewsBar({
           <span id={`${id}-view`} className="text-sm">
             {t('ticketing.views.label')}
           </span>
+          {/* the applied view named outside the Picker: it may not be listed there (beyond the first PICKER_LIMIT, or
+              left out by a search), and Save, Rename, Share and Delete act on it */}
+          {chosen !== null && (
+            <p className="text-sm font-medium" data-testid="views.applied">
+              {t('ticketing.views.applied', { name: chosen.name })}
+            </p>
+          )}
           {/* the saved views as the shared searchable Picker (at most PICKER_LIMIT at a time, ADR-086 section 1) */}
           <div
             role="group"
