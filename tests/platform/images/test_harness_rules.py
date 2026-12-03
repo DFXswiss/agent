@@ -79,6 +79,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.bundle": ({"repo"}, {"ref", "base"}),
     # FIX-03
     "github.list_commits": ({"repo", "number"}, set()),
+    # ADR-440 (LOKI-01)
+    "loki.query": ({"query"}, {"since_minutes", "start", "end", "limit", "direction", "step"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",

@@ -100,9 +100,9 @@ def test_bodies_follow_the_contract(body: dict[str, Any], valid: bool) -> None:
 
 def test_the_stored_release_is_kept_only_when_there_is_one() -> None:
     body: dict[str, Any] = {"address": ADDRESS}
-    creds.keep_dfx_release(body, None, None)
+    creds.keep_use_release(body, None, None)
     assert body == {"address": ADDRESS}
-    creds.keep_dfx_release(body, None, {"address": "old"})
+    creds.keep_use_release(body, None, {"address": "old"})
     assert body == {"address": ADDRESS}
-    creds.keep_dfx_release(body, None, {"use": {"wgs": [WG]}})
+    creds.keep_use_release(body, None, {"use": {"wgs": [WG]}})
     assert body == {"address": ADDRESS, "use": {"wgs": [WG]}}
