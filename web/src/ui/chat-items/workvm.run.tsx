@@ -2,7 +2,7 @@
 // badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed monospace block ("show all" opens it) and, when the
 // output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`); an ended job offers its
 // memory timeline (JOB-TIMELINE, `OpenJobMemory`; on the chat card only, not in the work VM panel's list of the same
-// jobs). The timeline keeps
+// jobs, and not for a job of a dedicated Mac, which records none). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body
 // that does not follow the contract is a neutral row with a code, never content.
 import type { ReactNode } from 'react';
@@ -154,7 +154,9 @@ function Run({ item }: ChatItemProps) {
   const ref = run.log ?? null;
   const log =
     ref === null ? null : <EventLog seq={seq} body={body} runId={run.job_id} log={ref} label={t('workvm.run.log')} />;
-  return <RunView run={run} at={at} log={log} memory={<OpenJobMemory id={run.job_id} />} />;
+  // a job of a dedicated Mac (`workvm_id` is its `mac-…` ID) has no timeline: only the work VM's helper samples one
+  const memory = run.workvm_id.startsWith('wvm-') ? <OpenJobMemory id={run.job_id} /> : null;
+  return <RunView run={run} at={at} log={log} memory={memory} />;
 }
 
 export const chatItem: ChatItem = { kind: 'workvm.run', Component: Run };

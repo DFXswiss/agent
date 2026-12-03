@@ -155,6 +155,15 @@ describe('chat item workvm.run', () => {
     else expect(screen.getByTestId('job.memory.open')).toHaveTextContent('Memory timeline');
   });
 
+  it('offers no memory timeline for an ended job of a dedicated Mac, which records none', () => {
+    renderItem(
+      runItem,
+      job({ workvm_id: 'mac-0000000a', state: 'exited', exit_code: 0, ended_at: '2026-11-21T12:00:04.000Z' }),
+    );
+    expect(screen.getByTestId('chat.workvm.run')).toHaveAttribute('data-state', 'exited');
+    expect(screen.queryByTestId('job.memory.open')).toBeNull();
+  });
+
   it('shows the output, its tail marker only when truncated, and a note without output', () => {
     const { unmount } = renderItem(runItem, job({ kind: 'browse', output: 'ä', output_bytes: 2 }));
     expect(screen.getByText('Browser')).toBeInTheDocument();
