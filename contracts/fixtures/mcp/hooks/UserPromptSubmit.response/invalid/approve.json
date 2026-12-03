@@ -1,4 +1,4 @@
 {
   "decision": "approve",
-  "reason": "Not taken by agent.dfx.swiss right now (a platform prompt is being delivered into this session, or the check did not finish in time); send this text again in a moment."
+  "reason": "Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed prompt is taken again 10 minutes after its failure."
 }

@@ -138,12 +138,14 @@ _DOTDOT_RE = re.compile(r"(?:^|[/{,])\.\.(?:$|[/},])")
 _BRACE_ABSOLUTE_RE = re.compile(r"[{,][/~]")
 
 BLOCK_REASON = (
-    "Not taken by agent.dfx.swiss right now (a platform prompt is being delivered into this session, or the check did"
-    " not finish in time); send this text again in a moment."
+    "Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same"
+    " text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed"
+    " prompt is taken again 10 minutes after its failure."
 )
-"""The one block text of the UserPromptSubmit hook (E-52): typed text is refused only while the guest delivers a prompt
-into the pane (or the text of a prompt whose delivery just failed), for a hook body that cannot be read and for a
-decision after `answer_by`; it names both kinds of cause, so it is true for each."""
+"""The one block text of the UserPromptSubmit hook (E-52). Typed text is refused in three cases: while the guest
+delivers a prompt into the pane (`agent_guest.delivery.delivering`), for the text of a prompt whose delivery was
+refused less than `WITHDRAWN_SECONDS` ago (`agent_guest.delivery.withdrawn`), and when the check could not be made (a
+hook body that cannot be read, a decision after `answer_by`). The text names each case, and its advice fits each."""
 TOOL_FORBIDDEN = (
     "Tool {name} is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools "
     "(mcp__platform__request_operation)."

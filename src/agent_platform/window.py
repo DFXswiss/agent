@@ -120,10 +120,11 @@ class Local:
 
     def private_safe(self) -> bool:
         """Whether the private directory is this account's own: a directory, no link, owned by this account and closed
-        to group and others. False when it is missing or anything else - then nothing in it is trusted."""
+        to group and others. False when it is missing, cannot be read or is anything else - then nothing in it is
+        trusted."""
         try:
             info = os.lstat(self.private)
-        except FileNotFoundError:
+        except OSError:
             return False
         unsafe = stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
         return not (unsafe or info.st_uid != self.uid() or info.st_mode & 0o077)
