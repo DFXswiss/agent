@@ -99,11 +99,14 @@ and, when its golden is outdated, moves to the newest golden by the existing pat
 
 ### 5. The size stays 20 GiB
 
-Measured: about 5 GB for the guest system, 0.2-0.5 GB per live session (the incident VM: 18 live sessions, 3 GB),
-about 110 MB per ended session. With §3 the ended sessions of the last hour (about 4-10 at 100 per day, at most about
-1 GB) replace the 13 GB the 7 days held: about 9 GB in use on a busy VM, 11 GB of 20 GiB left, of which 6 GiB above the
-guest's threshold before it frees anything. That is enough; the disk was full because of the retention, not because
-20 GiB is too small. A larger default was not chosen: the hub's scheduler counts 20 GiB of host disk for a new VM
+Measured on the incident VM, in GiB: full for the sessions means 19 GiB in use (20 GiB less root's 1 GiB), of which
+14.9 GiB (16 GB) were session directories, so the guest system takes about 4.1 GiB; 0.2-0.5 GiB per live session (18
+live sessions, 2.8 GiB); about 0.1 GiB per ended session (117, 12.1 GiB). With §3 the ended sessions of the last hour
+(about 4-10 at 100 per day, at most about 1 GiB) replace those 12.1 GiB: about 7.9 GiB in use on a busy VM. That
+leaves about 12.1 GiB free as the runner measures it and 11.1 GiB writable for the sessions; the guest starts to free
+space below 6 GiB writable (30 %), so a busy VM has about 5 GiB of growth before the guest frees anything and about
+7 GiB before the placement closes it (5 GiB measured). That is enough; the disk was full because of the retention, not
+because 20 GiB is too small. A larger default was not chosen: the hub's scheduler counts 20 GiB of host disk for a new VM
 (`agent_hub.scheduler.core.NEW_VM_DISK_MIB`), and the billing prices every running VM's configured disk
 (`billing.meter.vm_disk_gib`), so a larger `VM_DISK_GIB` would refuse placements the hub expects and double the disk
 part of every session's consumption without a measured need. An operator who sees `vm_disk_low` with only live data

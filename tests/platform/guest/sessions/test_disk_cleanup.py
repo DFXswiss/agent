@@ -193,6 +193,32 @@ def test_an_ended_session_without_a_known_end_counts_from_the_first_cleanup(
     assert manager._meta(SECOND) == manager._meta(THIRD) == {}
 
 
+def test_an_end_written_while_the_cleanup_looked_is_kept(
+    manager: sessions.SessionManager, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-539, second pass of the first review: the cleanup reads the meta file without the lock; when `_mark_stopped`
+    or `saved` wrote it meanwhile, the end and `saved_at` they wrote stay - the file is read again under the lock."""
+    manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
+    ended(manager, FIRST)
+    written = manager._meta(FIRST)
+    manager.saved(FIRST, clock.now())
+    first_read = {key: value for key, value in written.items() if key not in ("stopped_at", "saved_at")}
+    real = manager._meta
+    reads: list[str] = []
+
+    def stale_once(session_id: str) -> dict[str, Any]:
+        reads.append(session_id)
+        return dict(first_read) if reads.count(session_id) == 1 else real(session_id)
+
+    monkeypatch.setattr(manager, "_meta", stale_once)
+    clock.advance(10)
+    assert manager.cleanup() == []
+    monkeypatch.undo()
+    assert manager._meta(FIRST)["stopped_at"] == written["stopped_at"]  # not the cleanup's now
+    assert "saved_at" in manager._meta(FIRST)
+    assert FIRST not in manager._stopped
+
+
 def test_a_subagent_needs_no_export(manager: sessions.SessionManager, clock: FakeClock) -> None:
     manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
     ended(manager, CHILD, depth=1)

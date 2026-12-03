@@ -1252,9 +1252,7 @@ class SessionManager:
             if stopped_at is None:
                 if not os.path.isdir(self.paths.session_dir(session.id)):
                     continue  # removed before (its row stays in the journal) or never created: nothing to free
-                stopped_at = self._stopped[session.id] = now
-                with contextlib.suppress(OSError):
-                    self._write_meta(session.id, {**meta, "stopped_at": now})
+                meta, stopped_at = self._end_now(session.id, now)
             ended.append((stopped_at, session.id, session, self.released_at(session.id, meta, stopped_at)))
         short = self.short_of_disk()
         removed, kept = [], 0
@@ -1273,6 +1271,20 @@ class SessionManager:
                 f"agent-guest-control: disk short after cleanup: removed={len(removed)} not_saved={kept}\n"
             )
         return removed
+
+    def _end_now(self, session_id: str, now: float) -> tuple[dict[str, Any], float]:
+        """The meta file and end of an ended session the cleanup found without a known end, read again under the lock:
+        ``_mark_stopped`` (the end) and ``saved`` write the same file under it, so an end written meanwhile is kept, and
+        else ``now`` becomes the end - in memory, and in the meta file when the disk takes it (``saved_at`` kept)."""
+        with self._lock:
+            meta = self._meta(session_id)
+            found = self.end_time(session_id, meta)
+            if found is not None:
+                return meta, found
+            self._stopped[session_id] = now
+            with contextlib.suppress(OSError):
+                self._write_meta(session_id, {**meta, "stopped_at": now})
+            return meta, now
 
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
