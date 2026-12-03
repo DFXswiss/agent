@@ -365,7 +365,7 @@ def _optional_percent(vm: Mapping[str, Any], name: str) -> float | None:
         return None
     if not isinstance(value, int | float) or isinstance(value, bool) or not 0 <= value <= 100:
         raise ProbeError("guest")
-    return float(value)
+    return round(float(value), 4)
 
 
 def _guest_memory(vm: Mapping[str, Any], values: Mapping[str, int]) -> VmMemory:

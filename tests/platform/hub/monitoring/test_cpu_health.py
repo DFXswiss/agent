@@ -132,3 +132,30 @@ def test_cpu_series_and_rollups(watch: Watch) -> None:
             (vm,),
         ).fetchone()
     assert row == (0.5, 0.75, 0.375, 12.5, 0.5, 30)
+
+
+def test_a_rollup_over_subnormal_values(watch: Watch) -> None:
+    """A subnormal `real` sample (1.5e-45, stored before the hub rounded) and a 0.0: the `float8` average of the two is
+    below the smallest `real`; the rollup rounds it in `numeric` instead of aborting the pass."""
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+    cpu = ("cpu_busy_ratio", "cpu_job_busy_ratio", "cpu_psi_some_avg10", "load1")
+    pressure = ("mem_psi_some_avg10", "mem_psi_full_avg10", "mem_psi_some_avg60", "mem_psi_full_avg60")
+    start = watch.now().replace(second=0, microsecond=0) - timedelta(minutes=10)
+    age = (watch.now() - start).total_seconds() - 1
+    for offset, value in ((0, 1.5e-45), (20, 0.0)):
+        watch.sample(
+            "vm",
+            vm,
+            watch.own,
+            age=age - offset,
+            memory=dict.fromkeys(pressure, value),
+            **{**CPU, **dict.fromkeys(cpu, value)},
+        )
+    with watch.hub.pool.connection() as connection:
+        assert roll_up(connection, watch.now()).rolled_up >= 1
+        row = connection.execute(
+            f"SELECT {', '.join(f'{name}_avg' for name in (*cpu, *pressure))} FROM hub.metric_rollup"
+            " WHERE entity_id = %s",
+            (vm,),
+        ).fetchone()
+    assert row == (0.0,) * 8

@@ -90,6 +90,18 @@ _REAL_AVERAGES = frozenset(
         *(name for name in MEMORY_GAUGES if name.startswith("mem_psi_")),
     }
 )
+_ROUNDED_AVERAGES = _REAL_AVERAGES - {"cpu_ratio", "free_vm_slots"}
+"""The `real` averages of CPU-HEALTH and of the memory inside a VM, computed in `numeric` and rounded to 6 decimals:
+the `float8` average of subnormal `real` samples (a forged tiny value) cannot be cast back to `real` and would abort
+every rollup pass. `cpu_ratio` and `free_vm_slots` keep their plain `avg`."""
+
+
+def _average(name: str) -> str:
+    if name in _ROUNDED_AVERAGES:
+        return f"round(avg(s.{name})::numeric, 6)::real"
+    if name in _REAL_AVERAGES:
+        return f"avg(s.{name})"
+    return f"round(avg(s.{name}))::bigint"
 
 
 def bucket_start(moment: datetime) -> datetime:
@@ -102,9 +114,8 @@ def _aggregates() -> tuple[list[str], list[str]]:
     columns: list[str] = []
     values: list[str] = []
     for name in GAUGES:
-        average = f"avg(s.{name})" if name in _REAL_AVERAGES else f"round(avg(s.{name}))::bigint"
         columns += [f"{name}_avg", f"{name}_max"]
-        values += [average, f"max(s.{name})"]
+        values += [_average(name), f"max(s.{name})"]
     for name in LAST_VALUES:
         columns.append(name)
         values.append(f"(array_agg(s.{name} ORDER BY s.ts DESC) FILTER (WHERE s.{name} IS NOT NULL))[1]")

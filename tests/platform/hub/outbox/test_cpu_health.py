@@ -35,6 +35,19 @@ def test_samples_store_the_cpu_health(outbox: Outbox) -> None:
     ]
 
 
+def test_tiny_floats_are_stored_as_zero(outbox: Outbox) -> None:
+    """Root in a work VM can forge `/proc`: 1e-50 would make the `real` insert refuse the whole item, 1.5e-45 would be
+    stored as a subnormal whose average aborts the rollup; both are rounded to 0.0 first."""
+    _task, session = outbox.session()
+    tiny = {"cpu_busy_ratio": 1e-50, "cpu_job_busy_ratio": 1.5e-45, "cpu_psi_some_avg10": 1.5e-45, "load1": 1e-50}
+    forged = sample("workvm", WVM, outbox.now(), session_id=session, cpu_ratio=1e-50, **{**CPU, **tiny})
+    assert outbox.statuses(item(1, "metrics", {"samples": [forged]})) == [(1, "ok", None)]
+    rows = outbox.desk.rows(
+        "SELECT cpu_ratio, cpu_busy_ratio, cpu_job_busy_ratio, cpu_psi_some_avg10, load1 FROM hub.metric_sample"
+    )
+    assert rows == [(0.0, 0.0, 0.0, 0.0, 0.0)]
+
+
 def test_cpu_health_shape(outbox: Outbox) -> None:
     _task, session = outbox.session()
     ts = outbox.now()

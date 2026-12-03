@@ -16,7 +16,15 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from agent_hub.auth.fields import ModelId, Strict, Uuid7
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, is_b64u
@@ -594,6 +602,21 @@ class VmQueue(Strict):
     entries: list[VmQueueEntry] = Field(max_length=100)
 
 
+REAL_DECIMALS = 6
+REAL_SAMPLE_FIELDS = (
+    "cpu_ratio",
+    "mem_psi_some_avg10",
+    "mem_psi_some_avg60",
+    "mem_psi_full_avg10",
+    "mem_psi_full_avg60",
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "load1",
+)
+"""The float fields of `MetricSample` stored in `real` columns of `hub.metric_sample` (`MetricSample._real`)."""
+
+
 class MetricSample(Strict):
     """One raw metric sample (02-data-model.md section 2.8)."""
 
@@ -642,6 +665,14 @@ class MetricSample(Strict):
     cpu_probe: Literal["ok", "unavailable"] | None = None
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
+
+    @field_validator(*REAL_SAMPLE_FIELDS)
+    @classmethod
+    def _real(cls, value: float | None) -> float | None:
+        """Round to `REAL_DECIMALS`: a guest (root in a work VM can forge `/proc`) may send a tiny float such as 1e-50,
+        which a `real` column refuses (the whole `metrics` item would be refused) or keeps as a subnormal whose
+        average underflows in the rollup; rounded it is 0.0."""
+        return None if value is None else round(value, REAL_DECIMALS)
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:

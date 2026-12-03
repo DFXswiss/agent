@@ -95,7 +95,7 @@ def _percent(value: object) -> float | None:
         raise ValueError("percent")
     if not 0 <= value <= 100:
         raise ValueError("percent")
-    return float(value)
+    return round(float(value), 4)
 
 
 def _point(item: object, after: int) -> Point:

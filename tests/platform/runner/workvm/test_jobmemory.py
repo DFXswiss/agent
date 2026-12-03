@@ -128,6 +128,13 @@ def test_nan_is_no_pressure() -> None:
     assert jobmemory.parse(result(text.encode())) == "invalid"
 
 
+def test_a_tiny_pressure_is_rounded() -> None:
+    """A VM root can print 1e-50: the pressures are rounded to 4 decimals before the timeline leaves the runner."""
+    found = jobmemory.parse(result({**ANSWER, "samples": [[0, 1, 2, 1e-50, 12.345678, 0]]}))
+    assert isinstance(found, Timeline)
+    assert found.samples == ((0, 1, 2, 0.0, 12.3457, 0),)
+
+
 def test_fetch_asks_the_helper_with_bounds() -> None:
     shell = Shell(result(ANSWER))
     found = asyncio.run(jobmemory.fetch(shell, JOB))

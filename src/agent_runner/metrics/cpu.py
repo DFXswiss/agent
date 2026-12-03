@@ -40,6 +40,9 @@ MAX_VCPUS = 1024
 """vCPUs of one VM at most (more `cpu<N>` lines are no measurement)."""
 MAX_LOAD = 1_000_000.0
 """A larger 1-minute load is no measurement."""
+LOAD_DECIMALS = 2
+PERCENT_DECIMALS = 4
+"""Decimals of a load and of a PSI percent sent to the hub (`load`, `percent`)."""
 WORKVM_RESERVED_VCPUS = 1
 """The vCPUs of a work VM its jobs may not use (#374: the job slice's CPUQuota is `vcpus - 1`, so the guest's own
 services keep one), see `job_busy`."""
@@ -114,17 +117,18 @@ def ratio(value: object) -> float | None:
 
 
 def percent(value: object) -> float | None:
-    """A finite number within 0..100 (a PSI share as the kernel reports it), else None."""
+    """A finite number within 0..100 (a PSI share as the kernel reports it) rounded to `PERCENT_DECIMALS`, else None.
+    The rounding turns a forged tiny value (1e-50) into 0.0: the hub stores it in a `real` column."""
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         return None
-    return float(value) if 0 <= value <= 100 else None
+    return round(float(value), PERCENT_DECIMALS) if 0 <= value <= 100 else None
 
 
 def load(value: object) -> float | None:
-    """A finite non-negative load within `MAX_LOAD`, else None."""
+    """A finite non-negative load within `MAX_LOAD` rounded to `LOAD_DECIMALS` (the kernel prints 2), else None."""
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         return None
-    return float(value) if 0 <= value <= MAX_LOAD else None
+    return round(float(value), LOAD_DECIMALS) if 0 <= value <= MAX_LOAD else None
 
 
 def vcpus(value: object) -> int | None:

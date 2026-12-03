@@ -68,6 +68,17 @@ def test_a_load_that_does_not_parse_is_none(loadavg: str, expected: float | None
     assert cpu.parse_proc(files(loadavg=loadavg)).load1 == expected
 
 
+def test_forged_tiny_values_are_rounded() -> None:
+    """Root in a work VM can forge `/proc`: a tiny float would make the hub's `real` column refuse the item, so the
+    load is rounded to 2 decimals and the pressure to 4."""
+    forged = cpu.parse_proc(
+        files(psi="some avg10=1e-50 avg60=0 avg300=0 total=5\n", loadavg="1e-50 1e-50 1e-50 1/2 3\n")
+    )
+    assert (forged.psi_some_avg10, forged.psi_some_total_usec, forged.load1) == (0.0, 5, 0.0)
+    assert cpu.parse_proc(files(loadavg="1.23456 0 0 1/2 3\n")).load1 == 1.23
+    assert cpu.from_guest({"cpu_psi_some_avg10": 1.5e-45, "load1": 1e-50}) == Reading(None, None, 0.0, None, 0.0)
+
+
 def test_from_guest() -> None:
     assert cpu.from_guest(None) is None
     vm: dict[str, Any] = {
