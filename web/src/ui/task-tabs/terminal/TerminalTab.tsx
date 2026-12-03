@@ -187,7 +187,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   return (
     <DetailedContext.Provider value={detailed}>
       <section
-        className="claude-protocol flex min-h-0 flex-1 flex-col leading-5"
+        className="claude-protocol flex min-h-0 flex-1 flex-col overflow-hidden leading-5"
         style={{ background: THEME.background, color: THEME.foreground, fontFamily: FONT_FAMILY }}
         aria-label={t('task.terminal.label')}
         data-testid="task.terminal"
