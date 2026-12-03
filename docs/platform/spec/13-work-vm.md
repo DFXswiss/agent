@@ -45,7 +45,11 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
   follows); then `timeout` (`retryable:true`).
-- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
+- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. Its scope defaults to `task` for
+  the main session and to `session` for a subagent. The task VM is shared (HOT-60): a subagent's release of scope
+  `task` is refused (`rights_denied`, "A subagent may not release the work VM of its task ..."), and the main
+  session's while another session uses the VM - a tool call in progress, a running job the main session did not start,
+  or jobs that cannot be read (`rights_denied`, "The work VM of the task is in use ...").
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
 

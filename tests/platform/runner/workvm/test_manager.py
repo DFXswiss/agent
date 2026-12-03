@@ -4,6 +4,7 @@ fake job helper and a fake guest."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import tarfile
@@ -474,27 +475,63 @@ def test_a_subagent_cannot_release_the_task_vm_and_nobody_releases_it_under_anot
     world.scripts["pytest -q"] = (b"running\n", "running", None)
     reviewer = session(CHILD, parent_id=SESSION)
 
-    async def body(vms: WorkVms) -> tuple[list[tuple[str, bool]], tuple[str, bool], dict[str, Any]]:
-        await request(vms)
+    async def body(
+        vms: WorkVms,
+    ) -> tuple[dict[str, Any], tuple[str, bool], list[tuple[str, bool]], dict[str, Any]]:
+        created = await request(vms)
         await vms.call(None, session(), "workvm_exec", {"command": "pytest -q", "sync": "none"})
-        refusals: list[tuple[str, bool]] = []
-        for params in ({}, {"scope": "task"}):
-            with pytest.raises(OperationFailed) as caught:
-                await vms.release(reviewer, params)
-            refusals.append((caught.value.code, caught.value.message == manager_module.SUBAGENT_RELEASE))
+        # a subagent without a scope releases its own VM (none here), never the task VM (review of HOT-60: the
+        # harness tells every session to release without a scope)
+        own = await vms.release(reviewer, {})
+        with pytest.raises(OperationFailed) as refused:
+            await vms.release(reviewer, {"scope": "task"})
+        busy: list[tuple[str, bool]] = []
         # a running job the main session did not start (another session's, or one from before a restart)
         world.helper.jobs["j-111111111111"] = Job(command="npx vitest run")
-        with pytest.raises(OperationFailed) as busy:
+        with pytest.raises(OperationFailed) as caught:
             await vms.release(session(), {})
+        busy.append((caught.value.code, caught.value.message == manager_module.IN_USE))
         del world.helper.jobs["j-111111111111"]
+        # a tool call in progress in the VM
+        vms.calls[created["workvm_id"]] += 1
+        with pytest.raises(OperationFailed) as caught:
+            await vms.release(session(), {})
+        busy.append((caught.value.code, caught.value.message == manager_module.IN_USE))
+        vms.calls[created["workvm_id"]] -= 1
+        # a VM whose jobs cannot be read counts as used: nothing is torn down on a guess
+        listing = vms._jobs
+
+        async def unreadable(vm: Any) -> Any:
+            raise WorkVmError("workvm_unavailable")
+
+        vms._jobs = unreadable  # type: ignore[method-assign]
+        with pytest.raises(OperationFailed) as caught:
+            await vms.release(session(), {})
+        busy.append((caught.value.code, caught.value.message == manager_module.IN_USE))
+        vms._jobs = listing  # type: ignore[method-assign]
         # its own running job does not keep the main session from releasing the VM
         released = await vms.release(session(), {})
-        return refusals, (busy.value.code, busy.value.message == manager_module.IN_USE), released
+        return own, (refused.value.code, refused.value.message == manager_module.SUBAGENT_RELEASE), busy, released
 
-    refusals, busy, released = world.run(body)
-    assert refusals == [("rights_denied", True), ("rights_denied", True)]
-    assert busy == ("rights_denied", True)
+    own, refused, busy, released = world.run(body)
+    assert own == {"released": False}
+    assert refused == ("rights_denied", True)
+    assert busy == [("rights_denied", True)] * 3
     assert released["released"] is True
+
+
+def test_a_subagent_without_a_scope_releases_its_own_vm(world: World) -> None:
+    reviewer = session(CHILD, parent_id=SESSION)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], list[Any]]:
+        task_vm = await request(vms)
+        own = await request(vms, {"scope": "session"}, local=reviewer)
+        released = await vms.release(reviewer, {})
+        return task_vm, {**released, "own": own["workvm_id"]}, await records.live(vms.deps.db)
+
+    task_vm, released, live = world.run(body)
+    assert (released["released"], released["workvm_id"]) == (True, released["own"])
+    assert [vm.id for vm in live] == [task_vm["workvm_id"]]
 
 
 # -- lifecycle -------------------------------------------------------------------------------------------------
@@ -1022,6 +1059,38 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
     assert [spec["command"] for spec in world.started] == ["make test"]  # only the repetition started it
     assert again["synced"] == {"files": 3, "bytes": 30, "deleted": 0}
     assert any(line.startswith("runner.workvm push_continues") for line in world.logs)
+
+
+def test_a_cancelled_mirror_leaves_nothing_for_a_repetition(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mirror cancelled after its call answered MIRRORING (the daemon stops): it counts as a call no more and keeps
+    no result; the repetition mirrors anew."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[int, int, int, int, int]:
+        created = await request(vms)
+        gate = asyncio.Event()
+        count: list[str] = []
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            count.append(root)
+            if len(count) == 1:
+                await gate.wait()
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        (mirror,) = vms.mirrors.background
+        mirror.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await mirror
+        await asyncio.sleep(0)  # its done callback
+        after = (len(vms.mirrors.background), len(vms.mirrors.unclaimed), vms.calls[created["workvm_id"]])
+        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return *after, len(vms.mirrors.pushing), len(count)
+
+    assert world.run(body) == (0, 0, 0, 0, 2)
 
 
 def test_a_repetition_that_joins_a_mirror_starts_its_command_on_it(

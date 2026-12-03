@@ -1378,12 +1378,14 @@ class WorkVms:
         return result
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
-        """Tear down the VM of the scope (`task` by default, `session`: the session's own VM). The task VM is shared
-        (HOT-60): a subagent may not release it (`rights_denied`, `SUBAGENT_RELEASE`: two review subagents released
-        the task VM of their main session with its running test), and the main session only while no other session
-        uses it - no tool call in progress and no running job the main session did not start (`rights_denied`,
-        `IN_USE`; a job started before a restart of the runner counts as another's)."""
-        own = session.id if params.get("scope", "task") == "session" else None
+        """Tear down the VM of the scope (`session`: the session's own VM; `task`: the task VM, the default of a main
+        session - a subagent's default is its own VM, the only one it may release). The task VM is shared (HOT-60): a
+        subagent may not release it (`rights_denied`, `SUBAGENT_RELEASE`: two review subagents released the task VM of
+        their main session with its running test), and the main session only while no other session uses it - no
+        tool call in progress and no running job the main session did not start (`rights_denied`, `IN_USE`; a job
+        started before a restart of the runner counts as another's)."""
+        default = "task" if session.parent_id is None else "session"
+        own = session.id if params.get("scope", default) == "session" else None
         cancelled = None
         if own is not None and session.parent_id is None:
             # a main session that gives its own VM back works in the task VM; its own VM still starting goes as well

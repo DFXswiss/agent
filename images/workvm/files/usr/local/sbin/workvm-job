@@ -419,11 +419,14 @@ def cmd_run(job_id: str) -> None:
         code = child.wait(timeout=timeout if timeout > 0 else None)
     except subprocess.TimeoutExpired:
         timed_out = True
-        os.killpg(child.pid, signal.SIGTERM)
+        # the command may end right at its limit: its group is then gone, and the job still ends `timed_out`
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGTERM)
         try:
             code = child.wait(timeout=KILL_GRACE)
         except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
             code = child.wait()
     kill_file = os.path.exists(os.path.join(directory, "kill"))
     state, reason = end_of(code, timed_out, kill_file, stopped["signal"], oom_kills() > oom_before)

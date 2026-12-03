@@ -35,7 +35,10 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     monkeypatch.setattr(module, "ROOT", str(tmp_path / "jobs"))
-    monkeypatch.setattr(module.signal, "signal", lambda *args: None)  # `_run` would replace pytest's handlers
+    handlers: dict[int, Any] = {}
+    # `_run` would replace pytest's handlers: they are recorded instead, so a test can deliver a signal to them
+    monkeypatch.setattr(module.signal, "signal", handlers.__setitem__)
+    setattr(module, "handlers", handlers)  # noqa: B010 - the recorded handlers, read by the tests
     monkeypatch.setattr(module, "lower_own_oom", lambda: None)  # and lower pytest's own OOM score as root
     monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
     killed: list[tuple[int, int]] = []
@@ -235,6 +238,153 @@ def test_a_kill_racing_the_running_state_is_not_lost(job: Any, monkeypatch: pyte
     job.cmd_kill("j-00000000b006", "TERM")
     assert (directory / "kill").read_text() == "TERM"
     assert job.killed == [(777, signal.SIGTERM)]
+
+
+def test_a_signal_while_the_command_starts_is_kept_and_sent_to_its_group(
+    job: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of HOT-60: a SIGTERM between the start of the supervisor and its `running` state was lost; the handler
+    keeps it and the supervisor sends it once the process group exists, later ones go to the group at once."""
+    directory = job_dir(job, "j-00000000b007", None)
+
+    class Starting(Child):
+        def __init__(self, argv: list[str], **kwargs: Any) -> None:
+            super().__init__(argv, **kwargs)
+            job.handlers[signal.SIGTERM](signal.SIGTERM, None)  # no group yet: only kept
+
+        def wait(self, timeout: float | None = None) -> int:
+            job.handlers[signal.SIGINT](signal.SIGINT, None)  # the group exists: sent at once
+            return -signal.SIGTERM
+
+    monkeypatch.setattr(job.subprocess, "Popen", Starting)
+    job.cmd_run("j-00000000b007")
+    assert job.killed == [(Child.pid, signal.SIGTERM), (Child.pid, signal.SIGINT)]
+    assert job.handlers[signal.SIGHUP] is signal.SIG_IGN
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["reason"]) == ("killed", "stopped")
+
+
+def test_a_signal_to_a_group_that_is_gone_is_no_error(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(pgid: int, signum: int) -> None:
+        raise ProcessLookupError(pgid)
+
+    run(job, monkeypatch, "j-00000000b008", 0)  # registers the handlers
+    monkeypatch.setattr(job.os, "killpg", gone)
+    job.handlers[signal.SIGTERM](signal.SIGTERM, None)  # the group of the ended command: nothing raised
+
+
+def test_a_command_that_cannot_start_ends_with_127(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(argv: list[str], **kwargs: Any) -> None:
+        raise FileNotFoundError("/workspace/missing")
+
+    monkeypatch.setattr(job.subprocess, "Popen", refused)
+    directory = job_dir(job, "j-00000000b009", None)
+    job.cmd_run("j-00000000b009")
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["exit_code"]) == ("exited", 127)
+    assert (directory / "output").read_bytes().startswith(b"workvm-job: cannot start the command: ")
+
+
+@pytest.mark.parametrize(
+    ("ends_after", "group_gone"), [("term", False), ("term", True), ("kill", False), ("kill", True)]
+)
+def test_a_command_over_its_time_ends_timed_out(
+    job: Any, monkeypatch: pytest.MonkeyPatch, ends_after: str, group_gone: bool
+) -> None:
+    """The time limit: SIGTERM, after `KILL_GRACE` SIGKILL. Review of HOT-60: a command that ended right at its limit
+    left no group, `killpg` raised and the supervisor died without a result - now the job still ends `timed_out`."""
+    waits: list[float | None] = []
+
+    class Slow(Child):
+        def wait(self, timeout: float | None = None) -> int:
+            waits.append(timeout)
+            if len(waits) == 1 or (len(waits) == 2 and ends_after == "kill"):
+                raise subprocess.TimeoutExpired("bash", timeout or 0)
+            return -signal.SIGKILL if ends_after == "kill" else -signal.SIGTERM
+
+    if group_gone:
+
+        def gone(pgid: int, signum: int) -> None:
+            raise ProcessLookupError(pgid)
+
+        monkeypatch.setattr(job.os, "killpg", gone)
+    monkeypatch.setattr(job.subprocess, "Popen", Slow)
+    directory = job_dir(job, "j-00000000b010", None)
+    spec = json.loads((directory / "spec.json").read_text())
+    (directory / "spec.json").write_text(json.dumps({**spec, "timeout": 5}))
+    job.cmd_run("j-00000000b010")
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["reason"]) == ("timed_out", "timeout")
+    expected = [5, job.KILL_GRACE] + ([None] if ends_after == "kill" else [])
+    assert waits == expected
+    if not group_gone:
+        sent = [signal.SIGTERM] + ([signal.SIGKILL] if ends_after == "kill" else [])
+        assert job.killed == [(Child.pid, signum) for signum in sent]
+
+
+def test_a_second_reader_of_a_lost_job_takes_the_first_readers_record(job: Any) -> None:
+    directory = job_dir(job, "j-00000000a006", {"state": "running", "started_at": 1})
+    (directory / "lost").touch()  # another reader records it right now
+    recorded = {"state": "killed", "exit_code": None, "started_at": 1, "ended_at": 2, "reason": "supervisor_lost"}
+    (directory / "state.json").write_text(json.dumps(recorded))
+    assert job.lost(str(directory), {"started_at": 1}, "supervisor_lost") == recorded
+    (directory / "state.json").write_text(json.dumps({"state": "running", "started_at": 1}))
+    late = job.lost(str(directory), {"started_at": 1}, "supervisor_lost")  # it never wrote: answered all the same
+    assert (late["state"], late["reason"]) == ("killed", "supervisor_lost")
+    assert json.loads((directory / "state.json").read_text())["state"] == "running"  # the first reader's to write
+
+
+def test_the_selftest_leaves_no_job_behind(
+    job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HOT-59: every work image carried its build's self-test jobs. The probe waits for its output, is killed, waits
+    for its supervisor's end and is removed."""
+    started: list[str] = []
+    polls = {"output": 0, "state": 0}
+
+    def start(probe: str, cwd: str, timeout: str) -> None:
+        started.append(probe)
+        job_dir(job, probe, {"state": "running", "started_at": 1, **alive_supervisor(job)})
+
+    def kill(probe: str, name: str) -> None:
+        assert name == "KILL"
+
+    original = job.read_json
+
+    def reads(path: str) -> dict[str, Any]:
+        if path.endswith("state.json"):
+            polls["state"] += 1
+            if polls["state"] == 2:  # the supervisor records the end after one look
+                Path(path).write_text(json.dumps({"state": "killed", "started_at": 1, "ended_at": 2}))
+        return dict(original(path))
+
+    def output_later(seconds: float) -> None:
+        polls["output"] += 1
+        (Path(job.ROOT) / started[0] / "output").write_bytes(b"selftest-42\n")
+
+    monkeypatch.setattr(job, "cmd_start", start)
+    monkeypatch.setattr(job, "cmd_kill", kill)
+    monkeypatch.setattr(job, "read_json", reads)
+    monkeypatch.setattr(job.time, "sleep", output_later)
+    job.cmd_selftest()
+    assert capsys.readouterr().out == "ok\n"
+    assert polls["output"] >= 1
+    assert not (Path(job.ROOT) / started[0]).exists()
+
+
+@pytest.mark.parametrize("stuck", ["output", "end"])
+def test_a_selftest_that_does_not_finish_fails(job: Any, monkeypatch: pytest.MonkeyPatch, stuck: str) -> None:
+    clock = iter(range(0, 10_000, 5))
+    monkeypatch.setattr(job.time, "monotonic", lambda: float(next(clock)))
+
+    def start(probe: str, cwd: str, timeout: str) -> None:
+        output = b"" if stuck == "output" else b"selftest-42\n"
+        job_dir(job, probe, {"state": "running", "started_at": 1}, output)
+
+    monkeypatch.setattr(job, "cmd_start", start)
+    monkeypatch.setattr(job, "cmd_kill", lambda probe, name: None)
+    with pytest.raises(SystemExit):
+        job.cmd_selftest()
 
 
 def test_a_job_runs_once_however_often_its_unit_starts(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:

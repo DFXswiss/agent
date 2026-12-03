@@ -169,7 +169,7 @@ every other end must say why.
    found none either; the second `false` is the VM the first release had already deleted. The results of the other
    task's operations and the runner log are not readable from here, so this rests on the code and those answers.
    Now a subagent's release of the task VM is refused (`rights_denied`; it may release its own VM with scope
-   `session`), and the main session's only while no other session uses it - no tool call in progress and no running
+   `session`, which is also its default, so the harness's release without a scope gives back its own VM), and the main session's only while no other session uses it - no tool call in progress and no running
    job it did not start (a job from before a restart counts as another's, an unreadable VM as used).
 9. **The mirror in the first minutes of a VM, and a mirror that deleted everything (measured 2026-12-02, 05:10-05:19
    MEZ in a fresh work VM, 12,092 files).**
