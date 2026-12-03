@@ -599,7 +599,7 @@ the latest every two to three weeks (§3.3), with digest and fallback version (r
 | Script tests of the macOS fleet | Only partly: the current job is on its large label for its size (16 workers), not for macOS [OPS]. Real macOS/BSD needs (`/usr/bin/plutil`, `stat -f` without GNU alternative) in a sample of five tests; several tests are portable or stub `launchctl`, `diskutil`, `plutil`, `sysctl`, `vm_stat`; one test needs Docker and aborts in CI without it [OPS]. The list is **not complete** (BSD `sed`/`date`, bash 3.2) |
 | Deploy, drift, connector installation | Change or inspect the concrete host (`launchctl`/`plutil`) → host-bound (§1.3), not in a VM |
 | A main-suite alarm job | Uses `/usr/bin/lockf` [OPS]; replaceable, no real macOS need |
-| `DFXswiss/agent` `platform-runner.yml` | Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json:92`) |
+| `DFXswiss/agent` `platform-runner.yml` | Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json`, the exclusion of `platform-runner.yml` job `runner`) |
 | `DFXswiss/realunit-app` golden tests | Current location to be clarified ([OPS], D-17) |
 | RealUnit app tier 3 (iOS simulator, Maestro) | Needs Xcode and simulator runtime [OPS]; **Unsure:** today's workflow, repository not checked out |
 | iOS simulator, `flutter build macos` in general | Need full Xcode |
