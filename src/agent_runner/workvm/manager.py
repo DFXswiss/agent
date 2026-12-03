@@ -2274,7 +2274,11 @@ class WorkVms:
         `limactl clone` wrote into). The pool entries are read before the rows: an assignment turns an entry into a row
         in one transaction, so its name is in one of the two reads. No lock is held, so starts and the admission of
         workgroup VMs never wait for the listings. When Lima fails on every slot, that failure is noted for the alarm of
-        the pass (`failplace.note`)."""
+        the pass (`failplace.note`).
+
+        In the same listing the clone base of every work image `image build` retired (`image.base_suffix`, HOT-60) is
+        deleted - `base_deleted` / `base_delete_failed` (tried again in the next pass), never counted as an orphan -
+        unless a live row or pool entry still names that image (its start may clone from it right now)."""
         listed: list[tuple[int, Lima, list[Instance]]] = []
         refused: list[LimaError] = []
         for slot in range(self.deps.settings.slots):
@@ -2286,28 +2290,34 @@ class WorkVms:
                 refused.append(error)
         if refused and not listed:
             note(refused[-1])
-        known = {entry.lima_name for entry in await records.pool(self.deps.db)}
-        known |= {vm.lima_name for vm in await records.live(self.deps.db)}
+        pool = await records.pool(self.deps.db)
+        live = await records.live(self.deps.db)
+        known = {entry.lima_name for entry in pool} | {vm.lima_name for vm in live}
+        in_use = {entry.image for entry in pool} | {vm.image for vm in live}
+        bases = {image.base_suffix(name) for name in await records.retired_images(self.deps.db) if name not in in_use}
         deleted = 0
         for slot, lima, instances in listed:
             marker = lima.prefix + "wvm-"
             for instance in instances:
                 if instance.name.startswith(marker) and instance.name not in known:
                     deleted += await self._delete_orphan(step, slot, lima, instance.name)
+                elif instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
+                    await self._delete_orphan(step, slot, lima, instance.name, kind="base")
         return deleted
 
-    async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str) -> int:
+    async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str, kind: str = "orphan") -> int:
+        """Delete one instance of the slot (`kind`: `orphan`, or `base` of a retired image); 1 when it was deleted."""
         try:
             if not await asyncio.to_thread(lima.delete, name):
                 return 0  # gone meanwhile: nothing was deleted here
         except LimaError as error:
-            self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
+            self.deps.log(f"runner.workvm {kind}_delete_failed slot={slot} {failure(error)}")
             return 0
         except Exception as error:
             self.step_failures += 1
             self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
             return 0
-        self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+        self.deps.log(f"runner.workvm {kind}_deleted slot={slot}")
         return 1
 
     # -- tool calls --------------------------------------------------------------------------------------------

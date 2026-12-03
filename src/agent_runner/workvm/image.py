@@ -134,6 +134,12 @@ def tag_of(name: str) -> str | None:
     return found.group(1) if found else None
 
 
+def base_suffix(name: str) -> str:
+    """The name (without the Lima prefix) of a slot's clone base of the image `name` (`service.Bases`), which the
+    daemon deletes once the image is `retired` (`WorkVms._delete_orphans`)."""
+    return "wbase-" + hashlib.sha256(name.encode()).hexdigest()[:8]
+
+
 def freshness(tag: str, ready: str | None) -> str:
     """`current`, `outdated` or `missing` for the `ready` image against the runner's own source tag."""
     if ready is None:

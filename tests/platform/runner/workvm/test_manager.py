@@ -26,7 +26,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, records
+from agent_runner.workvm import firewall, image, records
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -1000,6 +1000,38 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
     lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
     assert len(lost) == 1
     assert lost[0]["command"] == "sleep 100"
+
+
+def test_the_base_of_a_retired_image_is_deleted_unless_a_vm_still_names_it(world: World) -> None:
+    """HOT-60 review: `image build` retires superseded work images, and the orphan pass deletes each slot's clone base
+    of such an image (`image.base_suffix`); the base of an image a live VM still names stays, so does the current one.
+    A failed delete is logged and tried again in the next pass; a base is never counted as an orphan."""
+    old, busy = "wp-t-wimg-old", "wp-t-wimg-busy"
+    bases = {name: "wp-t-" + image.base_suffix(name) for name in (old, busy, "wp-t-wimg-1")}
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        await records.update(vms.deps.db, vm.id, image=busy)
+        async with vms.deps.db.connection() as conn:
+            for name in (old, busy):
+                await conn.execute(
+                    "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'retired', %s)", (name, START)
+                )
+        assert await records.retired_images(vms.deps.db) == [busy, old]
+        world.fail = {"delete"}
+        world.instances.update(dict.fromkeys(bases.values(), "Stopped"))  # in the Lima home of every slot
+        failed = await vms._delete_orphans("sweep")
+        assert bases[old] in world.instances
+        world.fail = set()
+        return failed, await vms._delete_orphans("sweep")
+
+    assert world.run(body) == (0, 0)
+    assert bases[old] not in world.instances
+    assert {bases[busy], bases["wp-t-wimg-1"]} <= set(world.instances)
+    assert any(line.startswith("runner.workvm base_delete_failed slot=0 ") for line in world.logs)
+    assert sum(line.startswith("runner.workvm base_deleted slot=") for line in world.logs) == 1
+    assert not any("orphan_deleted" in line for line in world.logs)
 
 
 def test_reconcile_takes_up_the_vms_of_the_sessions_and_deletes_only_orphans(world: World) -> None:
@@ -2354,7 +2386,7 @@ def test_an_assignment_between_the_two_reads_never_makes_an_orphan(
     async def live(_db: Any, *_states: str) -> list[Any]:
         before = not assigned
         assigned.append(True)
-        return [] if before else [SimpleNamespace(lima_name=name)]
+        return [] if before else [SimpleNamespace(lima_name=name, image="img")]
 
     monkeypatch.setattr(records, "pool", pool)
     monkeypatch.setattr(records, "live", live)

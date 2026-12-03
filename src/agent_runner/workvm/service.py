@@ -26,13 +26,13 @@ current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
 
 Work images: in self mode the stopped image instance in the runner's Lima home is the clone base of every slot. With
 slot accounts each slot keeps its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's
-exported disk in `IMAGES_DIR` (readable by the slot accounts) on first use.
+exported disk in `IMAGES_DIR` (readable by the slot accounts) on first use (`image.base_suffix`); the daemon deletes
+the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import pwd
 import subprocess
 import time
@@ -53,6 +53,7 @@ from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical
 from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
+from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -412,7 +413,7 @@ class Bases:
         if self.images is None:
             return image
         lima = self.command.lima(slot, self.prefix)
-        name = lima.name("wbase-" + hashlib.sha256(image.encode()).hexdigest()[:8])
+        name = lima.name(base_suffix(image))
         if await asyncio.to_thread(lima.get, name) is None:
             disk = image_disk(image, self.images)
             if not disk.is_file():

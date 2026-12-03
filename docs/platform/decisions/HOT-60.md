@@ -223,9 +223,12 @@ every other end must say why.
    purge of `unattended-upgrades`/`needrestart` ran before the repair of a half-configured dpkg: `dpkg --configure -a`
    now runs right after the stop of the catch-up run. Superseded work images were never removed now that the
    maintenance builds one per change: `image build` keeps the two newest `ready` images and retires the older ones
-   (`image.retire_superseded`: instance, exported disk, clone template, state `retired`). The per-slot clone bases
-   `wbase-<hash>` of a retired image stay in the slot accounts' Lima homes (one per slot and image, as before; their
-   removal needs the slot's own Lima and belongs to a follow-up). The reason `stopped` named `systemctl stop`, which the
+   (`image.retire_superseded`: instance, exported disk, clone template, state `retired`). Pass 2 of that review
+   (`b4d56af`): each slot's clone base `wbase-<hash>` of a retired image stayed in the slot account's Lima home, one per
+   slot and build; now the daemon's orphan pass (`WorkVms._delete_orphans`, at every reconciliation and sweep) deletes
+   it through the slot's own Lima, unless a live VM or pool entry still names that image (`base_deleted`,
+   `base_delete_failed` and again in the next pass); `image.base_suffix` is the one naming rule of `service.Bases` and
+   that pass. The reason `stopped` named `systemctl stop`, which the
    unit refuses; it names `systemctl kill` or a shutdown. The open point (now 15) asked for a rebuild by hand against 4.; the PR text's lists are completed.
 15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
    merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
