@@ -299,7 +299,10 @@ class Home:
         that pairing stores its state, but also on a Disconnect, so only the pairing that then stores its state here
         names itself and its reason (`replace_state`). The journal is the record of what happened on this computer;
         what is re-signed follows the logs and the hub alone (`resign`), so a Disconnect journaled here re-signs
-        nothing."""
+        nothing. Only while that state is still the one stored here: a further `key_revoked` of the same command, or
+        one after another pairing stored its state, deletes and journals nothing."""
+        if self.stored_agent() != previous.get("agent_id"):
+            return
         self.note_replacement(previous, None, REVOKED_REASON)
         self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 

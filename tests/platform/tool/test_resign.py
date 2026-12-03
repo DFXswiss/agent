@@ -316,6 +316,21 @@ def test_a_revoked_state_is_journaled_and_only_the_pairing_that_stores_its_state
     assert home.stored_agent() is None
 
 
+def test_a_revoked_state_is_deleted_and_journaled_once_and_never_a_later_one(tmp_path: Path) -> None:
+    """`Home.revoked_state` acts only while the revoked state is the one stored here: the further `key_revoked` answers
+    of the same command journal nothing more, and one that arrives after another pairing stored its state neither
+    deletes that state nor journals it."""
+    home = Home(tmp_path / "state", "security", False)
+    home.save({"agent_id": "a1", "key_store": "file"})
+    for _ in range(3):  # cleanup, selfadd, the rotation and the command itself all meet `key_revoked`
+        home.revoked_state({"agent_id": "a1", "key_store": "file"})
+    home.save({"agent_id": "a2", "key_store": "file"})
+    home.revoked_state({"agent_id": "a1", "key_store": "file"})  # an older process that still holds a1
+    assert home.stored_agent() == "a2"
+    lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [("a1", None, REVOKED_REASON)]
+
+
 def test_an_unsound_journal_stops_a_pairing_before_the_hub(tmp_path: Path) -> None:
     """`Home.check_journal` and `pairing.guard_existing`: an unsound `replacements.jsonl` is `state_damaged` before
     anything reaches the hub, so no pairing goes through without the line it owes."""
