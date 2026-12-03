@@ -222,6 +222,11 @@ def test_the_former_access_comes_from_the_stored_label_then_the_binding(store_ds
         # resolved before the label was stored
         assert await stored_as(None, None, "subscription", "a") == ("operator", pool_key, model)
         assert await stored_as(None, None, "subscription", None) is None  # unknown: own subscription or pool
+        # the reconcile step: a running session from before the label, bound to no entry, runs on its own subscription
+        own = ("subscription", limits.own_key(ALICE))
+        assert await fallback.label_of(senv, await found.stored(sid)) == own
+        await stored_as("operator", pool_key, "subscription", None)
+        assert await fallback.label_of(senv, await found.stored(sid)) == ("operator", pool_key)
         platform = exhaustion.access_key(senv, replace(await found.stored(sid), model_access="platform"), None)
         assert await stored_as(None, None, "platform", None) == ("platform", platform, model)
         assert await stored_as(None, None, None, None) is None  # never resolved
