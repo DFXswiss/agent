@@ -226,10 +226,12 @@ agent (`agent-platform local bridge`) reports it with `POST /v1/sessions/{sessio
 for 10 minutes it fails with `local_unreachable` (a computer asleep that long: the bridge's status line then says that
 the session is no longer on the platform and that `local start` starts a new one). Closing the task stops a live
 local session and keeps a `stop` for it: the agent's calls, refused otherwise for an ended session, answer its final
-state with `control: "stop"` until the agent reports that final state (a lost answer loses no stop), so Claude Code
-ends on the person's computer as well; a session that ended before the agent took it is asked by the agent, which
-ends the tmux session first and reports its final state only once it is gone (a failed kill is tried again every
-30 s). That report of the final state is the heartbeat of the ended session and needs no reason. A task in
+state with `control: "stop"` until the agent reports an end, `stopped` or `failed` (a lost answer loses no stop), so
+Claude Code ends on the person's computer as well; a session that ended before the agent took it is asked by the
+agent, which ends the tmux session first and reports its final state only once it is gone (a failed kill is tried
+again every 30 s). That report of an end is the heartbeat of the ended session: it needs no reason, clears the stop
+and leaves the session's final state and reason (a session the agent followed reports `stopped` after it ended the
+tmux session, also when the hub failed it meanwhile with `local_unreachable`). A task in
 `scheduling` whose newest main session is local has the attention record `working/starting`, never
 `needs_decision/device_missing`. While the task's newest main session is local and has not ended,
 `POST /v1/tasks/{task}/prompts` answers `409 session_local`. Session rows carry `local_session`.

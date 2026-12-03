@@ -16,8 +16,8 @@ A local session runs on no device: its starter's computer is not enrolled. The s
   `400 request_invalid`), stored with the person as actor (`transitions.record`). Every call sets `local_seen_at`; the
   answer names the session's state and the pending control (`interrupt`, `stop` or null), which it clears. A session
   the hub already ended with a kept `stop` (its task was closed, `agent_hub.tasks.service.stop_sessions`) answers its
-  final state and `stop` instead of refusing, until the agent reports the end, so it ends Claude Code on the person's
-  computer.
+  final state and `stop` instead of refusing, until the agent reports the end (`stopped` or `failed`, which leaves the
+  session's own final state and reason as they are), so it ends Claude Code on the person's computer.
 - `keep_control(connection, session_id, action)`: `POST /v1/sessions/{session}/control` of a live local session and
   the close of its task keep the action for the next heartbeat; False for every other session.
 - `unreachable_pass(context)` (job `localsessions.unreachable`): a live local session without a call for
@@ -110,17 +110,23 @@ def report(
         task_id, _wg = _starter_session(connection, user, session_id, author)
         task = cast(TaskRow, lock_task(connection, task_id))
         session = cast(SessionRow, lock_session(connection, session_id))
-        # the final state of an ended session again is its heartbeat (the agent's end after a kept stop): the agent
-        # knows the state from the hub's answer, not its reason, so no reason is checked (follow-up to #399)
-        checked = None if state == session.state and state in FINAL else check_reason(state, reason)
         kept = connection.execute("SELECT local_control FROM hub.session WHERE id = %s", (session_id,)).fetchone()
-        if session.state in FINAL and session.state != state and kept is not None and kept[0] == "stop":
+        stop_kept = kept is not None and kept[0] == "stop"
+        # the end of an ended session is its heartbeat (follow-up to #399): its final state again, or - with a kept
+        # stop - the agent's end after that stop (`stopped` from a followed session whose tmux session it ended, also
+        # when the hub failed it meanwhile); no transition, and no reason is checked: the agent knows the state from
+        # the hub's answer, not its reason
+        ended = session.state in FINAL and state in FINAL and (state == session.state or stop_kept)
+        checked = None if ended else check_reason(state, reason)
+        if session.state in FINAL and state not in FINAL and stop_kept:
             # the hub ended it while Claude Code still runs (the task was closed, or a kept stop outlived the silence
             # of `local_unreachable`): the stop goes to the agent with every such call until the agent reports the
-            # end, so a lost answer loses no stop (its report of the final state is the heartbeat below, clearing it)
+            # end, so a lost answer loses no stop (its report of an end is the heartbeat below, clearing it)
             connection.execute("UPDATE hub.session SET local_seen_at = %s WHERE id = %s", (now, session_id))
             unchanged()
             return {"state": session.state, "control": "stop"}
+        if ended:
+            state = session.state  # the session's own final state stays and is answered
         if session.state != state:
             if step(session.state, state) != ALLOWED:
                 raise TransitionRefused(session.state, state)

@@ -311,6 +311,32 @@ def test_a_stop_kept_through_the_silence_reaches_the_agent_of_the_failed_session
     assert refused.status_code == 400
 
 
+def test_the_stopped_report_of_a_followed_session_clears_the_stop_kept_through_the_silence(desk: Desk) -> None:
+    """Follow-up to #399: the bridge kept following the session through the sleep; it kills the tmux session on the
+    kept stop and reports `stopped`, its own end. That is the end of the failed session too: it clears the stop and
+    leaves the session's final state and reason. Without a kept stop an ended session still refuses another state."""
+    _, session = _started(desk)
+    _, quiet = _started(desk)
+    writer = desk.scene.writer
+    assert _report(writer, session, "working").status_code == 200
+    assert _report(writer, quiet, "working").status_code == 200
+    assert writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"}).status_code == 200
+    context = SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock)
+    desk.hub.clock.advance(localinput.UNREACHABLE_SECONDS + 60)
+    assert localinput.unreachable_pass(context) == 2
+    answer = _report(writer, session, "working")
+    assert (answer.status_code, answer.json()) == (200, {"state": "failed", "control": "stop"})
+    ended = _report(writer, session, "stopped")
+    assert (ended.status_code, ended.json()) == (200, {"state": "failed", "control": None})
+    assert desk.rows("SELECT local_control FROM hub.session WHERE id = %s", session) == [(None,)]
+    row = desk.session(session)
+    assert (row["state"], row["state_reason"]) == ("failed", "local_unreachable")  # unchanged
+    assert _report(writer, session, "stopped").status_code == 400  # the stop is done: refused again
+    response = _report(writer, quiet, "stopped")  # failed without a kept stop
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert desk.session(quiet)["state"] == "failed"
+
+
 def test_the_starter_writes_text_messages_into_a_live_local_session(desk: Desk) -> None:
     task, session = _started(desk)
     event = _input(desk, desk.scene.writer, task, session)
