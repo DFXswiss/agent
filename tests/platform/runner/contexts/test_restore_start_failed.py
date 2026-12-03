@@ -201,6 +201,30 @@ def test_a_refused_checkpoint_is_not_replaced_by_an_older_one(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_refused_checkpoint_leaves_a_cached_one_of_the_source_in_place(rig: Rig) -> None:
+    """`context_refused` while the cache holds a checkpoint of the session's source that the hub may not hold yet:
+    that one is restored, without a wait; when it is the refused one itself, the start goes without a checkpoint."""
+
+    async def body(env: Any) -> None:
+        ck, own = await checkpointed(env)
+        refused = forge(ck)
+        entry = {"resume_from": session_id(1), "context_refused": {"object_id": refused}}
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), **entry}]}
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck)
+        assert request["restore"]["object_id"] == own
+        assert len(env.clock.sleeps) == sleeps  # no wait for a final checkpoint
+        assert await fallback_reasons(ck) == []
+        assert any(f"object_id={refused} reason=start_failed_at_hub" in line for line in ck.lines)
+        entry = {"resume_from": session_id(1), "context_refused": {"object_id": own}}
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(3)), **entry}]}
+        request = await start(ck, 3)
+        assert "restore" not in request
+        assert await fallback_reasons(ck) == ["restore_failed"]
+
+    run(rig, body)
+
+
 def test_every_restore_failed_sends_to_the_branch(rig: Rig) -> None:
     """A refused stage leaves the workspace empty as well: the same line and the same sentence at the task."""
 
