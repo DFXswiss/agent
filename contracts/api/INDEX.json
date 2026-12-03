@@ -2784,6 +2784,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/cost-warning",
+      "name": "org-cost-warning",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-cost-warning.request.json",
+      "response": "api/org-cost-warning.response.json",
+      "read_resource": "org.cost_warning",
+      "streaming": false,
+      "owner": "COST-WARNING"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/cost-warning",
+      "name": "org-cost-warning-put",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-cost-warning-put.request.json",
+      "response": "api/org-cost-warning-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "COST-WARNING"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/placement",
       "name": "workgroup-placement-get",
       "section": "4.5",

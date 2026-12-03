@@ -458,6 +458,10 @@
       "group": "credit"
     },
     {
+      "action": "org.cost_warning",
+      "group": "credit"
+    },
+    {
       "action": "billing.fx_set",
       "group": "credit"
     },
@@ -703,6 +707,10 @@
     },
     {
       "action": "read.org.market_prices",
+      "group": "read"
+    },
+    {
+      "action": "read.org.cost_warning",
       "group": "read"
     },
     {

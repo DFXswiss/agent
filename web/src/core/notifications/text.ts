@@ -34,6 +34,8 @@
 //   `left:<user>`) | the org's workgroups |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, `ref` = `<blocker>:<subscription id>:<cause>`, 2026-12-01) | its login on "My subscriptions" |
+// | `task.cost` | "Task Y has reached 150 USD of equivalent" / "Task Y has reached 2000 model requests" (`ref` =
+//   `usd:<micro-USD>` or `requests:<count>`, the organization's threshold; it only informs) | the task |
 //
 // The level of a whiteboard notification follows from the row: a task → task level, else a workgroup → workgroup
 // level, else the org level. Names that are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of
@@ -136,6 +138,19 @@ export function subscriptionNeedOf(row: Pick<NotificationRow, 'ref'>): { blocker
 export const REPLY_KIND = 'task.reply';
 export const COMPLETED_REF = 'completed';
 
+/** A task reached the organization's cost threshold; `ref` = `usd:<micro-USD>` or `requests:<count>`. */
+export const COST_KIND = 'task.cost';
+const COST_RE = /^(usd|requests):([1-9]\d{0,12})$/;
+
+/** Measure and threshold of a `task.cost` row (USD for `usd`, a count for `requests`); null when malformed. */
+export function costOf(row: Pick<NotificationRow, 'ref'>): { measure: 'usd' | 'requests'; threshold: string } | null {
+  const found = COST_RE.exec(row.ref ?? '');
+  if (found === null) return null;
+  const measure = found[1] as 'usd' | 'requests';
+  const value = Number(found[2]);
+  return { measure, threshold: measure === 'usd' ? String(value / 1_000_000) : String(value) };
+}
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -212,6 +227,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const { blocker } = subscriptionNeedOf(row);
       return { key: `notifications.text.subscription.${blocker === 'human_check' ? 'check' : 'login'}`, params: {} };
     }
+    case COST_KIND: {
+      const cost = costOf(row);
+      if (cost === null) return { key: 'notifications.text.task.cost', params: { task, org } };
+      return { key: `notifications.text.task.cost.${cost.measure}`, params: { task, org, threshold: cost.threshold } };
+    }
     case 'model.switched': {
       const switched = switchedOf(row);
       if (switched === null) return { key: 'notifications.text.model.switched', params: { task, org } };
@@ -263,6 +283,7 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'task.failed':
     case 'model.switched':
     case 'prompt.waiting_for_device':
+    case COST_KIND:
       return row.task_id === null ? org : `${org}/t/${encodeURIComponent(row.task_id)}`;
     case 'invite.accepted':
     case 'rotation.required':

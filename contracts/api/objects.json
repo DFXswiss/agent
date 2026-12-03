@@ -1190,7 +1190,8 @@
             "support.access",
             "support.people",
             "subscription.attention",
-            "task.reply"
+            "task.reply",
+            "task.cost"
           ]
         },
         "org_id": {

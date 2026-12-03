@@ -392,6 +392,7 @@ agent-platform task charges --task <task_id>                    # its costs per 
 agent-platform task usage --task <task_id>                      # all it consumed: tokens/model, CPU, RAM, runtime, USD equivalent
 agent-platform task overview --order equivalent                 # most expensive first (tokens, value, core_time, memory_peak, runtime)
 agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
+agent-platform cost-warning --org <org_id> [--usd 150] [--requests 2000] [--default usd|requests]  # when a task owner is warned that a task gets expensive (admins change it)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
 agent-platform session show --session <session_id>
