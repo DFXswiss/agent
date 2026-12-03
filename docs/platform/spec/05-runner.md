@@ -477,7 +477,8 @@ point 9).
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
   [code=]` - the chosen VM, its size, the room measured there, the VMs passed over with their result
   (`<vm_id>:full|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
-  when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
+  when the chosen VM is closed for new sessions (a session tied to it, or a resume's last resort) or a resume refused
+  with `vm_full` waits for a closed VM, and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
   names which), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
   new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
@@ -583,9 +584,8 @@ placement on a closed VM names it (`cordoned=cordon|replace|cordon,replace`), al
 there; a stay with room writes no `vm_placed_full`. The sessions that live on the VM are not touched - nothing is
 stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
 `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
-The state
-is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once the VM is
-deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
+The state is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once
+the VM is deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
 golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
 gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose this
 device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open point).
