@@ -116,7 +116,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 
 | Route | Screen | Right |
 |---|---|---|
-| `/` | redirect: unauthenticated → `/login`; else the landing org (last used, else first not private) → `/o/:org` | – |
+| `/` | public landing page (§2.4a): presents the platform, "Sign in" top right → `/login`; on an unlocked browser "Open app" → the landing org (last used, else first not private) `/o/:org`, without org `/settings` | anon |
 | `/invite` (code in fragment `#…`) | invitation (§3.1), with the inviter's personal message of the package; with agent pairing parameters after the code: new account through the user's agent (`11-agent-access.md` §5.2), with the agent's request message (`t`) in the agent block | anon |
 | `/connect` (pairing in fragment `#…`) | confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote | anon → user |
 | `/login` | login and unlock (§3.4) | anon |
