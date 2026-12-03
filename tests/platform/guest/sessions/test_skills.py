@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
-from agent_guest import sessions, skills
+from agent_guest import harness, sessions, skills
 from agent_guest.schema import SchemaSet
 from tests.platform.guest.conftest import ControlClient
-from tests.platform.guest.sessions.conftest import SESSION, FakeSystem, request
+from tests.platform.guest.sessions.conftest import RESUME, SESSION, FakeSystem, request
 
 SKILL_MD = b"---\nname: review-rules\ndescription: How we review.\n---\n\nRead the diff.\n"
 
@@ -77,6 +77,55 @@ def test_without_skills_the_harness_has_no_skills_block(
     assert "# Organization skills" not in text
 
 
+def test_a_resumed_conversation_is_told_changed_and_removed_skills(manager: sessions.SessionManager) -> None:
+    """Review 1 of #433: the resumed conversation keeps the system prompt of its first start, so a changed set and a
+    removed one reach it through the session notice, once; the same set again tells nothing."""
+    first = request(harness={**request()["harness"], "skills": [skill()]})
+    manager.create(first)
+
+    def resume(value: list[dict[str, Any]] | None) -> str | None:
+        manager.start(SESSION)
+        manager.stop(SESSION, "suspended")
+        body = request(resume_claude_session_id=RESUME)
+        body.pop("initial_prompt")
+        if value is not None:
+            body["harness"] = {**body["harness"], "skills": value}
+        manager.create(body)
+        return manager.take_notice(SESSION)
+
+    assert resume([skill()]) is None
+    other = [skill(files={"SKILL.md": b"---\nname: review-rules\ndescription: New.\n---\n"})]
+    told = resume(other)
+    assert told is not None
+    assert told.endswith(harness.SKILLS_CHANGED_SENTENCE + "\n\n" + skills.block(skills.check(other)))
+    assert told.startswith(harness.NOTICE_PREFIX + sessions.RESUMED_SENTENCE)
+    assert resume(other) is None
+    assert resume(None) == f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.NO_SKILLS_SENTENCE}"
+
+
+def test_the_largest_request_with_the_largest_skill_set_fits_the_create_route() -> None:
+    """Review 1 of #433: a set within every limit never makes `POST /v1/sessions` too large, next to the largest prompt,
+    context and personal rules as JSON escapes (`ensure_ascii`: 6 bytes for each such character)."""
+    import json  # noqa: PLC0415
+
+    from agent_guest.control_routes import sessions as routes  # noqa: PLC0415
+
+    size = skills.MAX_SET_BYTES // (64 * 64)
+    files = {f"{i:02d}-" + "p" * 249 + ".md": b"x" * size for i in range(64)}
+    body = request(harness={"context_markdown": "é" * 65536, "personal_rules": "é" * 20000})
+    body["initial_prompt"]["text"] = "é" * 262144
+    body["harness"]["skills"] = [skill(f"s{i:02d}-" + "n" * 59, files) for i in range(64)]
+    assert len(json.dumps(body).encode("utf-8")) <= routes.CREATE_MAX_BODY
+
+
+def test_a_set_whose_harness_block_is_too_long_is_refused() -> None:
+    fits = [skill(f"s{i}", {"SKILL.md": b"x" * 1000}) for i in range(10)]
+    assert len(skills.block(skills.check(fits))) <= skills.MAX_BLOCK_CHARS
+    with pytest.raises(ValueError, match="size"):
+        skills.check([skill(f"s{i}", {"SKILL.md": b"x" * 7000}) for i in range(10)])
+    assert skills.block([]) == ""
+
+
 def test_texts_are_the_skill_files_in_order() -> None:
     decoded = skills.check([skill("b", {"SKILL.md": "Bé".encode(), "x.md": b"\xff"}), skill("a", {"SKILL.md": b"A"})])
     assert skills.texts(decoded) == [("b", "Bé"), ("a", "A")]
@@ -95,7 +144,7 @@ def test_texts_are_the_skill_files_in_order() -> None:
         [skill(f"t{i}", {"SKILL.md": b"x", "big.md": b"x" * skills.MAX_FILE_BYTES}) for i in range(5)],
         [skill(files={"notes.md": b"x"})],
         [skill(files={"SKILL.md": b"\xff"})],
-        [skill(f"u{i}", {"SKILL.md": b"x" * (skills.MAX_TEXT_BYTES // 2 + 1)}) for i in range(2)],
+        [skill(f"u{i}", {"SKILL.md": b"x" * (skills.MAX_BLOCK_CHARS // 2 + 1)}) for i in range(2)],
     ],
 )
 def test_a_set_outside_the_checks_is_refused_before_the_session_exists(

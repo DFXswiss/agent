@@ -1528,7 +1528,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
   `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
   run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
-  most 128 KiB of `SKILL.md` per set). Like the personal rules they are no fact lines. Every start records the sealed `session.status` `skills` and the outbox audit
+  most 56 Ki characters of block per set). A resumed or restored conversation whose known block differs gets the
+  block of its start in the session notice (`sessions.notice_keys`). The runner runs the guest's own check before
+  it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s. Every start records the sealed `session.status` `skills` and the outbox audit
   `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.

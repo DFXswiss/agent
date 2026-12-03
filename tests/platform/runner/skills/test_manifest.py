@@ -200,14 +200,6 @@ def test_directories_are_relative_to_the_manifest() -> None:
             [f"s{i}" for i in range(5)],
             "size_exceeded",
         ),
-        (  # the SKILL.md files together: they go into the session's harness
-            tree(
-                *[(f"s{i}", "tree") for i in range(2)],
-                *[(f"s{i}/SKILL.md", "blob", manifest.MAX_TEXT_BYTES // 2 + 1) for i in range(2)],
-            ),
-            ["s0", "s1"],
-            "size_exceeded",
-        ),
     ],
 )
 def test_a_tree_outside_the_rules(entries: list[dict[str, Any]], dirs: list[str], expected: str) -> None:
@@ -268,6 +260,22 @@ def test_a_checked_skill_keeps_every_file() -> None:
 )
 def test_a_skill_outside_the_rules(text: bytes) -> None:
     assert code(manifest.check_skill, planned_skill(), {"SKILL.md": text, "notes.md": b""}) == "skill_invalid"
+
+
+def test_a_set_fits_the_guest_or_fails_with_its_code() -> None:
+    """Review 1 of #433: the guest's own check runs on the runner, so a set the guest would refuse (here: a harness
+    block over `MAX_BLOCK_CHARS`) fails the start `skills_unavailable`, never `sandbox_failed`."""
+    from agent_guest import skills as guest_skills  # noqa: PLC0415
+
+    def one(name: str, text: bytes) -> Skill:
+        return Skill(name, (SkillFile("SKILL.md", text),))
+
+    fits = SkillSet(SOURCE, SHA, (one("a", GOOD_MD),))
+    assert manifest.fits_guest(fits) is fits
+    half = b"x" * (guest_skills.MAX_BLOCK_CHARS // 2 + 1)
+    assert code(manifest.fits_guest, SkillSet(SOURCE, SHA, (one("a", half), one("b", half)))) == "size_exceeded"
+    without = SkillSet(SOURCE, SHA, (Skill("a", (SkillFile("notes.md", b"x"),)),))
+    assert code(manifest.fits_guest, without) == "skill_invalid"
 
 
 def test_a_kept_set_reads_back_exactly() -> None:

@@ -17,12 +17,16 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
 name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
-`MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` and `SKILL.md` files over `MAX_TEXT_BYTES` together;
-the contract already bounds the counts and the path characters.
+`MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` and a set whose harness block (`harness.skills_block`
+of the `SKILL.md` texts) is over `MAX_BLOCK_CHARS`; the contract already bounds the counts and the path characters. The
+runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so a set the guest
+would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
 
 `texts` gives the `SKILL.md` of every skill for the harness (block "Organization skills" of `harness.py`): the
 sandbox denies the `Skill` tool and every read below the session's home (ADR-008), so the installed files are for
-Claude Code's own skill loading and the harness text is what the model reads.
+Claude Code's own skill loading and the harness text is what the model reads. A resumed or restored conversation gets
+the block of its start through the session notice when it differs from the one it knows (`sessions.notice_keys`);
+`MAX_BLOCK_CHARS` leaves room for it there next to the largest facts and sentences (`NOTICE_ROOM`).
 """
 
 from __future__ import annotations
@@ -36,11 +40,14 @@ import stat
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from agent_guest import policy
+from agent_guest import harness, policy
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
-MAX_TEXT_BYTES = 128 * 1024
+MAX_BLOCK_CHARS = 56 * 1024
+"""The harness block of a set: it fits the session notice (131072 characters) next to a restore note (4096), the fact
+lines of the largest context (65536 and the session block) and the sentences (`NOTICE_ROOM`)."""
+NOTICE_ROOM = 131072 - MAX_BLOCK_CHARS
 SKILL_FILE = "SKILL.md"
 DIRECTORY = "skills"
 DIR_MODE = 0o755
@@ -64,7 +71,7 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
     """The decoded set (module docstring); empty without skills."""
     found: list[tuple[str, list[tuple[str, bytes]]]] = []
     names: set[str] = set()
-    total = text_total = 0
+    total = 0
     for skill in skills or ():
         name = skill["name"]
         if name in names:
@@ -89,11 +96,15 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
             text.decode("utf-8")
         except UnicodeDecodeError:
             raise ValueError("skill") from None
-        text_total += len(text)
-        if text_total > MAX_TEXT_BYTES:
-            raise ValueError("size")
         found.append((name, files))
+    if len(block(found)) > MAX_BLOCK_CHARS:
+        raise ValueError("size")
     return found
+
+
+def block(decoded: Sequence[tuple[str, Sequence[tuple[str, bytes]]]]) -> str:
+    """The harness block of a set `check` decoded (`""` for none)."""
+    return "\n".join(harness.skills_block(texts(decoded)))
 
 
 def texts(decoded: Sequence[tuple[str, Sequence[tuple[str, bytes]]]]) -> list[tuple[str, str]]:

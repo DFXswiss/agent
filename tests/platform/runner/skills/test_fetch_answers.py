@@ -120,7 +120,8 @@ def serve(monkeypatch: pytest.MonkeyPatch, hub: Hub) -> None:
 
 
 def load(tmp_path: Path, source: Source = SOURCE, timeout: float = fetch.LOAD_TIMEOUT_S) -> SkillSet:
-    return asyncio.run(fetch.load(context(tmp_path), "owner", source, timeout))
+    """One attempt (`delays=()`); the retries have their own tests."""
+    return asyncio.run(fetch.load(context(tmp_path), "owner", source, timeout, delays=()))
 
 
 def failed(tmp_path: Path, source: Source = SOURCE, timeout: float = fetch.LOAD_TIMEOUT_S) -> fetch.Failed:
@@ -332,6 +333,50 @@ def test_the_start_opens_the_owner_connection_through_the_one_place_and_never_a_
     else:
         assert asyncio.run(main()) == {"token": "operator-copy"}
     assert opened == [("owner", "github")]
+
+
+@pytest.mark.parametrize(
+    ("codes", "expected", "attempts"),
+    [
+        (["source_unreachable", "source_unreachable"], None, 3),  # a short outage: the third attempt reads the set
+        (["source_unreachable"] * 3, "source_unreachable", 3),  # a lasting one fails after the last attempt
+        (["source_unreachable", "source_not_found"], "source_not_found", 2),  # a lasting cause fails at once
+        (["manifest_invalid"], "manifest_invalid", 1),
+    ],
+)
+def test_only_an_unreachable_source_is_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codes: list[str], expected: str | None, attempts: int
+) -> None:
+    """Review 1 of #433: a GitHub outage is no admin's mistake, so the start tries again after `RETRY_DELAYS_S`."""
+    hub = Hub()
+    serve(monkeypatch, hub)
+    calls: list[float] = []
+    waits: list[float] = []
+    real = fetch._attempt
+
+    async def attempt(context: Any, owner: str, source: Source, timeout: float) -> SkillSet:
+        calls.append(timeout)
+        if len(calls) <= len(codes):
+            raise fetch.Failed(codes[len(calls) - 1], None)
+        return await real(context, owner, source, timeout)
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(fetch, "_attempt", attempt)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    async def main() -> SkillSet:
+        return await fetch.load(context(tmp_path), "owner", SOURCE)
+
+    if expected is None:
+        assert asyncio.run(main()).sha == SHA
+    else:
+        with pytest.raises(fetch.Failed) as raised:
+            asyncio.run(main())
+        assert raised.value.code == expected
+    assert len(calls) == attempts
+    assert waits == list(fetch.RETRY_DELAYS_S[: attempts - 1])
 
 
 def test_kept_sets_beyond_the_bound_are_removed_least_recently_used_first(tmp_path: Path) -> None:

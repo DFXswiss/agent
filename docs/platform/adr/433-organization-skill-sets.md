@@ -59,12 +59,17 @@ organization the team's skills, the same for everybody, pinned and visible.
      session (`path_invalid`); a link anywhere in or above a skill is `symlink`, a submodule `path_invalid`; each
      listed directory holds `SKILL.md` whose frontmatter has exactly `name` (the directory's name, a Claude Code skill
      name) and `description` - any other key, such as `allowed-tools`, would widen what the session may do
-     (`skill_invalid`); at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 128 KiB for the
-     `SKILL.md` files together (they go into the harness, section 4), 64 KiB per manifest (`size_exceeded`). A single
-     violation refuses the whole set.
+     (`skill_invalid`); at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest,
+     and a harness block of the `SKILL.md` files of at most 56 Ki characters (section 4; `agent_guest.skills.
+     MAX_BLOCK_CHARS`) (`size_exceeded`). Last, the runner runs the guest's own check on the set
+     (`manifest.fits_guest`): a set the guest would refuse fails here, with the admins told, and never as a refused
+     `POST /v1/sessions`. The guest takes that request up to 8 MiB, the largest set next to the largest prompt,
+     context and personal rules. A single violation refuses the whole set.
    - **Errors of GitHub.** `404`, `409`, `410`, `422`, `403` (the connection does not reach the repository, the ref or
-     the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape and a load
-     over 60 s are `source_unreachable`; `401` is `github_not_connected`.
+     the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape and an
+     attempt over 60 s are `source_unreachable`; `401` is `github_not_connected`. `source_unreachable` is the one
+     passing cause - nothing in the source is wrong - so the start tries again after 5 s and after 20 s more before it
+     fails; every other code fails at once, since an admin or the owner must act.
 4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
    every start of every session - main session, subagent, a session started again or moved, and a session resumed on
    its own VM. A guest with the change **`ADR-433-skills`** (`src/agent_guest/contract_changes/`, ADR-491; the runner's gate
@@ -82,9 +87,14 @@ organization the team's skills, the same for everybody, pinned and visible.
      execution ban for every session of every organization. So the guest also puts the `SKILL.md` of every skill into
      the session's harness, block `# Organization skills` before the personal rules (`agent_guest/harness.py`): one
      `## <name>` each, the text in a code fence longer than any backtick run of it, so a heading of a skill never
-     starts a block of the platform. Like the personal rules ([ADR-344](344-personal-harness-rules.md)) the block is no
-     fact line: a resumed conversation keeps the skills of its first start, a session started again gets the set of
-     its start. Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
+     starts a block of the platform. Claude Code keeps the system prompt of a conversation on `--resume`, so a resumed
+     or restored conversation would keep the skills of its first start; the guest therefore records which block the
+     conversation knows (a digest in the session's meta file) and, when the block of this start differs, or what a
+     restored conversation knows is unknown, hands the block over in the session notice of the resume
+     (`sessions.notice_keys`, `harness.notice`; or a sentence that no skills apply any more). The chat and the audit
+     row of a start therefore name the set the model works with, and a skill an admin removed or changed never stays
+     active in a resumed conversation. The 56 Ki characters of the block leave room for it in the notice
+     (131 072 characters) next to the largest facts and restore note. Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
      ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
      model needs in `SKILL.md`. Options weighed: opening the `Skill` tool and a read rule for the skills directory
      (more of the original skill semantics, but a change of the sandbox of every session and of ATK-07), or the
@@ -95,7 +105,8 @@ organization the team's skills, the same for everybody, pinned and visible.
    - the outbox audit row `session.skills` `{outcome, origin, sha, setting, skills, error}` - metadata only, the source
      stays sealed (`contracts/audit/session.skills.json`).
    A failure fails the start with `skills_unavailable` (a new session failure reason; the hub's automatic recovery of
-   [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it, an admin must fix the source); the task's attention record is `blocked/
+   [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it: the passing cause was already tried
+   again within the start, section 3, and every other cause needs an admin or the owner); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
    `skills:<setting>:<error>`, once while unread; hub migration `0071_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
@@ -179,7 +190,7 @@ block can shrink to the names and descriptions.
 ## Alternatives considered
 - **Only the skills directory, without the harness text.** Rejected: the sandbox denies the `Skill` tool and reads
   below the session's home, so the model would never see the skills (section 4). The harness text loses the
-  progressive loading of skills (every `SKILL.md` is in every conversation, hence the 128 KiB bound); the files stay
+  progressive loading of skills (every `SKILL.md` is in every conversation, hence the 56 Ki-character bound); the files stay
   installed as directories, so a later change can switch to Claude Code's own loading without a new delivery.
 - **Opening the `Skill` tool and a read rule for `$CLAUDE_CONFIG_DIR/skills/`.** Deferred, not chosen: it changes the
   execution ban of every session (managed settings, `--disallowedTools`, ATK-07) and needs its own security review;

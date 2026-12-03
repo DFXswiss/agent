@@ -35,7 +35,8 @@ The context block has a fixed structure (decisions/GST-02.md):
    ``SKILL.md`` of every skill of the organization's set, each under ``## <name>`` inside a code fence longer than any
    backtick run of its text, so a heading of a skill never starts a block of the platform. The sandbox keeps the
    ``Skill`` tool and the session's home from the agent (ADR-008), so this block is how the model learns the skills.
-   Like the personal rules they are no fact lines: a resumed conversation keeps the skills of its first start
+   They are no fact lines; a resumed or restored conversation that knows other skills (or none) gets the block of
+   its start through the session notice (``notice(..., skills=...)``, ``sessions.notice_keys``)
 7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-344): the
    task owner's own rules verbatim, the last block of the file, so a heading of the user's text never splits a block
    of the platform. They are no fact lines: a resumed conversation keeps the rules of its first start like the rest
@@ -54,8 +55,10 @@ Interface:
 * ``TOOLS`` - ``(name, purpose, example arguments)`` of every platform tool
 * ``fact_lines(facts, context_markdown) -> list[str]`` - the fact lines of blocks 2 and 3 (headings and blank lines
   left out)
-* ``notice(sentences, current, known) -> str`` - the session notice: ``NOTICE_PREFIX``, the sentences, and the lines
-  of ``current`` that are not in ``known`` (all of them when ``known`` is None: the conversation's facts are unknown)
+* ``notice(sentences, current, known, skills=None) -> str`` - the session notice: ``NOTICE_PREFIX``, the sentences,
+  the lines of ``current`` that are not in ``known`` (all of them when ``known`` is None: the conversation's facts
+  are unknown) and, with ``skills``, the organization's skills that replace those the conversation knows
+* ``skills_block(skills) -> list[str]`` - block 6a as lines
 """
 
 from __future__ import annotations
@@ -81,6 +84,13 @@ the session treats it."""
 SKILLS_HEADING = "# Organization skills"
 """The heading of block 6a (ADR-433 section 4); the section "Organization skills" of ``RULES.md`` says how the session
 treats it."""
+SKILLS_CHANGED_SENTENCE = (
+    "The organization's skills of this session differ from those in your instructions: the block"
+    f" `{SKILLS_HEADING}` below replaces the earlier one."
+)
+NO_SKILLS_SENTENCE = (
+    f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
+)
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
@@ -305,9 +315,7 @@ def render(
             f"This session was restarted. Read the earlier messages of the task with {example} before you continue.",
         ]
     if skills:
-        lines += ["", SKILLS_HEADING]
-        for name, text in skills:
-            lines += ["", f"## {inline(name)}", "", *fenced(text)]
+        lines += ["", *skills_block(skills)]
     if personal_rules is not None:
         lines += ["", PERSONAL_RULES_HEADING, "", personal_rules.strip("\n")]
     return "\n".join(lines) + "\n"
@@ -320,12 +328,26 @@ def fact_lines(facts: SessionFacts, context_markdown: str) -> list[str]:
     return [line.rstrip() for line in lines if line.strip() and not line.startswith("#")]
 
 
-def notice(sentences: Sequence[str], current: Sequence[str], known: Sequence[str] | None) -> str:
-    """The session notice (see the module docstring); every line of ``current`` when ``known`` is None."""
+def skills_block(skills: Sequence[tuple[str, str]]) -> list[str]:
+    """Block 6a for ``(name, SKILL.md text)`` of every skill, as lines; none for no skills."""
+    lines: list[str] = [SKILLS_HEADING] if skills else []
+    for name, text in skills:
+        lines += ["", f"## {inline(name)}", "", *fenced(text)]
+    return lines
+
+
+def notice(
+    sentences: Sequence[str], current: Sequence[str], known: Sequence[str] | None, skills: str | None = None
+) -> str:
+    """The session notice (see the module docstring); every line of ``current`` when ``known`` is None. ``skills``
+    (ADR-433 section 4): the organization's skills of this start when they differ from those the conversation knows -
+    the block (``skills_block``) that replaces the earlier one, or ``""`` for none."""
     changed = [line for line in current if known is None or line not in known]
     text = NOTICE_PREFIX + " ".join(sentences or [CHANGED_SENTENCE])
     if changed:
         text += "\n\n" + "\n".join([FACTS_HEADING, *changed])
+    if skills is not None:
+        text += "\n\n" + (SKILLS_CHANGED_SENTENCE + "\n\n" + skills if skills else NO_SKILLS_SENTENCE)
     return text
 
 
