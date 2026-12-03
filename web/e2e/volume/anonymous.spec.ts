@@ -1,12 +1,21 @@
-// Volume gate (ADR-086 §4): the screens without a signed-in user (the start redirect, sign-in, invitation,
+// Volume gate (ADR-086 §4): the screens without a signed-in user (the landing page, the way into the app, sign-in, invitation,
 // recovery, device connection, not found) – no data volume reaches them; one cheap spec keeps them in the gate.
 import { appliedThrottle, measure } from './budget.ts';
 import { contextOptions, test } from './fixtures.ts';
 
-export const COVERS = ['route:/', 'route:/login', 'route:/invite', 'route:/recover', 'route:/connect', 'route:*'];
+export const COVERS = [
+  'route:/',
+  'route:/app',
+  'route:/login',
+  'route:/invite',
+  'route:/recover',
+  'route:/connect',
+  'route:*',
+];
 
 const SCREENS: readonly [string, string, string][] = [
-  ['route:/', '/', 'login.submit'],
+  ['route:/', '/', 'landing.header.signin'],
+  ['route:/app', '/app', 'login.submit'],
   ['route:/login', '/login', 'login.submit'],
   ['route:/invite', '/invite', 'invite.page'],
   ['route:/recover', '/recover', 'recover.code'],

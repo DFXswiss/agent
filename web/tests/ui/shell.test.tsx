@@ -266,17 +266,25 @@ describe('layout', () => {
     expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
   });
 
-  it('starts at the last org, at the settings without org, and at the sign-in when locked', async () => {
+  it('enters the app at the last org, at the settings without org, and at the sign-in when locked', async () => {
     let org = '';
-    const harness = await renderApp('/', {}, async (made) => {
+    const harness = await renderApp('/app', {}, async (made) => {
       org = (await onboard(made)).org!;
     });
     await waitFor(() => expect(harness.router.state.location.pathname).toBe(`/o/${org}`));
-    const lonely = await renderApp('/', {}, async (made) => {
+    // the brand of the app's header leads back into the app while unlocked
+    expect(screen.getByTestId('shell.brand')).toHaveAttribute('href', '/app');
+    harness.view.unmount();
+    const lonely = await renderApp('/app', {}, async (made) => {
       await onboard(made, { org: false });
     });
     await waitFor(() => expect(lonely.router.state.location.pathname).toBe('/settings'));
     expect(await screen.findByTestId('settings.no-org')).toBeInTheDocument();
+    lonely.view.unmount();
+    const locked = await renderApp('/app');
+    await waitFor(() => expect(locked.router.state.location.pathname).toBe('/login'));
+    // anonymous, the brand leads to the public landing page
+    expect(screen.getByTestId('shell.brand')).toHaveAttribute('href', '/');
   });
 });
 

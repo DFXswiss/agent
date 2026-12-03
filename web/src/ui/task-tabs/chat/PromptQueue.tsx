@@ -7,6 +7,7 @@
 // shown with its reason (`peer_outdated`: the device must be updated first). The queue is read when the chat opens
 // and again after changes of the task, its sessions and its prompts (`core/chat/queue.ts`). The waiting prompts are a
 // windowed list (`task.queue`, KOR-35, ADR-086 section 1): a task may have thousands queued.
+import '../../../core/i18n/lazy/queue';
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type QueueWatch, watchQueue, withdrawPrompt } from '../../../core/chat/queue';
 import { requestErrorCode } from '../../../core/requests/client';
