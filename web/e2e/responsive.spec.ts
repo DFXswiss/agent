@@ -6,6 +6,7 @@ import { expect, test } from './fixtures/test.ts';
 import { layoutProblems } from './helpers/layout-checks.ts';
 
 const ANONYMOUS: [string, string][] = [
+  ['/', 'landing.page'],
   ['/login', 'login.page'],
   ['/invite', 'invite.page'],
   ['/invite#not-a-code', 'invite.page'],

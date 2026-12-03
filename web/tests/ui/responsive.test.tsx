@@ -251,7 +251,7 @@ describe('error pages of a screen', () => {
       expect(screen.getByTestId('screen.error')).toHaveTextContent('This page does not exist or you cannot see it.');
       expect(screen.queryByTestId('not-available.code')).toBeNull();
       fireEvent.click(screen.getByTestId('not-available.home'));
-      expect(router.state.location.pathname).toBe('/');
+      expect(router.state.location.pathname).toBe('/app');
       document.body.innerHTML = '';
     }
   });

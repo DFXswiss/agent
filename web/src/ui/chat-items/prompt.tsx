@@ -3,6 +3,7 @@
 // text with its bare URLs as links (`LinkedText`, never Markdown), `CLIP_CHARS` characters at a time (HOT-05). A prompt the queue of the task names as withdrawn is marked
 // "Withdrawn", "Being withdrawn" or "Could not be withdrawn" (it had already reached the AI; ADR-083 section 3). The
 // files and images of the prompt follow the bubble (ADR-109, `attachments/PromptAttachments.tsx`).
+import '../../core/i18n/lazy/queue';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { selectWithdrawal } from '../../core/store/slices/queue';

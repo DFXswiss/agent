@@ -8,7 +8,7 @@ test('renders the not-found page under the strict CSP', async ({ page }) => {
   expect(response?.headers()['cache-control']).toBe(CACHE_INDEX);
   await expect(page.getByTestId('notfound.title')).toHaveText('Page not found');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-  // the start page sends an anonymous visitor to the sign-in (06-web.md section 2.4)
+  // "Home" is the way into the app, which sends an anonymous visitor to the sign-in (06-web.md section 2.4)
   await page.getByTestId('notfound.home').click();
   await expect(page).toHaveURL('/login');
   await expect(page.getByTestId('login.page')).toBeVisible();

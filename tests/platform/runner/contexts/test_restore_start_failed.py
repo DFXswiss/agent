@@ -18,6 +18,7 @@ from agent_guest.schema import SchemaSet, pointers
 from agent_runner.contexts import archive as archive_format
 from agent_runner.contexts import gitpart, store
 from agent_runner.contexts import restore as restore_module
+from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note, refused_object
 from agent_runner.guestlink.errors import GuestError, GuestRefused, checked_pointers
 from agent_runner.sessions import failure
@@ -27,8 +28,8 @@ from agent_runner.sessions.start import Starter, without_speaker
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, desired, session_id, wire
-from .kit import CKit, ckit, context_json
-from .test_checkpoint import observe
+from .kit import CKit, archive, ckit, context_json
+from .test_checkpoint import due_now, objects, observe
 from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -197,6 +198,74 @@ def test_a_refused_checkpoint_is_not_replaced_by_an_older_one(rig: Rig) -> None:
         assert "restore" not in request
         assert older != refused
         assert await fallback_reasons(ck) == ["restore_failed"]
+
+    run(rig, body)
+
+
+async def sealed(env: Any, ck: CKit, sid: str) -> str:
+    """A checkpoint of the session the device took and has not uploaded (`sealed`): the hub does not hold it."""
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.context_session SET checkpoint_state = NULL")  # due (again)
+    before = {obj.object_id for obj in await objects(ck)}
+    ck.guest.archives[sid] = archive(work={"notes.txt": f"state {len(before)}".encode()})  # not identical
+    assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
+    [new] = [obj for obj in await objects(ck) if obj.object_id not in before]
+    assert new.state == "sealed"
+    return new.object_id
+
+
+def refuse(ck: CKit, n: int, object_id: str) -> None:
+    """The hub refuses `object_id` to main session `n`, which continues session 1."""
+    entry = {"resume_from": session_id(1), "context_refused": {"object_id": object_id}}
+    ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(n)), **entry}]}
+
+
+def test_a_refused_checkpoint_leaves_a_pending_one_of_the_source_in_place(rig: Rig) -> None:
+    """`context_refused` while the cache holds a checkpoint of the session's source that the hub does not hold (its
+    upload is pending): that one is restored, without a wait; when it is the refused one itself, the start goes
+    without a checkpoint."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        assert sid == session_id(1)
+        own = await sealed(env, ck, sid)
+        refused = forge(ck)
+        refuse(ck, 2, refused)
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck)
+        assert request["restore"]["object_id"] == own
+        assert len(env.clock.sleeps) == sleeps  # no wait for a final checkpoint
+        assert await fallback_reasons(ck) == []
+        assert any(f"object_id={refused} reason=start_failed_at_hub" in line for line in ck.lines)
+        refuse(ck, 3, own)
+        request = await start(ck, 3)
+        assert "restore" not in request
+        assert await fallback_reasons(ck) == ["restore_failed"]
+
+    run(rig, body)
+
+
+def test_a_refused_checkpoint_is_replaced_by_no_checkpoint_the_hub_holds_and_no_older_one(rig: Rig) -> None:
+    """`context_refused`: a cached checkpoint of the source that the hub holds is older than the refused one (the hub
+    offered its newest), and so is a pending one older than the refused one in the cache - neither is restored."""
+
+    async def body(env: Any) -> None:
+        ck, committed = await checkpointed(env)
+        refuse(ck, 2, forge(ck))
+        request = await start(ck)
+        assert "restore" not in request
+        assert await fallback_reasons(ck) == ["restore_failed"]
+        older = await sealed(env, ck, session_id(1))
+        newer = await sealed(env, ck, session_id(1))
+        refuse(ck, 3, newer)
+        request = await start(ck, 3)
+        assert "restore" not in request
+        assert await fallback_reasons(ck) == ["restore_failed", "restore_failed"]
+        refuse(ck, 4, older)
+        request = await start(ck, 4)
+        assert request["restore"]["object_id"] == newer
+        assert committed not in (older, newer)
 
     run(rig, body)
 

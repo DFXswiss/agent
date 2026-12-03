@@ -40,6 +40,13 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/core/push/open.ts`)).toBe(false);
     expect(screens.test(`${web}/src/core/pushy.ts`)).toBe(true);
     expect(screens.test(`${web}/node_modules/uplot/dist/uPlot.esm.js`)).toBe(false);
+    // the public landing page and its texts are a chunk of their own; its route entry stays in the first load
+    expect(screens.test(`${web}/src/ui/screens/landing/LandingScreen.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/screens/landing/art.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/screens/landing/routes.tsx`)).toBe(true);
+    expect(screens.test(`${web}/src/core/i18n/lazy/landing.ts`)).toBe(false);
+    expect(screens.test(`${web}/src/core/i18n/lazy/landing.de.json`)).toBe(false);
+    expect(screens.test(`${web}/src/core/i18n/lazy/pulls.ts`)).toBe(true);
   });
 
   it('only the start group is limited to the first load', () => {

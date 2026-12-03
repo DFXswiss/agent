@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.failover import watchdog
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
@@ -143,6 +144,79 @@ def test_the_queue_lists_the_waiting_prompts_in_event_order(desk: Desk, publishe
     ):
         response = client.get(path)
         assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+
+def test_a_turn_of_a_platform_prompt_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
+    """A paused session is resumed and does a turn for a notice of the branch keeper (`working` with the reason
+    `platform_prompt`) while an instruction of a person waits: the instruction stays pending - in the queue and for the
+    device - until a turn of its own (before, the notice's turn counted as its delivery and the device dropped it)."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    desk.walk(session, "prompt_delivering", "working", "idle", "suspended")
+    second = follow(desk, task)
+    desk.walk(session, "resuming")
+    desk.transition(session, "working", prompts.PLATFORM_TURN)
+    desk.walk(session, "idle")
+    assert states(desk, task) == [(second, "waiting")]
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])[session]
+        assert prompts.device_pending(connection, desk.scene.device.id) == [second]
+    assert [prompt.event_id for prompt in routed.delivered] == [first]
+    desk.walk(session, "working")  # the instruction's own turn
+    assert states(desk, task) == []
+
+
+def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
+    """`undelivered {since, reason}` once a prompt has waited `UNDELIVERED_AFTER`, with the reason from the holding
+    session and its device; never for a prompt being withdrawn."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+
+    def marks() -> list[tuple[str, Any]]:
+        return [(entry["event_id"], entry.get("undelivered")) for entry in queue(desk, task)["prompts"]]
+
+    def later() -> None:
+        """The period passes; the device stays online (a fresh heartbeat)."""
+        desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+        desk.online(desk.scene.device)
+
+    assert marks() == [(first, None)]  # within the period
+    later()
+    received = desk.rows("SELECT received_at FROM hub.event WHERE id = %s", first)[0][0]
+    since = format_time(received + task_queue.UNDELIVERED_AFTER)
+    assert marks() == [(first, {"since": since, "reason": "session_starting"})]
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    second = follow(desk, task)
+    later()
+    assert [mark["reason"] for _event, mark in marks()] == ["not_taken"]  # idle
+    reasons = {"suspended": "session_paused", "resuming": "session_paused", "working": "session_working"}
+    for state, reason in reasons.items():
+        desk.transition(session, state, prompts.PLATFORM_TURN if state == "working" else None)
+        assert [mark["reason"] for _event, mark in marks()] == [reason], state
+    # a session that holds its prompts on purpose says so (the watchdog's rule): a credit stop, a model-quota wait
+    desk.walk(session, "idle")
+    desk.transition(session, "suspended", "credit_exhausted")
+    assert [mark["reason"] for _event, mark in marks()] == ["session_held"]
+    desk.offline(desk.scene.device)
+    assert [mark["reason"] for _event, mark in marks()] == ["device_offline"]
+    desk.online(desk.scene.device)
+    announce(desk, desk.scene.device)
+    assert withdraw(desk.scene.writer.browser, task, second).json() == {"state": "withdrawing"}
+    assert marks() == [(second, None)]
+
+
+def test_an_undelivered_reason_for_every_state() -> None:
+    reason = task_queue.undelivered_reason
+    assert reason("waiting_for_device", ("idle", True)) == "device_offline"
+    assert reason("waiting", ("suspended", True)) == "session_held"
+    assert reason("waiting", ("working", False)) == "session_working"
+    assert reason("waiting", ("suspended", False)) == "session_paused"
+    assert reason("waiting", ("resuming", False)) == "session_paused"
+    assert reason("waiting", ("vm_assigning", False)) == "session_starting"
+    assert reason("waiting", ("idle", False)) == "not_taken"
+    assert reason("waiting", ("stopping", False)) == "session_ending"
+    assert reason("waiting", None) == "session_ending"
+    assert task_queue.UNDELIVERED_AFTER.total_seconds() == watchdog.PROMPT_SECONDS  # one period with the watchdog
 
 
 def test_a_carried_prompt_is_held_by_the_next_session(desk: Desk) -> None:

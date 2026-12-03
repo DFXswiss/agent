@@ -143,6 +143,22 @@ def open_dir(base: str, parts: Sequence[str]) -> int:
     return fd
 
 
+def open_dir_fd(dir_fd: int, parts: Sequence[str]) -> int:
+    """``open_dir`` below an open directory (a new descriptor)."""
+    fd = os.dup(dir_fd)
+    try:
+        for part in parts:
+            if part in ("", ".", "..") or "/" in part:
+                raise OSError(f"invalid path segment {part!r}")
+            following = os.open(part, DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = following
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def open_file(dir_fd: int, name: str, uid: int) -> tuple[int, os.stat_result]:
     """Descriptor and status of the regular file ``name`` in ``dir_fd`` owned by ``uid`` (``OSError`` otherwise)."""
     fd = os.open(name, FILE_FLAGS, dir_fd=dir_fd)
@@ -511,6 +527,100 @@ class WorkspaceScanner:
             for rel, (known, content) in sorted(survey.files.items()):
                 self.known[f"{prefix}{rel}"] = known
                 self._remember(f"{prefix}{rel}", content)
+            try:
+                self._save_index()
+            except OSError:
+                sys.stderr.write("agent-guest-control: capture index not written after an import\n")
+
+    def _take_over(
+        self, directory: str, survey: Survey, deleted: Sequence[str], written: Sequence[str], *, in_place_only: bool
+    ) -> None:
+        """The known state of the paths an import of changes wrote or deleted (``changing``); with ``in_place_only``
+        only those the import already put in place."""
+        prefix = f"{directory}/"
+        for rel in deleted:
+            if in_place_only and self._entry(f"{prefix}{rel}") is not False:
+                continue
+            if self.known.pop(f"{prefix}{rel}", None) is not None:
+                self._remember(f"{prefix}{rel}", None)
+        for rel in sorted({*written, *survey.files}):
+            entry = survey.files.get(rel)
+            if entry is None:
+                if not in_place_only and self.known.pop(f"{prefix}{rel}", None) is not None:
+                    self._remember(f"{prefix}{rel}", None)
+                continue
+            known, content = entry
+            if in_place_only and not self._in_place(f"{prefix}{rel}", known):
+                continue
+            self.known[f"{prefix}{rel}"] = known
+            self._remember(f"{prefix}{rel}", content)
+
+    def _entry(self, rel: str) -> os.stat_result | bool | None:
+        """The entry at ``rel`` below the work directory, its parents opened without following a link: its stat,
+        False when it is not there, None when that cannot be said (a parent is a link or missing)."""
+        parent, _, name = rel.rpartition("/")
+        try:
+            fd = open_dir(self.base, [WORK, *parent.split("/")] if parent else [WORK])
+        except OSError:
+            return None
+        try:
+            return os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+
+    def _in_place(self, rel: str, known: Known) -> bool:
+        """The staged file of ``known`` is at ``rel`` (a rename keeps its inode: the same mtime and size)."""
+        info = self._entry(rel)
+        if not isinstance(info, os.stat_result):
+            return False
+        return stat.S_ISREG(info.st_mode) and (info.st_mtime_ns, info.st_size) == (known.mtime_ns, known.size)
+
+    def survey_paths(self, tree: int, directory: str, paths: Sequence[str]) -> Survey:
+        """``survey`` of the staged files ``paths`` only (an import of changes, ``files.import_changes``)."""
+        found: dict[str, tuple[Known, bytes | None]] = {}
+        kept = 0
+        for rel in paths:
+            if excluded(f"{directory}/{rel}"):
+                continue
+            parent, _, _name = rel.rpartition("/")
+            try:
+                fd = open_dir_fd(tree, parent.split("/") if parent else [])
+            except OSError:
+                continue
+            try:
+                hashed = self._hash(fd, rel)
+            finally:
+                os.close(fd)
+            if hashed is not None:
+                digest, after, content = hashed
+                if content is not None and kept + len(content) > TEXT_CACHE_TOTAL:
+                    content = None
+                kept += 0 if content is None else len(content)
+                found[rel] = (Known(after.st_mtime_ns, after.st_size, digest), content)
+        return Survey(found)
+
+    @contextmanager
+    def changing(
+        self, directory: str, survey: Survey, deleted: Sequence[str], written: Sequence[str] = ()
+    ) -> Iterator[None]:
+        """``materializing`` for an import of changes: only the written and the deleted paths change the known state
+        (the rename keeps the staged inode, so the surveyed mtime and size stay true); a written path the survey left
+        out (over ``HASH_LIMIT``) is forgotten, as ``materializing`` forgets it. When the body fails after some moves
+        (the session changed a file meanwhile), the files already in place - the staged inode, recognised by the
+        surveyed mtime and size - and the deleted files already gone are taken over too, so the whole-tree import that
+        follows does not report them as changes of the session."""
+        with self._lock:
+            self._scan()
+            try:
+                yield
+            except BaseException:
+                self._take_over(directory, survey, deleted, written, in_place_only=True)
+                raise
+            self._take_over(directory, survey, deleted, written, in_place_only=False)
             try:
                 self._save_index()
             except OSError:

@@ -4,6 +4,7 @@
 // and the purpose the parent requested (`subagent.request` parameters of the child's `origin_operation_id`,
 // decrypted in the browser; unverifiable ones are shown with their code). Every node opens the child's own detail
 // with its chat.
+import '../../../../core/i18n/lazy/children';
 import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { OPERATION_KINDS } from '../../../../core/operations/load';

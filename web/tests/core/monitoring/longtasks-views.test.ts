@@ -32,6 +32,7 @@ describe('the contract', () => {
 describe('viewOf', () => {
   it.each([
     ['/', '', 'other'],
+    ['/app', '', 'other'],
     ['/login', '?next=x', 'login'],
     ['/invite', '', 'invite'],
     ['/recover', '', 'recover'],

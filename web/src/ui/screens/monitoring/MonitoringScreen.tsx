@@ -8,6 +8,7 @@
 // The entries not assigned to a listed device or VM are not shown here: one quiet link with their number leads to
 // their subpage (`UnassignedScreen`), and it is absent while there are none. Live values, reads and the windowed
 // list: `view.tsx`.
+import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
 import { alarmed } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';

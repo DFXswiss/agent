@@ -120,9 +120,9 @@ def test_the_time_limit_never_ends_a_started_import(
     advance(github, "main", {"docs/new.md": "new\n"})
     real = checkout.import_tar
 
-    async def slow_import(*args: Any) -> Any:
+    async def slow_import(*args: Any, **kwargs: Any) -> Any:
         await asyncio.sleep(3.0)  # far longer than the limit below
-        return await real(*args)
+        return await real(*args, **kwargs)
 
     async def body(r: R10) -> None:
         sid = await r.session()
