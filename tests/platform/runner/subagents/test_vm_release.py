@@ -1,0 +1,183 @@
+"""U-RUN-subagents ADR-093 addendum PR-540: before a VM moves, its `suspended` children whose parent is `suspended`
+too are ended the way their parent's end ends them (`Turns.release`, the retire hook `subagents.release`); every other
+child is left alone. The parent reads the child's last result afterwards, and its last turn is not pinged again under a
+new ID."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+from agent_runner.crypto.ids import uuid7
+from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.subagents import instructions, turns, vm_retire
+from agent_runner.subagents.controller import SETTLE_S, install
+from agent_runner.vm.extensions import retire_hooks
+
+from ..reconcile.rig import Rig
+from ..sessions.kit import OWNER
+from .kit import SKit, run
+from .test_turns import controls, full_child, instruct, result, settle_turn, setup, turn_ends
+
+
+async def resting(found: SKit, parent: str | None = None) -> tuple[str, str, str]:
+    """A child whose turn ended, was handled and pinged and that was suspended, with its parent suspended:
+    `(parent, child, request operation ID)`."""
+    found.controller.idle_seconds = 60
+    parent, child, first = await full_child(found, parent)
+    await found.output(child, "Answer.", "msg_a")
+    await turn_ends(found, child)
+    await settle_turn(found)
+    found.env.clock.now += 60
+    await found.tick()
+    assert (await found.stored(child)).state == "suspended"
+    await set_state(found, parent, "suspended")
+    return parent, child, first
+
+
+async def set_state(found: SKit, sid: str, state: str) -> None:
+    async with found.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+
+
+def test_a_resting_child_of_a_resting_parent_is_ended_and_its_result_stays(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await resting(found)
+        pinged = list(found.pinged)
+        vm_id = (await found.stored(child)).vm_id
+        assert vm_id is not None
+
+        assert await found.controller.turns.release(vm_id, [child]) == {child: True}
+
+        assert controls(found)[-1] == (child, "stop")
+        assert (await found.stored(child)).state == "stopped"
+        assert any(
+            f"released child_session_id={child} parent_session_id={parent} vm_id={vm_id} stopped=1" in line
+            for line in found.lines
+        )
+        # the end settles like any end: the ping carries the ID of the last turn, which the parent got already
+        await found.tick()
+        found.env.clock.now += SETTLE_S
+        await found.tick()
+        assert (
+            {ping.ping_id for ping in found.pinged}
+            == {ping.ping_id for ping in pinged}
+            == {turns.ping_id(child, first)}
+        )
+        # the parent resumes: the result of its child is there, a further instruction is refused `not_found`
+        await set_state(found, parent, "working")
+        answer = await result(found, parent, child)
+        assert (answer["state"], answer["final_text"], answer["instruction_id"]) == ("stopped", "Answer.", first)
+        late = await instruct(found, parent, child, rejected="not_found")
+        assert (late.state, late.error_code) == ("rejected", "not_found")
+
+    run(rig, body)
+
+
+def test_a_child_on_a_stopped_vm_is_ended_without_its_guest(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = (await found.stored(child)).vm_id
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (vm_id,))
+        calls = len(controls(found))
+        assert await found.controller.turns.release(str(vm_id), [child]) == {child: True}
+        assert controls(found)[calls:] == []  # the VM is not started for it
+        assert (await found.stored(child)).state == "stopped"
+
+    run(rig, body)
+
+
+def test_every_other_child_is_left_alone(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        release = found.controller.turns.release
+        # its parent works (also on another VM): the parent may instruct it any moment
+        await set_state(found, parent, "working")
+        assert await release(vm_id, [child]) == {child: False}
+        await set_state(found, parent, "suspended")
+        # another VM than the one that moves, an unknown session
+        unknown = uuid7()
+        assert await release("vm-00000000", [child, unknown]) == {child: False, unknown: False}
+        # an instruction waits (delivered, its turn has not ended)
+        waiting = uuid7()
+        async with env.pool.connection() as conn:
+            await instructions.add(
+                conn,
+                operation_id=waiting,
+                child_id=child,
+                parent_id=parent,
+                actor_id=OWNER,
+                created_at=datetime.now(UTC),
+                delivered_at=datetime.now(UTC),
+            )
+        assert await release(vm_id, [child]) == {child: False}
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.subagent_instruction SET ended_at = now() WHERE operation_id = %s",
+                               (waiting,))  # fmt: skip
+        # a parent the store does not know
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+        assert await release(vm_id, [child]) == {child: False}
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (parent, child))
+        # a child that is not suspended (idle: its own idle time suspends it first)
+        await set_state(found, child, "idle")
+        assert await release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "idle"
+        # a main session is no child
+        assert await release(vm_id, [parent]) == {parent: False}
+        assert (await found.stored(parent)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_child_whose_last_instruction_has_no_live_row_is_ended(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.subagent_instruction WHERE child_session_id = %s", (child,))
+        assert await found.controller.turns.release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+def test_a_stop_the_guest_does_not_confirm_answers_false(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        found.guest.fail["control"] = GuestUnreachable("x")
+        assert await found.controller.turns.release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "stopping"  # holds the VM until the stop is confirmed
+        assert any(f"released child_session_id={child}" in line and "stopped=0" in line for line in found.lines)
+
+    run(rig, body)
+
+
+def test_the_retire_hook_releases_through_the_controller_of_the_daemon(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.ops.vm()
+        context = SimpleNamespace(identity=None)
+        assert await vm_retire.release(context, row, [child]) == {}  # not enrolled: nothing is ended
+        install(context, found.controller)
+        assert await vm_retire.release(context, row, [child]) == {child: True}
+        await vm_retire.flush(context, row)  # nothing to take before a stop
+        assert await vm_retire.pending(context, row) is False
+
+    run(rig, body)
+
+
+def test_the_subagents_area_registers_its_release() -> None:
+    (hook,) = [item for item in retire_hooks() if item.name == "subagents.release"]
+    assert hook.release is vm_retire.release
+    assert hook.pause is None

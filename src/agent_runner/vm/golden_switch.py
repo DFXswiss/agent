@@ -13,7 +13,11 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
   time, never for a session with an open prompt or the main orchestrator's session) and judges again - the paused
   session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the VM
-  as `session_active`; a working session is never touched;
+  as `session_active`; a working session is never touched. A `suspended` child whose parent rests (`suspended`, or
+  idle on this VM and paused first) can only run again when its parent resumes and instructs it (addendum PR-540):
+  once nothing else keeps the VM, the switch ends it the way its parent's end does (`Retire.release`, the subagents
+  area: the child's last result stays readable, `get_subagent_result` answers `stopped` with it) and judges again. A
+  working or idle child, one with an instruction that waits, and a child of a parent that works hold the VM;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).
@@ -144,15 +148,19 @@ class Verdict:
     """The paused main sessions that move with the VM."""
     idle: tuple[str, ...] = ()
     """The `idle` main sessions: they hold the VM (`session_active`) until the switch pauses them (HOT-38)."""
+    resting: tuple[str, ...] = ()
+    """The `suspended` children whose parent rests - `suspended`, or one of `idle`, which the switch pauses first: they
+    hold the VM (`subagent`) until the switch ends them (`Retire.release`, addendum PR-540)."""
 
     def blocking(self, forced: frozenset[str] = frozenset(), *, pausing: bool = False) -> tuple[Hold, ...]:
         """The holds that keep the VM: all of them but the `FORCEABLE` ones of the sessions a request covers, and -
-        `pausing`, when the switch is about to pause them - those of the idle sessions."""
+        `pausing`, when the switch is about to pause or end them - those of the idle sessions and resting children."""
         return tuple(
             hold
             for hold in self.holds
             if not (hold.reason in FORCEABLE and hold.session_id in forced)
             and not (pausing and hold.reason == "session_active" and hold.session_id in self.idle)
+            and not (pausing and hold.reason == "subagent" and hold.session_id in self.resting)
         )
 
 
@@ -161,9 +169,11 @@ async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
     holds: list[Hold] = []
     paused: list[str] = []
     idle: list[str] = []
+    children: list[records.SessionOnVm] = []
     for session in await records.sessions_on(env.db, row.id):
         if session.depth > 0:
             holds.append(Hold("subagent", session.id))
+            children.append(session)
         elif session.state != "suspended":
             holds.append(Hold("session_active", session.id))
             if session.state == "idle":
@@ -173,7 +183,12 @@ async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
     if paused:
         reasons = await retire.checkpoints(row, paused)
         holds.extend(Hold(reason, sid) for sid in paused if (reason := reasons[sid]) is not None)
-    return Verdict(tuple(holds), tuple(paused), tuple(idle))
+    resting = tuple(
+        child.id
+        for child in children
+        if child.state == "suspended" and (child.parent_state == "suspended" or child.parent_id in idle)
+    )
+    return Verdict(tuple(holds), tuple(paused), tuple(idle), resting)
 
 
 @dataclass
@@ -276,12 +291,13 @@ class GoldenSwitch:
     async def outgrown(self, row: VmRow, verdict: Verdict) -> frozenset[str]:
         """The sessions whose `checkpoint_impossible` hold the switch ends by itself on a VM whose guest is below the
         runner's minimum (`vm.guest_stand`, HOT-38): only when every session on the VM is a paused main session (or
-        an idle one the switch pauses first) - no session works, no child -, and only the sessions whose context is
+        an idle one the switch pauses first, or a resting child it ends first) - no session works -, and only the
+        sessions whose context is
         already there (`Retire.fallbacks`: a checkpoint of the session or its task to continue from). Such a guest has
         no export route at all (or refuses it), so waiting saves nothing: the runner can no longer serve the VM."""
         sessions = {hold.session_id for hold in verdict.holds if hold.reason in SESSION_HOLDS}
         impossible = [hold.session_id for hold in verdict.holds if hold.reason in FORCEABLE and hold.session_id]
-        if not impossible or not sessions <= set(verdict.idle):
+        if not impossible or not sessions <= {*verdict.idle, *verdict.resting}:
             return frozenset()
         if not (await guest_stand.load(self.env.db)).unsupported(row.golden_version):
             return frozenset()
@@ -305,7 +321,13 @@ class GoldenSwitch:
             await self._pause(row, verdict)
             verdict = await judge(env, manager.retire, row)
             forced = await self.covered(row, verdict)
-            held = () if verdict.idle else await self._held(row, verdict.blocking(forced))
+            held = () if verdict.idle else await self._held(row, verdict.blocking(forced, pausing=True))
+        if held is None and verdict.resting:
+            # nothing else keeps the VM: the children that rest with their parent are ended (addendum PR-540)
+            await self._release(row, verdict)
+            verdict = await judge(env, manager.retire, row)
+            forced = await self.covered(row, verdict)
+            held = () if verdict.resting else await self._held(row, verdict.blocking(forced))
         if held is not None:
             await self._report(row, golden, "waiting", verdict, *held)
             return False
@@ -329,6 +351,13 @@ class GoldenSwitch:
         paused = await self.manager.retire.pause(row, list(verdict.idle))
         count = sum(1 for done in paused.values() if done)
         self.env.log("vm.golden_paused", {"vm_id": row.id, "sessions": count, "idle": len(verdict.idle)})
+
+    async def _release(self, row: VmRow, verdict: Verdict) -> None:
+        """End the children of the VM that rest with their parent before it moves (the retire hooks' `release`,
+        addendum PR-540)."""
+        ended = await self.manager.retire.release(row, list(verdict.resting))
+        count = sum(1 for done in ended.values() if done)
+        self.env.log("vm.golden_released", {"vm_id": row.id, "children": count, "resting": len(verdict.resting)})
 
     async def _held(self, row: VmRow, holds: tuple[Hold, ...]) -> tuple[Hold, ...] | None:
         """The extra holds when the VM must wait now (none: `()`), None when the switch may go on; `holds` are the

@@ -343,3 +343,71 @@ kept its VM; a guest without the export route kept it until a member switched by
 - Remaining risks: an idle session paused for a switch that then fails for lack of a slot stays suspended (its next
   prompt resumes it, on the old VM or a new one); a resumed session that leaves a VM below the minimum loses what it
   did there since its last checkpoint (its guest could not export it; the old VM stays until the switch).
+
+## Addendum PR-540 (2026-12-03): a resting child of a resting parent never pins its VM
+
+### Finding
+After the rollout of a new golden an operator asked to replace four workgroup VMs on three older goldens
+(`agent-runner vm replace`); another request was a day old. Five hours later none was carried out. The holds were
+almost all `subagent`: child sessions `suspended` whose parent was `suspended` as well (two of them never prompted).
+One such VM was already `stopped` by the idle pass and waited on a single child; another had three children plus one
+idle main session. Section 1 and the `subagent` row above say why: a child has no checkpoint, so it never moves, and it
+ends only with its turn, `subagent.stop`, its parent's end, the task's close or the runtime setting
+(`golden_switch.py`, `SESSION_HOLDS`; 05-runner.md section 3.6). A suspended parent does none of these, and a suspended
+child is resumed only by its parent's next instruction, so a resting task pinned its VM - and its old guest - for an
+unbounded time; the automatic switch and a request by hand alike. The idle main session's `session_active` hold is
+only what the status shows before the pause (the preview never pauses): the pass pauses it only once nothing else keeps
+the VM (HOT-38 point 1), which the children prevented.
+
+### Options
+1. **Checkpoints for children** (the way the remaining risks above name): export and restore of a child's transcript
+   and workspace, a cache rule of its own (the cache keeps the newest object per task; a child's object would push out
+   its parent's), a resume of a child on another VM (`_stays` keeps it on its own VM today, `stay=subagent`), and new
+   holds for its checkpoints. Keeps everything, but it is the largest change by far, touches the guest's export, the
+   cache and the placement, and a guest that cannot export (HOT-24) would still hold.
+2. **End a resting child of a resting parent when its VM moves**, the way its parent's end does: a mechanism that
+   exists (`Turns.parent_ended`, `sessions.stop.stop_session`). Chosen.
+3. **A bounded wait, then the same end**: adds a clock and a persisted start time per hold for no gain - a suspended
+   child of a suspended parent cannot become active before its parent resumes, so waiting longer keeps nothing more.
+
+### Decision
+1. **Resting child.** A child is *resting* when it is `suspended` and its parent is `suspended`, or `idle` on the same
+   VM (the switch pauses that parent first). `judge` reads the parent's state with the sessions of the VM
+   (`records.sessions_on`), and `Verdict.resting` lists such children; their `subagent` hold is reported as before.
+2. **Ended only when it frees the VM.** Like an idle main session (HOT-38 point 1), a resting child does not count
+   while the switch checks whether anything else keeps the VM (`Verdict.blocking(pausing=True)`). When nothing else
+   does, the switch pauses the idle main sessions, judges again, and ends the resting children through the new
+   optional retire hook `release` (`subagents/vm_retire.py`, `Turns.release`), then judges again. Nothing is ended
+   while another hold remains (a working session, an incomplete or impossible checkpoint, a child that works). On a VM
+   below the minimum guest stand a resting child no longer prevents `outgrown` (HOT-38 point 3).
+3. **The end.** `Turns.release` takes the child's own lock (an instruction is handed over under it) and checks again:
+   still `suspended` on this VM, parent `suspended`, its newest instruction's turn ended. Then `stop_session`, as
+   `subagent.stop` and a parent's end: `stopping`, the guest's `stop`, `stopped`; on a stopped VM `stopped` at once,
+   the VM is not started for it. A stop the guest does not confirm leaves it `stopping`, which keeps holding the VM
+   until the reconcile completes it. Logged `released child_session_id= parent_session_id= vm_id= stopped=` and
+   `vm.golden_released {vm_id, children, resting}`.
+4. **What the parent sees** at its next prompt: no new `subagent.finished` notice - the child was suspended only after
+   its last turn ended and was handled and pinged, and the end's ping carries the ID of that same instruction
+   (`final_ping_id`), which the guest recognises; `get_subagent_result` answers `stopped` with the last turn's
+   `final_text` and `instruction_id`; `subagent.instruct` is refused `not_found` and `subagent.stop` answers
+   `stopped`, as for any child that ended. Its result and everything it pushed through the platform stay. Lost are the
+   child's conversation and what only its own workspace held - the same as at a parent's end, accepted there since
+   ADR-088; a parent that needs the child again requests a new one.
+5. **Holds that stay.** A child that works or is `idle` (its own idle time suspends it first, never while an
+   instruction waits), one whose newest instruction has not ended, and a child whose parent works, is idle on another
+   VM or is unknown to the store hold the VM as before: the parent may instruct it any moment.
+6. **The bound.** Once every session of a VM rests, the VM moves within one pass of task `vm-pool` (60 s). A child
+   rests `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its last turn ended; its parent the same time after its own turn
+   (at once when it is idle on the VM that moves). A request by hand (`vm_switch`, `vm replace`) and the automatic
+   switch use the same path (`GoldenSwitch._switch`).
+7. **A stopped VM.** With this the holds of a stopped VM are those of sessions that can still run on it - a child of a
+   parent that works (it resumes on its own VM and restarts it, `stay=subagent`) - and the checkpoint holds of
+   sections 1 and HOT-24; a resting child no longer keeps a stopped VM, and it is ended without starting the VM.
+
+### Consequences
+- The VMs of the finding move in the pass after the update: their children rest with suspended parents.
+- No new contract field, hold reason or status value: the `subagent` hold is reported until the child ended.
+- Tests: the judgement and the switch with resting children on a stopped and a running VM (idle parent paused first),
+  the holds that stay (working or idle child, parent working, idle elsewhere or unknown, another hold), an end that
+  fails, an outgrown guest, the request by hand (`vm replace`) with a working child first, the retire hook, and the
+  end in the subagents area with what the parent reads afterwards.

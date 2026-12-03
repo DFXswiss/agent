@@ -22,7 +22,7 @@ from agent_runner.vm.records import VmRow
 
 from .conftest import STATE_ENV, FakeLimactl, install_binary
 from .guests import ORG, WG_A, WG_B, Harness
-from .test_golden_switch import Checkpoints, upgrades
+from .test_golden_switch import Checkpoints, child_of, upgrades
 from .test_lifecycle import settings, stop_vm_of
 
 
@@ -194,6 +194,33 @@ def test_a_request_for_a_vm_that_is_gone_ends_and_one_without_golden_waits(harne
         return await manager.replace_pass()
 
     assert harness.run(stopping) == []
+
+
+def test_a_requested_replacement_of_a_stopped_vm_ends_resting_children_and_waits_for_a_working_one(
+    harness: Harness,
+) -> None:
+    stopped = stop_vm_of(harness_with_golden(harness))
+    parent = harness.session(stopped.id, WG_A, "suspended")
+    resting = child_of(harness, stopped.id, parent)
+    working = child_of(harness, stopped.id, parent, "working")
+    hook = Checkpoints(harness)
+    request(harness, stopped.id)
+
+    assert replace(harness, hook) == []  # a child works: the request waits, nothing is ended for nothing
+    assert hook.released == []
+    assert harness.sql("SELECT vm_id FROM runner.vm_replace_request") == [{"vm_id": stopped.id}]
+
+    harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (working,))
+    calls = len(harness.fake.ops())
+    assert replace(harness, hook) == [stopped.id]
+    assert hook.released == [sorted([resting, working])]
+    ops = harness.fake.ops()[calls:]
+    assert ops.count("start") == 1 and ops.index("start") > ops.index("clone")  # only the new VM starts
+    assert hook.flushed == []  # the stopped VM never ran again for it
+    [new] = harness.live()
+    assert (new["golden_version"], new["state"]) == ("g1", "running")
+    assert harness.sql("SELECT * FROM runner.vm_replace_request") == []
+    assert ("vm.replaced", {"vm_id": stopped.id}) in harness.logs
 
 
 def harness_with_golden(harness: Harness) -> Harness:

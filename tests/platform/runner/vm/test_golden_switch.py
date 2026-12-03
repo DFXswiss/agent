@@ -38,6 +38,16 @@ class Checkpoints:
         self.times: dict[str, datetime | None] = {}
         self.pausable: set[str] = set()
         self.paused: list[list[str]] = []
+        self.kept: set[str] = set()
+        self.released: list[list[str]] = []
+
+    async def release(self, _context: Any, _row: VmRow, session_ids: list[str]) -> Mapping[str, bool]:
+        """The resting children not in `kept` become stopped (the end of the subagents area)."""
+        self.released.append(list(session_ids))
+        for sid in session_ids:
+            if sid not in self.kept:
+                self.harness.sql("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+        return {sid: sid not in self.kept for sid in session_ids}
 
     async def pause(self, _context: Any, _row: VmRow, session_ids: list[str]) -> Mapping[str, bool]:
         """The idle sessions of `pausable` become suspended (the guest's suspend of the prompts area)."""
@@ -63,7 +73,9 @@ class Checkpoints:
         return {sid: self.times[sid] for sid in session_ids if sid in self.times}
 
     def retire(self) -> Retire:
-        hook = RetireHook("test.ckpt", self.flush, self.pending, self.checkpoints, self.fallbacks, self.pause)
+        hook = RetireHook(
+            "test.ckpt", self.flush, self.pending, self.checkpoints, self.fallbacks, self.pause, self.release
+        )
         return Retire("ctx", [hook])
 
 
@@ -1148,6 +1160,167 @@ def test_a_non_callable_pause_hook_is_refused(monkeypatch: pytest.MonkeyPatch) -
         return False
 
     bad = RetireHook("x.bad", flush, pending, pause="nope")  # type: ignore[arg-type]
+    monkeypatch.setattr("agent_runner.vm.extensions.registry.discover", lambda *_args: [("x", [bad])])
+    with pytest.raises(RunnerError, match="registry_invalid"):
+        retire_hooks()
+
+
+# -- addendum PR-540: a resting child of a resting parent never pins its VM -------------------------------------------
+
+
+def child_of(harness: Harness, vm_id: str, parent: str, state: str = "suspended") -> str:
+    """A child session of `parent` on the VM `vm_id`."""
+    child = harness.session(vm_id, WG_A, state)
+    harness.sql("UPDATE runner.session SET depth = 1, parent_id = %s WHERE id = %s", (parent, child))
+    return child
+
+
+def state_of(harness: Harness, session: str) -> str:
+    return str(harness.sql("SELECT state FROM runner.session WHERE id = %s", (session,))[0]["state"])
+
+
+def test_a_stopped_vm_held_by_resting_children_of_a_resting_parent_moves_and_the_parent_resumes_there(
+    harness: Harness,
+) -> None:
+    old = outdated_stopped(harness)
+    parent = harness.session(old.id, WG_A, "suspended")
+    first = child_of(harness, old.id, parent)
+    second = child_of(harness, old.id, parent)
+    hook = Checkpoints(harness)
+    calls = len(harness.fake.ops())
+
+    assert run_pass(harness, hook) == [old.id]
+
+    assert hook.released == [sorted([first, second])]
+    ops = harness.fake.ops()[calls:]
+    assert ops.count("start") == 1 and ops.index("start") > ops.index("clone")  # only the new VM starts
+    assert hook.flushed == []  # the stopped VM never ran again to end its children
+    assert ("vm.golden_released", {"vm_id": old.id, "children": 2, "resting": 2}) in harness.logs
+    [new] = harness.live()
+    assert new["golden_version"] == "g2"
+    assert upgrades(harness, old.id)[-1] == {
+        "golden_version": "g2",
+        "golden_built_at": "2026-11-21T12:05:00.000Z",
+        "state": "switching",
+        "holds": [],
+        "sessions": [parent],
+    }
+    assert (state_of(harness, first), state_of(harness, second), state_of(harness, parent)) == (
+        "stopped",
+        "stopped",
+        "suspended",  # never ended: its next prompt resumes it
+    )
+    # the parent's next prompt chooses the new VM (`prompts.resume` names its old VM first)
+    chosen: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id]))
+    assert chosen.id == new["id"]
+
+
+def test_an_idle_parent_is_paused_first_then_its_resting_children_end(harness: Harness) -> None:
+    row = outdated_running(harness)
+    parent = harness.session(row.id, WG_A, "idle")
+    child = child_of(harness, row.id, parent)
+    hook = Checkpoints(harness)
+    hook.pausable.add(parent)
+    hook.reasons[parent] = "checkpoint_due"  # paused just now: the stop takes its checkpoint
+    hook.after_flush[parent] = None
+
+    assert run_pass(harness, hook) == [row.id]
+    assert (hook.paused, hook.released) == ([[parent]], [[child]])
+    assert hook.flushed == [(row.id, "running")]  # the final checkpoints, after the pause and the end
+    assert [item["golden_version"] for item in harness.live()] == ["g2"]
+    assert (state_of(harness, parent), state_of(harness, child)) == ("suspended", "stopped")
+
+
+@pytest.mark.parametrize(
+    "case", ["child_working", "child_idle", "parent_working", "parent_idle_elsewhere", "parent_unknown", "other_hold"]
+)
+def test_a_child_that_works_or_whose_parent_works_still_holds_and_nothing_is_ended_for_nothing(
+    harness: Harness, case: str
+) -> None:
+    old = outdated_stopped(harness)
+    parent = harness.session("vm-0000beef" if case.startswith("parent") else old.id, WG_A, "suspended")
+    if case == "parent_working":
+        harness.sql("UPDATE runner.session SET state = 'working' WHERE id = %s", (parent,))
+    if case == "parent_idle_elsewhere":
+        harness.sql("UPDATE runner.session SET state = 'idle' WHERE id = %s", (parent,))
+    child = child_of(harness, old.id, parent, {"child_working": "working", "child_idle": "idle"}.get(case, "suspended"))
+    if case == "parent_unknown":
+        harness.sql("DELETE FROM runner.session WHERE id = %s", (parent,))
+    holds = [{"reason": "subagent", "session_id": child, "since": "2026-11-21T12:00:00.000Z"}]
+    if case == "other_hold":
+        working = harness.session(old.id, WG_A, "working")
+        holds.append({"reason": "session_active", "session_id": working, "since": "2026-11-21T12:00:00.000Z"})
+    hook = Checkpoints(harness)
+    calls = len(harness.fake.ops())
+
+    assert run_pass(harness, hook) == []
+    assert hook.released == []
+    assert state_of(harness, child) != "stopped"
+    assert [item["id"] for item in harness.live()] == [old.id]
+    assert sorted(upgrades(harness, old.id)[-1]["holds"], key=lambda hold: hold["session_id"]) == sorted(
+        holds, key=lambda hold: hold["session_id"]
+    )
+    assert "start" not in harness.fake.ops()[calls:]
+
+
+def test_a_child_whose_end_fails_keeps_holding_the_vm(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    parent = harness.session(old.id, WG_A, "suspended")
+    child = child_of(harness, old.id, parent)
+    hook = Checkpoints(harness)
+    hook.kept.add(child)  # e.g. its parent resumed and instructed it meanwhile
+
+    assert run_pass(harness, hook) == []
+    assert hook.released == [[child]]
+    assert ("vm.golden_released", {"vm_id": old.id, "children": 0, "resting": 1}) in harness.logs
+    assert upgrades(harness, old.id)[-1]["holds"] == [
+        {"reason": "subagent", "session_id": child, "since": "2026-11-21T12:00:00.000Z"}
+    ]
+    assert [item["id"] for item in harness.live()] == [old.id]
+
+
+def test_a_vm_below_the_minimum_ends_resting_children_and_moves(harness: Harness) -> None:
+    old = outdated_old_guest(harness)
+    parent = harness.session(old.id, WG_A, "suspended")
+    child = child_of(harness, old.id, parent)
+    hook = Checkpoints(harness)
+    hook.reasons[parent] = "checkpoint_impossible"  # its guest has no export route
+    hook.times[parent] = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+
+    assert hot24_pass(harness, hook) == [old.id]  # no request by hand
+    assert hook.released == [[child]]
+    assert ("vm.guest_outgrown", {"vm_id": old.id, "golden_version": "g1", "sessions": 1}) in harness.logs
+
+
+def test_retire_release_asks_the_hooks_in_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    logs: list[tuple[str, dict[str, Any]]] = []
+
+    async def flush(_context: Any, _row: Any) -> None:
+        return None
+
+    async def pending(_context: Any, _row: Any) -> bool:
+        return False
+
+    async def boom(_context: Any, _row: Any, _ids: list[str]) -> Mapping[str, bool]:
+        raise RuntimeError("boom")
+
+    async def ends(_context: Any, _row: Any, ids: list[str]) -> Mapping[str, bool]:
+        return {sid: sid == "c1" for sid in ids}
+
+    async def pauses(_context: Any, _row: Any, ids: list[str]) -> Mapping[str, bool]:
+        return dict.fromkeys(ids, True)
+
+    row = VmRow(**{**_row_fields(), "id": "vm-0000000a"})
+    hooks = [
+        RetireHook("a.pause", flush, pending, pause=pauses),  # a pause is no end
+        RetireHook("b.boom", flush, pending, release=boom),
+        RetireHook("c.ends", flush, pending, release=ends),
+    ]
+    retire = Retire("ctx", hooks, lambda name, fields: logs.append((name, fields)))
+    assert asyncio.run(retire.release(row, ["c1", "c2"])) == {"c1": True, "c2": False}
+    assert logs == [("vm.retire_failed", {"vm_id": "vm-0000000a", "hook": "b.boom", "error": "RuntimeError"})]
+    assert asyncio.run(Retire().release(row, ["c1"])) == {"c1": False}
+    bad = RetireHook("x.bad", flush, pending, release="nope")  # type: ignore[arg-type]
     monkeypatch.setattr("agent_runner.vm.extensions.registry.discover", lambda *_args: [("x", [bad])])
     with pytest.raises(RunnerError, match="registry_invalid"):
         retire_hooks()

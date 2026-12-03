@@ -252,6 +252,33 @@ class Turns:
         stopped = await stop_session(self.env, child.id)
         self.c.line(f"parent_ended child_session_id={child.id} stopped={int(stopped)}")
 
+    async def release(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
+        """End the children of `child_ids` that rest with their parent on the VM `vm_id`, which moves (the retire hook
+        `release`, `vm.golden_switch`, ADR-093 addendum PR-540): True for a child that is `stopped` afterwards."""
+        found: dict[str, bool] = {}
+        for child_id in child_ids:
+            async with self.lock(child_id):  # an instruction is handed over under the same lock
+                found[child_id] = await self._release(vm_id, child_id)
+        self.c.wake()
+        return found
+
+    async def _release(self, vm_id: str, child_id: str) -> bool:
+        """Like the end by the parent's end (`parent_ended`), only for a child that is `suspended` on `vm_id` - its
+        last turn ended, was handled and pinged before it was suspended - whose parent is `suspended` and whose newest
+        instruction's turn ended (none waits)."""
+        async with store_session(self.env.db) as conn:
+            child = await records.get(conn, child_id)
+            parent = None if child is None or child.parent_id is None else await records.get(conn, child.parent_id)
+            newest = (await instructions.newest(conn, [child_id])).get(child_id)
+        if child is None or parent is None or child.vm_id != vm_id or child.state != "suspended":
+            return False
+        if parent.state != "suspended" or (newest is not None and newest.ended_at is None):
+            return False
+        stopped = await stop_session(self.env, child_id)
+        self.c.line(f"released child_session_id={child_id} parent_session_id={parent.id} vm_id={vm_id}"
+                    f" stopped={int(stopped)}")  # fmt: skip
+        return stopped
+
     async def final_ping_id(self, child: LocalSession) -> str | None:
         """The ping ID of a child's end: of its newest instruction; None without one (the former ID per child)."""
         async with store_session(self.env.db) as conn:

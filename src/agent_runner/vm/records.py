@@ -278,14 +278,19 @@ class SessionOnVm:
     id: str
     depth: int
     state: str
+    parent_id: str | None = None
+    parent_state: str | None = None
+    """The state of the parent of a child session (on any VM); None for a main session or an unknown parent."""
 
 
 async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
-    """The sessions on the VM that are not `stopped` or `failed`, in ID order."""
+    """The sessions on the VM that are not `stopped` or `failed`, in ID order, each child with its parent's state."""
     rows = await _rows(
         db,
-        "SELECT id::text AS id, depth, state FROM runner.session WHERE vm_id = %s"
-        " AND state NOT IN ('stopped', 'failed') ORDER BY id",
+        "SELECT s.id::text AS id, s.depth, s.state, s.parent_id::text AS parent_id,"
+        " p.state AS parent_state FROM runner.session s"
+        " LEFT JOIN runner.session p ON p.id = s.parent_id"
+        " WHERE s.vm_id = %s AND s.state NOT IN ('stopped', 'failed') ORDER BY s.id",
         (vm_id,),
     )
     return [SessionOnVm(**row) for row in rows]
