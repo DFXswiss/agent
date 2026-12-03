@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7) (in the form of
 [E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47), and the `via_agent` mark
 of a window prompt below are for the owner to confirm with the merge
+Changed 2026-12-03: the text log names every author by the name the web app shows (decision 5), never an agent's
+ID; the first use showed `member 01a23687` above the first prompt, the ID of the paired agent.
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -56,7 +58,9 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    the person may read can be opened (the hub's read check, `GET /v1/tasks/{task}`, comes first), also from another
    computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.** `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
-   (waiting up to 10 s per read), prints prompts with their author ("You" or the member's name), Claude's answers,
+   (waiting up to 10 s per read), prints prompts with their author by the name the web app shows (the verified profile names of the org: an agent
+   by the name of its person, for whom it writes; a device as `agent.dfx.swiss`; an ID only where no name is known),
+   Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.
    Control characters are removed before printing: a session's output must not act on the person's terminal. Every

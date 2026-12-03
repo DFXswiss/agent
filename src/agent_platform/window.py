@@ -22,10 +22,11 @@ network or a switched-off computer never stop, pause or change the session.
   Terminal window ends the window (`destroy-unattached`), not the task; a client that cannot attach creates nothing.
 - `window list`: the windows on this computer.
 - `window log TASK` / `window input TASK`: the two panes of a window (`open` starts them), the text log and the prompt
-  line. Both say in plain words what the person needs to know: the hub not reachable (and again reachable), the task
-  waiting for a place to run with its reason, starting, a start that is stuck, working, waiting for an answer,
-  finished its turn, failed, closed; a prompt that was not sent stays and is sent again with Enter on an empty line,
-  and a new text that replaces it says so.
+  line. The log names every author by the name the web app shows (`View.who`: an agent by its person, a device as
+  agent.dfx.swiss, an ID only without a name). Both say in plain words what the person needs to know: the hub not
+  reachable (and again reachable), the task waiting for a place to run with its reason, starting, a start that is
+  stuck, working, waiting for an answer, finished its turn, failed, closed; a prompt that was not sent stays and is
+  sent again with Enter on an empty line, and a new text that replaces it says so.
 
 The windows live on their own tmux server, `window` in the private directory of the local sessions
 (`localhost.socket_path`, 0700), named `w-<task_id>`. Nothing of the screen is read or recorded (E-46): the panes print
@@ -58,6 +59,7 @@ from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.crypto.log.state import AGENT, DEVICE, USER
 
 COMMAND_FILE = "DFX Cloud Task.command"
 COMMAND_TEXT = (
@@ -308,23 +310,38 @@ def window_list(local: localcmd.Local) -> dict[str, Any]:
 
 @dataclass
 class View:
-    """What the text log of one task needs to show its events: the reader's user, the members' names and the types
-    of the operations seen so far."""
+    """What the text log of one task needs to show its events: the members' names, who each author of the org is and
+    the types of the operations seen so far."""
 
     account: Account
     org: str
     names: dict[str, str] | None = None
+    principals: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    """`author -> (kind, parent)` of the verified org log: `user`, `agent` (with its user) or `device`."""
     operations: dict[str, str] = field(default_factory=dict)
 
     def who(self, author: str) -> str:
-        if author == self.account.user_id:
-            return "You"
+        """The author's name from the same source as the web app (`web/src/ui/names/names.tsx`: the verified profile
+        names of the org, `Account.names`), also for the reader: an agent writes for its person and is named by that
+        person's name, a device by the platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID
+        only where no name is known: `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
         if self.names is None:
             try:
-                self.names = self.account.names(self.org).members
+                self.names = dict(self.account.names(self.org).members)
+                state = self.account.org_log(self.org).state
+                self.principals = {p.id: (p.kind, p.parent) for p in state.principals.values()}
             except PlatformError:
                 self.names = {}
-        return clean(self.names.get(author) or f"member {author[:8]}")
+        kind, parent = self.principals.get(author, (None, None))
+        if kind == DEVICE:
+            return HUB
+        person = parent if kind == AGENT and parent else author
+        name = self.names.get(person)
+        if name:
+            return clean(name)
+        if kind == AGENT:
+            return f"agent of member {person[:8]}" if parent else f"agent {author[:8]}"
+        return f"member {author[:8]}" if kind == USER else f"author {author[:8]}"
 
 
 def _line(when: str, text: str) -> str:

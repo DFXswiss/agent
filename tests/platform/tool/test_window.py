@@ -351,7 +351,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert result["rounds"] == 2
     assert text.startswith(f"Task {task} on agent.dfx.swiss. The session runs there")
     lines = [
-        "] You wrote:\nFix the login bug\n",
+        "] Ada wrote:\nFix the login bug\n",  # the name, as in the web app, also for the reader
         "] Claude:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
         "]   Read a.py\n",
         "]   Edit b.py - FAILED: no such file\n",
@@ -367,7 +367,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
         "] ! the session reported an error: gateway_route\n",
         "]   work VM exec running pytest\n",
         "]   work VM created wvm-00000001\n",
-        "] You wrote:\nUse PostgreSQL.\n",
+        "] Ada wrote:\nUse PostgreSQL.\n",
     ]
     positions = [text.find(line) for line in lines]
     assert -1 not in positions, [line for line, at in zip(lines, positions, strict=True) if at < 0]
@@ -390,15 +390,16 @@ def test_log_names_other_people_and_what_it_cannot_open(
     mac = Mac(tmp_path)
     window.window_log(signed_in(other), mac.make(), task, rounds=1)
     assert "wrote:\nWritten by the owner" in mac.text()
+    assert "Ada wrote:\nWritten by the owner" in mac.text()
     assert "You wrote" not in mac.text()
     view = window.View(signed_in(other), org)
-    assert view.who(bob.id) == "You"
+    assert view.who(bob.id) == "Bob"  # the reader by name, as the web app's chat names every author
     unknown = uuid7()
-    assert view.who(unknown) == f"member {unknown[:8]}"
-    assert view.who(account.id) not in ("You", f"member {account.id[:8]}")  # the names read once, the owner's name
-    # names that cannot be read: the member's short ID
+    assert view.who(unknown) == f"author {unknown[:8]}"  # nobody of the org: only then an ID
+    assert view.who(account.id) == "Ada"
+    # names that cannot be read: the author's short ID
     broken = window.View(signed_in(other), uuid7())
-    assert broken.who(account.id) == f"member {account.id[:8]}"
+    assert broken.who(account.id) == f"author {account.id[:8]}"
     assert window.render(view, {"kind": "prompt", "ts": "", "locked": True}) == (
         "[] (a prompt this computer cannot open: the workgroup key is missing here)\n"
     )
@@ -406,7 +407,7 @@ def test_log_names_other_people_and_what_it_cannot_open(
              "body": {"text": "See the file.", "attachments": [{"object": "x"}]}}  # fmt: skip
     shown = window.render(view, files)
     when = window.clock("2026-12-02T10:00:00.000Z")  # the computer's local time, as the window's own lines
-    assert shown == f"\n[{when}] You wrote (1 file(s) attached, see the browser):\nSee the file.\n\n"
+    assert shown == f"\n[{when}] Bob wrote (1 file(s) attached, see the browser):\nSee the file.\n\n"
 
 
 def test_times_are_the_local_time_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -826,3 +827,51 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     assert f"/v1/tasks/{task}/prompts" in writes
     assert tool.run("task", "prompt", "--task", task, "--text", "Still there?")[0] == 0
     assert chat(tool, task)[-1] == "Still there?"
+
+
+@dataclass
+class Org:
+    """What `View.who` reads of an organization: the verified members' names and the principals of its log."""
+
+    members: dict[str, str]
+    principals: list[tuple[str, str, str | None]]
+    calls: list[str] = field(default_factory=list)
+
+    def names(self, org: str) -> Any:
+        self.calls.append(org)
+        return argparse.Namespace(members=self.members)
+
+    def org_log(self, org: str) -> Any:
+        found = [argparse.Namespace(id=id_, kind=kind, parent=parent) for id_, kind, parent in self.principals]
+        return argparse.Namespace(state=argparse.Namespace(principals={item.id: item for item in found}))
+
+
+def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_by_its_name() -> None:
+    """The first prompt of a window's task is written by the agent the person paired on the Mac: the window names the
+    person, as the web app does, never the agent's ID; a device writes for the platform. An ID only without a name."""
+    person, agent, device, unnamed, orphan, nameless_agent = (uuid7() for _ in range(6))
+    org = Org(
+        {person: "TaprootFreak"},
+        [
+            (person, "user", None),
+            (agent, "agent", person),
+            (device, "device", None),
+            (unnamed, "user", None),
+            (nameless_agent, "agent", unnamed),
+            (orphan, "agent", None),
+        ],
+    )
+    view = window.View(org, "org")  # type: ignore[arg-type]
+    assert view.who(agent) == "TaprootFreak"
+    assert view.who(person) == "TaprootFreak"
+    assert view.who(device) == "agent.dfx.swiss"
+    assert view.who(unnamed) == f"member {unnamed[:8]}"
+    assert view.who(nameless_agent) == f"agent of member {unnamed[:8]}"
+    assert view.who(orphan) == f"agent {orphan[:8]}"
+    stranger = uuid7()
+    assert view.who(stranger) == f"author {stranger[:8]}"
+    assert org.calls == ["org"]  # the names are read once per window
+    prompt = {"kind": "prompt", "ts": "2026-12-03T07:50:00.000Z", "author": agent, "body": {"text": "Fix the login."}}
+    shown = window.render(view, prompt)
+    assert "TaprootFreak wrote:\nFix the login." in shown
+    assert agent[:8] not in shown
