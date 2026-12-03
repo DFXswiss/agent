@@ -316,18 +316,24 @@ class View:
     account: Account
     org: str
     names: dict[str, str] | None = None
+    provisional: set[str] = field(default_factory=set)
+    """Members whose shown name is not their own (an admin gave it, or the invitation, ADR-073)."""
     principals: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     """`author -> (kind, parent)` of the verified org log: `user`, `agent` (with its user) or `device`."""
     operations: dict[str, str] = field(default_factory=dict)
 
     def who(self, author: str) -> str:
-        """The author's name from the same source as the web app (`web/src/ui/names/names.tsx`: the verified profile
-        names of the org, `Account.names`), also for the reader: an agent writes for its person and is named by that
-        person's name, a device by the platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID
-        only where no name is known: `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
+        """The author's name from the same source as the web app (`web/src/ui/names/names.tsx` `personName`: the
+        verified profile names of the org, `Account.names`), also for the reader: an agent writes for its person and is
+        named by that person's name - the person's own, else the one the agent wrote for its person (an agent with its
+        own identity writes the profile under its own ID) -; a name an admin gave is marked `(provisional)` as in the
+        web app; a device is the platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID only
+        where no name is known: `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
         if self.names is None:
             try:
-                self.names = dict(self.account.names(self.org).members)
+                found = self.account.names(self.org)
+                self.names = dict(found.members)
+                self.provisional = {key for key, source in found.sources.items() if source.get("source") != "own"}
                 state = self.account.org_log(self.org).state
                 self.principals = {p.id: (p.kind, p.parent) for p in state.principals.values()}
             except PlatformError:
@@ -336,9 +342,10 @@ class View:
         if kind == DEVICE:
             return HUB
         person = parent if kind == AGENT and parent else author
-        name = self.names.get(person)
-        if name:
-            return clean(name)
+        for named in (person, author):
+            name = self.names.get(named)
+            if name:
+                return clean(f"{name} (provisional)" if named in self.provisional else name)
         if kind == AGENT:
             return f"agent of member {person[:8]}" if parent else f"agent {author[:8]}"
         return f"member {author[:8]}" if kind == USER else f"author {author[:8]}"

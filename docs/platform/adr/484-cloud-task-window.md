@@ -33,7 +33,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    VM with the platform harness, hooks, model gateway, subscriptions, billing, GitHub operations, checkpoints, working
    modes (none on by itself), end and close. The hub cannot tell the task from one created with `task create` (both
    come from the agent tool), and a prompt from the window is the same `prompt` event on the same route as one from
-   the browser: signed by the person, queued by the same queue, and marked `via_agent` by the hub as every prompt of
+   the browser: signed by the person's agent tool on this computer (as itself when the agent has its own identity, else
+   with the person's identity), queued by the same queue, and marked `via_agent` by the hub as every prompt of
    the person's agent tool (see "What this changes"). There is no other path into the session.
 2. **The program.** `window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
    `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once as for `local install`.
@@ -59,7 +60,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.** `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
    (waiting up to 10 s per read), prints prompts with their author by the name the web app shows (the verified profile names of the org: an agent
-   by the name of its person, for whom it writes; a device as `agent.dfx.swiss`; an ID only where no name is known),
+   by the name of its person, for whom it writes - the person's own, else the one the agent wrote under its own ID; a
+   name an admin gave marked "(provisional)"; a device as `agent.dfx.swiss`; an ID only where no name is known),
    Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.
@@ -104,8 +106,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 - **The record of a window prompt** ([E-49](../KONZEPT.md#e-49)): the window is the person's agent tool, and the hub
   marks every prompt that comes through the person's agent as `via_agent` (`agent_hub/tasks/service.py`,
   `agent_hub/sessions/prompts.py`): the queue shows it, and the session's sender line says that the hub reports it came
-  through their agent. Author, rights, queue and effect are those of a browser prompt (E-49 allows showing that an
-  action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
+  through their agent. Rights, queue and effect are those of a browser prompt, the author is the person or the
+  person's agent (E-49 allows showing that an action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
   needs a change at the hub, which this decision does not make.
 - **[E-47](../KONZEPT.md#e-47)**'s sentence "Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert"
   holds for §10, and for §6 Punkt 7 only with the widening above. **For the owner to confirm with the merge** together

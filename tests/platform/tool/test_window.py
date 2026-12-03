@@ -393,7 +393,7 @@ def test_log_names_other_people_and_what_it_cannot_open(
     assert "Ada wrote:\nWritten by the owner" in mac.text()
     assert "You wrote" not in mac.text()
     view = window.View(signed_in(other), org)
-    assert view.who(bob.id) == "Bob"  # the reader by name, as the web app's chat names every author
+    assert view.who(bob.id) == "Bob"  # the reader by name too (the owner's rule for the window: no "You")
     unknown = uuid7()
     assert view.who(unknown) == f"author {unknown[:8]}"  # nobody of the org: only then an ID
     assert view.who(account.id) == "Ada"
@@ -835,11 +835,13 @@ class Org:
 
     members: dict[str, str]
     principals: list[tuple[str, str, str | None]]
+    sources: dict[str, dict[str, str | None]] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
 
     def names(self, org: str) -> Any:
         self.calls.append(org)
-        return argparse.Namespace(members=self.members)
+        sources = {member: self.sources.get(member, {"source": "own", "by": None}) for member in self.members}
+        return argparse.Namespace(members=self.members, sources=sources)
 
     def org_log(self, org: str) -> Any:
         found = [argparse.Namespace(id=id_, kind=kind, parent=parent) for id_, kind, parent in self.principals]
@@ -850,8 +852,11 @@ def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_
     """The first prompt of a window's task is written by the agent the person paired on the Mac: the window names the
     person, as the web app does, never the agent's ID; a device writes for the platform. An ID only without a name."""
     person, agent, device, unnamed, orphan, nameless_agent = (uuid7() for _ in range(6))
+    given, own_agent, its_person = (uuid7() for _ in range(3))
     org = Org(
-        {person: "TaprootFreak"},
+        # an admin gave `given` its name; `own_agent` (an agent with its own identity) wrote its person's name under
+        # its own ID, as `org create --display-name` does there
+        {person: "TaprootFreak", given: "Grace", own_agent: "Ada Lovelace"},
         [
             (person, "user", None),
             (agent, "agent", person),
@@ -859,7 +864,11 @@ def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_
             (unnamed, "user", None),
             (nameless_agent, "agent", unnamed),
             (orphan, "agent", None),
+            (given, "user", None),
+            (its_person, "user", None),
+            (own_agent, "agent", its_person),
         ],
+        {given: {"source": "admin", "by": person}},
     )
     view = window.View(org, "org")  # type: ignore[arg-type]
     assert view.who(agent) == "TaprootFreak"
@@ -868,6 +877,8 @@ def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_
     assert view.who(unnamed) == f"member {unnamed[:8]}"
     assert view.who(nameless_agent) == f"agent of member {unnamed[:8]}"
     assert view.who(orphan) == f"agent {orphan[:8]}"
+    assert view.who(given) == "Grace (provisional)"  # as the web app marks a name an admin gave (ADR-073)
+    assert view.who(own_agent) == "Ada Lovelace"
     stranger = uuid7()
     assert view.who(stranger) == f"author {stranger[:8]}"
     assert org.calls == ["org"]  # the names are read once per window
