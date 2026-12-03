@@ -336,49 +336,39 @@ const isPrompt = (item: TimelineItem, withdrawn: ReadonlySet<string>): boolean =
   PROMPTS.has(item.kind) && (item.eventId === undefined || !withdrawn.has(item.eventId));
 
 /**
- * The timeline with every prompt that was written while a turn of Claude Code ran (a queued one, delivered after it)
- * moved to where Claude Code shows it once sent: right after the last answer of the turn before its own. Claude Code
- * numbers its turns by the prompts it received, in order (`session.output` `turn`), and the platform delivers waiting
- * prompts in order; so the prompts between two answers take the next turns that no prompt took yet, in order – a
- * prompt before the first answer of turn `n` at the earliest the turn `n` minus the number of those prompts plus one –
- * and only a prompt whose turn comes after the answers around it moves. A withdrawn prompt (`withdrawn`, event IDs)
- * takes no turn and stays where it was written. Without turn numbers nothing moves.
+ * The timeline with every prompt that stands between two answers of the same turn of Claude Code (`session.output`
+ * `turn`) moved right after the last answer of that turn, where Claude Code shows a queued message once it is sent:
+ * such a prompt was written while the turn ran, since a prompt that started a turn is followed by answers of a later
+ * one. Every other prompt stays where it was written – also one written during a turn before that turn's first answer,
+ * which the timeline cannot tell from the turn's own prompt (a failed start's retry, a refused prompt and paging make
+ * counting prompts unreliable). A withdrawn prompt (`withdrawn`, event IDs) stays where it was written. Without turn
+ * numbers nothing moves; a second pass changes nothing.
  */
 export function deliveredOrder(
   items: readonly TimelineItem[],
   withdrawn: ReadonlySet<string> = new Set(),
 ): TimelineItem[] {
+  const key = (answer: AnswerTurn): string => `${answer.session} ${answer.turn}`;
   const lastAnswer = new Map<string, number>();
-  items.forEach((item, index) => {
-    const answer = answerTurn(item);
-    if (answer !== null) lastAnswer.set(`${answer.session} ${answer.turn}`, index);
-  });
-  // the turn each prompt took, by its index
-  const taken = new Map<number, AnswerTurn>();
-  const latest = new Map<string, number>();
-  let waiting: number[] = [];
-  let previous: AnswerTurn | null = null;
-  items.forEach((item, index) => {
-    if (isPrompt(item, withdrawn)) waiting.push(index);
-    const answer = answerTurn(item);
-    if (answer === null) return;
-    const known = previous !== null && previous.session === answer.session;
-    const first = known ? Math.max(previous!.turn, latest.get(answer.session)!) + 1 : answer.turn - waiting.length + 1;
-    waiting.forEach((at, offset) => taken.set(at, { session: answer.session, turn: Math.max(1, first) + offset }));
-    latest.set(
-      answer.session,
-      Math.max(answer.turn, latest.get(answer.session) ?? 0, Math.max(1, first) + waiting.length - 1),
-    );
-    waiting = [];
-    previous = answer;
-  });
+  const nextAnswer: (string | null)[] = new Array<string | null>(items.length).fill(null);
+  let following: string | null = null;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const answer = answerTurn(items[index]!);
+    if (answer !== null && !lastAnswer.has(key(answer))) lastAnswer.set(key(answer), index);
+    nextAnswer[index] = following;
+    if (answer !== null) following = key(answer);
+  }
   const out: TimelineItem[] = [];
   const moved = new Map<number, TimelineItem[]>();
+  let previous: string | null = null;
   items.forEach((item, index) => {
-    const turn = taken.get(index);
-    const until = turn === undefined ? undefined : lastAnswer.get(`${turn.session} ${turn.turn - 1}`);
-    if (until !== undefined && until > index) moved.set(until, [...(moved.get(until) ?? []), item]);
-    else out.push(item, ...(moved.get(index) ?? []));
+    const answer = answerTurn(item);
+    if (answer !== null) previous = key(answer);
+    const next = nextAnswer[index]!;
+    if (isPrompt(item, withdrawn) && previous !== null && previous === next) {
+      const until = lastAnswer.get(next)!;
+      moved.set(until, [...(moved.get(until) ?? []), item]);
+    } else out.push(item, ...(moved.get(index) ?? []));
   });
   return out;
 }

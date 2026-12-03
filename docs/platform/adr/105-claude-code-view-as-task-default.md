@@ -151,14 +151,15 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   opens a run, Ctrl+O switches the detailed transcript as in Claude Code. Each finished turn ends with "✻ Worked for
   12s · done 21:22", measured from its prompt to the end of the main session's own last work in it (platform events
   that come later, such as a work VM stopped for idleness, and a platform subagent's work, which runs on as a session of
-  its own, do not count). A prompt written while a turn ran stands, once
-  delivered, where Claude Code shows it: right after the last answer of the turn before its own (`deliveredOrder`).
-  Claude Code numbers its turns by the prompts it received, in order (`session.output` `turn`), and the platform
-  delivers waiting prompts in order, so the prompts between two answers take the next turns no prompt took yet; its
-  turn counts from the end of the one it waited for. A withdrawn prompt takes no turn and stays where it was written;
-  the tab knows it from the task's queue (`GET /v1/tasks/{task}/queue`), so until that queue is read – or when the read
-  fails – a withdrawn prompt counts as a turn's start, wherever it stands, and a later prompt can then be drawn below
-  its own answer; the order corrects itself once the queue is known. A tool call after a
+  its own, do not count). A prompt that stands between two answers of the same
+  turn of Claude Code (`session.output` `turn`) was written while that turn ran; once delivered it stands right after
+  the turn's last answer, where Claude Code shows it (`deliveredOrder`), and its turn counts from the end of the one it
+  waited for. Every other prompt stays where it was written: a prompt written during a turn before that turn's first
+  answer cannot be told from the turn's own prompt (a failed start's retry, a refused prompt and paging make counting
+  prompts unreliable), so it splits that turn's line; several prompts written during one turn all stand after it, and
+  the turn lines after them count from the last of them. A withdrawn prompt starts no turn and stays where it was
+  written (the tab knows it from the task's queue, `GET /v1/tasks/{task}/queue`; until that queue is read it is drawn
+  like the other prompts). A tool call after a
   turn's last answer and before the next prompt's first answer counts to the next turn: the timeline cannot tell it
   from that turn's start, and Claude Code ends a turn with an answer. While the session works the spinner line, counted from the start of the running turn, stands above
   the input; the lines above the input take at most 40 % of the height and scroll on their own, so a long queued

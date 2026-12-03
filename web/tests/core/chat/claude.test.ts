@@ -393,21 +393,25 @@ describe('turns', () => {
     expect(turnSince(items, gone)).toBe(a2.at);
     expect(turnSince([first, a1])).toBe(first.at);
     expect(turnSince([a1])).toBeNull();
-    // a turn that begins with tool calls: a prompt written before its first answer waits for it as well
-    const startsWithTools = [first, read, queued, call('Bash'), a1, b1];
-    expect(deliveredOrder(startsWithTools)).toEqual([first, read, startsWithTools[3], a1, queued, b1]);
     // the turn's own prompt on an earlier page: a prompt between two answers of the turn still waited for it
     expect(deliveredOrder([a1, queued, a2, b1])).toEqual([a1, a2, queued, b1]);
-    // two prompts written during turn 1: each stands before its own turn, in order
+    // two prompts written during turn 1 both stand after it, in order
     const third = item('prompt', { eventId: 'p4' });
     const c1 = answer(3);
-    expect(deliveredOrder([first, a1, queued, third, a2, b1, c1])).toEqual([first, a1, a2, queued, b1, third, c1]);
-    // a turn without an answer (interrupted with Esc): the next prompt started the next turn and stays
+    expect(deliveredOrder([first, a1, queued, third, a2, b1, c1])).toEqual([first, a1, a2, queued, third, b1, c1]);
+    // a prompt before a turn's first answer stays where it was written: the timeline cannot tell it from the turn's
+    // own prompt – a turn that begins with tool calls, a turn without an answer (interrupted), a failed start retried
+    const startsWithTools = [first, read, queued, call('Bash'), a1, b1];
+    expect(deliveredOrder(startsWithTools)).toEqual(startsWithTools);
     const interrupted = call('Bash', true);
     expect(deliveredOrder([first, interrupted, queued, b1])).toEqual([first, interrupted, queued, b1]);
-    // a withdrawn prompt after a turn's last answer claims no turn: the next prompt starts it
+    const failed = item('session.status', { body: { state: 'failed' } });
+    const retried = [first, failed, queued, read, answer(1, { sessionId: 'retry' }), answer(1, { sessionId: 'retry' })];
+    expect(deliveredOrder(retried)).toEqual(retried);
+    // a prompt after a turn's last answer stays: a withdrawn one before it, or a refused one, takes nothing from it
     expect(deliveredOrder([first, a1, withdrawn, queued, b1], gone)).toEqual([first, a1, withdrawn, queued, b1]);
-    // a prompt that already stands after the last answer of the turn before its own stays where it is
+    const refused = item('prompt', { eventId: 'p5' });
+    expect(deliveredOrder([first, a1, refused, queued, b1, c1])).toEqual([first, a1, refused, queued, b1, c1]);
     expect(deliveredOrder([first, b1, queued, c1])).toEqual([first, b1, queued, c1]);
     // without turn numbers, after a turn's last answer, and for a subagent's answers nothing moves
     const plain = [first, item('session.output'), queued, item('session.output')];
