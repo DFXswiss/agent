@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -291,13 +291,17 @@ def test_a_device_with_waiting_work_vms_reports_their_ram_as_taken(harness: Harn
 
     async def body(manager: VmManager) -> list[int]:
         admission = manager.env.admission
-        found = [(await manager.report())["memory_free_mib"]]
+
+        async def free() -> int:
+            return int(cast(int, (await manager.report())["memory_free_mib"]))
+
+        found = [await free()]
         await admission.refused("session", 8192)
-        found.append((await manager.report())["memory_free_mib"])
+        found.append(await free())
         async with admission.waits("work", 2 * 8400):
-            found.append((await manager.report())["memory_free_mib"])
+            found.append(await free())
             async with admission.waits("work", 1_000_000):
-                found.append((await manager.report())["memory_free_mib"])
+                found.append(await free())
         return found
 
     free, with_hold, queued, overfull = harness.run(rows_only(body), reconcile=False)
