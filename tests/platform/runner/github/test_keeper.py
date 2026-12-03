@@ -27,11 +27,15 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, merge_prep, signing, snapshot, tasks
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts.resume import RESUMED
 
 from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, FilesGuest, run10
+from .test_fork import FORK, READER, reader_world
+from .test_fork import SUMMARY as FORK_SUMMARY
+from .test_fork import advance as fork_advance
 from .test_merge_base import APP, advance, files_of, repo, root_of, world
 
 
@@ -489,6 +493,111 @@ def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
+    """An idle main session whose pull request comes from the identity's fork (HOT-33), opened through the real
+    operations: branch, commit and push in the fork, the pull request in the repository."""
+    sid = await r.session()
+    assert (await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})).state == (
+        "succeeded"
+    )
+    assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "main"})).state == "succeeded"
+    (r.guest.work(sid) / "repos" / "octo-org" / "hello" / APP).write_text("x = 2\n")
+    committed = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
+    assert committed.state == "succeeded", committed.answer
+    sha = str(committed.result["commit_sha"])
+    assert (await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})).state == "succeeded"
+    params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": FORK_SUMMARY}
+    made = await r.run(sid, "github.create_pull_request", params)
+    assert made.state == "succeeded", made.answer
+    assert made.result["fork"] == FORK
+    await state(r, sid, "idle")
+    return sid, Deliverer(r.ok.kit.session_env), keeper.Candidate(sid, REPO, int(made.result["number"]), FORK)
+
+
+@pytest.mark.parametrize("session_state", ["idle", "suspended"])
+def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_state: str
+) -> None:
+    """ADR-497 step 7: the task of a pull request from a fork is told - and woken - once GitHub reports that it
+    conflicts, also while it is idle or suspended; a clean one, and the same base tip again, tell nothing."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer, watched = await fork_pull(r)
+        async with r.ok.env.pool.connection() as conn:
+            assert watched in await keeper.candidates(conn)
+        assert await keeper.keep(deliverer, watched) is None  # it merges: nothing to tell
+        fork_advance(github, REPO, "main", {APP: "x = 3\n"})  # the base takes a change of the same line
+        await state(r, sid, session_state)
+        deliverer.answer = RESUMED
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)  # a prompt of a person came first, say
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        assert files.prompts == []
+        monkeypatch.setattr(keeper, "notify", notify)
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT  # retried in the next round
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, keeper.LINE)
+        assert f"GitHub reports that pull request #{watched.number} ({REPO}) from the fork {FORK}" in text
+        assert f"github.rebase of the branch work onto main (repo {FORK})" in text
+        assert "never wait for main to stop moving" in text
+        assert deliverer.resumed == ([sid] if session_state == "suspended" else [])
+        assert await keeper.keep(deliverer, watched) is None  # told for this base tip
+        assert len(files.prompts) == 1
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT outcome, conflicts, notified_at IS NOT NULL FROM runner.branch_keeper")
+            assert await cur.fetchall() == [("conflict", [], True)]
+        fork_advance(github, REPO, "main", {"docs/later.md": "later\n"})  # a new tip that still conflicts
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
+def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_session_alone(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        _sid, deliverer, watched = await fork_pull(r)
+        fork_advance(github, REPO, "main", {APP: "x = 3\n"})
+        monkeypatch.setattr(credit, "deferred", lambda *_args: True)
+        assert await keeper.keep(deliverer, watched) is None  # told in the first round after the pause
+        monkeypatch.undo()
+        monkeypatch.setattr(keeper.merge_base, "_tip", raising_tip)
+        assert await keeper.keep(deliverer, watched) is None  # the base cannot be read now: the next round
+        monkeypatch.undo()
+        monkeypatch.setattr(keeper.GitHubClient, "low", lambda _self: True)
+        with pytest.raises(keeper.Skip, match="quota_low"):
+            await keeper.keep(deliverer, watched)
+        monkeypatch.undo()
+
+        async def bad_base(*_args: Any) -> dict[str, Any]:
+            head = {"ref": "work", "sha": "a" * 40}
+            return {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
+
+        monkeypatch.setattr(keeper.pulls, "read_pull", bad_base)
+        with pytest.raises(type(keeper.ops.invalid())):  # an answer of GitHub that cannot be read
+            await keeper.keep(deliverer, watched)
+        monkeypatch.undo()
+        held = repo(github)
+        held.pulls[watched.number].state = "closed"
+        assert await keeper.keep(deliverer, watched) is None
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
+async def raising_tip(*_args: Any) -> str:
+    raise CheckFailed("not_found")
+
+
 def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
     advance(github, "main", {"docs/new.md": "new\n"})
@@ -496,9 +605,10 @@ def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
-        await opened(r, sid, 2, fork={"repo": "someone/hello"})  # a fork's pull request is never a candidate
+        await opened(r, sid, 2, fork={"repo": "someone/hello"})  # no fork's name: not a candidate
+        await opened(r, sid, 3, fork="someone/hello")  # a pull request from a fork is watched (step 7)
         async with r.ok.env.pool.connection() as conn:
-            assert await keeper.candidates(conn) == [item(sid)]
+            assert await keeper.candidates(conn) == [item(sid), keeper.Candidate(sid, REPO, 3, "someone/hello")]
             await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
         with pytest.raises(keeper.Skip, match="no_actor"):
             await keeper.keep(deliverer, item(sid))

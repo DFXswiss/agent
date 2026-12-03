@@ -67,6 +67,12 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   Catching up with the base fixes no finding: a `findings` notice that could not be handed over is told late unless
   the branch fixed its findings meanwhile. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.
+- **A pull request from the identity's fork** (step 7, `keeper.watch`): the keeper never merges into a fork, so before
+  this nothing told such a task of a conflict. Every round reads GitHub's `mergeable` of the pull request; when GitHub
+  reports that it no longer merges, the row `conflict` is written for the base tip and the notice - naming
+  `github.rebase` with the fork, since `github.merge_base` does not take a fork - is handed over, once per base tip,
+  retried while it could not be handed over, waking a suspended session. A task is told of a conflict this way whether
+  it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the
   full suite runs on the finished change, never "once the base stands still".
