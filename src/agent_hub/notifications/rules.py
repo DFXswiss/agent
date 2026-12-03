@@ -54,6 +54,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   transaction; `ref` = the entry, nothing for an entry sent with `notify:true`, which notifies every reader already)
   and the close of the task (`ref` = `completed`, `created_at` = the close) reach the owner and the assignee except
   the author or closer (the user of an agent), each only while it reads the task's workgroup, once per reference.
+- `task.cost` (`cost_rule`, from the job of `agent_hub.consumption.warning`): to the task owner (while the owner reads
+  the task's workgroup) when the task's USD equivalent or its model requests reached the organization's threshold, once
+  per task, measure and threshold (`ref` = `usd:<micro-USD>` or `requests:<count>`); `created_at` = the hub time of the
+  check. It only informs.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -93,6 +97,7 @@ TASK_ATTENTION = "task.attention"
 INVITE_ACCEPTED, ROTATION_REQUIRED = "invite.accepted", "rotation.required"
 MODEL_SWITCHED = "model.switched"
 WAITING_FOR_DEVICE = "prompt.waiting_for_device"
+TASK_COST = "task.cost"
 IDLE_AFTER = timedelta(seconds=10)
 PERSON_OF_AUTHOR = "COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = e.author_id), e.author_id)"
 """SQL of the person of an event `e`: the user of an agent author, else the author (as `acting_user`)."""
@@ -419,6 +424,20 @@ def switch_rule(connection: Connection, task_id: UUID, detail: dict[str, Any], n
         return []
     ref = f"{detail['from_access']}:{detail['to_access']}:{detail['until'] or ''}"
     return _write(connection, task[2], MODEL_SWITCHED, now, org_id=task[0], wg_id=task[1], task_id=task_id, ref=ref)
+
+
+def cost_rule(connection: Connection, task_id: UUID, ref: str, now: datetime) -> list[Notification]:
+    """`task.cost` to the task owner (module docstring), once per task and `ref` (`<measure>:<threshold>`)."""
+    task = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    if task is None or not _wg_reader(connection, task[1], task[2]):
+        return []
+    told = connection.execute(
+        "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND task_id = %s AND ref = %s",
+        (task[2], TASK_COST, task_id, ref),
+    ).fetchone()
+    if told is not None:
+        return []
+    return _write(connection, task[2], TASK_COST, now, org_id=task[0], wg_id=task[1], task_id=task_id, ref=ref)
 
 
 def waiting_rule(connection: Connection, event_ids: Iterable[str], now: datetime) -> list[Notification]:

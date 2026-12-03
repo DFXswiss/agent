@@ -675,6 +675,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("thinking_tokens", BI),
         ("cost_micro_usd", BI),
     ],
+    # the cost warning thresholds of an organization (migration 0075_task_cost_warning)
+    "org_cost_warning": [
+        ("org_id", U),
+        ("usd_micro", BI),
+        ("requests", BI),
+        ("updated_at", TS),
+        ("updated_by", U),
+    ],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
@@ -1246,6 +1254,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
+        ("usage_counter", "(updated_at)"),  # migration 0075_task_cost_warning
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1339,6 +1348,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "task.cost",  # migration 0075_task_cost_warning
             ],
         ),
         (

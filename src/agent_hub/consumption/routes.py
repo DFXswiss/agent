@@ -7,6 +7,12 @@
   (`agent_hub.consumption.prices`): every entry with its source, newest valid-from first, and per resource the entry
   in force now. The list is the platform's, the same for every organization; an admin of any organization reads it.
   Read-logged (`read.org.market_prices`). The operator changes it with `agent-hub consumption price add`.
+- `GET /v1/orgs/{org}/cost-warning` (`org:member`): the thresholds of the cost warning in force for the organization
+  (`agent_hub.consumption.warning`), each with whether it is the platform's default. Read-logged
+  (`read.org.cost_warning`).
+- `PUT /v1/orgs/{org}/cost-warning` (`org:admin`): `{usd_micro, requests}`, each a positive integer or null (the
+  default); answers the thresholds in force. A change is audited (`org.cost_warning {usd_micro, requests}`), a
+  repetition without change is not.
 """
 
 from __future__ import annotations
@@ -15,7 +21,12 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.consumption import prices
+from pydantic import Field
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.fields import Strict
+from agent_hub.consumption import prices, warning
 from agent_hub.consumption.read import task_consumption
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -25,6 +36,14 @@ from agent_hub.orgs import rights
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+WARNING_ACTION = "org.cost_warning"
+
+
+class CostWarningBody(Strict):
+    """`PUT /v1/orgs/{org}/cost-warning` (`contracts/api/org-cost-warning-put.request.json`)."""
+
+    usd_micro: int | None = Field(ge=1, le=1_000_000_000_000)
+    requests: int | None = Field(ge=1, le=1_000_000_000)
 
 
 def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
@@ -66,3 +85,47 @@ async def get_task_consumption(context: Context, principal: CurrentPrincipal, ta
 async def get_market_prices(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_prices, context, user, path_id(org))
+
+
+def _limits(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return warning.limits(connection, org).json()
+
+
+def _set_limits(context: HubContext, user: UUID, org: UUID, body: CostWarningBody) -> dict[str, Any]:
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        if warning.set_limits(connection, org, usd_micro=body.usd_micro, requests=body.requests, user=user, now=now):
+            append_audit(
+                connection,
+                AuditRow(
+                    at=now,
+                    actor_kind="user",
+                    actor_id=user,
+                    action=WARNING_ACTION,
+                    result="ok",
+                    org_id=org,
+                    target_kind="org",
+                    target_id=str(org),
+                    detail={"usd_micro": body.usd_micro, "requests": body.requests},
+                ),
+            )
+        else:
+            unchanged()
+        return warning.limits(connection, org).json()
+
+
+@router.get("/v1/orgs/{org}/cost-warning", auth="browser", right="org:member", read_resource="org.cost_warning")
+async def get_cost_warning(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_limits, context, user, path_id(org))
+
+
+@router.put("/v1/orgs/{org}/cost-warning", auth="browser", right="org:admin")
+async def put_cost_warning(
+    context: Context, principal: CurrentPrincipal, org: str, body: CostWarningBody
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_set_limits, context, user, path_id(org), body)

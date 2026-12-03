@@ -336,6 +336,21 @@ def reserved(connection: Connection, task: UUID) -> tuple[Reserved, dict[UUID, R
     return total, per_session
 
 
+def task_totals(connection: Connection, task: UUID) -> tuple[int, int]:
+    """`(USD equivalent in micro-USD, model requests)` of the whole task: the `total` of `task_consumption`
+    (`equivalent.total_micro_usd`, `requests`) without the breakdown (`agent_hub.consumption.warning`)."""
+    requests, value = cast(
+        tuple[int, int],
+        connection.execute(
+            "SELECT coalesce(sum(u.requests), 0), coalesce(sum(u.cost_micro_usd), 0) FROM hub.usage_counter u"
+            " JOIN hub.session s ON s.id = u.session_id WHERE s.task_id = %s",
+            (task,),
+        ).fetchone(),
+    )
+    total, _per_session = reserved(connection, task)
+    return int(value) + sum(total.amount.values()), int(requests)
+
+
 def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/tasks/{task}/consumption` (module docstring); the caller checked `task:read`."""
     entities = entity_figures(connection, task)
