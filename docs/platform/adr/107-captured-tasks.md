@@ -255,8 +255,9 @@ accepted this reading with the addendum; one setting turns it (point 3).
      again. `pushed_at` is set by `github.push`, `github.rebase` and a pushed merge commit, and by
      `github.create_pull_request` as well, because the branch is usually pushed before the pull request and its link
      exist: there it is the end of the newest succeeded push of the task to that head branch in the runner's journal,
-     else the time of the head commit from the GitHub read. `facts_at` and `pushed_at` are the end of the operation as
-     the runner journaled it, never the hub's time of arrival. The runner works
+     else the time of the head commit from the GitHub read. `facts_at`, and `pushed_at` except at
+     `github.create_pull_request`, are the end of the operation as the runner journaled it; neither is ever the hub's
+     time of arrival. The runner works
      through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after a restart.
      The hub orders writes by `(facts_at, facts_op_id)` (UUIDv7, so two operations ending in the same millisecond
      still have an order): it stores a write that is newer than the stored one, and answers an older or equal one
