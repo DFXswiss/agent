@@ -157,13 +157,14 @@ count only tasks with a main session – a captured task is no agent.
 ## Deviation from DESIGN.md
 None beyond ADR-001.
 
-## Addendum (2026-12-02, draft): responsible by default
+## Addendum (2026-12-02): responsible by default
 
-Status: Proposed. Decisions of the owner (2026-12-02): a query of tasks or pull requests shows by default only those
-the asking person is responsible for, and whoever creates a task is responsible for it unless a person is named
-(first); the start page of the web app filters by workgroup and person, shows everything by default, and "only my
-tasks" is a choice in the person's profile (second, the same day). Points 3 and 6 reconcile both under a reading that
-is still open (one setting turns it, point 3).
+Status: Accepted (2026-12-02). Decisions of the owner (2026-12-02): a query of tasks or pull requests shows by default
+only those the asking person is responsible for, and whoever creates a task is responsible for it unless a person is
+named (first); the start page of the web app filters by workgroup and person, shows everything by default, and "only
+my tasks" is a choice in the person's profile (second, the same day). Points 3 and 6 reconcile both: agents, sessions
+and the CLI list only their person's work by default, the web app follows the stored view (all by default). The owner
+accepted this reading with the addendum; one setting turns it (point 3).
 
 ### Context
 - `assignee_id` exists since `0044_captured_tasks` but stays null unless `POST /v1/tasks` names it. Only the
@@ -211,8 +212,8 @@ is still open (one setting turns it, point 3).
    its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
    "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
    presets the person to the creator.
-7. **Existing tasks.** Migration `0070_task_assignee_owner` (number given by the owner, after #495; it also adds the two columns of
-   point 8 and the link columns of point 9) sets
+7. **Existing tasks.** Migration `0071_task_assignee_owner` (the next free number of the hub series; it also adds the
+   two columns of point 8 and the link columns of point 9) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
 8. **The start page filter and the stored view (KONZEPT E-50).** The start page ("All tasks – n open", the situation
