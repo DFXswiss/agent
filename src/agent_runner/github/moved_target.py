@@ -193,12 +193,21 @@ _ENDS = r"(?=\W*(?:$|[,;:.!?])|\s+makes\s+sense\b|" + _MORE + "|" + _BEFORE + ")
 _ENDS_RUN = r"(?=" + _THEN + _RUN + _DONE_THOUGHT + ")"
 """After a wait or a pause (never a stop: "I stop and run the tests" is work), the tests after it: "and then test"."""
 _PAST_WORDS = r"(?!(?:\w+ed|ran|came|went|were|was|got|began|took|became|did|had|been)\b|a\s+bit\b)"
-_TO_COME = r"(?:will|'ll|shall|must|can|i|we|to|tests?|reviews?|suite)\b"
-_LATER_ON = _TO_COME + r"(?:\s+" + _PAST_WORDS + r"\w+){0,4}?\s+" + _PAST + r"(?:later|afterwards|at\s+the\s+end)\b"
-_LATER_ON += _LATER
-"""Leaving the work for later: a "later" after a future, a modal, a first person or the tests ("I will run the review
-later", "the tests will be run later", "tests later"), with no past verb between ("the tests started later", "the
-review arrived later", "were run later" report what happened)."""
+_TO_COME = r"(?:(?:i|we)(?:'ll|\s+will|\s+shall|\s+must|\s+can)?|ll|to|tests?|reviews?|suite)\b"
+"""Whose work is still to come: the session itself ("I", "I'll", "we will" - also "ll" after an apostrophe a gap
+took), "to", or the tests, suite or reviews."""
+_ELSEWHERE = (
+    r"(?!(?:\s+\w+)?\s+(?:from|by|via|through|von|durch)\b|\s+in\s+(?!this\b|the\s+next\b)|"
+    r"\s+on\s+(?:my|the|this|its)\b)"
+)
+"""Not work the repository or another person does later ("from the A38 lanes", "later today from ...", "by anyone",
+"in GitHub Actions", "on my head")."""
+_LATER_ON = _TO_COME + r"(?:\s+" + _PAST_WORDS + r"\w+){0,4}?\s+" + _PAST
+_LATER_ON += r"(?:later|afterwards|at\s+the\s+end(?!\s+of\b))\b" + _LATER + _ELSEWHERE
+"""Leaving the work for later: a "later" after the session itself or the tests ("I will run the review later", "I'll do
+it later", "the tests will be run later", "tests later"), with no past verb between ("the tests started later", "the
+review arrived later", "were run later" report what happened), not done elsewhere (`_ELSEWHERE`) and not "at the end
+of" something else; another subject's "will" ("the owner will merge later") is no session's work."""
 _HOLDS = _WAITING + _TAIL + "(?:" + _ENDS + "|" + _ENDS_RUN + ")|" + _STOPPING + _TAIL + _ENDS
 """A wait or a pause, or a stop, that only holds the work."""
 _WAIT = r"\b(?:" + _HOLDS + "|" + _UNTIL + "|" + _LATER_ON + r"|pointless|warte\w*|später|pausier\w*|sinnlos|"
@@ -228,7 +237,8 @@ _LATER_WORK = (
     r"(?:(?:follow|come|run|happen|start)s?\s+|be\s+(?:run|done|held|started|written)\s+)?"
     + _PAST
     + r"(?:later|afterwards|später|tomorrow|morgen|(?:in\s+)?(?:the\s+)?next\s+(?:turn|time))\b"
-    r"(?!\s+(?:from|by|via|through|von|durch)\b|\s+in\s+(?!this\b|the\s+next\b))" + _LATER
+    + _ELSEWHERE
+    + _LATER
 )
 """Tests or reviews still to be done, left for later: "I will run the tests later", "the reviews follow later in
 this task", "I'll do the reviews in the next turn". Nothing may stand between but an auxiliary and a verb of coming:
