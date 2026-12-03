@@ -199,6 +199,14 @@ def draft_world() -> dict[str, Any]:
         "develop moved again, waiting for it to settle.",
         "develop moved again, so I can't do more than wait.",
         "develop moved again, so I have no option than to wait.",
+        # nor does a full stop, a "n't", a change instead of a move or a dash without spaces
+        "develop moved again. I'll wait.",
+        "develop has moved again. I pause here.",
+        "develop moved again... I'll wait.",
+        "develop hat sich wieder bewegt. Ich warte.",
+        "develop moved again, so I didn't run the tests.",
+        "develop keeps changing, so I'll wait.",
+        "develop moved again\N{EM DASH}waiting.",
         # unfinished, negated or other work before the moving does not end the work
         "The tests are not done, develop moved again, I wait.",
         "The reviews are not posted yet, develop moved again, I wait.",
@@ -278,6 +286,15 @@ def test_the_excuse_is_found(text: str) -> None:
         "develop moved again; I'll wait for CI.",
         "develop moved again, and I wait for the review subagent.",
         "develop moved meanwhile; the reviews follow later from the A38 script.",
+        "develop moved again, so I'll wait for CI.",
+        "develop moved, so I'm waiting for the owner's decision.",
+        "develop changed the migration numbers, so I renumbered mine and wait for the review subagent.",
+        "The base changed the API, so the suite takes longer until it finishes.",
+        "develop moved, so I paused the watcher and fixed the import.",
+        "develop changed; tests later passed.",
+        "develop moved, so the tests that ran later passed.",
+        "All done: the suite passed and both reviews are posted. develop moved meanwhile. I stop here.",
+        "develop moved again. I wait for the answer of the owner.",
         "develop moved meanwhile; the suite runs later in GitHub Actions on my head.",
         "develop moved again, so I wait no longer and test now.",
         # a stop after the session reported its work
@@ -573,12 +590,35 @@ def test_a_settled_turn_end_reads_no_drafts(
             return drafts(*args)
 
         monkeypatch.setattr(results, "drafts", counted)
-        assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
-        assert reads
-        reads.clear()
+        for _ in range(2):  # the second check confirms the first
+            assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
+            assert reads
+            reads.clear()
         for _ in range(3):
             assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
         assert reads == []
+        # a new prompt's acceptance stored while the session is still idle (its state record not consumed yet): the
+        # check reads the previous turn end under the new start, which settles nothing (final review 1 of #510)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, accepted_at)"
+                " VALUES (%s, %s, NULL, 'retry', clock_timestamp())",
+                (uuid7(), sid),
+            )
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
+        assert reads
+        reads.clear()
+        await state(r, sid, "working")
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) is None  # in its turn
+        await emit(r, sid, "session.output", {"message_id": uuid7(), "role": "assistant", "text": EXCUSE, "turn": 2})
+        await emit(r, sid, "session.hook", {"event": "Stop", "decision": "none"})
+        await state(r, sid, "idle")
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "found"
+        assert reads
+        reads.clear()
+        for _ in range(2):
+            assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
+        assert reads
         # a prompt accepted while that check ran - its clock read before the check stored its row, its transaction
         # committed after: the new turn is not taken for settled (its start is not the one the check read)
         async with r.ok.env.pool.connection() as conn:

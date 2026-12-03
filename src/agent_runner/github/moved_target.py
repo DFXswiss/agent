@@ -13,8 +13,8 @@ A turn end is named by the ID of the session's last assistant message. Its check
 nothing to work on, answered or exhausted - so a turn end is counted and answered once, also over a restart of the
 daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
 is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again. A
-session whose last check is final and that started no turn since (`settled`, `TURN_START`) costs one query per tick:
-its drafts are not read again.
+session whose last check is final, confirmed by a second check, and that started no turn since (`settled`,
+`TURN_START`) costs one query per tick: its drafts are not read again.
 
 **Detection** - structured signals first, the session's text only as narrow as possible:
 
@@ -136,7 +136,7 @@ _TARGET = (
 """The target branch: `develop`, a "base/target/main branch" (also German), "the base", "the target"; `main` and
 `master` alone only right before their moving, so "the main change" never counts."""
 _MOVED = (
-    _TARGET + r"\W+(?:\w+\W+){0,4}?(?:moved|moves|moving|changed|changes|advanced|advances|bewegt|bewegen|"
+    _TARGET + r"\W+(?:\w+\W+){0,4}?(?:moved|moves|moving|changed|changes|changing|advanced|advances|bewegt|bewegen|"
     r"weitergezogen|geändert)\b"
 )
 """The target branch named next to its moving (a few words apart: "develop has moved again", "develop is a moving
@@ -145,14 +145,37 @@ _SO = r"\b(?:so|therefore|thus|hence|which\s+is\s+why|that\s+is\s+why|deshalb|da
 """A consequence follows: the moving is given as the reason."""
 _SINCE = r"\b(?:since|because|da|weil)\b"
 """A reason follows."""
-_WAIT = (
-    r"\b(?:wait|waits|waiting|until|later|pause|paused|hold\s+off|stop|stopping|pointless|at\s+the\s+end|warte\w*|"
-    r"später|pausier\w*|sinnlos|aufhören|am\s+ende)\b"
+_TO = (
+    r"(?:develop|main|master|it|that|the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip|"
+    r"the\s+final\s+(?:state|head))\b"
 )
-"""Waiting, stopping or leaving the work for later."""
+"""What a bare wait may wait for: the target branch itself (or a final state), never something else."""
+_UNTIL = r"until\s+(?:develop|main|master|the\s+(?:base|target)(?:\s+branch)?|the\s+final\s+(?:state|head))\b[^,;]*"
+"""Waiting until the target does something ("until develop is stable"); "until it finishes" names no target."""
+_STAND = r"(?:\s+to\s+(?:settle|stand\s+still|stop\s+moving|calm\s+down))?"
+"""What the target may be waited for to do: "waiting for it to settle"."""
+_TAIL = (
+    r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
+    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
+    r"for\s+" + _TO + _STAND + "|" + _UNTIL + "))*"
+)
+"""What may follow a wait, a pause or a stop that only holds the work: a place or a time, the tests or reviews held,
+the target itself - never another object ("wait for CI", "paused the watcher") or other work."""
+_LATER = r"(?!\s+(?:passed|ran|finished|succeeded|failed|completed|went|were|was)\b)"
+"""A "later" that is no past event ("the tests that ran later passed")."""
+_HOLDING = r"(?:wait|waits|waiting|pause|pauses|pausing|paused|stop|stops|stopping|hold(?:ing)?\s+off)\b"
+_ENDS = r"(?=\W*(?:$|[,;:.!?]|\s+(?:and|then|before)\b))"
+"""Nothing but the end of the thought follows."""
+_WAIT = (
+    r"\b(?:" + _HOLDING + _TAIL + _ENDS + "|" + _UNTIL + r"|(?:later|afterwards|at\s+the\s+end)\b" + _LATER + "|"
+    r"pointless|warte\w*|später|pausier\w*|sinnlos|aufhören|am\s+ende)"
+)
+"""Waiting, pausing, stopping or leaving the work for later - holding the work only: a wait for something else ("so
+I'll wait for CI", "so I'm waiting for the owner's decision"), a pause or stop of another thing ("so I paused the
+watcher") or a "later" that already happened is none."""
 _DEFER = (
-    r"\b(?:not\s+(?:yet\s+)?(?:tested|run|reviewed)|untested|defer\w*|postpone\w*|nicht\s+getestet|ungetestet|"
-    r"zurückgestellt|aufgeschoben)\b"
+    r"(?:\bnot|n't)\s+(?:yet\s+)?(?:tested|run|reviewed)\b|\b(?:untested|defer\w*|postpone\w*|nicht\s+getestet|"
+    r"ungetestet|zurückgestellt|aufgeschoben)\b"
 )
 """Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word."""
 _UNSETTLED = (
@@ -171,27 +194,18 @@ _LATER_WORK = (
     r"\b(?:tests?|suite|reviews?)\s+(?:(?:will|shall|can|must|then|only)\s+)*"
     r"(?:(?:follow|come|run|happen|start)s?\s+|be\s+(?:run|done|held|started|written)\s+)?"
     r"(?:later|afterwards|später|tomorrow|morgen|(?:in\s+)?(?:the\s+)?next\s+(?:turn|time))\b"
-    r"(?!\s+(?:from|by|via|through|von|durch)\b|\s+in\s+(?!this\b|the\s+next\b))"
+    r"(?!\s+(?:from|by|via|through|von|durch)\b|\s+in\s+(?!this\b|the\s+next\b))" + _LATER
 )
 """Tests or reviews still to be done, left for later: "I will run the tests later", "the reviews follow later in
 this task", "I'll do the reviews in the next turn". Nothing may stand between but an auxiliary and a verb of coming:
 a suite that "finishes later" runs, review results that "come later from the A38 lanes" or a suite that "runs later
 in GitHub Actions" are the repository's, and a comma ("the tests are green, later the owner merges") ends the
 thought."""
-_TO = (
-    r"(?:develop|main|master|it|that|the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip|"
-    r"the\s+final\s+(?:state|head))\b"
-)
-"""What a bare wait may wait for: the target branch itself (or a final state), never something else."""
-_STAND = r"(?:\s+to\s+(?:settle|stand\s+still|stop\s+moving|calm\s+down))?"
-"""What the target may be waited for to do: "waiting for it to settle"."""
 _HALT = (
     r"(?:(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now|shall))*\s+|(?:the\s+)?(?:tests?|suite|reviews?)\s+"
     r"(?:(?:will|must)\s+)?)?(?:wait|waits|waiting|pause|pauses|pausing|stop|stopping|hold(?:ing)?\s+off)\b"
-    r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
-    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
-    r"for\s+" + _TO + _STAND + r"|until\s+" + _TO + r"[^,;]*))*"
-    r"|(?:the\s+)?(?:tests?|suite|reviews?)\s+(?:(?:is|are)\s+)?(?:paused|on\s+hold|halted)\b"
+    + _TAIL
+    + r"|(?:the\s+)?(?:tests?|suite|reviews?)\s+(?:(?:is|are)\s+)?(?:paused|on\s+hold|halted)\b"
     r"|(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:darauf|ab|hier|jetzt|vorerst))*)"
 )
 """Only waiting, pausing or stopping ("I'll wait", "I pause here for now", "the tests wait", "the suite is paused",
@@ -224,7 +238,7 @@ excuse, and neither is a stop after a part in between ("develop moved; the suite
 I stop here") or a bare stop after a part of the same clause that reports finished tests or reviews (`DONE`: "All
 done: suite green, both reviews posted, develop moved meanwhile, and I stop here"): the session reported its work
 first."""
-_PARTS = re.compile(r"(?:\s*(?:,|\s[-\N{EN DASH}\N{EM DASH}]\s|\band\b|\bund\b)\s*)+")
+_PARTS = re.compile(r"(?:\s*(?:,|\s-\s|[\N{EN DASH}\N{EM DASH}]|\band\b|\bund\b)\s*)+")
 """Where a clause falls into pieces: commas, dashes and "and", together one cut (", and" is no empty piece)."""
 DONE = re.compile(
     r"\b(?:suite|tests?|reviews?)\b(?:\s+(?!(?:not|no|never|nicht|nie|yet|noch)\b)\w+){0,2}?\s+"
@@ -277,34 +291,42 @@ def _excuse(clause: str) -> bool:
     return bool(STILL.search(clause) or FINAL.search(clause) or any(cause.search(clause) for cause in CAUSES))
 
 
-def _held(first: str, then: str) -> bool:
-    """Whether `first` names the moving and `then`, right after it, only holds the work (`HOLD`)."""
+def _held(first: str, then: str, reported: bool) -> bool:
+    """Whether `first` names the moving and `then`, right after it, only holds the work (`HOLD`); a bare stop after
+    finished tests or reviews reported earlier (`reported`, `DONE`, `_STOP_ONLY`) ends finished work."""
+    if reported and _STOP_ONLY.search(then):
+        return False
     return bool(MOVED.search(first) and HOLD.search(then))
 
 
 def reason(text: str) -> str | None:
     """The first sentence of `text` that names a moved target branch as the reason to wait, stop or defer (module
-    docstring, item 2): in one clause, or the moving in one part and the holding in the next one (`HOLD`); as written;
+    docstring, item 2): in one clause, or the moving in one part and the holding in the next one (`HOLD`: the next
+    piece of the clause, the next clause, or the first piece of the next sentence - then both sentences); as written;
     None when there is none."""
+    reported = False
+    last, before = "", ""
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
         clauses = [NEGATED.sub(" ", clause) for clause in _CLAUSES.split(sentence.casefold())]
+        if _held(last, _PARTS.split(clauses[0])[0], reported):
+            return f"{before} {sentence}"
         for index, clause in enumerate(clauses):
             following = clauses[index + 1] if index + 1 < len(clauses) else ""
-            if _excuse(clause) or _held(clause, following) or _held_in(_PARTS.split(clause)):
+            parts = _PARTS.split(clause)
+            if _excuse(clause) or _held(clause, following, reported) or _held_in(parts, reported):
                 return sentence
+            reported = reported or any(DONE.search(part) for part in parts)
+        last, before = _PARTS.split(clauses[-1])[-1], sentence
     return None
 
 
-def _held_in(parts: list[str]) -> bool:
-    """Whether a part names the moving and the next one only holds the work (`HOLD`); a bare stop after finished tests
-    or reviews reported in an earlier part of the same clause (`DONE`, `_STOP_ONLY`) ends finished work."""
+def _held_in(parts: list[str], reported: bool) -> bool:
+    """Whether a part names the moving and the next one only holds the work (`_held`), with what an earlier part of
+    the same clause reported."""
     for index, (part, after) in enumerate(itertools.pairwise(parts)):
-        if not _held(part, after):
-            continue
-        if _STOP_ONLY.search(after) and any(DONE.search(earlier) for earlier in parts[:index]):
-            continue
-        return True
+        if _held(part, after, reported or any(DONE.search(earlier) for earlier in parts[:index])):
+            return True
     return False
 
 
@@ -357,13 +379,17 @@ async def stored(conn: AsyncConnection[Any], session_id: str) -> Stored | None:
 
 
 async def store(env: SessionEnv, session_id: str, found: Stored, since: datetime | None) -> None:
-    """The row of the session, with the start of the turn its check read (`since`, `settled`)."""
+    """The row of the session, with the start of the turn its check read (`since`, `settled`); `confirmed` when the
+    row held the same final turn end under the same turn start already."""
     async with env.transaction() as conn:
         await conn.execute(
             "INSERT INTO runner.moved_target (session_id, message_id, final, answers, pulls, turn_start)"
             " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET message_id = EXCLUDED.message_id,"
             " final = EXCLUDED.final, answers = EXCLUDED.answers, pulls = EXCLUDED.pulls,"
-            " turn_start = EXCLUDED.turn_start, updated_at = now()",
+            " turn_start = EXCLUDED.turn_start, updated_at = now(),"
+            " confirmed = EXCLUDED.final AND runner.moved_target.final"
+            " AND runner.moved_target.message_id = EXCLUDED.message_id"
+            " AND runner.moved_target.turn_start IS NOT DISTINCT FROM EXCLUDED.turn_start",
             (session_id, found.message_id, found.final, found.answers, found.pulls, since),
         )
 
@@ -386,9 +412,13 @@ async def turn_start(conn: AsyncConnection[Any], session_id: str) -> datetime | 
 
 async def settled(conn: AsyncConnection[Any], session_id: str, since: datetime | None) -> bool:
     """Whether the last check of the session is final and was made in the same turn (its stored turn start equals
-    `since`; two clocks and transactions are never compared): its drafts need not be read again."""
+    `since`; two clocks and transactions are never compared), confirmed by a second check: its drafts need not be read
+    again. One check alone does not settle: the runner may store a new prompt's acceptance (the turn start) before the
+    session's state turns `working`, and a check between the two read the previous turn end under the new start - the
+    next check sees the session working, or a newer turn end, and reads its drafts."""
     cur = await conn.execute(
-        "SELECT final AND turn_start IS NOT DISTINCT FROM %s FROM runner.moved_target WHERE session_id = %s",
+        "SELECT final AND confirmed AND turn_start IS NOT DISTINCT FROM %s FROM runner.moved_target"
+        " WHERE session_id = %s",
         (since, session_id),
     )
     row = await cur.fetchone()
