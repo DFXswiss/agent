@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { signCert } from '../../src/core/crypto/agent';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { HISTORY_PAGES } from '../../src/core/tasks/history';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/history';
@@ -181,6 +182,37 @@ describe('the history tab', () => {
       expect.stringContaining('In Arbeit'),
       expect.stringContaining('Hoch'),
     ]);
+  });
+
+  it('reads at most HISTORY_PAGES audit pages and says how far it read back', async () => {
+    const t = await world();
+    const perPage = 2;
+    // the hub holds more pages than are read: 25 pages of two task.fields rows, newest first, always with an older page
+    const rows = Array.from({ length: 25 * perPage }, (_, index) =>
+      row(t, 59 - index, 'task.fields', { urgency: index % 2 === 0 ? 'high' : 'low' }),
+    );
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, (_body, target) => {
+      const page = Number(/before=c(\d+)/.exec(target)?.[1] ?? 0);
+      return { rows: rows.slice(page * perPage, (page + 1) * perPage), next_before: `c${page + 1}`, actors: {} };
+    });
+    // the events are complete: the notice comes from the audit bound alone
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    const read = HISTORY_PAGES * perPage;
+    expect(await screen.findByTestId('task.history.partial')).toHaveTextContent(
+      `Showing the newest ${read} changes; older ones were not read.`,
+    );
+    // each page follows the previous page's cursor, and the cursor of the last page read is never followed
+    const cursors = t.client
+      .of(`GET /v1/orgs/${t.org}/audit`)
+      .map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
+    expect(cursors).toEqual([null, ...Array.from({ length: HISTORY_PAGES - 1 }, (_, index) => `c${index + 1}`)]);
+    await act(async () => undefined);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(HISTORY_PAGES);
+    // the entries are the rows read, oldest first: the oldest read starts from "not recorded"
+    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(read);
+    expect(what()[0]).toBe('Urgency: not recorded → Low');
+    expect(what().at(-1)).toBe('Urgency: Low → High');
   });
 
   it('says when nothing was recorded, reads without the organization log and waits for the task row', async () => {
