@@ -124,8 +124,8 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
 - Pending = files whose version is not applied, in version order. The hub applies them in one transaction (as today),
   the runner each in its own (as today). The output line stays `applied <n>` / `unchanged <n>` / `failed <step>`; `n`
   is what the code prints today - on the hub the number of migration files, on the runner the number applied or
-  present - and no longer reads as a schema version (HUB-01 §3 is corrected accordingly). A pending migration below the highest applied ID ("late") is applied like any other and gets no line of its own.
-  Which migrations are pending, late ones included, shows `agent-hub migrate --plan` (section 9).
+  present - and no longer reads as a schema version (HUB-01 §3 is corrected accordingly). A pending migration below
+  the highest applied ID ("late") is applied like any other and gets no line of its own. Which migrations are pending, late ones included, shows `agent-hub migrate --plan` (section 9).
 - `-- requires: <stem>` headers are checked when loading: the required migration must exist in the same series and
   have a smaller ID, else the loader refuses (hub `files`, runner `migration_invalid`). This makes an intended
   dependency explicit and refuses the one case ID order gets wrong: a migration created before another branch's
@@ -246,8 +246,8 @@ converts many branches on the same base move at the switch. The `duplicate` find
 the branch that is not merged yet at its next run. The hold rule of ADR-386 §3 changes: today nothing is renamed when
 two renames share an old stem (hub and runner both `0002_quota`) or an old stem names another migration; now the files
 are converted anyway (a new ID is never ambiguous) and only the references to such an old name are left to the
-session, named in the keeper's notice. The conversion stays for branches opened from an old base. A series without IDs keeps the renumbering of
-ADR-386.
+session, named in the keeper's notice. The conversion stays for branches opened from an old base. A series without
+IDs keeps the renumbering of ADR-386.
 
 Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches") get a second case: in a
 series named in `.agent/migration-ids.json` of the base, create a migration with the repository's tool where it has
