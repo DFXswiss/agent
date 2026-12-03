@@ -789,7 +789,10 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    idle on this VM (paused first, above), *rests* unless the subagents area keeps it (retire hook `rests`,
    `Turns.rests`): its lock is held (an instruction is being handed over), its newest instruction's turn has not
    ended, or its parent waits for a prompt (the exception of the idle suspend) or for the continuation of a turn the
-   platform interrupted (an open, `interrupted` credit or model-quota pause). A resting child does not keep the VM
+   platform interrupted (an open, `interrupted` credit or model-quota pause, or a continuation after a retryable model
+   error that is still due, `runner.turn_retry`), or an ancestor above its parent does not rest the same way (every
+   ancestor must be known, not kept for these reasons and `suspended`, ending or ended: a working grandparent may
+   instruct the parent, which may instruct the child). A resting child does not keep the VM
    through steps 1 to 3. As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
    resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
    waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is

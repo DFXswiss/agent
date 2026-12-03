@@ -64,6 +64,8 @@ HANDABLE = frozenset({"idle", "sandbox_ready", "agent_starting", "prompt_deliver
 """Child states in which the next instruction is handed over (after a resume the guest queues it until the agent is
 ready); `suspended` and `resuming` are resumed first."""
 SUSPENDED = frozenset({"suspended", "resuming"})
+ENDING = FINAL | {"stopping"}
+"""A session that ended or is ending: its children end with it."""
 NOT_CHILD = "The session is no running subagent of this session."
 ENDED = "The subagent ended before it received the instruction."
 UNREACHABLE = "The computer of the subagent cannot be reached now."
@@ -87,15 +89,17 @@ def released_ping_id(child_session_id: str, ref: str) -> str:
 
 async def kept_parents(conn: Any) -> set[str]:
     """The sessions whose children are not ended for a VM move (addendum PR-540): those a prompt waits to resume
-    (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those the platform
-    paused within a turn that it continues by itself (an open, `interrupted` credit pause, `billing.pause`, or model
-    pause, `model.pauses`)."""
+    (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn the
+    platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model pause
+    (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
+    `model.retry`)."""
     prompted = await queue.sessions_with_open_rows(conn)
-    credit = await conn.execute(
+    continued = await conn.execute(
         "SELECT session_id::text FROM runner.credit_pause WHERE resumed_at IS NULL AND interrupted"
+        " UNION SELECT session_id::text FROM runner.turn_retry WHERE continued_at IS NULL"
     )
     model = [pause.session_id for pause in await model_pauses.open_pauses(conn) if pause.interrupted]
-    return {*prompted, *(str(row[0]) for row in await credit.fetchall()), *model}
+    return {*prompted, *(str(row[0]) for row in await continued.fetchall()), *model}
 
 
 def own_child(child: LocalSession | None, parent: LocalSession) -> LocalSession:
@@ -288,14 +292,25 @@ class Turns:
         self, conn: Any, vm_id: str, child_id: str, kept: set[str]
     ) -> tuple[LocalSession, LocalSession, Instruction | None] | None:
         """The child, its parent and its newest instruction when it is `suspended` on `vm_id` - its last turn ended,
-        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits) and its
-        parent is known and not kept (`kept_parents`); None otherwise."""
+        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits), its
+        parent is known and not kept (`kept_parents`; the parent's own state is the caller's judgement) and every
+        ancestor above the parent rests as well: known, not kept, and `suspended`, ending or ended (a working
+        grandparent may instruct the parent, which may instruct the child; above an ancestor that ends, everything
+        ends); None otherwise."""
         child = await records.get(conn, child_id)
         if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
             return None
         parent = await records.get(conn, child.parent_id)
         if parent is None or parent.id in kept:
             return None
+        ancestor = parent
+        while ancestor.parent_id is not None and ancestor.state not in ENDING:
+            above = await records.get(conn, ancestor.parent_id)
+            if above is None or above.id in kept:
+                return None
+            if above.state != "suspended" and above.state not in ENDING:
+                return None
+            ancestor = above
         newest = (await instructions.newest(conn, [child_id])).get(child_id)
         if newest is not None and newest.ended_at is None:
             return None
@@ -329,7 +344,7 @@ class Turns:
         if found is None:
             return False
         child, parent, newest = found
-        if parent.state != "suspended" and parent.state not in FINAL and parent.state != "stopping":
+        if parent.state != "suspended" and parent.state not in ENDING:
             return False
         stopped = await stop_session(self.env, child_id)
         self.c.line(f"released child_session_id={child_id} parent_session_id={parent.id} vm_id={vm_id}"

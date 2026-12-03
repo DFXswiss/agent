@@ -173,6 +173,40 @@ def test_nested_resting_children_end_together_in_either_order(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("case", "rests"),
+    [
+        ("grandparent_working", False),
+        ("grandparent_prompted", False),
+        ("grandparent_unknown", False),
+        ("grandparent_suspended", True),
+        ("grandparent_stopped", True),
+        ("parent_stopped", True),
+    ],
+)
+def test_every_ancestor_must_rest(rig: Rig, case: str, rests: bool) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        grandparent, child, _first = await resting(found)  # the main session and its suspended child
+        vm_id = str((await found.stored(child)).vm_id)
+        grand = await grandchild(found, child)  # judged here: its parent is the child, its grandparent the main session
+        async with env.pool.connection() as conn:
+            if case == "grandparent_working":
+                await conn.execute("UPDATE runner.session SET state = 'working' WHERE id = %s", (grandparent,))
+            if case == "grandparent_prompted":
+                await conn.execute(KEEPS["prompt"], (grandparent,))
+            if case == "grandparent_unknown":
+                await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+            if case == "grandparent_stopped":
+                await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (grandparent,))
+            if case == "parent_stopped":
+                await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (child,))
+        assert await found.controller.turns.rests(vm_id, [grand]) == {grand: rests}
+        assert await found.controller.turns.release(vm_id, [grand]) == {grand: rests}
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("parent_state", ["stopping", "stopped", "failed"])
 def test_a_child_whose_parent_ended_is_ended(rig: Rig, parent_state: str) -> None:
     async def body(env: Any) -> None:
@@ -193,6 +227,9 @@ KEEPS = {
     " SELECT id, org_id, true, now() FROM runner.session WHERE id = %s",
     "model": "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access)"
     " VALUES (%s, 'wait', true, now(), 'subscription')",
+    # its turn ended on a model rate limit: the platform continues it when the backoff is over (`model.retry`)
+    "retry": "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+    " VALUES (%s, 'rate_limit', now(), now() + interval '60 seconds')",
 }
 
 
@@ -213,7 +250,7 @@ def test_a_child_whose_parent_waits_for_a_prompt_or_a_continuation_is_kept(rig: 
     run(rig, body)
 
 
-def test_a_platform_pause_of_an_idle_parent_and_a_closed_one_keep_nothing(rig: Rig) -> None:
+def test_a_platform_pause_of_an_idle_parent_and_closed_continuations_keep_nothing(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child, _first = await resting(found)
@@ -229,6 +266,12 @@ def test_a_platform_pause_of_an_idle_parent_and_a_closed_one_keep_nothing(rig: R
             await conn.execute(
                 "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access, resumed_at)"
                 " VALUES (%s, 'wait', true, now(), 'subscription', now())",
+                (parent,),
+            )
+            # a continuation after a rate limit that was handed over already
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at, attempts, continued_at)"
+                " VALUES (%s, 'rate_limit', now(), now(), 1, now())",
                 (parent,),
             )
         assert await found.controller.turns.rests(vm_id, [child]) == {child: True}

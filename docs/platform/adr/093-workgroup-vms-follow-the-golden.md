@@ -377,7 +377,11 @@ the VM (HOT-38 point 1), which the children prevented.
    it (new optional retire hook `rests`, `Turns.rests`): not while its lock is held or an instruction waits, nor while
    its parent waits for a prompt (the exception of the idle suspend, `queue.sessions_with_open_rows`) or for the
    continuation of a turn the platform interrupted - an open, `interrupted` credit pause (`billing.pause`) or model
-   pause (`model.pauses`): such a parent is `suspended` but continues by itself, it works. `judge` reads the parent's
+   pause (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
+   `model.retry`): such a parent rests in appearance but continues by itself, it works. The same holds for every
+   ancestor above the parent, which must be known, not kept for these reasons and `suspended`, ending or ended (since
+   ADR-075 addendum 9 a child need not run on its parent's VM, so a grandchild here may have a suspended parent
+   elsewhere whose own parent works and may instruct it). `judge` reads the parent's
    state with the sessions of the VM (`records.sessions_on`) and asks the hook; `Verdict.resting` lists such children,
    so the switch acts on the same criteria as the end (below); their `subagent` hold is reported as before.
 2. **Ended last, only when it frees the VM.** A resting child does not count while the switch checks whether
@@ -427,5 +431,6 @@ the VM (HOT-38 point 1), which the children prevented.
 - Tests: the judgement and the switch with resting children on a stopped and a running VM (idle parent paused first),
   parents that ended, the holds that stay (working or idle child, parent working, idle elsewhere or unknown, another
   hold), no end while a refresh finds no slot or the stop finds a hold, an end that fails, an outgrown guest, the
-  request by hand (`vm replace`) with a working child first, the retire hook, and the end in the subagents area with
-  what the parent reads afterwards, nested children in either order, a parent with a waiting prompt and a held lock.
+  request by hand (`vm replace`) with a working child first, the retire hooks, and the end in the subagents area with
+  what the parent reads afterwards, nested children in either order, a parent kept by a waiting prompt, an
+  interrupted credit or model pause or a due retry continuation, every ancestor that must rest, and a held lock.
