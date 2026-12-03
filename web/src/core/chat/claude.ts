@@ -6,7 +6,7 @@
 // · done 21:22"). The reference is Claude Code 2.1.330 (the version of `images/versions.json`), as the pull request of
 // this addendum compares it item by item; `web/tests/ui/claude-code-look.txt` holds the expected text.
 import { isRecord } from '../registry';
-import { TOOL_GROUP } from './files';
+import { FILE_GROUP, type FileGroupBody, TOOL_GROUP } from './files';
 import type { TimelineItem } from './timeline';
 
 export { TOOL_GROUP } from './files';
@@ -123,10 +123,14 @@ export interface ToolResult {
   readonly interrupted: boolean;
 }
 
+/** The tools whose successful call is a file change (`session.file`): Claude Code shows each call on its own. */
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+
 /**
  * The result below a tool call as Claude Code's detailed transcript shows it: "Read 12 lines" for `Read`, "Found 3
  * files" and the paths of a file search, "Found 4 lines" and the lines of a content search, the output with "Error: …"
- * for a failure, the output, or "(No content)".
+ * for a failure, the output, or "(No content)". A successful edit tool shows nothing below its head: its result is
+ * the tool's raw response (`agent_guest/hooks.py` `_written`), and its change is the file item.
  */
 export function toolResult(name: string, result: string, failed: boolean): ToolResult {
   const lines = textLines(result);
@@ -144,6 +148,7 @@ export function toolResult(name: string, result: string, failed: boolean): ToolR
       interrupted: result === INTERRUPTED,
     };
   if (name === 'Read') return shown({ key: 'read', count: lines.length }, []);
+  if (EDIT_TOOLS.has(name)) return shown(null, []);
   const counted = lines.length > 0 && COUNT_LINE.test(lines[0]!);
   if (name === 'Glob' && !counted) return shown({ key: 'files', count: lines.length });
   if (name === 'Grep' && lines.length > 0 && !counted) return shown({ key: 'lines', count: lines.length });
@@ -166,9 +171,6 @@ export function duration(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-/** The tools whose successful call is a file change (`session.file`): Claude Code shows each call on its own. */
-export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
-
 /** The client-side kind of the end of a turn. */
 export const TURN = 'turn';
 
@@ -184,18 +186,63 @@ export interface TurnBody {
 
 const TOOL = 'session.tool';
 const HOOK = 'session.hook';
+const FILE = 'session.file';
 const PROMPTS: ReadonlySet<string> = new Set(['prompt', 'session.input']);
 
 const toolName = (item: TimelineItem): string =>
   isRecord(item.body) && typeof item.body.name === 'string' ? item.body.name : '';
 
-/** A tool call Claude Code's normal view folds into the summary line of its run. */
-const folded = (item: TimelineItem): boolean => item.kind === TOOL && !EDIT_TOOLS.has(toolName(item));
+const VERBS: Readonly<Record<string, SummaryVerb>> = { Read: 'read', Grep: 'searched', Glob: 'searched', Bash: 'ran' };
+
+/**
+ * A tool call Claude Code's normal view folds into the summary line of its run: reading, searching, a shell command
+ * and the calls of an MCP server. Every other tool (an edit, `Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is drawn on
+ * its own as `● Name(args)`, as Claude Code draws it.
+ */
+const folded = (item: TimelineItem): boolean => {
+  if (item.kind !== TOOL) return false;
+  const name = toolName(item);
+  return VERBS[name] !== undefined || mcpTool(name) !== null;
+};
+
+/** The workspace-relative path an edit tool call changed ("./" and the session's working directory left out). */
+function editedPath(item: TimelineItem): string | null {
+  if (!isRecord(item.body) || item.body.is_error === true || !EDIT_TOOLS.has(toolName(item))) return null;
+  const values = typeof item.body.input === 'string' ? parseInput(item.body.input) : null;
+  const path = values?.file_path ?? values?.notebook_path;
+  return typeof path === 'string' ? shortPath(path).replace(/^\.\//, '') : null;
+}
+
+/** The paths a `session.file` item names: its `path` and, for a record of several files, its `paths`. */
+function filePaths(item: TimelineItem): string[] {
+  if (item.kind !== FILE || !isRecord(item.body)) return [];
+  const paths = Array.isArray(item.body.paths) ? item.body.paths.filter((path) => typeof path === 'string') : [];
+  return typeof item.body.path === 'string' ? [item.body.path, ...paths] : paths;
+}
+
+/**
+ * The timeline without the successful edit tool calls whose change is a file item of the same session: the guest
+ * journals such a call twice, as `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and as
+ * `session.file` (the scanner), and Claude Code draws it once, as `● Update(path)` with its diff. A call whose file
+ * item is missing (a path outside the workspace) stays a tool call of its own.
+ */
+export function withoutFileCalls(items: readonly TimelineItem[]): TimelineItem[] {
+  const changed = new Set<string>();
+  for (const item of items) for (const path of filePaths(item)) changed.add(`${item.sessionId ?? ''} ${path}`);
+  return items.filter((item) => {
+    const path = editedPath(item);
+    return path === null || !changed.has(`${item.sessionId ?? ''} ${path}`);
+  });
+}
+
+/** The most items of one run: a longer run continues in the next group, so an opened run stays a short list. */
+export const RUN_MAX = 50;
 
 /**
  * The timeline with every run of tool calls and hook decisions of one session that holds at least one folded tool call
  * as one `tool-group` item (Claude Code's normal view: "Read 1 file, searched for 2 patterns · 1 failed"). A file
- * change, an edit tool's own call and every other item end a run. The group's key is derived from its first item.
+ * change, a tool call drawn on its own and every other item end a run, and so does its `RUN_MAX`th item. The group's
+ * key is derived from its first item.
  */
 export function groupTools(items: readonly TimelineItem[]): TimelineItem[] {
   const out: TimelineItem[] = [];
@@ -209,7 +256,9 @@ export function groupTools(items: readonly TimelineItem[]): TimelineItem[] {
     run = [];
   };
   for (const item of items) {
-    const joins = (folded(item) || item.kind === HOOK) && (run.length === 0 || item.sessionId === run[0]!.sessionId);
+    const joins =
+      (folded(item) || item.kind === HOOK) &&
+      (run.length === 0 || (item.sessionId === run[0]!.sessionId && run.length < RUN_MAX));
     if (!joins && run.length > 0) close();
     if (folded(item) || item.kind === HOOK) run.push(item);
     else out.push(item);
@@ -233,7 +282,6 @@ export interface ToolSummary {
   readonly failed: number;
 }
 
-const VERBS: Readonly<Record<string, SummaryVerb>> = { Read: 'read', Grep: 'searched', Glob: 'searched', Bash: 'ran' };
 const ORDER: readonly SummaryVerb[] = ['read', 'searched', 'called', 'ran'];
 
 /** The summary line of a run of tool calls (Claude Code's normal view). */
@@ -244,7 +292,8 @@ export function toolSummary(items: readonly TimelineItem[]): ToolSummary {
     if (!folded(item)) continue;
     const name = toolName(item);
     const verb = VERBS[name] ?? 'called';
-    const target = verb === 'called' ? (mcpTool(name)?.server ?? name) : null;
+    // a folded call that is not read, search or shell is an MCP server's (`folded`)
+    const target = verb === 'called' ? mcpTool(name)!.server : null;
     const id = `${verb} ${target ?? ''}`;
     const known = counts.get(id);
     counts.set(id, { verb, target, count: (known?.count ?? 0) + 1 });
@@ -254,18 +303,42 @@ export function toolSummary(items: readonly TimelineItem[]): ToolSummary {
   return { parts, failed };
 }
 
+/** The items of a session's own work in a turn: what Claude Code itself writes (answers, tool calls, file changes). */
+const WORK: ReadonlySet<string> = new Set(['session.output', TOOL, HOOK, FILE, TOOL_GROUP, FILE_GROUP]);
+
+/** When `item` of the session's own work ended (a group: its last member), else null (a platform event). */
+function workEnd(item: TimelineItem): number | null {
+  if (item.source !== 'event' || !WORK.has(item.kind)) return null;
+  if (item.kind === TOOL_GROUP) return Math.max(...(item.body as ToolGroupBody).items.map((member) => member.at));
+  if (item.kind === FILE_GROUP) return (item.body as FileGroupBody).last;
+  return item.at;
+}
+
 /**
- * The timeline with a `turn` item after each finished turn: a prompt and what followed it up to the next prompt, when
- * something followed and the turn is over (a later prompt came, or the main session no longer works).
+ * The timeline with a `turn` item after each finished turn (a later prompt came, or the main session no longer works):
+ * from its prompt to the end of the session's last own work in it, drawn right after that work. Platform events that
+ * come later (a work VM or browser stopped for idleness, a late operation result) neither lengthen the turn nor move
+ * its line; a turn without own work gets none.
  */
 export function turns(items: readonly TimelineItem[], working: boolean): TimelineItem[] {
   const out: TimelineItem[] = [];
   let prompt: TimelineItem | null = null;
   let last: TimelineItem | null = null;
+  let index = 0;
+  let end = 0;
   const close = () => {
     if (prompt !== null && last !== null) {
-      const body: TurnBody = { ms: Math.max(0, last.at - prompt.at) };
-      out.push({ ...last, key: `w${prompt.key}`, kind: TURN, source: 'turn', body, subagent: null });
+      const body: TurnBody = { ms: Math.max(0, end - prompt.at) };
+      const turn = {
+        ...last,
+        at: end,
+        key: `w${prompt.key}`,
+        kind: TURN,
+        source: 'turn' as const,
+        body,
+        subagent: null,
+      };
+      out.splice(index + 1, 0, turn);
     }
   };
   for (const item of items) {
@@ -273,8 +346,16 @@ export function turns(items: readonly TimelineItem[], working: boolean): Timelin
       close();
       prompt = item;
       last = null;
-    } else if (prompt !== null && item.source === 'event') last = item;
+      out.push(item);
+      continue;
+    }
     out.push(item);
+    const ended = prompt === null ? null : workEnd(item);
+    if (ended !== null) {
+      last = item;
+      index = out.length - 1;
+      end = ended;
+    }
   }
   if (!working) close();
   return out;

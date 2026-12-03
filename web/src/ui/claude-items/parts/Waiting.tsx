@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n';
 import { GithubConnect } from '../../settings/sections/github/Connect';
 import { AccessStep, useWaiting, useWaitingTask } from '../../chat-items/waiting/WaitingCard';
 import { useTypeLabel } from '../../chat-items/operation/Card';
-import { Branch, Bullet, ClaudeLine } from '../../task-tabs/terminal/look';
+import { Branch, Bullet, CLAUDE_LINES, ClaudeLine } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 
 function Open({ card, task }: { readonly card: Card; readonly task: TaskRow }) {
@@ -56,7 +56,7 @@ function Open({ card, task }: { readonly card: Card; readonly task: TaskRow }) {
         {t('github.waiting.until', { minutes: Math.max(1, Math.ceil((card.until - now) / 60_000)) })}
       </Branch>
       {isOwner && (
-        <div className="flex flex-col gap-2 pl-[5ch] pt-2">
+        <div className={`flex flex-col gap-2 pl-[5ch] pt-2 ${CLAUDE_LINES}`}>
           {access && card.next !== null && <AccessStep step={card.next} />}
           {!access && stale && <p data-testid="waiting.reconnect">{t('github.waiting.connection.reconnect')}</p>}
           {!access && <GithubConnect />}

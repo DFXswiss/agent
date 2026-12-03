@@ -766,23 +766,32 @@ the look of Claude Code started locally.
     as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw"), and in the
     conversation once it was delivered;
   - an answer: `●` and its Markdown in Claude Code's manner;
-  - a run of tool calls and hook decisions of one session: one dim line "Read 1 file, searched for 2 patterns, called
-    platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the denials below it (`⎿ 1 action
-    not run · permission denied`, `│ Reason: PreToolUse:Grep hook error: …`) and "Interrupted · What should Claude do
-    instead?" for a call without result; a click opens the calls, each `● Name(args)` (green, red when it failed) with
-    `⎿` and its result ("Read 2 lines", "Found 1 file", the output folded after three lines into "… +N lines (ctrl+o to
-    expand)", "Error: …" in red);
+  - a run of reading, searching, shell and MCP calls and hook decisions of one session: one dim line "Read 1 file,
+    searched for 2 patterns, called platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the
+    denials below it (`⎿ 1 action not run · permission denied`, `│ Reason: PreToolUse:Grep hook error: …`) and
+    "Interrupted · What should Claude do instead?" for a call without result; a click opens the calls, each
+    `● Name(args)` (green, red when it failed) with `⎿` and its result ("Read 2 lines", "Found 1 file", the output
+    folded after three lines into "… +N lines (ctrl+o to expand)", "Error: …" in red); every other tool call
+    (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is such a `● Name(args)` of its own;
   - a file change: `● Update(path)`, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
-    green; a new file `● Write(path)` with `⎿ Wrote 3 lines to path`; runs of file changes `● Update(N files)`;
-  - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`);
+    green; a new file `● Write(path)` with `⎿ Wrote 3 lines to path`; runs of file changes `● Update(N files)`. The
+    successful edit tool call of a file change is not drawn as well (`withoutFileCalls`; the guest journals it as
+    `session.tool` and as `session.file`); one without a file item of the same session (a path outside the workspace)
+    stays a `● Update(path)` without result lines;
+  - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`), after the session's last
+    own work in the turn (answers, tool calls, hook decisions, file changes) and measured from the prompt to its end;
+    platform events that come later do not count;
   - a subagent's items indented by two columns per level of the session tree;
   - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
     session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
     end of an operation as `● … finished: Done`, a session failure and a guest error as `●` and the text in Claude Code's
     red or warning colour, work VM states and session transitions as dim `✻` lines, the waiting card and the model access
-    card as a `●` notice in the warning colour with their controls.
-- **Detailed transcript:** Ctrl+O switches it on and off, as in Claude Code: every tool call and hook decision expanded
-  (`chat.hook` with `data-decision`; the chat shows only `deny`), and above each prompt, answer and platform item a
+    card as a `●` notice in the warning colour with their controls. Controls and boxes reused from the chat (the
+    connect controls, the log of a job or test run) are drawn as lines inside the tab (`CLAUDE_LINES`): no frame, no
+    fill, no rounding, a control in Claude Code's permission blue.
+- **Detailed transcript:** Ctrl+O switches it on and off, as in Claude Code, and so does a click on "ctrl+o to
+  expand" in the status line (`claude.status.expand`; a touch screen has no Ctrl+O): every tool call and hook
+  decision expanded (`chat.hook` with `data-decision`; the chat shows only `deny`), and above each prompt, answer and platform item a
   right-aligned dim line with its time (with milliseconds) and who wrote it – the author of a prompt, the model of an
   answer, the subagent. The status line says so ("Showing detailed transcript · ctrl+o to toggle") and switches back on
   a click. The tab Chat keeps the times and authors on every item.
@@ -790,12 +799,13 @@ the look of Claude Code started locally.
   chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
   turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
   Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on",
-  not for a local session) and "esc to interrupt" while the session works.
+  not for a local session) and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
+  everyone. The spinner's time counts from the last delivered prompt (a waiting one does not restart it).
 - **Start and work:** above the input, where Claude Code has its spinner: until the main session works, and after its
   start failed, the start as lines (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason
   with its action, the steps; the catalog error and "Retry" for writers); while it works `✻ Working… (12s)`
   (`claude.spinner`).
-- Readers see the protocol, no input, and a quiet "You have read access".
+- Readers see the protocol, no input, a quiet "You have read access" and the status line with "ctrl+o to expand".
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
 main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308

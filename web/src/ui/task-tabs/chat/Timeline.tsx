@@ -9,11 +9,11 @@
 // latest item" scrolls to and focuses the last row.
 //
 // The tab "Claude Code" renders the same rows in Claude Code's look (`look="claude"`, ADR-105 addendum of 2026-12-02):
-// its renderers (`ui/claude-items/<kind>.tsx`), runs of tool calls folded into one `tool-group` row and a `turn` row
+// its renderers (`ui/claude-items/<kind>.tsx`), an edit drawn once as its file change, runs of tool calls folded into one `tool-group` row and a `turn` row
 // after each finished turn (`core/chat/claude.ts`), one blank line between the items as Claude Code leaves it, a
 // subagent's items indented by two columns per level without a frame, an unverifiable item as a dim line.
 import type { TimelineItem } from '../../../core/chat/timeline';
-import { groupTools, turns } from '../../../core/chat/claude';
+import { groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';
 import { createContext, useContext, useMemo } from 'react';
@@ -119,9 +119,10 @@ export function Timeline({
   const claude = look === 'claude';
   const rows = useMemo(() => {
     const known = renderers(look);
-    const files = groupFiles(items.filter((item) => item.kind === 'unverifiable' || known.has(item.kind)));
-    // Claude Code's normal view folds runs of tool calls into one line and ends a finished turn with a line
-    return claude ? turns(groupTools(files), working) : files;
+    const rendered = items.filter((item) => item.kind === 'unverifiable' || known.has(item.kind));
+    // Claude Code draws an edit once, as its file change; its normal view folds runs of tool calls into one line and
+    // ends a finished turn with a line
+    return claude ? turns(groupTools(groupFiles(withoutFileCalls(rendered))), working) : groupFiles(rendered);
   }, [items, look, claude, working]);
   return (
     <LookContext.Provider value={look}>

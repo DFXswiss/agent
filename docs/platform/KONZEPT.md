@@ -112,7 +112,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-6-b3"></a>`agent.dfx.swiss` muss auch auf dem Smartphone den aktuellen Zustand und zeitlich präzise Ereignisse anzeigen.
 - <a id="k-6-b4"></a>Jede Aktion, Änderung und Ausführung wird nachvollziehbar protokolliert: Akteur, Zeitpunkt, Task, Session, Workgroup, Gerät, Ziel, Ergebnis und Änderungen.
 - <a id="k-6-b5"></a>Vorgeschlagenes technisches Prinzip: **Append-only Event-Log** mit Wiederholung nach Verbindungsunterbrüchen; absolute verzögerungsfreie Netzwerksynchronisierung ist nicht garantierbar.
-- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen. (Geändert durch [E-43](#e-43): am 2026-11-27 zur Ansicht „Claude Code“, am 2026-12-02 zum Task selbst, Tab „Details“.)
+- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen. (Geändert durch [E-43](#e-43): am 2026-11-27 zur Ansicht „Claude Code“, am 2026-12-02 zum Task selbst, Tab „Details“: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ – „nein, ich will dass es der default der plattform so macht“.)
 - <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben.
 
 <a id="k-7"></a>

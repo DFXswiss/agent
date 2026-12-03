@@ -239,6 +239,10 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(screen.queryByTestId('terminal.input')).toBeNull();
     expect(screen.getByTestId('chat.read-only')).toHaveTextContent('You have read access');
     expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
+    // a reader reaches the detailed transcript too, also without a keyboard
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^ctrl\+o to expand$/);
+    fireEvent.click(screen.getByTestId('claude.status.expand'));
+    expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'true');
   });
 
   it('waits for the main session with the start lines, the protocol and the docked input', async () => {

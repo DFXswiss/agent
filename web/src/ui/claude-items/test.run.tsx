@@ -15,7 +15,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { EventLog } from '../logs/LogView';
 import { useAppEnv } from '../shell/context';
-import { Branch, Bullet, Meta } from '../task-tabs/terminal/look';
+import { Branch, Bullet, CLAUDE_LINES, Meta } from '../task-tabs/terminal/look';
 import { CLAUDE } from '../task-tabs/terminal/theme';
 import { FoldedLines } from './parts/common';
 import { ClaudeInvalid } from './workvm.run';
@@ -81,7 +81,7 @@ function Item({ item }: ChatItemProps) {
         <FoldedLines lines={textLines(run.tail)} testId="chat.test.run.text" first={false} />
       )}
       {run.log !== null && (
-        <div className="pl-[5ch]">
+        <div className={`pl-[5ch] ${CLAUDE_LINES}`}>
           <EventLog seq={seq} body={body} runId={run.run_id} log={run.log} label={t('testrun.log')} />
         </div>
       )}

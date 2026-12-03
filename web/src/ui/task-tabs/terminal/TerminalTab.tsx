@@ -10,13 +10,14 @@
 // failed (`TerminalStart`, with "Retry" for writers), the spinner line while it works, the model access notice, the
 // waiting prompts as Claude Code's queued messages (a waiting prompt is drawn there and not in the conversation until it
 // was delivered), the one input (`ClaudeInput`: prompts stay signed `prompt` events, Enter sends, Esc interrupts) and
-// below it the status line – the session's permission mode ("⏵⏵ don't ask on", the mode the platform starts Claude Code
-// in, `agent_guest/driver.py`) and "esc to interrupt" while it works. Readers see the conversation and a quiet "You
-// have read access".
+// below it the status line – for writers the session's permission mode ("⏵⏵ don't ask on", the mode the platform
+// starts Claude Code in, `agent_guest/driver.py`) and "esc to interrupt" while it works, for everyone "ctrl+o to
+// expand". Readers see the conversation and a quiet "You have read access".
 //
 // Ctrl+O switches to the detailed transcript and back, as in Claude Code: every tool call and every hook decision
 // expanded, and above each item the right-aligned dim line of its time (with milliseconds) and who wrote it – the
-// author of a prompt, the model of an answer. The status line then says so and switches back on a click.
+// author of a prompt, the model of an answer. "ctrl+o to expand" in the status line switches it on a click as well (a
+// touch screen has no Ctrl+O); the status line then says so and switches back on a click.
 //
 // A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac and is never recorded as a terminal
 // (KONZEPT E-46): this tab shows its text protocol like every other. While it lives it takes no prompts (the hub
@@ -105,22 +106,38 @@ function StatusLine({
           {`${mode ? ' · ' : ''}${t('claude.status.interrupt')}`}
         </span>
       )}
-      {!mode && !interrupt && ' '}
+      <span style={{ color: CLAUDE.inactive }}>{mode || interrupt ? ' · ' : ''}</span>
+      <button
+        type="button"
+        className={LINE_BUTTON}
+        style={{ color: CLAUDE.inactive }}
+        onClick={onToggle}
+        data-testid="claude.status.expand"
+      >
+        {t('claude.status.expand')}
+      </button>
     </div>
   );
 }
 
-/** The texts of the prompts by event, and the time of the last one. */
-function promptTexts(items: readonly TimelineItem[]): { texts: Map<string, string>; last: number | null } {
+/** The texts of the prompts by event. */
+function promptTexts(items: readonly TimelineItem[]): Map<string, string> {
   const texts = new Map<string, string>();
-  let last: number | null = null;
-  for (const item of items) {
-    if (!PROMPTS.has(item.kind)) continue;
-    if (item.eventId !== undefined && isRecord(item.body) && typeof item.body.text === 'string')
+  for (const item of items)
+    if (
+      PROMPTS.has(item.kind) &&
+      item.eventId !== undefined &&
+      isRecord(item.body) &&
+      typeof item.body.text === 'string'
+    )
       texts.set(item.eventId, item.body.text);
-    last = item.at;
-  }
-  return { texts, last };
+  return texts;
+}
+
+/** The time of the last delivered prompt (a waiting one does not restart the spinner), else null. */
+function lastPrompt(items: readonly TimelineItem[]): number | null {
+  const prompts = items.filter((item) => PROMPTS.has(item.kind));
+  return prompts.length === 0 ? null : prompts[prompts.length - 1]!.at;
 }
 
 function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
@@ -156,7 +173,8 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
       waiting.size === 0 ? items : items.filter((item) => item.eventId === undefined || !waiting.has(item.eventId)),
     [items, waiting],
   );
-  const { texts, last } = useMemo(() => promptTexts(items), [items]);
+  const texts = useMemo(() => promptTexts(items), [items]);
+  const last = useMemo(() => lastPrompt(shown), [shown]);
   // the start of the main session stays visible until it works or failed
   const failed = main === null ? task.state === 'failed' : main.row.state === 'failed';
   const starting = !settled(task, main) || failed;
@@ -215,17 +233,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
           <PromptQueue task={task} writer={writer} prompts={promptCount(items)} look="claude" texts={texts} />
         </div>
         <div className="px-2 text-sm">
-          {(prompting || typing) && (
-            <>
-              <ClaudeInput composer={composer} />
-              <StatusLine
-                detailed={detailed}
-                onToggle={() => setDetailed(false)}
-                interrupt={working}
-                mode={main !== null && !local}
-              />
-            </>
-          )}
+          {(prompting || typing) && <ClaudeInput composer={composer} />}
           {local && (
             <p
               className="whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -243,6 +251,12 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
               {t('task.chat.read-only')}
             </ClaudeLine>
           )}
+          <StatusLine
+            detailed={detailed}
+            onToggle={() => setDetailed((shown) => !shown)}
+            interrupt={working && (prompting || typing)}
+            mode={prompting && main !== null && !local}
+          />
         </div>
       </section>
     </DetailedContext.Provider>

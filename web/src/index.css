@@ -179,3 +179,29 @@
 .claude-protocol .border-gray-300 {
   border-color: #3a3a3a;
 }
+
+/* Controls and boxes the tab reuses from the chat (`CLAUDE_LINES` in `ui/task-tabs/terminal/look.tsx`: the waiting
+   card's connect controls, the log of a job or test run) drawn as Claude Code draws its own: no frame, no fill, no
+   rounding, a control as a line in its permission blue, underlined on hover and focus. A text field keeps its frame. */
+.claude-protocol .claude-lines :is(div, section, pre, p, button, a) {
+  border-width: 0;
+  border-radius: 0;
+}
+.claude-protocol .claude-lines :is(input, select, textarea) {
+  border-radius: 0;
+}
+.claude-protocol .claude-lines :is(button, a),
+.claude-protocol .claude-lines :is(button, a):hover {
+  background: none;
+  color: #b1b9f9;
+  padding-left: 0;
+  padding-right: 0;
+  text-align: left;
+}
+.claude-protocol .claude-lines :is(button, a):is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.claude-protocol .claude-lines :is(div, pre) {
+  background: none;
+  padding: 0;
+}

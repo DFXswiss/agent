@@ -85,6 +85,17 @@ function conversation(t: TaskWorld): EventEntry[] {
       { event: 'summary', decision: 'allow', counts: { PreToolUse: 3, PostToolUse: 1 }, tools: { Read: 2, Bash: 1 } },
       '12:00:11',
     ),
+    // the PostToolUse hook journals a successful edit as a tool call with the raw response, the scanner as a file
+    // change (`agent_guest/hooks.py` `_written`): Claude Code draws it once
+    main(
+      'session.tool',
+      tool(
+        'Edit',
+        { file_path: `${WORK}/app.py`, old_string: 'a - b', new_string: 'a + b' },
+        '{"filePath":"/srv/app.py","oldString":"a - b","newString":"a + b"}',
+      ),
+      '12:00:12',
+    ),
     main(
       'session.file',
       {
@@ -95,6 +106,11 @@ function conversation(t: TaskWorld): EventEntry[] {
       '12:00:12',
     ),
     main('session.output', { text: 'Now the notes.' }, '12:00:13'),
+    main(
+      'session.tool',
+      tool('Write', { file_path: `${WORK}/notes.md`, content: '# Notes\n\nadd() now adds.\n' }, '{"type":"create"}'),
+      '12:00:14',
+    ),
     main(
       'session.file',
       {
@@ -185,7 +201,7 @@ const expected = (name: string): string => {
 
 describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 does (reference fixture)', () => {
   it('draws the header, prompts, answers, tool calls, file changes, turns, subagents and failures', async () => {
-    const { events } = await lookPage();
+    const { t, events } = await lookPage();
     expect(shown(items('countdown')[0]!, events)).toBe(expected('header'));
     expect(shown(items('prompt')[0]!, events)).toBe(expected('prompt'));
     expect(shown(items('session.output')[0]!, events)).toBe(expected('answer'));
@@ -210,6 +226,11 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     // the input and the line below it
     expect(shown(screen.getByTestId('terminal.input'), events)).toBe(expected('input'));
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status'));
+    // a successful edit is drawn once, as its file change: the hook's tool call of it is not drawn as well
+    expect(items('session.tool')).toHaveLength(0);
+    // a reader has no input; the line below the conversation keeps the way to the detailed transcript
+    act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
+    expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status reader'));
   });
 
   it('switches to the detailed transcript with Ctrl+O: times, authors and models, every call and hook', async () => {
@@ -220,8 +241,12 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     expect(shown(items('session.output')[0]!, events)).toBe(expected('detailed answer'));
     expect(shown(items('tool-group')[0]!, events)).toBe(expected('tools detailed'));
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status detailed'));
-    // back with a click on the status line or Ctrl+O again
+    // back with a click on the status line or Ctrl+O again; "ctrl+o to expand" opens it on a click as well
     fireEvent.click(screen.getByTestId('claude.status.detailed'));
+    expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'false');
+    fireEvent.click(screen.getByTestId('claude.status.expand'));
+    expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'true');
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
     expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'false');
     fireEvent.keyDown(window, { key: 'O', ctrlKey: true });
     expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'true');

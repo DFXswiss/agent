@@ -45,5 +45,6 @@
   "queued": "Queued",
   "mode.dont-ask": "⏵⏵ don't ask on",
   "status.interrupt": "esc to interrupt",
-  "status.detailed": "Showing detailed transcript · ctrl+o to toggle"
+  "status.detailed": "Showing detailed transcript · ctrl+o to toggle",
+  "status.expand": "ctrl+o to expand"
 }

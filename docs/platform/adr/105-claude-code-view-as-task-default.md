@@ -143,11 +143,15 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   colours and bold with it.
 - **Drawn the way Claude Code draws it** (06-web.md section 5.2a): renderers of their own for the tab
   (`ui/claude-items/<kind>.tsx`, `Timeline look="claude"`), the colours of Claude Code's dark theme, `●`, `⎿`, `❯`, `✻`,
-  columns in `ch`, one blank line between items. Claude Code's normal view folds runs of tool calls into one line
-  ("Read 1 file, called platform 2 times · 1 failed", `core/chat/claude.ts` `groupTools`); a click opens a run, Ctrl+O
-  switches the detailed transcript as in Claude Code. Each finished turn ends with "✻ Worked for 12s · done 21:22"; while
-  the session works the spinner line stands above the input; below the input the status line names the permission mode
-  the platform runs Claude Code in ("⏵⏵ don't ask on", `agent_guest/driver.py`) and "esc to interrupt".
+  columns in `ch`, one blank line between items. Claude Code's normal view folds runs of reading, searching, shell and
+  MCP calls into one line ("Read 1 file, called platform 2 times · 1 failed", `core/chat/claude.ts` `groupTools`);
+  every other tool (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is a `● Name(args)` of its own, and an edit is drawn
+  once, as its file change (`withoutFileCalls`: the guest journals it as a tool call and as a file change). A click
+  opens a run, Ctrl+O switches the detailed transcript as in Claude Code. Each finished turn ends with "✻ Worked for
+  12s · done 21:22", measured from its prompt to the end of the session's own last work in it (platform events that
+  come later, such as a work VM stopped for idleness, do not count); while the session works the spinner line stands
+  above the input; below the input the status line names the permission mode the platform runs Claude Code in ("⏵⏵
+  don't ask on", `agent_guest/driver.py`), "esc to interrupt" and "ctrl+o to expand".
 - **Where the platform's own information went** (none is lost):
 
   | Information | Where now |
@@ -164,11 +168,18 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
 - **Forms only the platform has** (Claude Code offers nothing to copy) take the simplest form a user of Claude Code
   reads without explanation: a tool call for an action with a result, a notification line for the end of one, a `✻`
   status line for a state, its queued message for a waiting instruction, its warning notice for something a person must
-  do.
-- **Still different, and why:** thinking is not in the event stream (the table above; Claude Code shows "Thought for
+  do. Controls and boxes the tab reuses from the chat (the waiting card's connect controls, the log of a job or test
+  run) are drawn as lines inside it: no frame, no fill, no rounding, a control in the permission blue (`CLAUDE_LINES`,
+  `index.css`).
+- **Still different, and why:** thinking is not in the event stream (the table of 2026-12-01 above; Claude Code shows "Thought for
   1s" and in the detailed transcript `∴ …`); a running tool call is journaled only with its result (Claude Code shows it
-  while it runs); code in a diff or an answer is not syntax-coloured; the spinner's verb is "Working" and its tokens are
-  not known; the status line leaves out "(shift+tab to cycle)", which does nothing in the browser; the secondary colour
+  while it runs). Drawing both needs the guest to journal them (`agent_guest/transcript.py`), a change of the guest, its
+  journal contract and the golden image; on 2026-12-02 the owner was asked whether to make it in this change (option
+  A) or keep this change to the web client (option B). That decision is open; until then B holds, and both stay a
+  deviation from the acceptance of this addendum. Further: code in a diff or an answer is not syntax-coloured; the
+  spinner's verb is "Working" and its tokens are not known; the status line leaves out "(shift+tab to cycle)", which
+  does nothing in the browser, and adds "ctrl+o to expand" as a line button, because a touch screen has no Ctrl+O and the
+  detailed transcript holds the hook decisions; the secondary colour
   on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; Claude Code's header line "◐ medium ·
   /effort" and its tips are left out.
 - **Operation stays as it was:** one input, Enter sends a signed prompt, Esc interrupts, the same permissions; Ctrl+O

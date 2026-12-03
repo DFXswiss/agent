@@ -10,6 +10,7 @@ import {
   mcpTool,
   modelName,
   parseInput,
+  RUN_MAX,
   shortPath,
   textLines,
   TOOL_GROUP,
@@ -19,7 +20,9 @@ import {
   toolSummary,
   TURN,
   turns,
+  withoutFileCalls,
 } from '../../../src/core/chat/claude';
+import { FILE_GROUP } from '../../../src/core/chat/files';
 import type { TimelineItem } from '../../../src/core/chat/timeline';
 
 let seq = 0;
@@ -116,6 +119,13 @@ describe('tool results', () => {
     expect(toolResult('Grep', '', false)).toMatchObject({ summary: { key: 'empty', count: 0 }, lines: [] });
     expect(toolResult('Bash', 'out\n', false)).toMatchObject({ summary: null, lines: ['out'] });
     expect(toolResult('Bash', '  \n', false)).toMatchObject({ summary: { key: 'empty', count: 0 } });
+    // a successful edit shows nothing below its head: its result is the tool's raw response
+    expect(toolResult('Edit', '{"filePath":"app.py","oldString":"a"}', false)).toEqual({
+      summary: null,
+      lines: [],
+      error: false,
+      interrupted: false,
+    });
   });
 
   it('marks failures and calls that ended without a result', () => {
@@ -193,13 +203,36 @@ describe('runs of tool calls', () => {
       [TOOL_GROUP, `t${bash.key}`],
       [TOOL_GROUP, `t${child.key}`],
       ['session.output', output.key],
-      [TOOL_GROUP, `t${lone.key}`],
+      ['session.hook', lone.key],
+      ['session.tool', malformed.key],
     ]);
     expect((grouped[1]!.body as ToolGroupBody).items).toEqual([read, hook, grep]);
-    expect((grouped[7]!.body as ToolGroupBody).items).toEqual([lone, malformed]);
     // hook decisions without a tool call stay items of their own
     expect(groupTools([hook, lone])).toEqual([hook, lone]);
     expect(groupTools([])).toEqual([]);
+  });
+
+  it('draws every tool Claude Code does not fold on its own and splits a long run', () => {
+    const agent = call('Agent');
+    const todo = call('TodoWrite');
+    const fetch = call('WebFetch');
+    const mcp = call('mcp__platform__get_operation');
+    const grouped = groupTools([call('Read'), agent, todo, mcp, fetch]);
+    expect(grouped.map((row) => row.kind)).toEqual([
+      TOOL_GROUP,
+      'session.tool',
+      'session.tool',
+      TOOL_GROUP,
+      'session.tool',
+    ]);
+    expect(grouped[1]).toBe(agent);
+    expect(grouped[2]).toBe(todo);
+    expect(grouped[4]).toBe(fetch);
+    // a run longer than RUN_MAX continues in the next group
+    const reads = Array.from({ length: RUN_MAX + 1 }, () => call('Read'));
+    const split = groupTools(reads);
+    expect(split.map((row) => (row.body as ToolGroupBody).items.length)).toEqual([RUN_MAX, 1]);
+    expect(split[1]!.key).toBe(`t${reads[RUN_MAX]!.key}`);
   });
 
   it('summarises a run in Claude Code order with the number of failures', () => {
@@ -216,14 +249,13 @@ describe('runs of tool calls', () => {
       call('Edit'),
       item('session.tool', { body: 'x' }),
     ];
+    // only the folded calls count: WebSearch, the edit and the malformed call are drawn on their own
     expect(toolSummary(run)).toEqual({
       parts: [
         { verb: 'read', target: null, count: 1 },
         { verb: 'searched', target: null, count: 2 },
         { verb: 'called', target: 'platform', count: 2 },
-        { verb: 'called', target: 'WebSearch', count: 1 },
         { verb: 'called', target: 'github', count: 1 },
-        { verb: 'called', target: '', count: 1 },
         { verb: 'ran', target: null, count: 1 },
       ],
       failed: 2,
@@ -231,36 +263,81 @@ describe('runs of tool calls', () => {
   });
 });
 
+describe('edits drawn once', () => {
+  const edit = (name: string, input: unknown, overrides: Partial<TimelineItem> = {}) =>
+    item('session.tool', { body: { name, is_error: false, input: JSON.stringify(input) }, ...overrides });
+  const file = (body: unknown, overrides: Partial<TimelineItem> = {}) => item('session.file', { body, ...overrides });
+
+  it('leaves out a successful edit call whose change is a file item of the same session', () => {
+    const write = edit('Write', { file_path: `${WORK}/notes.md` });
+    const update = edit('Edit', { file_path: './app.py' });
+    const notebook = edit('NotebookEdit', { notebook_path: 'nb/a.ipynb' });
+    const unbound = edit('Edit', { file_path: 'x.py' }, { sessionId: null });
+    const files = [
+      file({ path: 'notes.md', op: 'write' }),
+      file({ path: 'app.py', op: 'edit' }),
+      file({ path: 'nb', op: 'edit', paths: ['nb/a.ipynb', 7] }),
+      file({ paths: ['ignored'] }),
+      file(null),
+      file({ path: 'x.py' }, { sessionId: null }),
+    ];
+    const items = [write, update, notebook, unbound, ...files];
+    expect(withoutFileCalls(items)).toEqual(files);
+  });
+
+  it('keeps every other tool call', () => {
+    const failed = item('session.tool', { body: { name: 'Edit', is_error: true, input: '{"file_path":"app.py"}' } });
+    const outside = edit('Write', { file_path: '/tmp/scratch.txt' });
+    const child = edit('Edit', { file_path: 'app.py' }, { sessionId: 'child' });
+    const read = edit('Read', { file_path: 'app.py' });
+    const noInput = item('session.tool', { body: { name: 'Edit', is_error: false } });
+    const noPath = edit('Edit', { old_string: 'a' });
+    const malformed = item('session.tool', { body: null });
+    const changed = file({ path: 'app.py', op: 'edit' });
+    const items = [failed, outside, child, read, noInput, noPath, malformed, changed];
+    expect(withoutFileCalls(items)).toEqual(items);
+    expect(withoutFileCalls([])).toEqual([]);
+  });
+});
+
 describe('turns', () => {
-  it('ends every turn that is over with a line after its last item', () => {
+  it("ends every turn that is over with a line after the session's last own work", () => {
     const header = item('countdown', { source: 'countdown' });
     const first = item('prompt');
     const answer = item('session.output');
     const status = item('session.status', { source: 'transition' });
+    // a platform event long after the answer (a work VM stopped for idleness) neither lengthens nor moves the turn
+    const idle = item('workvm.state', { at: answer.at + 1_800_000 });
     const second = item('session.input');
     const lone = item('prompt');
     const third = item('prompt');
-    const tool = item(TOOL_GROUP);
-    const out = turns([header, first, answer, status, second, lone, third, tool], false);
+    const calls = [call('Read'), call('Bash')];
+    const tool = item(TOOL_GROUP, { body: { items: calls } satisfies ToolGroupBody });
+    const files = item(FILE_GROUP, { at: calls[1]!.at + 1, body: { files: [], last: calls[1]!.at + 5000 } });
+    const out = turns([header, first, answer, status, idle, second, lone, third, tool, files], false);
     expect(out.map((row) => row.kind)).toEqual([
       'countdown',
       'prompt',
       'session.output',
-      'session.status',
       TURN,
+      'session.status',
+      'workvm.state',
       'session.input',
       'prompt',
       'prompt',
       TOOL_GROUP,
+      FILE_GROUP,
       TURN,
     ]);
-    expect(out[4]).toMatchObject({
+    expect(out[3]).toMatchObject({
       key: `w${first.key}`,
       at: answer.at,
       source: 'turn',
       body: { ms: answer.at - first.at },
     });
-    expect(out[9]).toMatchObject({ key: `w${third.key}`, body: { ms: tool.at - third.at } });
+    expect(out[11]).toMatchObject({ key: `w${third.key}`, at: calls[1]!.at + 5000 });
+    // a group ends with its last member, not with its first
+    expect(turns([third, tool], false)[2]).toMatchObject({ at: calls[1]!.at, body: { ms: calls[1]!.at - third.at } });
     // the last turn still runs while the main session works
     expect(turns([first, answer], true).map((row) => row.kind)).toEqual(['prompt', 'session.output']);
     // a clock that went back counts as no time

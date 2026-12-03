@@ -16,6 +16,13 @@ export const useDetailed = (): boolean => useContext(DetailedContext);
 
 const WRAP = 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
 
+/**
+ * The class of a wrapper around controls and boxes the tab reuses from the chat (the waiting card's connect controls,
+ * the log of a job or test run): inside it `index.css` draws them as lines – no frame, no fill, no rounding, a control
+ * in Claude Code's permission blue – as Claude Code draws its own.
+ */
+export const CLAUDE_LINES = 'claude-lines';
+
 /** A button in the look of its line: no frame, the text's colour, underlined on hover and focus. */
 export const LINE_BUTTON =
   'text-left hover:underline focus-visible:underline [@media(pointer:coarse)]:min-h-11 disabled:opacity-50';

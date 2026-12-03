@@ -791,6 +791,8 @@ describe('file changes, tool calls and hooks', () => {
       event(t, 'session.tool', 'odd'),
     );
     const tools = screen.getAllByTestId('claude.tool');
+    // the failed edit, the interrupted write and the malformed call are drawn on their own, not folded
+    expect(tools).toHaveLength(3);
     expect(tools[0]).toHaveTextContent('Update(a.ts)');
     expect(tools[0]).toHaveTextContent('Error: String to replace not found');
     expect(bullet(tools[0]!)).toBe(rgb(CLAUDE.error));
@@ -801,7 +803,7 @@ describe('file changes, tool calls and hooks', () => {
     expect(protocol().getByTestId('claude.denied')).toHaveTextContent('Reason: PreToolUse:Bash hook error');
     expect(protocol().getAllByTestId('chat.hook')).toHaveLength(1);
     const run = items('tool-group')[0]!;
-    expect(run).toHaveTextContent('Read 1 file, searched for 1 pattern, called 1 time, ran 1 shell command');
+    expect(run).toHaveTextContent('Read 1 file, searched for 1 pattern, ran 1 shell command');
     fireEvent.click(within(run).getByTestId('claude.tools.summary'));
     expect(within(run).getByTestId('claude.tools.summary')).toHaveAttribute('aria-expanded', 'true');
     expect(run).toHaveTextContent('Read 0 lines');
@@ -863,8 +865,9 @@ describe('prompts, sessions and the frame of the tab', () => {
     expect(within(local).getByTestId('claude.header.directory')).not.toHaveTextContent('/srv/sessions');
     const earlier = headers.find((header) => header.dataset.session === EARLIER)!;
     expect(within(earlier).getByTestId('chat.countdown.summary')).toHaveTextContent('could not start');
-    // a local session runs on its starter's Mac: no permission mode in the status line
-    expect(screen.queryByTestId('claude.status')).toBeNull();
+    // a local session runs on its starter's Mac: no permission mode in the status line, only the way to the details
+    expect(screen.queryByTestId('claude.status.mode')).toBeNull();
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^ctrl\+o to expand$/);
   });
 
   it('says so when the protocol is empty', async () => {

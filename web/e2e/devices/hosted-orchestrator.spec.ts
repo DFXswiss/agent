@@ -67,7 +67,9 @@ test('the menu entry creates, approves and opens the hosted orchestrator in the 
   await expect(page.getByTestId('hosted.step')).toHaveText('The session is starting');
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   const agent = await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}$`));
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
+  // starting an agent opens its tab "Claude Code" (ADR-105 addendum "The plain link opens the task")
+  await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('orchestrator.dialog')).toHaveCount(0);
   expect((await hosted(user))?.agent).toEqual({ agent_id: agent.id, state: 'active' });
   // the session's agent is Ada's main orchestrator, acting with its own key
@@ -92,7 +94,7 @@ test('the menu entry creates, approves and opens the hosted orchestrator in the 
   // a second click opens the same orchestrator directly
   await navigateInApp(page, `/o/${ada.org}`);
   await openFromMenu(page);
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}$`));
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
   expect(await hosted(user)).toMatchObject({ task_id: found.task_id, agent: { agent_id: agent.id, state: 'active' } });
 });
 
@@ -112,5 +114,5 @@ test('a failed start says why and starts again', async ({ page, baseURL }) => {
   const found = await created(user);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}$`));
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
 });

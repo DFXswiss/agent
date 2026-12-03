@@ -144,10 +144,13 @@
 {rule|────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}
 
 ## status
-  {error|⏵⏵ don't ask on}
+  {error|⏵⏵ don't ask on}{inactive| · ctrl+o to expand}
 
 ## status working
-  {error|⏵⏵ don't ask on}{inactive| · esc to interrupt}
+  {error|⏵⏵ don't ask on}{inactive| · esc to interrupt · ctrl+o to expand}
+
+## status reader
+  {inactive|ctrl+o to expand}
 
 ## status detailed
   {inactive|Showing detailed transcript · ctrl+o to toggle}
