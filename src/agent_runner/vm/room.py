@@ -21,6 +21,12 @@ ever refused for room, `subagents.limits`):
   not report yet holds one more largest task - at least `PENDING_MIB` and a load of `PENDING_LOAD` - off the RAM and
   the load above, so a burst of new tasks of one workgroup does not land in one VM before any of them is measured
   (`pending=` in the log).
+- Disk (ADR-539): the free space of the guest's root file system (`disk_total_bytes - disk_used_bytes`, which every
+  guest reports) is at least `VM_DISK_FREE_MIN_MIB`. On 2026-12-03 a VM whose disk was full kept getting new sessions,
+  and each failed `sandbox_failed` at once (102 in a few hours). A VM below it has no room whatever its RAM and load
+  (`Room.disk_low`; the placement passes it over as `disk`); it takes sessions again once its guest freed space
+  (`agent_guest.sessions` removes ended sessions whose final state the host holds, by disk pressure first), because the
+  room is measured anew before every placement.
 
 So the number of tasks a VM takes follows its fixed small size and what its tasks really use. A VM does not grow
 (ADR-075 addendum 3); when no running VM has room, the order of `lifecycle` goes on - a stopped VM of the workgroup,
@@ -30,7 +36,8 @@ places the next attempt (ADR-013, ADR-049).
 A VM whose guest does not answer within `GUEST_TIMEOUT_S` is **not measured** (`Room.measured` False): for a new task
 that is no room (HOT-32: "first look whether there is room") - a guest that cannot answer its own metrics in 2 s is
 the overloaded VM of the finding. The judgement is logged:
-`runner.vm.session_room vm_id= fits=yes|no|unknown available_mib= need_mib= load_pct= after_pct= [pending=]`.
+`runner.vm.session_room vm_id= fits=yes|no|unknown available_mib= need_mib= load_pct= after_pct= disk_free_mib=
+[disk=low] [pending=]`.
 """
 
 from __future__ import annotations
@@ -42,7 +49,7 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.metrics import parsers
+from agent_runner.metrics import parsers, vmdisk
 from agent_runner.metrics.memory import reserve_mib
 from agent_runner.metrics.parsers import GuestMetrics, ProbeError
 from agent_runner.vm.records import VmRow
@@ -56,6 +63,9 @@ PENDING_LOAD = 0.5
 """Load reserved at least for such a session (a starting agent; 11 sessions made a load of 4.3, 2026-11-27)."""
 GUEST_TIMEOUT_S = 2.0
 ENDED = frozenset({"stopped", "failed"})
+DISK_FREE_MIN_MIB = 4096
+"""The default of `VM_DISK_FREE_MIN_MIB` (ADR-539): room for the workspaces a new task and the sessions already there
+write, and for the scratch file of a context export (up to `CONTEXT_WORKSPACE_MIB`, 4096)."""
 
 TasksOf = Callable[[VmRow], Awaitable[Mapping[str, str]]]
 """The task of each session on a VM that has not ended (`records.session_tasks`)."""
@@ -64,7 +74,9 @@ TasksOf = Callable[[VmRow], Awaitable[Mapping[str, str]]]
 @dataclass(frozen=True)
 class Room:
     """The measured room of one running VM; `available_mib` None: not measured (its guest did not answer).
-    `need_mib` is what the largest task uses, `load` the load per vCPU now, `after` with one more such task."""
+    `need_mib` is what the largest task uses, `load` the load per vCPU now, `after` with one more such task;
+    `disk_free_mib` the free space of the guest's root file system and `disk_low` whether it is below the minimum
+    (ADR-539), which alone makes the VM have no room."""
 
     fits: bool
     available_mib: int | None = None
@@ -72,10 +84,20 @@ class Room:
     load: float | None = None
     after: float | None = None
     pending: int = 0
+    disk_free_mib: int | None = None
+    disk_low: bool = False
 
     @property
     def measured(self) -> bool:
         return self.available_mib is not None
+
+    @property
+    def result(self) -> str:
+        """The room check's result for a VM without room (`agent_runner_vm_room_checks_total`, `passed_over=`):
+        `unmeasured`, `disk` (below the free disk minimum, ADR-539) or `full` (RAM or load)."""
+        if not self.measured:
+            return "unmeasured"
+        return "disk" if self.disk_low else "full"
 
     def fields(self) -> dict[str, str | int]:
         """Log fields of the judgement (`fits=unknown` without a measurement)."""
@@ -89,6 +111,10 @@ class Room:
         }
         if self.after is not None:
             found["after_pct"] = round(self.after * 100)
+        if self.disk_free_mib is not None:
+            found["disk_free_mib"] = self.disk_free_mib
+        if self.disk_low:
+            found["disk"] = "low"
         if self.pending:
             found["pending"] = self.pending
         return found
@@ -97,11 +123,19 @@ class Room:
 UNMEASURED = Room(False)
 
 
-def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str, str] | None = None) -> Room:
+def judge(
+    metrics: GuestMetrics,
+    cpus: int,
+    load_max: float,
+    tasks: Mapping[str, str] | None = None,
+    *,
+    disk_min_mib: int = DISK_FREE_MIN_MIB,
+) -> Room:
     """Whether one more task as large as the largest task on the VM fits (module docstring); a session without a known
     task counts as a task of its own. A session placed on the VM that its guest does not report yet (`tasks` names
     it, the guest does not: still starting) uses nothing measurable yet; it is reserved as one more largest task, at
-    least `PENDING_MIB` and `PENDING_LOAD` (`pending`)."""
+    least `PENDING_MIB` and `PENDING_LOAD` (`pending`). A root file system with less than `disk_min_mib` free is no
+    room (`disk_low`, ADR-539)."""
     total, used = metrics.vm["mem_total_bytes"], metrics.vm["mem_used_bytes"]
     known = tasks or {}
     memory: dict[str, int] = {}
@@ -122,8 +156,9 @@ def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str,
     available = max(total - used - held, 0)
     vcpus = max(cpus, 1)
     load, after = (metrics.load1 + held_load) / vcpus, (metrics.load1 + held_load + share) / vcpus
-    fits = available - need >= reserve_mib(total // MIB) * MIB and after <= load_max
-    return Room(fits, available // MIB, need // MIB, load, after, pending)
+    disk = vmdisk.judge(metrics.vm, disk_min_mib)
+    fits = available - need >= reserve_mib(total // MIB) * MIB and after <= load_max and not disk.low
+    return Room(fits, available // MIB, need // MIB, load, after, pending, disk.free_bytes // MIB, disk.low)
 
 
 async def measure(client_for: Callable[[VmRow], Awaitable[Any]], row: VmRow) -> GuestMetrics | None:
@@ -140,13 +175,19 @@ async def measure(client_for: Callable[[VmRow], Awaitable[Any]], row: VmRow) -> 
         await client.aclose()
 
 
-def checker(env: Any, *, load_max: float, tasks_of: TasksOf) -> Callable[[VmRow], Coroutine[Any, Any, Room]]:
-    """`VmEnv.session_room` of the daemon: measure the VM, judge it with its own vCPUs and the tasks of its sessions,
-    log the judgement."""
+def checker(
+    env: Any, *, load_max: float, tasks_of: TasksOf, disk_min_mib: int = DISK_FREE_MIN_MIB
+) -> Callable[[VmRow], Coroutine[Any, Any, Room]]:
+    """`VmEnv.session_room` of the daemon: measure the VM, judge it with its own vCPUs, the tasks of its sessions and
+    the free disk minimum, log the judgement."""
 
     async def session_room(row: VmRow) -> Room:
         metrics = await measure(env.client, row)
-        room = UNMEASURED if metrics is None else judge(metrics, row.cpus, load_max, await tasks_of(row))
+        room = (
+            UNMEASURED
+            if metrics is None
+            else judge(metrics, row.cpus, load_max, await tasks_of(row), disk_min_mib=disk_min_mib)
+        )
         env.log("vm.session_room", {"vm_id": row.id, **room.fields()})
         return room
 

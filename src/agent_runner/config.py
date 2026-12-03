@@ -54,6 +54,7 @@ NAMES = (
     "VM_DISK_GIB",
     "MEMORY_RESERVE_MIB",
     "VM_LOAD_MAX_PERCENT",
+    "VM_DISK_FREE_MIN_MIB",
     "SESSION_IDLE_SECONDS",
     "VM_IDLE_SECONDS",
     "TEXTFILE_DIR",
@@ -132,9 +133,12 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # applies to new VMs only, a running VM keeps its size and its sessions
     "VM_CPUS": (4, 1, 256),
     "VM_MEMORY_MIB": (8192, 1024, 4_194_304),
-    "VM_DISK_GIB": (20, 5, 65_536),
+    # 40 GiB since the full disks of 2026-12-03 (ADR-539): the disk file is sparse, the host holds only what is written
+    "VM_DISK_GIB": (40, 5, 65_536),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
+    # ... and while its guest's root file system has at least this free (`vm.room`, ADR-539)
+    "VM_DISK_FREE_MIN_MIB": (4096, 256, 1_048_576),
     "SESSION_IDLE_SECONDS": (1800, 60, 604_800),
     "VM_IDLE_SECONDS": (1800, 60, 604_800),
     # ADR-059 addendum 4: an idle work VM is stopped (slot and RAM free, disk kept), a stopped one deleted later.
@@ -247,6 +251,9 @@ class Config:
     """How long a restore waits for the final checkpoint of the session it continues and retries the hub."""
     vm_load_max_percent: int = 85
     """A running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)."""
+    vm_disk_free_min_mib: int = 4096
+    """... and while its guest's root file system has at least this free; below it the VM takes no session and the
+    alert `vm_disk_low` fires (`vm.room`, `metrics.vmdisk`, ADR-539)."""
     cpu_load_max_percent: int | None = None
     """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
     about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
@@ -418,6 +425,7 @@ def load_config(
         vm_disk_gib=integers["VM_DISK_GIB"],
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
+        vm_disk_free_min_mib=integers["VM_DISK_FREE_MIN_MIB"],
         cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
         store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,

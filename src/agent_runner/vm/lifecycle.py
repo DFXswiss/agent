@@ -85,15 +85,16 @@ chooses such a VM (the steps above leave it out), the golden switch leaves it al
 closed or its sessions ended.
 
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
-reason (`full`, `unmeasured`, `size`, `golden`, `cordoned`) and the reason of the choice: `runner.vm.placement wg_id=
-vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib=
-load_pct= passed_over= [from= via=] [stay=] [cordoned=] [code=]` - `moved` names the full (or closed) preferred VM
-left (`from=`) and how the new one was found (`via=`), `stay=` why a session stayed on a preferred VM without room
-or closed, `cordoned=` that the chosen VM is closed for new sessions. Such a placement (`fits=no|unknown`)
-also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay= fits= ...`. Placements are counted for
-the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result; `agent_runner_vm_placements_total{reason}`,
-`agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a test task is logged like any other
-(`preferred` for the task's own, `new_vm` for a fresh one).
+reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`; `disk`: the guest's free disk is below
+`VM_DISK_FREE_MIN_MIB`, ADR-539 - a VM without room like a full one) and the reason of the choice:
+`runner.vm.placement wg_id= vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib=
+fits= available_mib= need_mib= load_pct= disk_free_mib= passed_over= [from= via=] [stay=] [cordoned=] [code=]` -
+`moved` names the full (or closed) preferred VM left (`from=`) and how the new one was found (`via=`), `stay=` why a
+session stayed on a preferred VM without room or closed, `cordoned=` that the chosen VM is closed for new sessions.
+Such a placement (`fits=no|unknown`) also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay=
+fits= ...`. Placements are counted for the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result;
+`agent_runner_vm_placements_total{reason}`, `agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a
+test task is logged like any other (`preferred` for the task's own, `new_vm` for a fresh one).
 
 The choice runs under an
 asyncio lock per `wg_id`, and the session row names its VM (`records.assign_session`) before the lock is released, so
@@ -212,8 +213,8 @@ class Placement:
     `capacity_exhausted`, before the other VMs of an older golden; never a closed VM."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
-        """Count one room check (`room`, `full`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM passed
-        over."""
+        """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
+        passed over."""
         env.room_checks[result] = env.room_checks.get(result, 0) + 1
         if result != "room":
             self.checked.append(f"{vm_id}:{result}")
@@ -579,7 +580,8 @@ class VmManager:
 
     async def _room_on(self, row: VmRow, placement: Placement) -> bool:
         """Measure the room of the running VM `row` for a new task (`vm.room`, HOT-32); True (and the placement's
-        reason `room`) when the task fits there, else the VM is passed over as `full` or `unmeasured`."""
+        reason `room`) when the task fits there, else the VM is passed over as `full`, `disk` (its free disk is below
+        `VM_DISK_FREE_MIN_MIB`, ADR-539) or `unmeasured`."""
         env = self.env
         room = await env.session_room(row)
         if room.fits:
@@ -587,7 +589,7 @@ class VmManager:
             placement.reason, placement.room = "room", room
             await self.touch(row.id)
             return True
-        placement.check(env, row.id, "full" if room.measured else "unmeasured")
+        placement.check(env, row.id, room.result)
         return False
 
     async def _from_stopped_or_new(
@@ -675,7 +677,7 @@ class VmManager:
                         placement.room, placement.stay = room, why
                         await self.touch(found.id)
                         return found, lost
-                    result = "cordoned" if closed else "full" if room.measured else "unmeasured"
+                    result = "cordoned" if closed else room.result
                 elif result == "golden":
                     placement.outdated.append(found)
                 self._leave(found, result, placement)

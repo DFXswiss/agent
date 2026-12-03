@@ -124,7 +124,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_device_start_timeouts_total` (session starts that timed out, `agent_start_timeout`: no progress of the agent or too long; the runner sets a main session's start up again on another VM; HOT-42) | counter | – |
 | `agent_runner_device_outbox_rejected_total` (outbox items the hub acknowledged as `rejected`; the log line `runner.sync item_rejected` names kind and code, for a session transition also the hub's and the reported state; HOT-44, `05-runner.md` §2.3) | counter | – |
 | `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `moved` - a full or closed preferred VM left, HOT-48, ADR-075 addendum 10 -, `refused`) | counter | `reason` |
-| `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task; a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10) | counter | `result` |
+| `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task; a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10) | counter | `result` |
 | `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053) | counter | – |
 | `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497) | counter | – |
 | `agent_runner_device_reads_slow_total` (platform calls of sessions - reads, work VM and browser calls, operation requests, relays - taken by the runner or answered more than 30 s after the session made them; log line `runner.alert read_slow`, audit `runner.alert` once per session in 10 min, Grafana rule `agent-runner-reads-slow`; HOT-46) | counter | – |
@@ -140,6 +140,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_state` | gauge (1 for the current state) | `vm`, `wg`, `state` |
 | `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds` | gauge | `vm`, `wg` |
 | `agent_runner_vm_guest_memory_available_bytes`, `agent_runner_vm_guest_memory_total_bytes`, `agent_runner_vm_guest_memory_reserve_bytes`, `agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_alarm` (1 while the VM has an alarm, §1.1) | gauge | `vm`, `kind` (`agent`, `work`) |
+| `agent_runner_vm_guest_disk_free_bytes` (free bytes of the root file system inside a workgroup VM, from its guest), `agent_runner_vm_guest_disk_min_free_bytes` (`VM_DISK_FREE_MIN_MIB`), `agent_runner_vm_disk_low` (1 while the free disk is below it: the VM takes no session; ADR-539) | gauge | `vm`, `wg` |
 | `agent_runner_vm_memory_pressure_percent` (PSI, §1.1) | gauge | `vm`, `kind`, `level` (`some`, `full`), `window` (`10s`, `60s`) |
 | `agent_runner_vm_memory_state` (1 for the current light, §1.1) | gauge | `vm`, `kind`, `state` (`ok`, `tight`, `full`) |
 | `agent_runner_vm_oom_kills_total` (OOM kills inside the VM since its boot) | counter | `vm`, `kind` |
@@ -207,6 +208,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-sync-fatal` | `agent_runner_device_sync_fatal == 1` | 0m |
 | `agent-runner-hub-disconnected` | `agent_runner_device_hub_connected == 0` | 10m |
 | `agent-runner-vm-memory` (warning) | `max by (server, vm, kind)(agent_runner_vm_memory_alarm) > 0` (§1.1; the log line `runner.alert vm_memory` names the VM, the light and the alarms) | 5m |
+| `agent-runner-vm-disk-low` (critical) | `max by (server, vm, wg)(agent_runner_vm_disk_low) > 0` (ADR-539: the free disk inside a workgroup VM is below `VM_DISK_FREE_MIN_MIB`, it takes no session; its guest did not free enough within 5 minutes, so what is left is live or not saved on the host; the log line `runner.alert vm_disk_low` names the VM; runbook `vm-disk-full.md`) | 5m |
 | `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
 | `agent-hub-database-per-task` (HOT-37, ADR-111 §4) | `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`) | 30m |
 | `agent-runner-reads-slow` (critical, HOT-46) | `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage) | 0m |
@@ -228,7 +230,9 @@ first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be
 Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
 a preferred VM without room because something live ties it there or its move found no VM, with the reason `stay=`;
 05-runner.md §3.3.1, HOT-48), `vm_memory` (a VM entered a memory alarm, §1.1; also the alert `agent-runner-vm-memory`
-through its gauge) -, some also outbox audit rows
+through its gauge), `vm_disk_low` (the free disk inside a workgroup VM fell below `VM_DISK_FREE_MIN_MIB`, ADR-539;
+`runner.metrics vm_disk_ok` when it is above again; also the alert `agent-runner-vm-disk-low` through its gauge) -,
+some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the

@@ -494,6 +494,29 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: wvm-0000beef, kind: work }
 
+  # Disk inside a workgroup VM (ADR-539): a VM low from the start fires at minute 5; one whose guest freed space after
+  # 2 minutes and one never low never fire, checked after the window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_disk_low{server="test-device", vm="vm-0000beef", wg="wg-1"}'
+        values: '1x60'
+      - series: 'agent_runner_vm_disk_low{server="test-device", vm="vm-0a1b2c3d", wg="wg-1"}'
+        values: '1x8 0x52'
+      - series: 'agent_runner_vm_disk_low{server="test-device", vm="vm-0a1b2c3e", wg="wg-1"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-vm-disk-low
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-runner-vm-disk-low
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, vm: vm-0000beef, wg: wg-1 }
+      - eval_time: 14m
+        alertname: agent-runner-vm-disk-low
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, vm: vm-0000beef, wg: wg-1 }
+
   # Guest services memory high (HOT-55): 200 + 150 MB from the start fires at minute 15; a VM at 100 + 100 MB never
   # fires.
   - interval: 15s

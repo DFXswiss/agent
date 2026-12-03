@@ -47,7 +47,10 @@ failed session's unit is stopped as well.
 
 ``stop`` (``POST /v1/sessions/{id}/control {"action":"stop"}``): ``systemctl stop agent-session-<id>`` (SIGTERM, 10 s,
 SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``stopped``. Directories, user and harness
-file are kept ``RETENTION_SECONDS`` (7 days) and then removed by the cleanup job (``cleanup``). ``stop(..., final=
+file of an ended session are removed by the cleanup job (``cleanup``, every minute, ADR-539) once the host holds its
+final state (an export after its end, ``saved``; a subagent at once, it has none): ``SAVED_GRACE_SECONDS`` (1 h) after
+that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already ``PRESSURE_SETTLE_SECONDS`` after it, oldest
+first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
 control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03).
@@ -94,7 +97,7 @@ A guest decision ends a live session with ``SessionManager.fail_running`` (``hoo
 
 Interface: ``SessionManager``, ``manager(context)``, ``install(context, manager)``, ``credential_provisioned``,
 ``stop_session``, ``restart_session``, ``reload_session``, ``deferred_prompt``, ``take_notice``, ``notice_keys``,
-``free_uid``, ``Paths``, ``System``, ``LinuxSystem``.
+``free_uid``, ``disk_space``, ``Paths``, ``System``, ``LinuxSystem``.
 """
 
 from __future__ import annotations
@@ -135,7 +138,17 @@ NOLOGIN = "/usr/sbin/nologin"
 LAUNCH_DIR = "/run/agent-guest/launch"
 META_DIR = "/var/lib/agent-guest/sessions"
 RETENTION_SECONDS = 7 * 24 * 3600
-CLEANUP_INTERVAL_SECONDS = 3600.0
+"""The latest an ended session leaves the guest, saved on the host or not (the rule before ADR-539)."""
+SAVED_GRACE_SECONDS = 3600
+"""An ended session whose final state the host holds leaves the guest this long after that (ADR-539)."""
+PRESSURE_SETTLE_SECONDS = 300
+"""... and under disk pressure already this long after it: the runner seals and caches an export it received within
+seconds, and its first retries of a failed one (5 s, doubling) fall within this time."""
+DISK_PRESSURE_FREE_FRACTION = 0.25
+"""Below this share of its size free, the root file system is short of disk: saved ended sessions leave at once,
+oldest first, until it is not short any more - above the runner's `VM_DISK_FREE_MIN_MIB` (4 GiB of 40), so the guest
+frees space before the placement closes the VM."""
+CLEANUP_INTERVAL_SECONDS = 60.0
 START_WINDOW_SECONDS = 10.0
 WATCH_INTERVAL_SECONDS = 0.25
 TMUX_CHECK_SECONDS = 2.0
@@ -363,6 +376,13 @@ class _Running:
     """What ``restart`` needs to run the agent again (its token blanked: a restart makes a new one)."""
 
 
+def disk_space(path: str) -> tuple[int, int]:
+    """Free bytes a session may still write (``f_bavail``: without the blocks reserved for root) and the size of the
+    file system holding ``path``."""
+    found = os.statvfs(path)
+    return found.f_bavail * found.f_frsize, found.f_blocks * found.f_frsize
+
+
 @dataclass
 class SessionManager:
     """Sessions of one control process; thread-safe (one lock for transitions, OS calls of ``stop`` outside it)."""
@@ -377,7 +397,11 @@ class SessionManager:
     monotonic: Callable[[], float] = time.monotonic
     watch_interval: float = WATCH_INTERVAL_SECONDS
     tmux_check: float = TMUX_CHECK_SECONDS
+    disk: Callable[[str], tuple[int, int]] = field(default=disk_space)
+    """Free and total bytes of the file system holding a path (``disk_space``; tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    _saved: dict[str, float] = field(default_factory=dict, init=False)
+    """When the host got the final state of an ended session (``saved``), also when the meta file could not take it."""
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _cleanup: threading.Thread | None = field(default=None, init=False)
     _watcher: Ticker | None = field(default=None, init=False)
@@ -1139,30 +1163,105 @@ class SessionManager:
 
     # -- retention --------------------------------------------------------------------------------------
 
+    def saved(self, session_id: str, began: float) -> None:
+        """An export of the session that began at ``began`` was handed out to its last byte, or found nothing to save
+        (``control_routes/context.py``). When the session had ended (``stopped``/``failed``) before it began, the host
+        holds its final state and its directories may leave the guest (``cleanup``, ADR-539). Kept in memory and in
+        the meta file; a meta file the full disk refuses is written again by a later export."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            meta = self._meta(session_id)
+            stopped_at = meta.get("stopped_at")
+            if session is None or session.state not in FINAL_STATES or not isinstance(stopped_at, int | float):
+                return
+            if began < stopped_at:
+                return
+            now = self.context.journal.clock.now()
+            self._saved[session_id] = now
+            meta["saved_at"] = now
+            try:
+                self._write_meta(session_id, meta)
+            except OSError:
+                sys.stderr.write("agent-guest-control: saved state of a session not recorded\n")
+
+    def released_at(self, session_id: str, meta: Mapping[str, Any], stopped_at: float) -> float | None:
+        """Since when nothing on the guest is needed any more of an ended session (ADR-539), None while something is:
+
+        * a subagent (``depth`` > 0) at its end - a child never gets a context checkpoint (ADR-072), nothing reads its
+          sandbox after its end, and its results reached the host through the journal while it ran;
+        * any other session once an export after its end was handed out (``saved``): the host's final checkpoint;
+        * else never - a main session without that export (the runner's final checkpoint is still due, or the session
+          is the main orchestrator's, which has none, 05-runner.md section 17.6) stays until ``RETENTION_SECONDS``."""
+        identity = meta.get("identity")
+        depth = identity.get("depth") if isinstance(identity, dict) else None
+        if type(depth) is int and depth > 0:
+            return stopped_at
+        found = self._saved.get(session_id, meta.get("saved_at"))
+        return found if isinstance(found, int | float) else None
+
+    def short_of_disk(self) -> bool:
+        """Whether the file system of the sessions has less than ``DISK_PRESSURE_FREE_FRACTION`` free; an unreadable
+        file system is not short (the rules by age still hold)."""
+        try:
+            free, total = self.disk(self.paths.sessions_root)
+        except OSError:
+            return False
+        return free < total * DISK_PRESSURE_FREE_FRACTION
+
     def cleanup(self) -> list[str]:
-        """Remove directories, harness file and user of sessions that ended (``stopped``/``failed``) 7 days ago, and
-        context stagings that were never used (``contexts.prune``)."""
+        """Remove directories, harness file and user of ended sessions (``stopped``/``failed``; never one that is
+        suspended or runs) and context stagings that were never used (``contexts.prune``), oldest end first (ADR-539):
+
+        * ``SAVED_GRACE_SECONDS`` after the host got its final state (``released_at``);
+        * while the disk is short (``short_of_disk``) already ``PRESSURE_SETTLE_SECONDS`` after that, measured again
+          after every removal and ended once it is not short any more;
+        * ``RETENTION_SECONDS`` after its end in any case.
+
+        A session whose final state the host does not hold stays, also when the disk is short: the runner's placement
+        then keeps new sessions away from the VM (``vm.room``) and the alert names it."""
         contexts.prune(self.paths.sessions_root, time.time())
         now = self.context.journal.clock.now()
-        removed = []
+        ended: list[tuple[float, str, Session, float | None]] = []
         for session in self.context.state.sessions():
             if session.state not in FINAL_STATES:
                 continue
             meta = self._meta(session.id)
             stopped_at = meta.get("stopped_at")
-            if not isinstance(stopped_at, int | float) or now - stopped_at < RETENTION_SECONDS:
-                continue
-            # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
-            shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
-            Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
-            name = unit.user_name(session.id)
-            if session.uid >= 0 and self.system.user_uid(name) == session.uid and not self.system.remove_user(name):
-                continue  # retried by the next run; the metadata file keeps the end time
-            Path(self._meta_file(session.id)).unlink(missing_ok=True)
-            Path(self._deferred_file(session.id)).unlink(missing_ok=True)
-            toolsready.forget(self.context, session.id)
-            removed.append(session.id)
+            if isinstance(stopped_at, int | float):
+                ended.append((stopped_at, session.id, session, self.released_at(session.id, meta, stopped_at)))
+        short = self.short_of_disk()
+        removed, kept = [], 0
+        for stopped_at, _, session, released in sorted(ended, key=lambda item: item[:2]):
+            if now - stopped_at < RETENTION_SECONDS:
+                if released is None:
+                    kept += 1
+                    continue
+                if now - released < (PRESSURE_SETTLE_SECONDS if short else SAVED_GRACE_SECONDS):
+                    continue
+            if self._remove(session):
+                removed.append(session.id)
+                short = short and self.short_of_disk()
+        if short:  # what is left is live or not saved on the host: the runner's placement keeps new sessions away
+            sys.stderr.write(
+                f"agent-guest-control: disk short after cleanup: removed={len(removed)} not_saved={kept}\n"
+            )
         return removed
+
+    def _remove(self, session: Session) -> bool:
+        """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
+        run; the metadata file keeps the end time)."""
+        # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
+        shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
+        Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
+        name = unit.user_name(session.id)
+        if session.uid >= 0 and self.system.user_uid(name) == session.uid and not self.system.remove_user(name):
+            return False
+        Path(self._meta_file(session.id)).unlink(missing_ok=True)
+        Path(self._deferred_file(session.id)).unlink(missing_ok=True)
+        toolsready.forget(self.context, session.id)
+        with self._lock:
+            self._saved.pop(session.id, None)
+        return True
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:
         while not self._closed.wait(interval):

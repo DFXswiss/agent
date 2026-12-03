@@ -203,15 +203,17 @@ def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> Non
 
 
 class Guest:
-    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, and the
-    sessions it has started (`reported`)."""
+    """The answer of a guest's `GET /v1/metrics` (`vm.room.measure`): 8 GiB, 1.5 GiB available, load 0.4, a root file
+    system of 40 GiB with `disk_free_mib` free, and the sessions it has started (`reported`)."""
 
-    def __init__(self, reported: list[str]) -> None:
+    def __init__(self, reported: list[str], disk_free_mib: int = 30 * 1024) -> None:
         self.reported = reported
+        self.disk_free_mib = disk_free_mib
 
     async def metrics(self) -> dict[str, Any]:
-        vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
-        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "disk_total_bytes": 2, "load1": 0.4}
+        vm: dict[str, float] = dict.fromkeys(("cpu_usage_usec", "uptime_seconds"), 1)
+        vm |= {"mem_used_bytes": 6656 * MIB, "mem_total_bytes": 8192 * MIB, "load1": 0.4}
+        vm |= {"disk_total_bytes": 40 * 1024 * MIB, "disk_used_bytes": (40 * 1024 - self.disk_free_mib) * MIB}
         vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
         names = ("cpu_usage_usec", "tasks_current", "io_read_bytes", "io_write_bytes", "workspace_bytes")
         counts = dict.fromkeys(names, 1)
@@ -279,6 +281,69 @@ def test_an_unmeasured_vm_gets_no_new_session(harness: Harness) -> None:
     old, new = harness.run(body)
     assert new.id != old.id
     assert placements(harness)[-1]["passed_over"] == f"{old.id}:unmeasured"
+
+
+def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_freed_space(harness: Harness) -> None:
+    """ADR-539, the incident of 2026-12-03: a VM whose root file system was full kept taking new sessions (RAM and
+    load had room), and each failed `sandbox_failed` at once - 102 within hours. Now the real `room.checker` passes
+    such a VM over as `disk` with the measured free MiB in the log; once its guest removed ended sessions and the free
+    disk is above `VM_DISK_FREE_MIN_MIB` again, the next placement takes it again, without an operator."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    running, first, second = new_session(harness), new_session(harness), new_session(harness)
+    guest = Guest([running], disk_free_mib=0)
+
+    async def body(manager: VmManager) -> Any:
+        async def client(_row: Any) -> Guest:
+            return guest
+
+        async def tasks_of(row: Any) -> dict[str, str]:
+            return await records.session_tasks(manager.env.db, row.id)
+
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=running)
+        set_state(harness, running, "working")
+        manager.env.session_room = room.checker(
+            SimpleNamespace(client=client, log=manager.env.log),
+            load_max=0.85,
+            tasks_of=tasks_of,
+            disk_min_mib=room.DISK_FREE_MIN_MIB,
+        )
+        elsewhere = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        guest.disk_free_mib = room.DISK_FREE_MIN_MIB  # the guest freed space (`agent_guest.sessions.cleanup`)
+        back = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        return vm, elsewhere, back, dict(manager.env.room_checks)
+
+    vm, elsewhere, back, checks = harness.run(body)
+    assert elsewhere.id != vm.id
+    assert back.id == vm.id
+    refused, taken = [fields for name, fields in harness.logs if name == "vm.session_room"]
+    assert (refused["fits"], refused["disk"], refused["disk_free_mib"]) == ("no", "low", 0)
+    assert (taken["fits"], "disk" in taken, taken["disk_free_mib"]) == ("yes", False, room.DISK_FREE_MIN_MIB)
+    assert placements(harness)[1]["passed_over"] == f"{vm.id}:disk"
+    assert placements(harness)[2]["reason"] == "room"
+    assert checks["disk"] == 1
+
+
+def test_a_preferred_vm_short_of_disk_is_left_like_a_full_one(harness: Harness) -> None:
+    """A new main session that prefers a VM (`vm_id_pref`, `resume_from`) leaves it when its disk is short, and the
+    VM is passed over as `disk` (05-runner.md section 3.3.1 "Preferred VMs")."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, second = new_session(harness), new_session(harness)
+    rooms: dict[str, Room] = {}
+    short = Room(False, 4096, 480, 0.35, 0.4, disk_free_mib=100, disk_low=True)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, rooms)
+        old = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        rooms[old.id] = short
+        bond = Bond(session_id=second, task_id=str(uuid.uuid4()))
+        return old, await manager.ensure_vm(ORG, WG_A, session_id=second, prefer=[old.id], bond=bond)
+
+    old, new = harness.run(body)
+    assert new.id != old.id
+    assert placements(harness)[-1]["passed_over"] == f"{old.id}:disk"
+    assert placements(harness)[-1]["reason"] == "moved"
 
 
 def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_on(harness: Harness) -> None:

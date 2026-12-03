@@ -57,7 +57,8 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.hub_url == "http://127.0.0.1:9"
     assert cfg.platform_root_key == root_key
     # one small size for every session VM; more need means more VMs (HOT-32)
-    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib) == (4, 8192, 20)
+    # 40 GiB of disk since the full disks of 2026-12-03 (ADR-539); a VM keeps 4 GiB free or takes no session
+    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 40, 4096)
     assert cfg.pool_size == 1
     assert (cfg.ignored, cfg.test_pool_empty) == ((), False)
     assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
@@ -92,7 +93,7 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 65
+    assert len(NAMES) == len(set(NAMES)) == 66
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
@@ -230,6 +231,7 @@ INTEGER_CASES = {
     "VM_DISK_GIB": (5, 65_536),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     "VM_LOAD_MAX_PERCENT": (10, 100),
+    "VM_DISK_FREE_MIN_MIB": (256, 1_048_576),
     "SESSION_IDLE_SECONDS": (60, 604_800),
     "VM_IDLE_SECONDS": (60, 604_800),
 }
@@ -630,6 +632,7 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
             "AGENT_RUNNER_VM_DISK_GIB": "40",
             "AGENT_RUNNER_MEMORY_RESERVE_MIB": "1024",
             "AGENT_RUNNER_VM_LOAD_MAX_PERCENT": "70",
+            "AGENT_RUNNER_VM_DISK_FREE_MIN_MIB": "8192",
             "AGENT_RUNNER_SESSION_IDLE_SECONDS": "600",
             "AGENT_RUNNER_VM_IDLE_SECONDS": "900",
             "AGENT_RUNNER_TEXTFILE_DIR": str(tmp_path / "tf"),

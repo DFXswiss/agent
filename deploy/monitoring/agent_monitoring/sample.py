@@ -6,7 +6,8 @@ The snapshot has one device, a running VM with a working and an ended session, a
 stopped VM, four work VM slots and one subscription that cannot be measured, so every metric of the table of
 08-monitoring.md section 3 (with the ADR-042 name of the slot total and a daily model spend) has at least one series.
 `--capacity-low` leaves no VM slot free (`agent_runner_device_capacity_low 1`) and puts the running VM below its memory
-reserve (`agent_runner_vm_memory_alarm 1`). The file is written like the runner
+reserve (`agent_runner_vm_memory_alarm 1`) and its free disk minimum (`agent_runner_vm_disk_low 1`). The file is written
+like the runner
 writes it (`write_atomic`: temp file, mode 0644, `rename`), once, or `--count` times every `--interval` seconds with a
 fresh timestamp and growing counters.
 """
@@ -21,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, textfile
+from agent_runner.metrics import counters, textfile, vmdisk
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.memory import VmMemory, judge
 from agent_runner.metrics.parsers import GuestService
@@ -128,9 +129,20 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             oom_recent=False,
         ),
         guest_services={"control": GuestService(60_000_000 + 1000 * step, 30), "api": GuestService(30_000_000, 6)},
+        # the free disk inside the VM (ADR-539): 12 GiB of 40, or with `capacity_low` below the minimum of 4 GiB and
+        # alarmed (the alert `agent-runner-vm-disk-low`)
+        disk=vmdisk.Judged(free_bytes=(GIB if capacity_low else 12 * GIB), total_bytes=40 * GIB, min_bytes=4 * GIB),
     )
     pool = replace(
-        running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={}, memory=None, guest_services={}
+        running,
+        vm_id=POOL_VM,
+        wg_id=None,
+        state="pool",
+        probe_ok=False,
+        sessions={},
+        memory=None,
+        guest_services={},
+        disk=None,
     )
     stopped = replace(
         running,
@@ -145,6 +157,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_tx_bytes=None,
         sessions={},
         memory=None,
+        disk=None,
     )
     values: dict[str, int | None] = {
         "cpu_usage_usec": 2_500_000,
