@@ -549,7 +549,9 @@ at every supported width; the four overview tiles use two columns below 768 px.
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
-  quota – continues at 14:05") and needs nobody (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
+  waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
+  and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the DFX Work composer card of §4.1 follows the overview and its list (and the welcome card while shown),
   with the organization/workgroup context, device choice, prompt and process analysis in the action bar, so a new task
   is always one step away; its suggestion chips are shown while the
@@ -1752,10 +1754,14 @@ and `agents`, which only lazily loaded parts use, are lazily added as well, and 
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
 HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
 
+Later packages took it to 228.3 KiB (measured with `npm run build:check` on 0287a3a); the landing page (§2.4a, E-42)
+loads as a chunk of its own and adds about 0.1 KiB (its route entry), and the areas `requests`, `queue`, `modes`,
+`vm-memory`, `lists`, `logs`, `account`, `chat-list` and `children`, which only lazily loaded screens use, are lazily
+added as well, which brings it to 224.3 KiB.
+
 The `invite` texts are likewise registered only at the lazy invitation, recovery and settings boundaries. The shell's
 own-name, device-label and organization-name jobs follow the deferred import and ordering contract of section 7.2;
 none of their modules is loaded eagerly by the signed-in shell.
-
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
