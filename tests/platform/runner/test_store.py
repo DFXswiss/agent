@@ -104,7 +104,7 @@ TABLES = {
         # 0016 (HOT-14): the acting user of the current turn
         "turn_actor",
         "turn_open",
-        # 0063_session_model_label: the access a session last ran on (the pool is no own subscription)
+        # 0064_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
     ],
