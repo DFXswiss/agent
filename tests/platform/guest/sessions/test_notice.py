@@ -11,6 +11,7 @@ control process.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -181,6 +182,18 @@ def test_a_skills_block_goes_in_pieces_within_the_hook_limit(block: str, lengths
     assert [len(part) for part in parts] == lengths
     if max(len(line) for line in block.split("\n")) <= harness.SKILLS_PART_CHARS:
         assert "\n".join(parts) == block
+
+
+def test_the_largest_block_takes_at_most_39_pieces() -> None:
+    """Review of #433: pieces end at line ends, so the worst case is lines of just over half a piece - two neighbouring
+    pieces still hold more than `SKILLS_PART_CHARS` together, which bounds the block of `MAX_BLOCK_CHARS` to 39."""
+    from agent_guest import skills  # noqa: PLC0415
+
+    half = harness.SKILLS_PART_CHARS // 2 + 1
+    block = "\n".join(["h" * half] * (skills.MAX_BLOCK_CHARS // (half + 1)))
+    parts = harness.skills_parts(block)
+    assert len(parts) == skills.MAX_BLOCK_CHARS // (half + 1) <= 39
+    assert all(len(a) + len(b) > harness.SKILLS_PART_CHARS for a, b in itertools.pairwise(parts))
 
 
 def test_every_skills_notice_fits_claude_codes_hook_limit_with_every_other_text(schemas: SchemaSet) -> None:

@@ -111,7 +111,8 @@ organization the team's skills, the same for everybody, pinned and visible.
      its last piece. The chat and the audit row of a start therefore name the set the model works with, and a skill
      an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
      handed over in notices replaces the one of the instructions. The 56 Ki characters of the block bound what every
-     conversation carries in its system prompt (at most 20 pieces on a resume). After an automatic compaction of a
+     conversation carries in its system prompt (at most 39 pieces on a resume: a piece ends at a line end, so two neighbouring pieces always hold more than
+     3 000 characters together). After an automatic compaction of a
      resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
      earlier block - a remaining limit of the harness text until follow-up 7 (below). Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
      ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the

@@ -128,6 +128,11 @@ class StartFailed(Exception):
         self.details = details
 
 
+FINAL_REASONS = frozenset({"skills_unavailable"})
+"""Start failures a start set up again on another VM cannot help (`Starter.restart` raises them): the organization's
+skill source needs an admin or the owner (ADR-433 section 5), and the hub does not retry it (ADR-371)."""
+
+
 @dataclass
 class StartTimer:
     """Monotonic marks of one session start (seconds since step 1 began)."""
@@ -322,7 +327,9 @@ class Starter:
         guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
         names the new VM. False (logged `start_restart_failed`) when that is not possible: a subagent (its first
         instruction comes from the request that started it, `subagents.controller.amend`, which a second start no
-        longer has), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step."""
+        longer has), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step. A step
+        that fails for a reason a new attempt cannot help (`FINAL_REASONS`: the organization's skill source, ADR-433
+        section 5) raises its `StartFailed`, so the caller ends the session with that reason instead of a retry."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or session.depth > 0 or vm_choice(desired):
@@ -345,6 +352,8 @@ class Starter:
                 await self._provision(guest, sid, credential)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
+            if exc.reason in FINAL_REASONS:
+                raise
             return False
         env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
         return True
