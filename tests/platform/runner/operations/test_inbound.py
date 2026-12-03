@@ -356,10 +356,153 @@ def test_task_commits(rig: Rig) -> None:
         kit_ = await setup(env)
         sid = await kit_.session()
         op_id = await kit_.request(sid, "github.commit", {})
+        rebased = await kit_.request(sid, "github.rebase", {})
+        idle = await kit_.request(sid, "github.rebase", {})
+        key = env.sync.storage_key
         async with env.pool.connection() as conn:
-            assert await records.task_commits(conn, TASK) == set()
+            assert await records.task_commits(conn, TASK, key) == set()
             await records.update(conn, op_id, state="succeeded", result={"commit_sha": "f" * 40})
-            assert await records.task_commits(conn, TASK) == {"f" * 40}
+            await records.update(conn, rebased, state="succeeded", result={"new_sha": "e" * 40, "commits": 2})
+            # a rebase that wrote nothing names the old head, never a commit of its own
+            await records.update(conn, idle, state="succeeded", result={"new_sha": "d" * 40, "commits": 0})
+            assert await records.task_commits(conn, TASK, key) == {"f" * 40, "e" * 40}
+
+    run(rig, body)
+
+
+def test_created_commit_names_only_commits_the_operation_wrote() -> None:
+    assert records.created_commit("github.commit", {"commit_sha": "a" * 40}) == "a" * 40
+    assert records.created_commit("github.commit", {"commit_sha": 5}) is None
+    assert records.created_commit("github.commit", {}) is None
+    assert records.created_commit("github.rebase", {"new_sha": "b" * 40, "commits": 1}) == "b" * 40
+    assert records.created_commit("github.rebase", {"new_sha": "b" * 40, "commits": 0}) is None
+    assert records.created_commit("github.rebase", {"new_sha": "b" * 40, "commits": True}) is None
+    assert records.created_commit("github.rebase", {"new_sha": "b" * 40}) is None
+    # a checkout names a commit it did not create
+    assert records.created_commit("github.checkout", {"commit_sha": "c" * 40}) is None
+
+
+OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
+
+
+def remote_operation(
+    kit_: OKit,
+    seq: int,
+    op_type: str,
+    outcome: dict[str, Any],
+    *,
+    task: str = TASK,
+    result_task: str | None = None,
+) -> str:
+    """The `operation.params` and `operation.result` events another device of the workgroup wrote for an operation."""
+    org = kit_.env.world.orgs[ORG]
+    op = uuid7()
+    params = {"operation_id": op, "type": op_type, "params": {}}
+    kit_.env.world.add_event(
+        WG, seq, seal(org, "rdev", "operation.params", label=f"p{seq}", body=params, ref=op, task=task)
+    )
+    result = {"operation_id": op, **outcome}
+    kit_.env.world.add_event(
+        WG,
+        seq + 1,
+        seal(org, "rdev", "operation.result", label=f"r{seq}", body=result, ref=op, task=result_task or task),
+    )
+    return op
+
+
+def test_task_commits_follow_the_task_to_another_device(rig: Rig) -> None:
+    """A session that moved devices: its commits and rebases ran on the old device, so this device holds no row of
+    them, only the verified events of the workgroup; they still count as the task's commits."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        succeeded = "succeeded"
+        remote_operation(kit_, 1, "github.commit", {"status": succeeded, "result": {"commit_sha": "a" * 40}})
+        remote_operation(kit_, 3, "github.rebase", {"status": succeeded, "result": {"new_sha": "b" * 40, "commits": 2}})
+        remote_operation(kit_, 5, "github.rebase", {"status": succeeded, "result": {"new_sha": "c" * 40, "commits": 0}})
+        remote_operation(kit_, 7, "github.checkout", {"status": succeeded, "result": {"commit_sha": "d" * 40}})
+        remote_operation(
+            kit_, 9, "github.commit", {"status": succeeded, "result": {"commit_sha": "e" * 40}}, task=OTHER_TASK
+        )
+        # a result whose header names another task than the operation's params: not this task's commit
+        remote_operation(
+            kit_, 11, "github.commit", {"status": succeeded, "result": {"commit_sha": "f" * 40}}, result_task=OTHER_TASK
+        )
+        remote_operation(kit_, 13, "github.commit", {"status": "failed", "error": {"code": "timeout"}})
+        await pull(env)
+        key = env.sync.storage_key
+        async with env.pool.connection() as conn:
+            assert await records.task_commits(conn, TASK, key) == {"a" * 40, "b" * 40}
+            assert await records.task_commits(conn, OTHER_TASK, key) == {"e" * 40}
+            # the index keeps operation, task and type, never the parameters
+            rows = await env.rows("SELECT type FROM runner.task_operation")
+            assert sorted(row[0] for row in rows) == ["github.checkout"] + ["github.commit"] * 4 + ["github.rebase"] * 2
+            # a stored result that no longer opens counts for nothing
+            await conn.execute("UPDATE runner.operation_result SET author_sig = %s", ("A" * 43,))
+            assert await records.task_commits(conn, TASK, key) == set()
+
+    run(rig, body)
+
+
+def test_a_stored_result_must_name_its_own_operation(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        first = remote_operation(kit_, 1, "github.commit", {"status": "succeeded", "result": {"commit_sha": "a" * 40}})
+        second = remote_operation(kit_, 3, "github.commit", {"status": "succeeded", "result": {"commit_sha": "b" * 40}})
+        await pull(env)
+        async with env.pool.connection() as conn:
+            # only by tampering with the store: the sealed result of one operation filed under the other
+            await conn.execute("DELETE FROM runner.operation_result WHERE operation_id = %s", (second,))
+            await conn.execute("UPDATE runner.operation_result SET operation_id = %s", (second,))
+            assert await records.task_commits(conn, TASK, env.sync.storage_key) == set()
+            assert first != second
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("params_body", "header"),
+    [
+        ({"type": "github.commit"}, {"ref_other": True}),
+        ({"type": "github.commit"}, {"no_task": True}),
+        ({"type": "Github.Commit"}, {}),
+        ({"type": "github." + "c" * 64}, {}),
+        ({"type": 7}, {}),
+    ],
+)
+def test_invalid_params_events_are_refused_and_audited(
+    rig: Rig, params_body: dict[str, Any], header: dict[str, Any]
+) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        org = env.world.orgs[ORG]
+        op = uuid7()
+        ref = uuid7() if header.get("ref_other") else op
+        task = "" if header.get("no_task") else TASK  # a header without a task carries ""
+        params = {"operation_id": op, **params_body}
+        event = seal(org, "rdev", "operation.params", label="bad", body=params, ref=ref, task=task)
+        env.world.add_event(WG, 1, event)
+        await pull(env)
+        assert await env.rows("SELECT * FROM runner.task_operation") == []
+        (audit,) = await env.audits()
+        assert audit["detail"] == {"source": "event", "code": "params_event_invalid"}
+
+    run(rig, body)
+
+
+def test_params_events_are_kept_once_per_operation(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        org = kit_.env.world.orgs[ORG]
+        op = uuid7()
+        for seq, op_type in ((1, "github.commit"), (2, "github.checkout")):
+            params = {"operation_id": op, "type": op_type, "params": {}}
+            env.world.add_event(
+                WG, seq, seal(org, "rdev", "operation.params", label=f"p{seq}", body=params, ref=op, task=TASK)
+            )
+        await pull(env)
+        rows = await env.rows("SELECT operation_id::text, task_id::text, type FROM runner.task_operation")
+        assert [tuple(row) for row in rows] == [(op, TASK, "github.commit")]
 
     run(rig, body)
 

@@ -115,7 +115,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
-        mine = await records.task_commits(conn, ctx.operation.task_id)
+        mine = await records.task_commits(conn, ctx.operation.task_id, ctx.env.storage_key)
     commits = [] if current == sha else await brought(github, repo, sha, current, mine)
     result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
     return result if forked is None else {**result, "fork": forked}

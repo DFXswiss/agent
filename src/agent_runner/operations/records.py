@@ -38,6 +38,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from agent_runner.operations.stored import open_stored
+
 STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
 )
@@ -224,18 +226,63 @@ async def key_conflict(conn: AsyncConnection[Any], op: Operation, *, epoch: int,
     return await cur.fetchone() is not None
 
 
-async def task_commits(conn: AsyncConnection[Any], task_id: str) -> set[str]:
-    """Commit SHAs created by succeeded `github.commit` operations of the task on this device (`github.push`), and the
-    new heads its succeeded `github.rebase` operations wrote (FIX-02; only a rebase that wrote commits: one that wrote
-    none names the old head, never an upstream commit)."""
+TASK_COMMIT_TYPES = ("github.commit", "github.rebase")
+"""The types whose succeeded results name a commit the task created (`task_commits`)."""
+
+
+def created_commit(op_type: str, result: Mapping[str, Any]) -> str | None:
+    """The commit a succeeded result of `TASK_COMMIT_TYPES` created: `commit_sha` of `github.commit`, `new_sha` of a
+    `github.rebase` that wrote commits (one that wrote none names the old head, never an upstream commit); else None."""
+    if op_type == "github.commit":
+        found = result.get("commit_sha")
+    elif op_type == "github.rebase":
+        commits = result.get("commits")
+        wrote = isinstance(commits, int) and not isinstance(commits, bool) and commits > 0
+        found = result.get("new_sha") if wrote else None
+    else:
+        found = None
+    return found if isinstance(found, str) else None
+
+
+async def task_commits(conn: AsyncConnection[Any], task_id: str, storage_key: bytes) -> set[str]:
+    """Commit SHAs the task created, on whichever device of its workgroup it ran (`github.push`, `github.rebase`):
+    `created_commit` of its succeeded `github.commit` and `github.rebase` operations - those of this device from
+    their rows, those of the other devices from their verified `operation.result` events, matched by operation with
+    the verified `operation.params` event that names the task and the type (`runner.task_operation`). A session that
+    moved to another device keeps the attribution of the commits it made before the move."""
     cur = await conn.execute(
-        "SELECT result->>'commit_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.commit'"
-        " AND state = 'succeeded' AND result ? 'commit_sha'"
-        " UNION SELECT result->>'new_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.rebase'"
-        " AND state = 'succeeded' AND result ? 'new_sha' AND (result->>'commits')::int > 0",
-        (task_id, task_id),
+        "SELECT type, result FROM runner.operation WHERE task_id = %s AND type = ANY(%s) AND state = 'succeeded'"
+        " AND result IS NOT NULL",
+        (task_id, list(TASK_COMMIT_TYPES)),
     )
-    return {str(row[0]) for row in await cur.fetchall()}
+    found = {created_commit(str(row[0]), row[1]) for row in await cur.fetchall()}
+    cur = await conn.execute(
+        "SELECT t.type, r.operation_id::text, r.wg_id::text, r.author_sig, r.sealed FROM runner.task_operation t"
+        " JOIN runner.operation_result r ON r.operation_id = t.operation_id AND r.wg_id = t.wg_id"
+        " WHERE t.task_id = %s AND t.type = ANY(%s) AND r.sealed->'header'->>'task' = %s",
+        (task_id, list(TASK_COMMIT_TYPES), str(task_id)),
+    )
+    for op_type, operation_id, wg_id, author_sig, sealed in await cur.fetchall():
+        body = await open_stored(conn, storage_key, wg_id, sealed, str(author_sig))
+        result = None if body is None else body.get("result")
+        if body is None or body.get("operation_id") != operation_id or body.get("status") != "succeeded":
+            continue
+        if isinstance(result, dict):
+            found.add(created_commit(str(op_type), result))
+    found.discard(None)
+    return {str(sha) for sha in found}
+
+
+async def keep_task_operation(
+    conn: AsyncConnection[Any], *, operation_id: str, event_id: str, org_id: str, wg_id: str, task_id: str, op_type: str
+) -> bool:
+    """Index a verified `operation.params` event by task (`task_commits`; the first event of an operation wins)."""
+    cur = await conn.execute(
+        "INSERT INTO runner.task_operation (operation_id, event_id, org_id, wg_id, task_id, type)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (operation_id, event_id, org_id, wg_id, task_id, op_type),
+    )
+    return cur.rowcount == 1
 
 
 async def lock_session(conn: AsyncConnection[Any], session_id: str) -> None:

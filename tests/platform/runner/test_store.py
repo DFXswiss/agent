@@ -217,6 +217,8 @@ TABLES = {
     # 0004 (RUN-07): latest verified workgroup settings and the result events of original operations
     "workgroup_settings": ["wg_id", "org_id", "event_id", "scope_seq", "author_sig", "sealed"],
     "operation_result": ["operation_id", "event_id", "org_id", "wg_id", "author_sig", "sealed", "received_at"],
+    # 0066: the operations of the workgroups by task, so a task's commits count on every device
+    "task_operation": ["operation_id", "event_id", "org_id", "wg_id", "task_id", "type", "received_at"],
     # 0007 (RUN-08): verified events the session reads answer from
     "read_event": [
         "event_id",

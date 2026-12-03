@@ -546,7 +546,8 @@ def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], 
         async with client_for(git) as github:
             yield github
 
-    async def task_commits(_conn: Any, _task: str) -> set[str]:
+    async def task_commits(_conn: Any, task: str, storage_key: bytes) -> set[str]:
+        assert (task, storage_key) == ("t", b"storage-key")  # the task's commits on every device, read with the key
         return own
 
     @asynccontextmanager
@@ -557,6 +558,7 @@ def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], 
     monkeypatch.setattr(access, "client", client)
     monkeypatch.setattr(records, "task_commits", task_commits)
     monkeypatch.setattr(rebase, "store_session", store)
+    monkeypatch.setattr(rebase, "runtime", lambda _context: SimpleNamespace(storage_key=b"storage-key"))
     request = PrecheckRequest(
         context=SimpleNamespace(pool=None),
         operation=SimpleNamespace(id="op"),  # type: ignore[arg-type]

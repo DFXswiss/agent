@@ -13,7 +13,8 @@ Pre-check (after the identity resolution of ADR-078):
    else `merge_unsupported`) and `upstream`, when given, its parent (else `merge_unsupported`; default the parent);
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
    (else `non_fast_forward`: the lease) and is a commit this task created (`github.commit` or an earlier
-   `github.rebase`, `records.task_commits`; else `not_found`): only the task's own branch is rewritten.
+   `github.rebase`, `records.task_commits` - on any device of the workgroup, so a session that moved devices keeps
+   its own head; else `not_found`): only the task's own branch is rewritten.
 
 Executor:
 
@@ -50,7 +51,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner.github import access, commit, gitobj, merge3, merge_base, ops, push, signing
@@ -64,6 +65,7 @@ from agent_runner.operations.extensions import (
     PrecheckResult,
 )
 from agent_runner.orgs.db import session as store_session
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 MAX_COMMITS = 100
 MAX_BLOB_READS = 1000
@@ -103,8 +105,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         raise CheckFailed("not_found", message=NO_BRANCH)
     if params.get("expected_sha", head) != head:
         raise CheckFailed("non_fast_forward", message=LEASE)
+    storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
     async with store_session(request.context.pool) as conn:
-        own = await records.task_commits(conn, request.session.task_id)
+        own = await records.task_commits(conn, request.session.task_id, storage_key)
     if head not in own:
         raise CheckFailed("not_found", message=NOT_OWN)
     return PrecheckResult(
