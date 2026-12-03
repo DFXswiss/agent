@@ -114,10 +114,12 @@ def test_the_arguments_and_the_admin_right(tool: Tool, hub: HubFake, account: Us
     assert other.run("org", "skills", "show", "--org", team)[1]["admin"] is False
 
 
-def test_locked_events_and_other_kinds_are_left_out(monkeypatch: Any) -> None:
+def test_other_kinds_are_left_out_and_a_locked_newest_event_is_unreadable(monkeypatch: Any) -> None:
+    """A newest event whose key the account does not hold may name a source; the runner keeps it as unreadable, so
+    `show` reports it as the setting in use instead of an older one (ADR-433 section 1)."""
     org = uuid7()
     events = [
-        {"seq": 1, "kind": orgskills.KIND, "ref": org, "locked": True, "id": "a", "author": "u"},
+        {"seq": 1, "kind": orgskills.KIND, "ref": org, "body": {"source": SOURCE}, "id": "a", "author": "u"},
         {"seq": 2, "kind": "org.profile", "ref": org, "body": {"source": None}, "id": "b", "author": "u"},
         {"seq": 3, "kind": orgskills.KIND, "ref": org, "body": {"source": SOURCE}, "id": "c", "author": "u"},
     ]
@@ -125,6 +127,9 @@ def test_locked_events_and_other_kinds_are_left_out(monkeypatch: Any) -> None:
     monkeypatch.setattr(orgskills, "open_all", lambda *_args: (events, 1))
     found, skipped = orgskills.settings(object(), org)  # type: ignore[arg-type]
     assert (found, skipped) == ({org: {"status": "set", "seq": 3, "source": SOURCE, "author": "u", "setting": "c"}}, 1)
+    events.append({"seq": 4, "kind": orgskills.KIND, "ref": org, "locked": True, "id": "d", "author": "u"})
+    found, _skipped = orgskills.settings(object(), org)  # type: ignore[arg-type]
+    assert found == {org: {"status": "unreadable", "seq": 4, "source": None, "author": "u", "setting": "d"}}
 
 
 def test_the_rules_of_a_body() -> None:

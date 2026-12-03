@@ -36,9 +36,9 @@ function SourceText({ setting, testId }: { readonly setting: SourceSetting | und
   const { t } = useI18n();
   if (setting === undefined || setting.status === 'removed')
     return <span data-testid={testId}>{t('settings.skills.none')}</span>;
-  if (setting.status === 'invalid' || setting.source === null)
+  if (setting.status !== 'set' || setting.source === null)
     return (
-      <span className="text-red-800" data-testid={testId} data-status="invalid">
+      <span className="text-red-800" data-testid={testId} data-status={setting.status}>
         {t('settings.skills.invalid')}
       </span>
     );

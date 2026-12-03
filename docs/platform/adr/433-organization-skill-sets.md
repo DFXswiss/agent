@@ -36,7 +36,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      that does not open on this device or a body outside the contract fails (`settings_unreadable`): it may have
      named a source. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
      `settings_invalid`), so an older setting never stays in force behind it - the web and the agent tool show that
-     event as the invalid newest setting; only an event without a valid target (`ref`) is refused. The admins learn
+     event as the invalid newest setting, and a newest event whose key the reader lacks as unreadable, never an older
+     setting instead; only an event without a valid target (`ref`, the organization or one of its workgroups in the
+     verified log) is refused. The admins learn
      of either from the failed start (section 5) and save the setting again, which seals it under the current epoch.
 2. **Zero knowledge.** The source is sealed under the organization's scope key like every setting; the skills are
    repository content of the device, read like `github.checkout` reads a repository, and never reach the hub. The hub

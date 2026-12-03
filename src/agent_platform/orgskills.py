@@ -3,8 +3,9 @@
 
 The source is a `settings.skills` event of the organization's scope, sealed with the organization's current key and
 signed by an admin (`POST /v1/events`, audited by the hub as `event.append`); header `ref` = the organization (its
-source) or a workgroup (that workgroup's override). The newest verified event of a `ref` wins; `source: null` removes
-it. There is no default: without an admin's setting no session gets skills.
+source) or a workgroup (that workgroup's override). The newest verified event of a `ref` wins, also one whose key this
+account does not hold (`unreadable`, as the runner keeps it); `source: null` removes it. There is no default: without
+an admin's setting no session gets skills.
 
 - `org skills show --org [--wg]`: the organization's source, the workgroup's override, the source a session of the
   workgroup uses, and the newest starts that recorded a skill set (the org audit's `session.skills` rows: commit SHA,
@@ -76,16 +77,26 @@ def _place(account: Account, org: str, wg: str | None) -> tuple[str, str]:
 
 
 def settings(account: Account, org: str) -> tuple[dict[str, dict[str, Any]], int]:
-    """The newest verified setting per target `{status: set|removed|invalid, seq, source, author}`, and the number of
-    events that did not verify."""
+    """The newest verified setting per target `{status: set|removed|invalid|unreadable, seq, source, author}`, and the
+    number of events that did not verify. An event whose key this account does not hold is `unreadable`: it may name
+    a source, and a device without its key fails the starts of its target (`settings_unreadable`), so it is never
+    passed over for an older setting."""
     items, _last = pull(account, org, {"kinds": KIND})
     events, skipped = open_all(account, org, (ORG, org), items)
     found: dict[str, dict[str, Any]] = {}
     for event in sorted(events, key=lambda item: int(item["seq"])):
-        if event.get("locked") or event.get("kind") != KIND:
+        if event.get("kind") != KIND:
             continue
-        source = source_of(event.get("body"))
-        status = "invalid" if source is False else "removed" if source is None else "set"
+        source = False if event.get("locked") else source_of(event.get("body"))
+        status = (
+            "unreadable"
+            if event.get("locked")
+            else "invalid"
+            if source is False
+            else "removed"
+            if source is None
+            else "set"
+        )
         found[str(event["ref"])] = {
             "status": status,
             "seq": event["seq"],

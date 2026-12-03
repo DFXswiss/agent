@@ -111,6 +111,11 @@ describe('selectSources and usedSource', () => {
     const removed = selectSources(t.org)(t.store.getState());
     expect(removed.get(t.wg)).toMatchObject({ status: 'removed', source: null });
     expect(usedSource(removed, t.org, t.wg)).toBeNull();
+    // a newest event whose key this browser lacks names the setting in use, unreadable (as the runner keeps it)
+    putEvents(t.store, t.org, [entry(t, 12, t.org, { source: SOURCE }, 'locked')]);
+    const locked = selectSources(t.org)(t.store.getState());
+    expect(locked.get(t.org)).toMatchObject({ status: 'unreadable', source: null, seq: 12 });
+    expect(usedSource(locked, t.org, t.wg)).toMatchObject({ origin: 'org', status: 'unreadable' });
   });
 });
 

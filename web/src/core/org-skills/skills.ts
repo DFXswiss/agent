@@ -2,7 +2,8 @@
 //
 // The source of the team's Claude Code skills is a `settings.skills` event of the organization's scope, sealed with the
 // organization's current key and signed by an admin; header `ref` = the organization (its source) or a workgroup (that
-// workgroup's override). The newest verified event of a `ref` wins (`scope_seq`); `source: null` removes it. There is
+// workgroup's override). The newest verified event of a `ref` wins (`scope_seq`), also a `locked` one whose key this
+// browser lacks (`unreadable`, as the runner keeps it); `source: null` removes it. There is
 // no default: without an admin's setting no session gets skills.
 //
 // - `checkSource`: a body as the contract allows it - the source, `null` (removed) or `false` (outside the contract).
@@ -53,7 +54,7 @@ export interface SkillSource {
 }
 
 export interface SourceSetting {
-  readonly status: 'set' | 'removed' | 'invalid';
+  readonly status: 'set' | 'removed' | 'invalid' | 'unreadable';
   readonly seq: number;
   readonly source: SkillSource | null;
   readonly author: string;
@@ -100,13 +101,15 @@ const EMPTY: ReadonlyMap<string, SourceSetting> = new Map();
 const sourcesOf = memoize((scope: ScopeEvents): ReadonlyMap<string, SourceSetting> => {
   const found = new Map<string, SourceSetting>();
   for (const entry of scope.entries.values()) {
-    if (entry.status !== 'verified' || entry.header!.kind !== KIND) continue;
+    if ((entry.status !== 'verified' && entry.status !== 'locked') || entry.header!.kind !== KIND) continue;
     const target = entry.header!.ref as string;
     const known = found.get(target);
     if (known !== undefined && known.seq > entry.scopeSeq) continue;
-    const source = checkSource(entry.body);
+    // a newest event whose key this browser lacks may name a source: the runner keeps it as unreadable too
+    const locked = entry.status === 'locked';
+    const source = locked ? false : checkSource(entry.body);
     found.set(target, {
-      status: source === false ? 'invalid' : source === null ? 'removed' : 'set',
+      status: locked ? 'unreadable' : source === false ? 'invalid' : source === null ? 'removed' : 'set',
       seq: entry.scopeSeq,
       source: source === false ? null : source,
       author: entry.header!.author as string,
