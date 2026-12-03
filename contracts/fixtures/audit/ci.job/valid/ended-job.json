@@ -1,0 +1,11 @@
+{
+  "stage": "ended",
+  "event": "pull_request",
+  "basis": "pull_request",
+  "reason": null,
+  "result": "passed",
+  "size": "standard",
+  "duration_ms": 92000,
+  "workvm_id": "wvm-0123abcd",
+  "job_id": "j-0123456789ab"
+}

@@ -1006,6 +1006,13 @@ open `workvm.request`; a stopped one (paused session) reads "stopped – starts 
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
 cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
+An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
+memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, the one place of the session page that
+offers it (the work VM panel shows the same runs without it, §12.3b): a button opens it below the card and only then
+reads it (`GET /v1/monitoring/job`, rights of the session's workgroup): the peak, a marker when the OOM killer ended
+the job, the charts of the job's bytes with the VM's MemAvailable, of the VM's memory pressure (percent) and of the
+cores the job used; a missed point is a gap, never 0. A job without a timeline yet (it reaches the hub a few seconds
+after the end) gets a note and the task tabs' "Reload".
 
 ### 5.4b Platform browser (KOR-44, ADR-085)
 
@@ -1516,7 +1523,18 @@ stored credentials (§8.2) shows the record with its length.
   disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
   reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
   memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
-  with a memory alarm in a sample that is not stale, also while their device is closed.
+  with a memory alarm in a sample that is not stale, also while their device is closed. Their charts add "Memory in
+  the VM" (`guest_mem_available_bytes` against `guest_mem_total_bytes` over the chosen range, raw or rollups;
+  `08-monitoring.md` §1.1): the row shows the newest value inside, the chart its course, the "Memory" chart stays the
+  host's footprint.
+- CPU health of a VM and a work VM (CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the badge of the hub's
+  `cpu_state` ("CPU: Enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
+  its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
+  "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "not measured", like the memory
+  inside the VM. The badge is a judgement of the sample: a row whose sample turned stale shows none. The charts add the
+  CPU pressure ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its
+  vCPUs and of its job limit); a workgroup VM's busy time is its "CPU" chart, so it has no second one. The stall counter
+  (`cpu_psi_some_total_usec`) is stored and selectable but has no chart of its own: the CPU pressure is charted once.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
@@ -1540,6 +1558,8 @@ stored credentials (§8.2) shows the record with its length.
 - `/o/:org/audit`: filters action, actor, workgroup, task, session, time; newest first; rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event. Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
+- A row `ci.job` of an ended CI check that names its job (`job_id`, JOB-TIMELINE) offers the job's memory and CPU
+  timeline below it, like the card of a test run (§5.4a).
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
@@ -1688,7 +1708,11 @@ and wraps to support persons in the membership and platform logs at sign-in, and
 slots in catch-up and rotate released workgroups after a person left support – about 2.6 KiB gzip in the first load
 together with the packages merged at the same time; the support area, the release dialog and their texts load lazily.
 Raised to 225 KiB by KOR-74 (ADR-099): the settings entry "Mailboxes" and the mailbox fields of the credential
-reader (about 0.2 KiB gzip); the section's view, its core module and its texts (area `mailbox`) load lazily. The guard runs in every package's gates (`npm run
+reader (about 0.2 KiB gzip); the section's view, its core module and its texts (area `mailbox`) load lazily. Raised
+to 226 KiB by #384 (CPU-HEALTH, JOB-TIMELINE): the CPU health fields and the CPU state of the monitoring overview's
+samples and live frames (about 0.4 KiB gzip; the first load measured 225.0 KiB with `npm run build:check`); their texts
+(area `cpu-health`) and the job timeline (its button, panel and core module, `ui/screens/monitoring/JobMemoryPanel.tsx`)
+load lazily. The guard runs in every package's gates (`npm run
 build:check`, the build tests and the E2E budget test), so growth of the first load is seen deterministically where it
 is caused, not later as a narrow timing failure. It is raised only together with a reason in this section. The first
 load is three scripts: the framework, the app modules imported statically from the entry (chunk group `$initial`) and

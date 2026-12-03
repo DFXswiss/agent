@@ -45,6 +45,10 @@ or the capture fails, the run ends as before without log.
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner.
+
+Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
+helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
+(`jobmemory.remember`); a run whose VM gives no timeline ends as before.
 """
 
 from __future__ import annotations
@@ -66,7 +70,7 @@ from typing import Any
 from agent_runner import bulkio
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, resources, sync
+from agent_runner.workvm import jobmemory, jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     RUN_COMMAND_LIMIT,
@@ -380,7 +384,7 @@ class TestRuns:
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
             return
-        outcome.job_id = job_id
+        outcome.job_id, outcome.job_started_at = job_id, self.store.now()
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome)
 
     async def _follow(
@@ -510,6 +514,27 @@ class TestRuns:
             log = await self._capture(run, self._from_spool(run, mirror))  # the VM could not deliver: what came over
         return tail, log
 
+    async def _remember(self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime) -> None:
+        """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
+        runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
+        and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
+        moves the timeline. A VM whose alarm is raised is not asked (HOT-45, like `WorkVms._remember`): the run has
+        no timeline, and the log line says why."""
+        if vm.id in self.workvms.alerted:
+            self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
+        await jobmemory.remember(
+            self.workvms.deps.shell_for(vm),
+            self.workvms.deps.report_memory,
+            self.store.log,
+            job_id=job_id,
+            run_id=run.run_id,
+            workvm_id=vm.id,
+            session_id=run.identity.session_id,
+            started_at=min(started or run.started_at, ended),
+            ended_at=ended,
+        )
+
     def _from_spool(self, run: Run, spool: Spool) -> Callable[[], Awaitable[dict[str, Any] | None]]:
         capture = self.capture_spool
         assert capture is not None
@@ -534,9 +559,11 @@ class TestRuns:
         tail = ""
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
+        ended = self.store.now()  # the job's end, before the log capture takes its time
         try:
             if outcome.job_id is not None:
                 tail, log = await self._keep(vm, run, outcome, outcome.job_id)
+                await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended)
         finally:
             await self.workvms.delete(vm, reason=reason or "run_ended")
         state = str(outcome.state)
@@ -631,7 +658,10 @@ class TestRuns:
                 await self.workvms.deps.shell_for(vm)(
                     jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096
                 )
-            return await self._keep(vm, run, outcome, job_id)
+            ended = self.store.now()  # killed just now; the capture below may take minutes
+            kept = await self._keep(vm, run, outcome, job_id)
+            await self._remember(vm, run, job_id, None, ended)
+            return kept
         finally:
             await self.workvms.delete(vm, reason="restart")
 
@@ -735,6 +765,8 @@ class Outcome:
     reason: str | None = None
     exit_code: int | None = None
     job_id: str | None = None
+    job_started_at: datetime | None = None
+    """When the helper started the job (the runner's clock), the start of its timeline's window (JOB-TIMELINE)."""
     output_bytes: int = 0
     duration_ms: int = 0
     spool: Spool | None = None

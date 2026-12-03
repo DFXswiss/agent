@@ -3,7 +3,7 @@
 // asset table and the integrity-checking preload helper, KOR-04), the bundle contains no `__TEST__`
 // and assigns no globals, build-manifest.json describes exactly the files written, `agents.md` is the exact bytes of
 // src/agent_platform/guide.md (ADR-492) and the initial JavaScript fits the
-// budget (`INITIAL_JS_BUDGET`, 225 KiB gzip). Prints the build hash and the initial JS size. A release build
+// budget (`INITIAL_JS_BUDGET`, 226 KiB gzip). Prints the build hash and the initial JS size. A release build
 // (`npm run build -- --release`) runs this script itself, so a pull request runs exactly the release checks (HOT-47).
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';

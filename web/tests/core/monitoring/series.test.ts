@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CHARTS,
   chartData,
+  chartsOf,
   counterRates,
   DEFAULT_RANGE,
   hasData,
+  INSIDE_CHART,
   lastValue,
   parsePoints,
   RANGES,
@@ -105,6 +107,26 @@ describe('points and chart data', () => {
       [T0 + 40_000, 50],
       [T0 + 50_000, null],
       [T0 + 60_000, 10],
+    ]);
+  });
+
+  it('charts the memory inside a VM and a work VM over time, no other entity', () => {
+    // 08-monitoring.md section 1.1: MemAvailable against MemTotal, read as series like every other metric
+    expect(INSIDE_CHART).toEqual({
+      id: 'inside',
+      unit: 'bytes',
+      metrics: ['guest_mem_available_bytes', 'guest_mem_total_bytes'],
+    });
+    for (const kind of ['vm', 'workvm'] as const) {
+      expect(chartsOf(kind).map((chart) => chart.id)).toContain('inside');
+    }
+    for (const kind of ['device', 'session'] as const) {
+      expect(chartsOf(kind).map((chart) => chart.id)).not.toContain('inside');
+    }
+    const data = chartData(INSIDE_CHART, { guest_mem_available_bytes: [[T0, 3]], guest_mem_total_bytes: [[T0, 8]] });
+    expect(data.series).toEqual([
+      { metric: 'guest_mem_available_bytes', values: [3] },
+      { metric: 'guest_mem_total_bytes', values: [8] },
     ]);
   });
 

@@ -27,10 +27,25 @@ short, ADR-364) and, once their runner proposed one, `name_hint` (`agent_hub.dev
 `ceil((to - from) / step)` (at most `MAX_POINTS`) buckets starting at `from`; each point is `[bucket start, value]`
 with null for a bucket without data. A range that starts within the raw retention (48 h) is read from the raw samples
 (`step` >= 15 s), an older one from the 5-minute rollups (`step` >= 300 s). Gauges are averaged over a bucket (rollups
-weighted by their sample count); counters (`net_rx_bytes`, `net_tx_bytes`), `uptime_seconds` and `reachable` (1/0)
-take the newest value in the bucket. The rights are those of the overview for the entity: a device of an org the
+weighted by their sample count); counters (`net_rx_bytes`, `net_tx_bytes`, `cpu_psi_some_total_usec`, `oom_kills`),
+`uptime_seconds` and `reachable` (1/0) take the newest value in the bucket. The memory inside a VM or work VM is a
+series too (`MEMORY_SERIES`: total, available, swap, the memory pressure and the OOM kills; 08-monitoring.md section
+1.1), with the same retention. The rights are those of the overview for the entity: a device of an org the
 caller is a member of, a VM or session of a workgroup the caller reads, a work VM whose session (of its newest sample)
 is of a workgroup the caller reads; anything else is `404 not_found`.
+
+**CPU state** (CPU-HEALTH, `cpu_state`): every VM and work VM of the overview carries `ok`, `tight` or `full` from its
+newest fresh sample when that measured the CPU (`cpu_state`, thresholds as constants), null without one; a work VM is
+judged on the busy share of its job limit (`cpu_job_busy_ratio`, vCPUs - 1, which its runner sends). The samples carry
+the CPU health itself (`cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_*`, `load1`, `cpu_probe`).
+
+**Job timeline** (JOB-TIMELINE, `GET /v1/monitoring/job?id=`): the memory and CPU timeline of one ended job of a work
+VM (`hub.job_memory`) by its job ID (`j-...`) or the test run it belongs to (`tr-...`): times, `interval_ms`,
+`step_ms`, `peak_bytes`, `oom_kills` with `oom_killed` (true when the kernel killed a process of the job for memory,
+null when the VM could not say), the session's task and workgroup, and `samples` (`[offset_ms, job_bytes,
+available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`, PSI in percent 0..100, null values for a missed
+point). The rights are those of the session's workgroup (`wg:read`), like a session's series; anything else is
+`404 not_found`.
 """
 
 from __future__ import annotations
@@ -48,7 +63,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, RAW_RETENTION
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION
 from agent_hub.orgs.rights import wg_access
 from agent_hub.stream.sse import readable_scopes
 from agent_hub.workgroups.read import device_window, org_devices
@@ -73,7 +88,17 @@ SAMPLE_COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "cpu_psi_some_total_usec",
+    "load1",
+    "cpu_probe",
 )
+RATIOS = frozenset({"cpu_ratio", "cpu_busy_ratio", "cpu_job_busy_ratio", "cpu_psi_some_avg10", "load1"})
+"""Sample columns of type `real`, answered as JSON numbers with a fraction."""
+CPU_KINDS = ("vm", "workvm")
+"""The entities that carry a `cpu_state` (CPU-HEALTH)."""
 USAGE_COLUMNS = (
     "requests",
     "input_tokens",
@@ -107,14 +132,40 @@ answer has none)."""
 LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
-METRICS = frozenset(name for name in SAMPLE_COLUMNS if name != "state")
-_FLOATS = frozenset(
-    {"cpu_ratio", "mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
-)
+RAW_ONLY = ("state", "cpu_probe")
+"""Sample columns that are no series: states."""
+MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
+"""The memory inside a VM or work VM that is also a series (raw and rollups): the reserve, the light and the alarms are
+judgements of one sample, no series."""
+METRICS = frozenset((*(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY), *MEMORY_SERIES))
+_FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
+CPU_FULL_BUSY = 0.90
+"""CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
+previous sample."""
+CPU_FULL_PRESSURE = 20.0
+"""CPU state `full`: PSI cpu `some` avg10 above 20 % - runnable tasks waited for a CPU a fifth of the time."""
+CPU_TIGHT_BUSY = 0.70
+"""CPU state `tight`: busy more than 70 % - little room for the next parallel job."""
+CPU_TIGHT_PRESSURE = 5.0
+"""CPU state `tight`: PSI cpu `some` avg10 above 5 % - tasks start to queue for a CPU."""
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 _VM_ID_RE = re.compile(r"vm-[0-9a-f]{8}")
 _WORKVM_ID_RE = re.compile(r"wvm-[0-9a-f]{8}")
 _STEP_RE = re.compile(r"[1-9][0-9]{1,6}")
+_JOB_RE = re.compile(r"(?:j|tr)-[0-9a-f]{12}")
+JOB_COLUMNS = (
+    "job_id",
+    "run_id",
+    "workvm_id",
+    "session_id",
+    "started_at",
+    "ended_at",
+    "interval_ms",
+    "step_ms",
+    "peak_bytes",
+    "oom_kills",
+    "samples",
+)
 
 
 # --- samples ---
@@ -135,6 +186,27 @@ def sample_json(ts: datetime, values: Sequence[Any]) -> dict[str, Any]:
             value = list(value or ())
         found[name] = value
     return found
+
+
+def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm") -> str | None:
+    """The CPU state of a VM or work VM (CPU-HEALTH): `ok`, `tight` or `full` from its newest sample (thresholds in the
+    constants above; a work VM is judged on the busy share of its job limit, `cpu_job_busy_ratio`, when its runner
+    sent it), null when that sample is stale or did not measure the CPU (`cpu_probe` not `ok`). `ok` needs a measured
+    busy share; without one only what the pressure shows alone counts (`full`, `tight`) - never a guess."""
+    if sample is None or is_stale(sample, now) or sample.get("cpu_probe") != "ok":
+        return None
+    busy, some = sample.get("cpu_busy_ratio"), sample.get("cpu_psi_some_avg10")
+    if kind == "workvm" and sample.get("cpu_job_busy_ratio") is not None:
+        busy = sample["cpu_job_busy_ratio"]
+
+    def over(busy_limit: float, pressure_limit: float) -> bool:
+        return (busy is not None and busy > busy_limit) or (some is not None and some > pressure_limit)
+
+    if over(CPU_FULL_BUSY, CPU_FULL_PRESSURE):
+        return "full"
+    if over(CPU_TIGHT_BUSY, CPU_TIGHT_PRESSURE):
+        return "tight"
+    return "ok" if busy is not None else None
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -272,6 +344,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": state,
                 "latest": latest,
                 "stale": is_stale(latest, now),
+                "cpu_state": cpu_state(latest, now),
             }
         )
     sessions = []
@@ -303,6 +376,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": latest["state"],
                 "latest": latest,
                 "stale": is_stale(latest, now),
+                "cpu_state": cpu_state(latest, now, "workvm"),
             }
         )
     return {
@@ -411,6 +485,47 @@ def entity_wg(connection: Connection, kind: str, entity_id: str) -> UUID | None:
         table = "hub.vm" if kind == "vm" else "hub.session"
         found = connection.execute(f"SELECT wg_id FROM {table} WHERE id = %s", (entity_id,)).fetchone()
     return None if found is None or found[0] is None else UUID(str(found[0]))
+
+
+def parse_job(params: Mapping[str, str | None]) -> str:
+    """The job of `GET /v1/monitoring/job`: a job ID (`j-...`) or a test run ID (`tr-...`)."""
+    found = params.get("id")
+    if found is None or _JOB_RE.fullmatch(found) is None:
+        raise _invalid("/id")
+    return found
+
+
+def job_memory(connection: Connection, user: UUID, ident: str) -> dict[str, Any]:
+    """`GET /v1/monitoring/job` (module docstring): the memory timeline of a job or test run whose session is of a
+    workgroup the user reads (the newest readable one when a job ID came from several devices: a row another device
+    sent under the same ID never hides it); anything else is `404 not_found`."""
+    column = "run_id" if ident.startswith("tr-") else "job_id"
+    rows = connection.execute(
+        f"SELECT {', '.join(f'm.{name}' for name in JOB_COLUMNS)}, s.task_id, s.wg_id FROM hub.job_memory m"
+        f" JOIN hub.session s ON s.id = m.session_id WHERE m.{column} = %s ORDER BY m.ended_at DESC",
+        (ident,),
+    ).fetchall()
+    row = next((found for found in rows if wg_access(connection, UUID(str(found[-1])), user) is not None), None)
+    if row is None:
+        raise HubError("not_found")
+    found = dict(zip(JOB_COLUMNS, row, strict=False))
+    kills = found["oom_kills"]
+    return {
+        "job_id": found["job_id"],
+        "run_id": found["run_id"],
+        "workvm_id": found["workvm_id"],
+        "session_id": str(found["session_id"]),
+        "task_id": str(row[-2]),
+        "wg_id": str(row[-1]),
+        "started_at": format_time(found["started_at"]),
+        "ended_at": format_time(found["ended_at"]),
+        "interval_ms": found["interval_ms"],
+        "step_ms": found["step_ms"],
+        "peak_bytes": found["peak_bytes"],
+        "oom_kills": kills,
+        "oom_killed": None if kills is None else kills > 0,
+        "samples": found["samples"],
+    }
 
 
 def _aggregate(metric: str, rollup: bool) -> str:

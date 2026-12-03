@@ -157,6 +157,37 @@ describe('audit view', () => {
     expect(wgs).toContain('Default');
   });
 
+  it('opens the memory and CPU timeline of an ended CI check (JOB-TIMELINE)', async () => {
+    const { w, wg } = await world();
+    const ci = (seq: number, detail: Record<string, string | number | null>) =>
+      auditRow(seq, T0 + seq * 1000, {
+        actor_id: w.others.dev1.id,
+        actor_kind: 'device',
+        action: 'ci.job',
+        wg_id: wg,
+        task_id: TASK,
+        target_kind: 'ci_job',
+        target_id: `pr-${seq}`,
+        detail: { stage: 'ended', result: 'passed', workvm_id: 'wvm-0000000a', ...detail },
+      });
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({
+      rows: [ci(3, { job_id: 'j-0123456789ab' }), ci(2, {}), ci(1, { job_id: 'not-a-job' })],
+      next_before: null,
+    }));
+    w.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('not_found', 404);
+    });
+    mountScreen(w);
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(3);
+    // the button is a lazy chunk; a row of an older runner without the job, or with a malformed one, offers nothing
+    const open = await within(row(3)).findByTestId('job.memory.open');
+    expect(within(row(2)).queryByTestId('job.memory.open')).toBeNull();
+    expect(within(row(1)).queryByTestId('job.memory.open')).toBeNull();
+    fireEvent.click(open);
+    await waitFor(() => expect(within(row(3)).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
+    expect(w.client.of('GET /v1/monitoring/job')[0]!.target).toBe('/v1/monitoring/job?id=j-0123456789ab');
+  });
+
   it('validates, applies and resets the filters through the URL', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));

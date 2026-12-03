@@ -285,6 +285,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "size": [{"type": "string", "enum": ["standard", "large", "xlarge"]}, {"type": "null"}],
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
+            "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
     },
@@ -1357,6 +1358,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_key_issued",
                         "dfx_key_usage",
                         "session_wait",
+                        "job_memory",
                     ],
                 }
             ],
@@ -1599,6 +1601,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
+    "read.monitoring.job": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},

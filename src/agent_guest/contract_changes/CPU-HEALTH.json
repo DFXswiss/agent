@@ -1,0 +1,7 @@
+{
+  "summary": "The guest's GET /v1/metrics may carry the CPU health of the VM (cpu_total_usec, cpu_psi_some_avg10 in percent, cpu_psi_some_total_usec), and the sessions' get_metrics accepts the CPU health series.",
+  "parts": [
+    "contracts/guest/objects.json",
+    "contracts/mcp/objects.json"
+  ]
+}

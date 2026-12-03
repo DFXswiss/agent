@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/outbox/job_memory.json",
+  "title": "outbox body job_memory",
+  "description": "Body of the outbox item kind job_memory (03-api.md section 6.1, 08-monitoring.md section 4.1; JOB-TIMELINE).",
+  "$ref": "objects.json#/$defs/body_job_memory"
+}

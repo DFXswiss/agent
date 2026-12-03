@@ -181,6 +181,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.me.subscriptions.history',
   'read.me.subscriptions.usage',
   'read.modes',
+  'read.monitoring.job',
   'read.monitoring.overview',
   'read.monitoring.series',
   'read.notifications',

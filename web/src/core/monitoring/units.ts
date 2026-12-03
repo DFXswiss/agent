@@ -31,6 +31,11 @@ export function formatCores(ratio: number, locale: Locale): string {
   return fixed(ratio, 2, locale);
 }
 
+/** A plain number with two decimals (`1.25`): the load of a VM and the vCPUs it is compared with. */
+export function formatLoad(value: number, locale: Locale): string {
+  return fixed(value, 2, locale);
+}
+
 /** A share 0…1 as percent with at most one decimal. */
 export function formatPercent(share: number, locale: Locale): string {
   return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(share);

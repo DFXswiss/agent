@@ -30,6 +30,7 @@ GROWING = frozenset(
         "outbox_receipt",
         "metric_sample",
         "metric_rollup",
+        "job_memory",
         "subscription_sample",
         "operator_sample",
     }
@@ -60,6 +61,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
+        "job_memory": ("retention", "memory timelines of jobs 90 days after their end (monitoring rollup pass)"),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"

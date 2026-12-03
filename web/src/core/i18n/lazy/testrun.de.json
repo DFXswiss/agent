@@ -30,5 +30,15 @@
   "tail": "Letzte Ausgabe",
   "tail.empty": "Keine Ausgabe.",
   "log": "Log öffnen",
-  "panel.runs": "Testläufe ({count})"
+  "panel.runs": "Testläufe ({count})",
+  "memory.open": "Speicherverlauf",
+  "memory.title": "Speicher des Laufs",
+  "memory.none": "Für diesen Lauf gibt es (noch) keinen Speicherverlauf: er kommt einige Sekunden nach dem Ende.",
+  "memory.job": "Lauf",
+  "pressure.peak": "Höchster Druck {value}",
+  "pressure.title": "Speicherdruck in der VM",
+  "pressure.some": "Teilweise blockiert",
+  "pressure.full": "Voll blockiert",
+  "cpu.title": "CPU des Laufs",
+  "cpu.job": "Genutzte Kerne"
 }

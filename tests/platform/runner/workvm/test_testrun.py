@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner.crypto.encoding import format_time
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -27,7 +29,7 @@ from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.testrun import Spool, Store, read_output, summarize
 from agent_runner.workvm.testrun import TestRuns as Runs
 
-from .kit import ORG, SESSION, TASK, WG, World, session
+from .kit import ORG, SESSION, START, TASK, WG, World, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 OP_B = "0193000a-0000-7000-8000-0000000000f2"
@@ -157,6 +159,110 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     assert (final["state"], final["summary"], final["log"]) == ("failed", result["summary"], result["log"])
     assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # a run VM is no work VM
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
+
+
+TIMELINE: dict[str, Any] = {
+    "interval_ms": 5000,
+    "step_ms": 5000,
+    "started_at": 1,
+    "ended_at": 2,
+    "peak_bytes": 4096,
+    "oom_kills": 1,
+    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, None, None, None, None, None], [10000, 4096, 512, 50.0, 25.0, 5]],
+}
+
+
+def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: World) -> None:
+    """JOB-TIMELINE: before its VM goes, the run's job timeline is read from the helper and reported with the run ID;
+    a job killed by the OOM killer keeps that fact (`oom_kills`)."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 137)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "pytest -q"}))
+
+    result = world.run(body)
+    (item,) = world.reported
+    assert item["run_id"] == result["run_id"]
+    assert (item["job_id"], item["workvm_id"], item["session_id"]) == (
+        next(iter(world.helper.jobs)),
+        vm_rows(world)[0]["id"],
+        SESSION,
+    )
+    missed = [5000, None, None, None, None, None]
+    assert (item["peak_bytes"], item["oom_kills"], item["samples"][1]) == (4096, 1, missed)
+    assert ("memory" in {command for _vm, command in world.shell_calls}) is True
+
+
+def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> None:
+    """JOB-TIMELINE: the runner's window of a run's timeline begins when the helper started the job (not when the run
+    was requested: a cold VM takes minutes) and ends before the log capture (which may take minutes too)."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE  # the VM's own times lie far off: the runner's window counts
+    world.now = START
+    began = START + timedelta(minutes=3)
+
+    async def slow_capture(*_args: Any) -> dict[str, Any]:
+        world.now = START + timedelta(minutes=10)
+        return {"object_id": "0193000a-0000-7000-8000-0000000000c1", "bytes": 1, "stored_bytes": 1}
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        original = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                if "start" in list(argv):
+                    world.now = began  # the VM was obtained and the workspace pushed in the meantime
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        runs = runs_for(vms, capture=slow_capture, capture_spool=slow_capture)
+        return await runs.execute(ctx({"kind": "unit", "command": "pytest -q"}))
+
+    world.run(body)
+    (item,) = world.reported
+    assert (item["started_at"], item["ended_at"]) == (format_time(began), format_time(began))
+
+
+def test_a_run_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: World) -> None:
+    """HOT-45 at the teardown of a run's VM: a VM whose unresponsive alarm is raised is not asked (like
+    `WorkVms._remember`); the run has no timeline and the log line says why."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def alarm(*_args: Any) -> dict[str, Any] | None:
+            # the alarm rose while the run ended: the log capture comes right before the timeline's read
+            vms.alerted.update(row["id"] for row in vm_rows(world))
+            return None
+
+        return await runs_for(vms, capture=alarm, capture_spool=alarm).execute(
+            ctx({"kind": "unit", "command": "pytest -q"})
+        )
+
+    world.run(body)
+    assert world.reported == []
+    assert any(line.endswith("reason=unresponsive") and "job_memory_missing" in line for line in world.logs)
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
+def test_a_run_without_a_timeline_logs_why(world: World) -> None:
+    world.scripts["true"] = (b"", "exited", 0)
+    world.reported = []
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms).execute(ctx({"kind": "lint", "command": "true"}))
+
+    assert world.run(body)["state"] == "passed"
+    assert world.reported == []
+    assert any(line.endswith("reason=not_found") and "job_memory_missing" in line for line in world.logs)
 
 
 def test_a_passing_run_without_output_has_no_log(world: World) -> None:
