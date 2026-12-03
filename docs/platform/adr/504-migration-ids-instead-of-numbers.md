@@ -5,15 +5,7 @@ merge) stays and changes its findings (section 6 below).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Hub and runner migrations stop using the gapless numbers `NNNN_<name>.sql`. A new migration is named
-  `<UTC timestamp>_<name>.sql` (`20261203101530_task_links.sql`) by a tool when it is created, so two branches never
-  pick the same name. Hub and runner record the set of applied IDs and apply every missing one in ID order; checksums
-  stay, an applied migration never changes. `version` stays the key of `schema_version` (widened to `bigint`), so the
-  existing 0001-0069 (hub) and 0001-0057 (runner) remain unchanged as the baseline and still sort first. The risk that
-  ADR-386 named against this model - existing databases apply a late migration in another order than a fresh one - is
-  checked, not assumed away: a test compares the schema of "last release, then the pending migrations" with "all
-  migrations in ID order", and the release dry run does the same against a copy of production. A migration that needs
-  another one says so in a `-- requires:` header.
+- Summary: Hub and runner migrations stop using the gapless numbers `NNNN_<name>.sql`. A new migration is named `<UTC timestamp>_<name>.sql` (`20261203101530_task_links.sql`) by a tool when it is created, so two branches never pick the same name. Hub and runner record the set of applied IDs and apply every missing one in ID order; checksums stay, an applied migration never changes. `version` stays the key of `schema_version` (widened to `bigint`), so the existing numbered files (hub 0001-0070, runner 0001-0062 on 2026-12-03) remain unchanged as the baseline and still sort first. The risk that ADR-386 named against this model - existing databases apply a late migration in another order than a fresh one - is checked, not assumed away: a test compares the schema of "last release, then the pending migrations" with "all migrations in ID order", and the release dry run does the same against a copy of production. A migration that needs another one says so in a `-- requires:` header
 
 ## Context
 
@@ -29,6 +21,9 @@ number. ADR-386 tried to catch this before the merge (status `agent/migrations`)
   landed on develop, so #495 itself had to move from 0067/0068 to 0068/0069.
 - Every time the hub of develop would not start (`failed files`), release 48 was blocked and the hub tests that
   migrate a database failed on develop.
+- 2026-12-03 night: runner `0058` three times (`0058_golden_guest_changes` #491, `0058_vm_cordon` #487,
+  `0058_moved_target` #497) next to `0059_keeper_findings` and `0060_moved_target_turn_start`; no runner of develop
+  starts (`migration_invalid`) until one pull request renumbers five files.
 - On 2026-12-02 at 22:15 UTC, 17 open pull requests carry numbered migrations: hub 0062 (#440), 0064 (#385, #431,
   #432), 0067 (#384, #392, #433, #454, #477), 0068 (#384, #455, #470); runner 0057 (#431, taken), 0058 (#384, #392,
   #433, #458, #463, #470, #487, #491). Whatever order they merge in, all but one per number must be renumbered, and
@@ -72,8 +67,8 @@ release, a runner release), so the orders that can occur in production are known
 
 - A migration is `<id>_<name>.sql` with `id` = the UTC time of its creation `YYYYMMDDHHMMSS` (14 digits) and `name`
   as today (`[a-z0-9_]{1,64}`). Example: `20261203101530_task_links.sql`.
-- The ID is the `version` of `schema_version`. The baseline numbers 1..69 (hub) and 1..57 (runner) are smaller than
-  any timestamp, so the series stays one ordered sequence without renaming a single file.
+- The ID is the `version` of `schema_version`. The baseline numbers (section 7) are smaller than any timestamp, so
+  the series stays one ordered sequence without renaming a single file.
 - IDs are unique per series. Two files with the same ID are refused by the loader (`failed files`) and by the check
   before the merge. A collision would need the same second in two branches; the tool also refuses an ID that is not
   greater than every ID of the branch (protects against a wrong clock and keeps "created later" = "sorts later").
@@ -96,8 +91,9 @@ hub and runner and for any repository that declares series):
 
 Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one file loader:
 
-- Files: names `NNNN_<name>.sql` only up to the baseline (69 hub, 57 runner; a numbered file above it is refused) and
-  `<14-digit id>_<name>.sql`; sorted by ID; duplicate IDs refused.
+- Files: names `NNNN_<name>.sql` only up to the baseline of the series (section 7; a numbered file above it is
+  refused, and the numbered files stay gapless 1..baseline) and `<14-digit id>_<name>.sql`; sorted by ID; duplicate
+  IDs refused.
 - Applied: the rows of `schema_version`. Every applied row must have a file with the same ID, name and checksum
   (`migration_checksum_mismatch`; the runner keeps `migration_unknown` for an ID without file). The hub's prefix rule
   becomes this set rule.
@@ -143,7 +139,7 @@ part of the cutover PR (section 8) and repeated in each release dry run.
 ### 6. Check before the merge (ADR-386 §2, changed findings)
 
 `agent/migrations` (status of the CI controller and field `migrations` on the "Pull requests" page) keeps its place
-and its declaration `.agent/migrations.json` (new keys `"scheme": "id"` and `"baseline": 69` / `57` per series). Its
+and its declaration `.agent/migrations.json` (new keys `"scheme": "id"` and `"baseline": <n>` per series). Its
 findings become:
 
 - `changed`: a migration of the base is modified, removed or renamed (unchanged rule);
@@ -163,10 +159,11 @@ The harness rules "Migrations and references in parallel branches" are rewritten
 
 ### 7. Transition and open pull requests
 
-- The baseline is the numbered series on develop when the cutover PR merges: hub 0001-0069 after #495, runner
-  0001-0057. If another numbered migration merges before the cutover, the cutover PR raises the baseline to it.
-  Proposal: from the acceptance of this ADR, only #495 merges a numbered migration; the others wait for the cutover
-  (hours, not days) and are converted.
+- The baseline is the highest number of each series on develop when the cutover PR merges; the loader and the
+  declaration carry it as a constant. On 2026-12-03 that is hub 0070 (`0070_task_consumption`) and runner 0062 once the
+  pending renumbering of the three runner 0058 files has merged. If another numbered migration merges before the
+  cutover, the cutover PR raises the baseline to it. Proposal: from the acceptance of this ADR, only that runner
+  renumbering merges a numbered migration; the others wait for the cutover (hours, not days) and are converted.
 - Open pull requests with numbered migrations (the 17 above, among them #470, #454; #482 and #478 carry none on their
   current heads): after the cutover their new numbered files are refused (`name`) with the conversion hint. The branch
   keeper converts them on the next base move; a session can run `scripts/new-migration --convert` itself. Several
