@@ -442,8 +442,8 @@ Built in this order, one pull request each: (0) first and on its own, the repair
 section 7 (`released.txt` with the numbered files seeded from the release commits so far, harness rules, `changed`
 finding with the interim repair text, the target numbers of a repair in the check, no keeper renumbering of a repair
 branch, the keeper notice and its closing sentence, the notes "Amended by ADR-504 §7" in ADR-027 §5, ADR-386 §1 to
-§4 and ADR-497 step 4b, with tests), because develop can break the same way again any night before the switch; (1) loaders, widening, restore by column names,
-tests; (2) tool, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
+§4 and ADR-497 step 4b, with tests), because develop can break the same way again any night before the switch;
+(1) loaders, widening, restore by column names, tests; (2) tool, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
 (1) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch) follows its
 deployment.
 
