@@ -86,10 +86,10 @@ def test_a_stored_event_that_does_not_open_or_parse_is_unreadable(
     run(store_dsn, work, monkeypatch)
 
 
-def verified(body: object, ref: object = ORG, opened: bool = True) -> Any:
+def verified(body: object, ref: object = ORG, opened: bool = True, lh: object = 0) -> Any:
     return SimpleNamespace(
         org_id=ORG,
-        header={"ref": ref},
+        header={"ref": ref, "lh": lh},
         body=body,
         event_id=event_id(9),
         scope_seq=9,
@@ -111,6 +111,8 @@ REJECTED = ("reject", ("setting", "settings_invalid"))
         ({"source": SOURCE}, "", True, [REJECTED]),
         ({"source": SOURCE}, None, True, [REJECTED]),
         ({"source": "x"}, "not-a-uuid", True, [REJECTED]),
+        # a UUID that is no workgroup of the organization in the verified log at `lh` (a foreign or later one)
+        ({"source": SOURCE}, OTHER_WG, True, [REJECTED]),
         # an event of an epoch this device holds no key of (assigned after a key rotation): kept as it came, unopened
         ({}, ORG, False, [("keep", ORG)]),
         ({}, "not-a-uuid", False, [REJECTED]),
@@ -131,7 +133,22 @@ def test_the_consumer_keeps_every_event_of_a_valid_target_and_audits_a_body_outs
     monkeypatch.setattr(settings, "keep", keep_event)
     monkeypatch.setattr(consumers, "_reject", reject)
     monkeypatch.setattr(consumers, "_author_sig", lambda _context, _event: "sig")
+    monkeypatch.setattr(consumers, "book_for", lambda _context: BOOK)
     asyncio.run(consumers.keep_skills(object(), object(), verified(body, ref, opened)))  # type: ignore[arg-type]
     assert calls == expected
     consumer = consumers.CONSUMERS[0]
     assert (consumer.kinds, consumer.unopened) == (frozenset({"settings.skills"}), consumers.keep_skills)
+
+
+BOOK = SimpleNamespace(
+    log=lambda org: SimpleNamespace(states=[SimpleNamespace(workgroups={WG: None})]) if org == ORG else None
+)
+
+
+@pytest.mark.parametrize("lh", [None, "0", -1, 1, True])
+def test_a_target_is_known_only_by_the_verified_log_at_lh(monkeypatch: pytest.MonkeyPatch, lh: object) -> None:
+    monkeypatch.setattr(consumers, "book_for", lambda _context: BOOK)
+    assert consumers._known(object(), verified({}, WG, lh=0), WG)
+    assert not consumers._known(object(), verified({}, WG, lh=lh), WG)
+    other_org = SimpleNamespace(org_id=OTHER_WG, header={"lh": 0})
+    assert not consumers._known(object(), other_org, OTHER_WG)  # type: ignore[arg-type]
