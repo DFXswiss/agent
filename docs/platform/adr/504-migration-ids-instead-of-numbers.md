@@ -254,8 +254,16 @@ The repair of that case is the one exception to "a merged migration is never ren
 develop with the same ID that is not in `released.txt` (no release shipped it, so no long-lived database applied it),
 the one merged later is restamped in a repair pull request, as #495, #514 and #517 did with numbers. The check lets
 exactly this rename through instead of `changed`, and `scripts/new-migration --restamp --repair` makes it. A test or
-staging database that already applied the old ID is recreated. Two files with the same ID in different series stop no
-loader (each sees only its own series); they break only the uniqueness of stems and are repaired the same way.
+staging database that already applied the old ID is recreated. The repair pull request also rewrites the references to
+the restamped stem, which can only be lines of the pull request that brought it, merged moments before.
+
+Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
+the new files of a pull request. So the test suite gets a uniqueness test over all ID series of the repository: it
+fails on develop right after such a pair, and the pair is repaired the same way. If a release ships the pair anyway,
+the IDs stay as they are; both loaders work, and references to them name the series (section 1).
+
+The harness rules (below) and the tool allow the repair only when the check or the uniqueness test names such a pair
+on develop.
 
 The branch keeper's renumbering (ADR-386 §3) becomes a conversion in an ID series: every new numbered migration of the
 branch that the base does not have - above the base's highest number or on a number the base already uses (a branch
@@ -272,8 +280,9 @@ IDs keeps the renumbering of ADR-386.
 Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches") get a second case: in a
 series named in `.agent/migration-ids.json` of the base, create a migration with the repository's tool where it has
 one (here `scripts/new-migration`), otherwise name it `<UTC timestamp>_<name>.sql`; never edit, rename or remove a
-migration of the base; name requirements with `-- requires:`; restamp only when the platform names a duplicate ID or
-a requirement. In every other series the numbered rules stay.
+migration of the base, except the repair of an unreleased duplicate ID on develop when the platform or the uniqueness
+test names it (`--restamp --repair`, with the references to it); name requirements with `-- requires:`; restamp only
+when the platform names a duplicate ID or a requirement. In every other series the numbered rules stay.
 
 ### 7. Transition and open pull requests
 
@@ -329,7 +338,8 @@ a requirement. In every other series the numbered rules stay.
   (`tests/platform/hub/db/test_migrate.py`, `tests/platform/runner/test_store.py`: gap tests become ID tests; the
   count tests via `len(load_migrations())` stay valid).
 - `src/agent_hub/backup/restore.py` and `tables.py`: restore by column names (section 4), with tests.
-- `scripts/new-migration`, `released.txt` per series, `tests/platform/migrations/test_order.py`.
+- `scripts/new-migration`, `released.txt` per series, `tests/platform/migrations/test_order.py` and the uniqueness
+  test of IDs across series (section 6).
 - `agent_runner.github.migration_numbers` (`.agent/migration-ids.json`, findings of section 6, blob reads),
   `agent_runner.ci.migrations`, `agent_runner.github.keeper_migrations` (conversion and restamp by the tie-break).
 - Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, a finding kind
@@ -361,7 +371,8 @@ deployment.
 - No branch renames a migration because another branch merged first, and no base move forces a new head; reviewed
   heads stay valid. The renames left are the restamp of an unmerged file after a duplicate second, which needs a new
   head and new review runs like any change, and the rare repair of an unreleased duplicate on develop (section 6).
-- A migration's name is fixed when it is created; references to merged migrations never change.
+- A migration's name is fixed when it is created; references to merged migrations never change, apart from the
+  repair of an unreleased duplicate (section 6).
 - Existing databases may apply a migration after newer ones. The order test checks every release boundary on its own
   and all together, the schema dry run checks production itself, and a real dependency is declared with
   `-- requires:`; inversions that interact only in a partial combination of boundaries remain a named residual risk.
