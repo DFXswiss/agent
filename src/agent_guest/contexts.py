@@ -334,6 +334,30 @@ def turn_ended(lines_from_end: Iterable[bytes]) -> bool:
     return False
 
 
+def waits_for_input(session: Session, quiet_seconds: float, wall: Callable[[], float] = time.time) -> bool:
+    """The session's conversation ends with a final answer (``turn_ended``) and was not written for ``quiet_seconds``
+    (``control_routes.control.end_turn``); False without a conversation file."""
+    if session.uid < 0 or session.claude_session_id is None:
+        return False
+    try:
+        base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
+    except OSError:
+        return False
+    try:
+        fd = _open_conversation(base, cwd_key(session.workspace), session.claude_session_id, session.uid)
+    finally:
+        os.close(base)
+    if fd is None:
+        return False
+    try:
+        info = os.fstat(fd)
+        if wall() - info.st_mtime < quiet_seconds:
+            return False
+        return turn_ended(_lines_backward(fd, complete_length(fd, info.st_size), TAIL_BYTES))
+    finally:
+        os.close(fd)
+
+
 def _open_conversation(base: int, slug: str, claude_session_id: str, uid: int) -> int | None:
     """The conversation file of the session user (read-only, never through a link); None when there is none."""
     try:

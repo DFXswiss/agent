@@ -1,6 +1,7 @@
 {
-  "summary": "An error answer may name its cause (detail.cause); a context export that fails answers unavailable with the cause (transcript_changed, owner_unknown, stage_root_invalid, out_of_memory or the error number of a file operation).",
+  "summary": "An error answer may name its cause (detail.cause): a failed context export or stage answers unavailable with it. The control action end_turn ends a working turn whose Stop hook never came, only when the session waits for input.",
   "parts": [
-    "contracts/guest/error.response.json"
+    "contracts/guest/error.response.json",
+    "contracts/guest/session-control.request.json"
   ]
 }

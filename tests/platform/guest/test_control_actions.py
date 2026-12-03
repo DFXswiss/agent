@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import delivery, registry, sessions, tmux
+from agent_guest import contexts, delivery, registry, sessions, tmux
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import control
@@ -108,6 +108,95 @@ def states(context: ControlContext) -> list[dict[str, Any]]:
 def post(client: ControlClient, action: str) -> tuple[int, Any]:
     reply = client.request("POST", CONTROL, {"action": action})
     return reply.status, reply.json()
+
+
+# ------------------------------------------------------------------------------------------------ end_turn
+
+RULE = delivery.RULE * 5
+IDLE_SCREEN = "\n".join(["answer", RULE, f"{delivery.PROMPT_MARK} ", RULE, "  ? for shortcuts"])
+BUSY_SCREEN = "\n".join(["* Writing... (12s, Esc to interrupt)", RULE, f"{delivery.PROMPT_MARK} ", RULE])
+
+
+@dataclass
+class ScreenPane(KeyPane):
+    screen: str = IDLE_SCREEN
+    captures: int = 0
+
+    def capture(self, name: str) -> str:
+        self.captures += 1
+        if self.error is not None:
+            raise self.error
+        return self.screen
+
+
+@pytest.fixture
+def screen(context: ControlContext) -> ScreenPane:
+    created = ScreenPane()
+    delivery.install(context, delivery.Delivery(context, created, sleep=lambda seconds: None))
+    return created
+
+
+def test_end_turn_ends_a_turn_that_waits_for_input_without_a_key(
+    context: ControlContext, control_client: ControlClient, screen: ScreenPane, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-03: a resumed session stood `working` for hours, its agent idle at the input. The runner asks; the
+    guest ends the turn only when the session waits for input, and types nothing."""
+    waits: list[float] = []
+
+    def quiet(session: Any, seconds: float) -> bool:
+        waits.append(seconds)
+        return True
+
+    monkeypatch.setattr(contexts, "waits_for_input", quiet)
+    put(context, "working", CLAUDE_ID)
+    assert post(control_client, "end_turn") == (200, {})
+    assert current(context) == "idle"
+    assert states(context)[-1] == {"state": "idle", "claude_session_id": CLAUDE_ID}
+    assert (screen.keys, waits) == ([], [control.END_TURN_QUIET_SECONDS])
+    # not working (any more): nothing to end
+    assert post(control_client, "end_turn") == (409, {"error": "state_conflict"})
+
+
+@pytest.mark.parametrize("case", ["written", "busy", "no-input-box", "pane-gone", "ended-meanwhile"])
+def test_end_turn_leaves_a_turn_that_still_runs(
+    context: ControlContext,
+    control_client: ControlClient,
+    screen: ScreenPane,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    put(context, "working", CLAUDE_ID)
+
+    def waits(session: Any, seconds: float) -> bool:
+        if case == "ended-meanwhile":
+            put(context, "idle", CLAUDE_ID)  # the Stop hook came while the runner asked
+        return case != "written"
+
+    monkeypatch.setattr(contexts, "waits_for_input", waits)
+    screen.screen = {"busy": BUSY_SCREEN, "no-input-box": "answer only"}.get(case, IDLE_SCREEN)
+    if case == "pane-gone":
+        screen.error = tmux.TmuxError("gone")
+    expected = "idle" if case == "ended-meanwhile" else "working"
+    assert post(control_client, "end_turn") == (409, {"error": "state_conflict"})
+    assert (current(context), screen.keys) == (expected, [])
+
+
+def test_end_turn_of_a_session_that_is_gone(context: ControlContext, screen: ScreenPane) -> None:
+    put(context, "working", CLAUDE_ID)
+    calls: list[str] = []
+    session = context.state.session(SESSION_ID)
+
+    def vanished(session_id: str) -> Any:
+        calls.append(session_id)
+        return session if len(calls) == 1 else None
+
+    original = context.state.session
+    context.state.session = vanished  # type: ignore[method-assign]
+    try:
+        with pytest.raises(StateError, match="state_conflict"):
+            control.end_turn(context, SESSION_ID)
+    finally:
+        context.state.session = original  # type: ignore[method-assign]
 
 
 # ------------------------------------------------------------------------------------------------ interrupt

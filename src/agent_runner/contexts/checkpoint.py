@@ -21,10 +21,13 @@ coalesced:
    CPU or disk bound steps - sealing, reading cached chunks, removing the scratch directory and evicted objects - in
    the threads of `bulkio` (review no. 8, HOT-49) - and its `context.json` must name this session and
    task; an archive whose transcript and workspace are unchanged (`Context.content_sha256`, review no. 11) ends
-   here (`identical`). A `working` session whose unchanged conversation ends with a final answer of the agent
-   (`Context.turn_ended`) waits for input while it counts as working - the end of its turn never arrived: the guest's
-   `interrupt` ends that turn and the session becomes `idle` here (`_missed_end`, reason `turn_end_missed`), so the
-   instructions that wait for it are delivered;
+   here (`identical`). A `working` session whose conversation ends with a final answer of the agent
+   (`Context.turn_ended`) and did not change for a whole interval may wait for input while it counts as working - the
+   end of its turn never arrived. The runner asks its guest to end that turn (`_missed_end`, control action
+   `end_turn`): the guest checks it under the pane's lock - the session is `working` there, its conversation ends with
+   a final answer and was quiet for a minute, the pane shows the input box and no running turn - and only then reports
+   `idle` itself, without a key into the pane. That `idle` reaches the runner through the journal like every end of a
+   turn, so the instructions that wait for the session are delivered;
 4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
    runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
    rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
@@ -39,11 +42,9 @@ the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transc
 with a log line; an unreachable guest or a missing epoch key postpones it with backoff, at most `MAX_ATTEMPTS` times.
 Every refusal names the guest's cause (`cause=`, the error's `detail.cause`; `unknown` from an older guest, which
 answered every failure of its export `unavailable` without one: on 2026-12-03 eight such attempts were dropped and
-nothing told why). The last attempt asks for the transcript only (`REDUCED_FROM`; the workspace is left out as if it
-were too large), so the conversation is kept when the workspace is what fails. When the attempts are used up while the
-session's VM is closed for new sessions - an operator's `vm cordon` or a requested `vm replace` - the request is not
-dropped but held (`checkpoint_held`, tried again at the longest backoff): the VM is not replaced before its sessions'
-checkpoints are taken (`vm_pending`), so no session on it is left without one.
+nothing told why). A dropped request does not let a VM go without the checkpoint: the switch to a new golden and a
+requested `vm replace` hold the VM while a session that worked has none (`store.checkpoint_holds`: `checkpoint_due`,
+`checkpoint_missing`) and make it due again (`vm.golden_switch.REFRESHABLE`).
 A refused archive (`ArchiveInvalid`) is dropped - among them `context_incomplete`, a conversation without a complete
 turn: nothing to save yet (the guest's export waits for a quiet transcript and refuses such a conversation itself,
 `state_conflict`; this check also holds against an older guest). A guest refusal `unavailable` (a passing fault of
@@ -102,11 +103,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 
 MAX_ATTEMPTS = 8
-REDUCED_FROM = MAX_ATTEMPTS - 1
-"""From this attempt on the export asks for the transcript only (`_export`)."""
 WORKING = "working"
-MISSED_END = "turn_end_missed"
-"""The reason of the `idle` transition of a session whose end of turn never arrived (`_missed_end`)."""
+END_TURN = "end_turn"
+"""The guest's control action that ends a turn whose end never arrived (`_missed_end`)."""
 BACKOFF_BASE_S = 5.0
 BACKOFF_CAP_S = 3600.0
 EXPORTS_AT_ONCE = 4
@@ -296,37 +295,34 @@ class Checkpointer:
 
     async def _missed_end(self, sid: str, vm: Any) -> None:
         """The session counts as `working`, but its conversation ended with a final answer and has not changed since
-        the last checkpoint, at least `interval_s` ago: the end of its turn never arrived (2026-12-03: three resumed
-        sessions stood `working` for hours, their agents idle at the input, their instructions waiting). The guest's
-        `interrupt` ends the turn there (an `Escape` into an idle input changes nothing) and journals `idle`; the
-        session here becomes `idle` as well, so the waiting instructions go out."""
+        the last checkpoint, at least `interval_s` ago: the end of its turn may never have arrived (2026-12-03: three
+        resumed sessions stood `working` for hours, their agents idle at the input, their instructions waiting). The
+        guest decides (`end_turn`, module docstring): it ends the turn and journals `idle` only when the session waits
+        for input there; `state_conflict` means it does not (`turn_end_refused`), `request_invalid` a guest without
+        the action (`turn_end_unsupported`, an older golden). Nothing changes here: the guest's `idle` comes through
+        the journal with every observer of an end of a turn."""
         env = self.env
-        env.line(f"turn_end_missed session_id={sid}")
         try:
             async with await env.sessions.client(vm) as guest:
-                await guest.control(sid, "interrupt")
-        except (GuestError, RunnerError) as exc:
-            env.line(f"turn_end_missed_failed session_id={sid} code={exc.code}")
+                await guest.control(sid, END_TURN)
+        except GuestRefused as refused:
+            outcome = {"state_conflict": "refused", "request_invalid": "unsupported"}.get(refused.error, "failed")
+            env.line(f"turn_end_{outcome} session_id={sid} error={refused.error}")
             return
-        async with env.sessions.transaction() as conn:
-            current = await records.get(conn, sid)
-            if current is not None and current.state == WORKING:
-                await records.advance(conn, env.sessions.outbox, sid, "idle", at=env.sessions.at(), reason=MISSED_END)
+        except (GuestError, RunnerError) as exc:
+            env.line(f"turn_end_failed session_id={sid} code={exc.code}")
+            return
+        env.line(f"turn_end_missed session_id={sid}")
 
     async def _export(self, due: DueSession, vm: Any, tar: Path) -> None:
-        """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails. The last
-        attempt asks for the transcript only (`REDUCED_FROM`): the conversation is kept even when the workspace is
-        what the guest cannot export."""
+        """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
         env = self.env
-        reduced = due.attempts >= REDUCED_FROM
-        if reduced:
-            env.line(f"checkpoint_reduced session_id={due.session_id} attempts={due.attempts}")
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
                 await guest.export_context(
                     due.session_id,
                     out.write,
-                    workspace_max_bytes=0 if reduced else env.workspace_bytes,
+                    workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
                 )
         except GuestRefused as refused:
@@ -409,30 +405,12 @@ class Checkpointer:
 
     async def _postpone(self, due: DueSession, why: str) -> str:
         if due.attempts + 1 >= MAX_ATTEMPTS:
-            closed = await self._closed_vm(due.session_id)
-            if closed is None:
-                return await self._drop(due, f"{why} attempts={due.attempts + 1}")
-            # the VM is to be replaced (or closed by an operator): the session's checkpoint is never given up here -
-            # the request stays due, so the VM is not replaced before it is taken (`vm_pending`)
-            self.env.line(
-                f"checkpoint_held session_id={due.session_id} {why} attempts={due.attempts + 1}"
-                f" vm_id={closed[0]} closed={closed[1]}"
-            )
+            return await self._drop(due, f"{why} attempts={due.attempts + 1}")
         next_at = self.env.now() + timedelta(seconds=retry_delay(due.attempts))
         async with self.env.sessions.transaction() as conn:
             await store.postpone(conn, due.session_id, next_at=next_at)
         self.env.line(f"checkpoint_postponed session_id={due.session_id} {why}")
         return "postponed"
-
-    async def _closed_vm(self, session_id: str) -> tuple[str, str] | None:
-        """The session's VM and why it is closed for new sessions (`vm cordon`, a requested `vm replace`;
-        `vm.records.cordoned`), None when it is open or unknown."""
-        async with self.env.sessions.transaction() as conn:
-            session = await records.get(conn, session_id)
-        if session is None or session.vm_id is None:
-            return None
-        why = (await vm_records.cordoned(self.env.db)).get(session.vm_id)
-        return None if why is None else (session.vm_id, why)
 
     async def _take_safely(self, item: DueSession) -> str:
         try:

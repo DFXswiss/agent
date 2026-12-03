@@ -10,15 +10,16 @@
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
   (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
   export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``transcript_changed`` (a transcript file
-  became shorter while it was read), ``owner_unknown``, ``stage_root_invalid``, the error number of a failed file
-  operation (``enospc``, ``emfile``, ``eio``, ...) or ``out_of_memory``; any other error stays a bare
-  ``unavailable`` of the router, with its traceback in the control process's log.
+  became shorter while it was read), ``owner_unknown``, the error number of a failed file operation (``enospc``,
+  ``emfile``, ``eio``, ...) or ``out_of_memory``; any other error stays a bare ``unavailable`` of the router, with
+  its traceback in the control process's log.
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
   session of this ID exists here). The stage also rewrites the transcript for the session's directory and records
   its baseline, so the create only moves files (KOR-33 review no. 9). A guest session with this ID that is not
-  ``suspended`` is ``409 state_conflict``; a refused archive ``400 request_invalid`` (anything but regular files,
+  ``suspended`` is ``409 state_conflict``; a staging root that is no directory ``503 unavailable`` with
+  ``detail.cause`` ``stage_root_invalid``; a refused archive ``400 request_invalid`` (anything but regular files,
   directories and links inside ``work/``; transcript files of another conversation; a bad ``context.json``) or
   ``path_invalid``, ``413 size_exceeded``.
 """
@@ -86,7 +87,7 @@ def stage_context(context: ControlContext, request: Request) -> Response:
     try:
         done = contexts.stage(root, session_id, stream, now=time.time())
     except FilesError as error:
-        raise HttpError(error.code) from None
+        raise HttpError(error.code, cause=error.cause) from None
     return json_response(done)
 
 
