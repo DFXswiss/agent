@@ -809,6 +809,7 @@
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",
    "FILE_MAX": "size",
+   "MAX_BLOB_BYTES": "size",
    "MAX_DECLARATION_BYTES": "size",
    "MAX_FILE_PAGES": "external",
    "MAX_LISTED": "answer",
