@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/skills/manifest.json",
   "title": "skill set manifest",
-  "description": "The manifest of an organization skill source (ADR-433 section 3): JSON in the source repository at the configured path, listing the skill directories relative to the manifest's directory. Only the listed directories are read. Each holds SKILL.md whose frontmatter has exactly name (the directory's last segment) and description; every other entry is a regular file or directory (no link, no submodule, no protected name). Limits: at most 64 skills, 64 files per skill, 262144 bytes per file, 1048576 bytes for the whole set, 65536 bytes for the manifest file.",
+  "description": "The manifest of an organization skill source (ADR-433 section 3): JSON in the source repository at the configured path, listing the skill directories relative to the manifest's directory. Only the listed directories are read. Each holds SKILL.md whose frontmatter has exactly name (the directory's last segment) and description; every other entry is a regular file or directory (no link, no submodule, no protected name). Limits: at most 64 skills, 64 files per skill, 262144 bytes per file, 1048576 bytes for the whole set, 131072 bytes for the SKILL.md files together (they go into the session's harness), 65536 bytes for the manifest file.",
   "type": "object",
   "properties": {
     "version": {

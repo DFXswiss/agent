@@ -191,6 +191,23 @@ def test_directories_are_relative_to_the_manifest() -> None:
             [f"s{i}" for i in range(5)],
             "size_exceeded",
         ),
+        (  # the whole set: small SKILL.md files, large other files
+            tree(
+                *[(f"s{i}", "tree") for i in range(5)],
+                *[(f"s{i}/SKILL.md", "blob", 1) for i in range(5)],
+                *[(f"s{i}/big.md", "blob", manifest.MAX_FILE_BYTES) for i in range(5)],
+            ),
+            [f"s{i}" for i in range(5)],
+            "size_exceeded",
+        ),
+        (  # the SKILL.md files together: they go into the session's harness
+            tree(
+                *[(f"s{i}", "tree") for i in range(2)],
+                *[(f"s{i}/SKILL.md", "blob", manifest.MAX_TEXT_BYTES // 2 + 1) for i in range(2)],
+            ),
+            ["s0", "s1"],
+            "size_exceeded",
+        ),
     ],
 )
 def test_a_tree_outside_the_rules(entries: list[dict[str, Any]], dirs: list[str], expected: str) -> None:

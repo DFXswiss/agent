@@ -14,7 +14,7 @@ directories are read - never hooks, settings, commands, agents, MCP servers or a
 - a skill's name is its directory's last segment (`skill_name` of the contract: lower-case letters, digits and
   hyphens); a missing directory, a directory without `SKILL.md` or two skills of one name are `skill_invalid`;
 - at most `MAX_SKILLS` skills, `MAX_FILES_PER_SKILL` files per skill, `MAX_FILE_BYTES` per file and `MAX_SET_BYTES` for
-  the whole set (`size_exceeded`).
+  the whole set, and `MAX_TEXT_BYTES` for the `SKILL.md` files together (`size_exceeded`).
 
 `check_skill(planned, contents)` then checks the read files: `SKILL.md` is UTF-8 and starts with a frontmatter of
 exactly `name` (the skill's name) and `description` (1 to `MAX_DESCRIPTION` characters) - any other key (such as
@@ -42,6 +42,8 @@ MAX_SKILLS = 64
 MAX_FILES_PER_SKILL = 64
 MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
+MAX_TEXT_BYTES = 128 * 1024
+"""The `SKILL.md` files of a set together: the guest puts them into the session's harness (`agent_guest.skills`)."""
 MAX_PATH = 255
 MAX_DESCRIPTION = 1024
 SKILL_FILE = "SKILL.md"
@@ -215,7 +217,7 @@ def plan(tree: Sequence[Mapping[str, Any]], manifest_path: str, dirs: Sequence[s
     base = posixpath.dirname(manifest_path)
     found: list[Planned] = []
     names: set[str] = set()
-    total = 0
+    total = text_total = 0
     for listed_dir in dirs:
         directory = posixpath.join(base, listed_dir) if base else listed_dir
         if not path_ok(directory):
@@ -233,8 +235,12 @@ def plan(tree: Sequence[Mapping[str, Any]], manifest_path: str, dirs: Sequence[s
         total += sum(size for _, _, size in files)
         if len(files) > MAX_FILES_PER_SKILL or total > MAX_SET_BYTES:
             raise SkillError("size_exceeded")
-        if SKILL_FILE not in {path for path, _, _ in files}:
+        sizes = {path: size for path, _, size in files}
+        if SKILL_FILE not in sizes:
             raise SkillError("skill_invalid")
+        text_total += sizes[SKILL_FILE]
+        if text_total > MAX_TEXT_BYTES:
+            raise SkillError("size_exceeded")
         found.append(Planned(name, directory, tuple(sorted(files))))
     return found
 

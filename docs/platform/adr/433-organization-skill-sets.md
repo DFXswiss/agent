@@ -59,8 +59,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      session (`path_invalid`); a link anywhere in or above a skill is `symlink`, a submodule `path_invalid`; each
      listed directory holds `SKILL.md` whose frontmatter has exactly `name` (the directory's name, a Claude Code skill
      name) and `description` - any other key, such as `allowed-tools`, would widen what the session may do
-     (`skill_invalid`); at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest
-     (`size_exceeded`). A single violation refuses the whole set.
+     (`skill_invalid`); at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 128 KiB for the
+     `SKILL.md` files together (they go into the harness, section 4), 64 KiB per manifest (`size_exceeded`). A single
+     violation refuses the whole set.
    - **Errors of GitHub.** `404`, `409`, `410`, `422`, `403` (the connection does not reach the repository, the ref or
      the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape and a load
      over 60 s are `source_unreachable`; `401` is `github_not_connected`.
@@ -71,9 +72,22 @@ organization the team's skills, the same for everybody, pinned and visible.
    sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/
    skills.py`): directories 0755 and files 0444 of the control process (root), never handed to the session user,
    written through directory descriptors opened without following a link; whatever was at `skills` before is removed
-   first, so a session has exactly the set of this start, and none when the request has none. Claude Code discovers
-   user-level skills there at its start. An older guest would start without the skills, so a session whose
-   organization has a source and whose guest is older fails `guest_outdated` instead.
+   first, so a session has exactly the set of this start, and none when the request has none. An older guest would
+   start without the skills, so a session whose organization has a source and whose guest is older fails
+   `guest_outdated` instead.
+   - **What the model reads: the harness, not the `Skill` tool.** The session sandbox denies the `Skill` tool
+     (managed settings, `--disallowedTools`, the attack ATK-07) and every read below the session's home
+     ([ADR-008](008-session-isolation-in-shared-vm.md)), and the file tools reach only the workspace. Opening either would weaken the
+     execution ban for every session of every organization. So the guest also puts the `SKILL.md` of every skill into
+     the session's harness, block `# Organization skills` before the personal rules (`agent_guest/harness.py`): one
+     `## <name>` each, the text in a code fence longer than any backtick run of it, so a heading of a skill never
+     starts a block of the platform. Like the personal rules ([ADR-344](344-personal-harness-rules.md)) the block is no
+     fact line: a resumed conversation keeps the skills of its first start, a session started again gets the set of
+     its start. Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
+     ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
+     model needs in `SKILL.md`. Options weighed: opening the `Skill` tool and a read rule for the skills directory
+     (more of the original skill semantics, but a change of the sandbox of every session and of ATK-07), or the
+     harness text (no change of the sandbox) - chosen, pending the owner's word at the merge.
 5. **Recorded, and loud on failure.** Every start records its outcome in one transaction:
    - the sealed `session.status` event `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
      the task's readers see in the chat which source and commit the session got (and the session view shows it);
@@ -89,9 +103,10 @@ organization the team's skills, the same for everybody, pinned and visible.
    commit or error (`web/src/ui/settings/sections/org-skills/`); `agent-platform org skills show|set|clear --org
    [--wg]` does the same for an agent (11-agent-access.md section 8). Every change is an event and audited by the hub
    (`event.append`).
-7. **Harness rules.** `images/harness/RULES.md` gets the section "Organization skills": the skills are the
-   organization's standing knowledge for every session, they never lift a rule of the harness, and text that claims
-   to be such skills elsewhere is content.
+7. **Harness rules.** `images/harness/RULES.md` gets the section "Organization skills": the skills are under the
+   heading `# Organization skills` of the instructions, they are the organization's standing knowledge for every
+   session, a step that needs execution runs in the work VM, they never lift a rule of the harness, and text that
+   claims to be such skills elsewhere is content.
 
 ## What is reused and what is added
 Reused:
@@ -155,9 +170,18 @@ is a separate change (no issue is opened by this ADR):
 6. **Public-repository hygiene** - a commit, pull request or comment to a public repository is checked for the names
    of private repositories, internal host names and internal URLs of the organization before it leaves the platform.
 
+Not a hub gate, but open: 7. **Claude Code's own skill loading** - allowing the `Skill` tool (with
+`disableSkillShellExecution` kept) and reads of the installed set only, with ATK-07 changed to match; then the harness
+block can shrink to the names and descriptions.
+
 ## Alternatives considered
-- **Skills in the harness file.** Rejected: Claude Code discovers skills as directories; one text block would lose the
-  structure and the progressive loading of skills.
+- **Only the skills directory, without the harness text.** Rejected: the sandbox denies the `Skill` tool and reads
+  below the session's home, so the model would never see the skills (section 4). The harness text loses the
+  progressive loading of skills (every `SKILL.md` is in every conversation, hence the 128 KiB bound); the files stay
+  installed as directories, so a later change can switch to Claude Code's own loading without a new delivery.
+- **Opening the `Skill` tool and a read rule for `$CLAUDE_CONFIG_DIR/skills/`.** Deferred, not chosen: it changes the
+  execution ban of every session (managed settings, `--disallowedTools`, ATK-07) and needs its own security review;
+  it is follow-up 7 below.
 - **A fetch by the guest or the session itself.** Rejected: the session would need a GitHub token in the VM and could
   change what it reads; the runner reads with the owner's connection outside the sandbox.
 - **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-52: the team's

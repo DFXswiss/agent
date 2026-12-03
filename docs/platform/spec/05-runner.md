@@ -1455,7 +1455,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
   the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/`. Every start records the sealed `session.status` `skills` and the outbox audit
+  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
+  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
+  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
+  most 128 KiB of `SKILL.md` per set). Like the personal rules they are no fact lines. Every start records the sealed `session.status` `skills` and the outbox audit
   `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.

@@ -20,11 +20,14 @@ rule E-52). This record replaces the placeholder that #422 left on `develop`.
 ## Skills (`skills/manifest.json`, new)
 - The manifest of a skill source `{version: 1, skills: [<dir>]}` and the definitions `skill_dir`, `skill_name`,
   `skill_file_path` and `skill` (a delivered skill: `{name, files: [{path, content_b64u}]}`); limits in the
-  description (64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest).
+  description (64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 128 KiB for the `SKILL.md` files
+  together, 64 KiB per manifest).
 
 ## Guest (`guest/sessions-create.request.json`)
 - `POST /v1/sessions` adds the optional `harness.skills` (1 to 64 skills): installed root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/`. Sent only to guests 0.33.0 and later; a session whose organization has a source and
+  `$CLAUDE_CONFIG_DIR/skills/`, and the `SKILL.md` of every skill rendered into the harness file under
+  `# Organization skills` (before the personal rules; the sandbox keeps the `Skill` tool from the model). Sent only to
+  guests 0.33.0 and later; a session whose organization has a source and
   whose guest is older fails `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
 - Version 0.33.0: the contracts the guest bundles change (`scripts/guest_version.py`, HOT-23).
 

@@ -31,6 +31,11 @@ The context block has a fixed structure (decisions/GST-02.md):
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
    session learns what changed from the session notice
+6a. ``# Organization skills`` (only when the request carries ``harness.skills``, ADR-433 section 4): the commit-pinned
+   ``SKILL.md`` of every skill of the organization's set, each under ``## <name>`` inside a code fence longer than any
+   backtick run of its text, so a heading of a skill never starts a block of the platform. The sandbox keeps the
+   ``Skill`` tool and the session's home from the agent (ADR-008), so this block is how the model learns the skills.
+   Like the personal rules they are no fact lines: a resumed conversation keeps the skills of its first start
 7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-344): the
    task owner's own rules verbatim, the last block of the file, so a heading of the user's text never splits a block
    of the platform. They are no fact lines: a resumed conversation keeps the rules of its first start like the rest
@@ -41,7 +46,8 @@ Interface:
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
   profile, None without one)
 * ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version``
-* ``render(rules, facts, context_markdown, personal_rules=None) -> str``
+* ``render(rules, facts, context_markdown, personal_rules=None, skills=()) -> str`` - ``skills``: ``(name, SKILL.md
+  text)`` of every skill of the set
 * ``context_markdown(org, workgroup, task, owner, rights, limits, github=None) -> str`` - block 2 in its documented
   form, every name collapsed to one line (``inline``)
 * ``write(path, text)`` - atomic write, root 0444, directory 0711
@@ -57,6 +63,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -71,6 +78,9 @@ MAX_PERSONAL_RULES_CHARS = 20000
 PERSONAL_RULES_HEADING = "# Personal rules of the task owner"
 """The heading of the last block (ADR-344); the section "Personal rules of the task owner" of ``RULES.md`` says how
 the session treats it."""
+SKILLS_HEADING = "# Organization skills"
+"""The heading of block 6a (ADR-433 section 4); the section "Organization skills" of ``RULES.md`` says how the session
+treats it."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
@@ -255,9 +265,22 @@ def _session_block(facts: SessionFacts) -> list[str]:
     ]
 
 
-def render(rules: Rules, facts: SessionFacts, context_markdown: str, personal_rules: str | None = None) -> str:
-    """``RULES.md`` + the context block of this session + the task owner's personal rules (structure in the module
-    docstring)."""
+def fenced(text: str) -> list[str]:
+    """``text`` as one code block whose fence is longer than any backtick run of it (at least three)."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence, text.strip("\n"), fence]
+
+
+def render(
+    rules: Rules,
+    facts: SessionFacts,
+    context_markdown: str,
+    personal_rules: str | None = None,
+    skills: Sequence[tuple[str, str]] = (),
+) -> str:
+    """``RULES.md`` + the context block of this session + the organization's skills + the task owner's personal rules
+    (structure in the module docstring)."""
     context = context_markdown.strip()
     if not context or len(context_markdown) > MAX_CONTEXT_CHARS or "\x00" in context:
         raise HarnessError("context_markdown")
@@ -281,6 +304,10 @@ def render(rules: Rules, facts: SessionFacts, context_markdown: str, personal_ru
             "",
             f"This session was restarted. Read the earlier messages of the task with {example} before you continue.",
         ]
+    if skills:
+        lines += ["", SKILLS_HEADING]
+        for name, text in skills:
+            lines += ["", f"## {inline(name)}", "", *fenced(text)]
     if personal_rules is not None:
         lines += ["", PERSONAL_RULES_HEADING, "", personal_rules.strip("\n")]
     return "\n".join(lines) + "\n"

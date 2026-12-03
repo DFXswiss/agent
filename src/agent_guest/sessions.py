@@ -482,6 +482,7 @@ class SessionManager:
             self._facts(data, restarted),
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
+            skills.texts(skills.check(data["harness"].get("skills"))),
         )
         model, prompt = data["model"], data.get("initial_prompt")
         start = _Start(

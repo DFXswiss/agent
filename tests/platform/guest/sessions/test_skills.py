@@ -62,6 +62,24 @@ def test_a_create_installs_the_skills_read_only(
     assert {mode(p) for p in (root, root / "review-rules", root / "review-rules" / "notes")} == {0o755}
     assert {mode(p) for p in root.rglob("*") if p.is_file()} == {0o444}
     assert not [path for path, _uid in fake_system.chowned if "/skills" in path]
+    # the model reads the skills in its harness: the sandbox keeps the Skill tool and the home from it (ADR-008)
+    text = (tmp_path / "run" / "harness" / f"{SESSION}.md").read_text(encoding="utf-8")
+    block = text.split("\n# Organization skills\n", 1)[1]
+    assert block == "\n## review-rules\n\n```\n" + SKILL_MD.decode("utf-8").strip("\n") + "\n```\n"
+
+
+def test_without_skills_the_harness_has_no_skills_block(
+    manager: sessions.SessionManager, control_client: ControlClient, tmp_path: Path
+) -> None:
+    reply = control_client.request("POST", "/v1/sessions", request())
+    assert reply.status == 200
+    text = (tmp_path / "run" / "harness" / f"{SESSION}.md").read_text(encoding="utf-8")
+    assert "# Organization skills" not in text
+
+
+def test_texts_are_the_skill_files_in_order() -> None:
+    decoded = skills.check([skill("b", {"SKILL.md": "Bé".encode(), "x.md": b"\xff"}), skill("a", {"SKILL.md": b"A"})])
+    assert skills.texts(decoded) == [("b", "Bé"), ("a", "A")]
 
 
 @pytest.mark.parametrize(
@@ -74,6 +92,10 @@ def test_a_create_installs_the_skills_read_only(
         [{"name": "a", "files": [{"path": "x", "content_b64u": "AA"}, {"path": "x", "content_b64u": "AA"}]}],
         [skill(files={"SKILL.md": b"x" * (skills.MAX_FILE_BYTES + 1)})],
         [skill(f"s{i}", {"SKILL.md": b"x" * skills.MAX_FILE_BYTES}) for i in range(5)],
+        [skill(f"t{i}", {"SKILL.md": b"x", "big.md": b"x" * skills.MAX_FILE_BYTES}) for i in range(5)],
+        [skill(files={"notes.md": b"x"})],
+        [skill(files={"SKILL.md": b"\xff"})],
+        [skill(f"u{i}", {"SKILL.md": b"x" * (skills.MAX_TEXT_BYTES // 2 + 1)}) for i in range(2)],
     ],
 )
 def test_a_set_outside_the_checks_is_refused_before_the_session_exists(

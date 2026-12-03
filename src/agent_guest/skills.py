@@ -17,7 +17,12 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
 name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
-`MAX_SET_BYTES` decoded bytes; the contract already bounds the counts and the path characters.
+`MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` and `SKILL.md` files over `MAX_TEXT_BYTES` together;
+the contract already bounds the counts and the path characters.
+
+`texts` gives the `SKILL.md` of every skill for the harness (block "Organization skills" of `harness.py`): the
+sandbox denies the `Skill` tool and every read below the session's home (ADR-008), so the installed files are for
+Claude Code's own skill loading and the harness text is what the model reads.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ from agent_guest import policy
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
+MAX_TEXT_BYTES = 128 * 1024
+SKILL_FILE = "SKILL.md"
 DIRECTORY = "skills"
 DIR_MODE = 0o755
 FILE_MODE = 0o444
@@ -57,7 +64,7 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
     """The decoded set (module docstring); empty without skills."""
     found: list[tuple[str, list[tuple[str, bytes]]]] = []
     names: set[str] = set()
-    total = 0
+    total = text_total = 0
     for skill in skills or ():
         name = skill["name"]
         if name in names:
@@ -75,8 +82,23 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
             if len(data) > MAX_FILE_BYTES or total > MAX_SET_BYTES:
                 raise ValueError("size")
             files.append((path, data))
+        text = dict(files).get(SKILL_FILE)
+        if text is None:
+            raise ValueError("skill")
+        try:
+            text.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("skill") from None
+        text_total += len(text)
+        if text_total > MAX_TEXT_BYTES:
+            raise ValueError("size")
         found.append((name, files))
     return found
+
+
+def texts(decoded: Sequence[tuple[str, Sequence[tuple[str, bytes]]]]) -> list[tuple[str, str]]:
+    """`(name, SKILL.md text)` of every skill of a set `check` returned, in its order."""
+    return [(name, dict(files)[SKILL_FILE].decode("utf-8")) for name, files in decoded]
 
 
 def _remove(parent: int, name: str) -> None:
