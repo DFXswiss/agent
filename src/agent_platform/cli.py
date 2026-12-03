@@ -646,7 +646,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument(
         "--fallback-platform",
         choices=["on", "off"],
-        help="when the operator's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
+        help="when the organization's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
     )
     credentials = tree.group("credentials", "credential records")
     tree.add(
