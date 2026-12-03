@@ -14,6 +14,7 @@ import {
   type Names,
   notificationMessage,
   notificationNames,
+  notificationOrg,
   notificationTarget,
   OPERATOR_REASONS,
   REPLY_KIND,
@@ -284,6 +285,13 @@ describe('a skill source that could not be used (ADR-433 section 5)', () => {
       params: { task: 'Fix the build', org: 'Acme', error: 'symlink' },
     });
     expect(notificationTarget(row)).toBe('/settings');
+  });
+
+  it('makes its own organization the active one, so the settings show the failed source (review 1 round 13)', () => {
+    const row = failed('skills::source_not_found');
+    expect(notificationOrg(row)).toBe(ORG);
+    expect(notificationOrg(row, false)).toBeNull(); // no member: nothing to switch to
+    expect(notificationOrg(notification('n1', { kind: 'task.failed', org_id: ORG }))).toBeNull(); // its path names it
   });
 
   it('reads no error from a reference without the skills prefix, or none', () => {

@@ -1499,7 +1499,8 @@ and the newest starts of the org audit (`session.skills`: the commit and the num
 choose the organization or a workgroup, enter repository, branch or commit and manifest path and "Save source" (a
 `settings.skills` event of the org scope, sealed in the browser, `core/org-skills/skills.ts`) or "Remove source"; a
 field outside the rules is named before anything is sent. Members read the section; there is no default source. A
-start that could not use the source is a notification `skills.failed` to the admins that opens this section, and the
+start that could not use the source is a notification `skills.failed` to the admins that opens this section of its own organization (the click makes that
+organization the active one, `notificationOrg`), and the
 task's chat names the source and the commit of every start (`session.status` `skills`; a setting the device could not
 read names no source and says so).
 

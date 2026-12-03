@@ -237,6 +237,15 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
 }
 
 /**
+ * The organization a click makes active before it navigates, or null: a target that names no organization in its path
+ * shows the active one, so a failed skill source (ADR-433 section 6) opens the settings of its own organization - for
+ * an admin of several, never another organization's source.
+ */
+export function notificationOrg(row: NotificationRow, member = true): string | null {
+  return row.kind === SKILLS_KIND && member ? row.org_id : null;
+}
+
+/**
  * Where a click leads (06-web.md section 6.2: "click marks read and navigates"); `member`: the user is a member of the
  * row's organization (a support person is told of releases of organizations it does not belong to).
  */
