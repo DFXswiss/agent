@@ -259,6 +259,12 @@
       "params": "ops/github.list_commits.params.json",
       "result": "ops/github.list_commits.result.json",
       "dedupe": false
+    },
+    {
+      "type": "loki.query",
+      "params": "ops/loki.query.params.json",
+      "result": "ops/loki.query.result.json",
+      "dedupe": false
     }
   ]
 }

@@ -580,7 +580,8 @@
         "mailbox",
         "dfx_debug",
         "personal_rules",
-        "kas"
+        "kas",
+        "loki"
       ]
     },
     "request_kind": {
