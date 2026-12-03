@@ -129,6 +129,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
     " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
+    " loki.read"  # ADR-440 section 5 (contracts/changes/LOKI-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -229,6 +230,8 @@ CI01_AUDIT = "ci.job"
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 # the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
 DRAFT_PR_AUDIT = "session.pr_missing"
+# ADR-440 section 5 (contracts/changes/LOKI-01.md): a session queried the production logs.
+LOKI01_AUDIT = "loki.read"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

@@ -847,6 +847,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
     "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
+    # ADR-440 section 4 (contracts/changes/LOKI-01.md): one read-only query of the production logs, no dedupe
+    "loki.query": (
+        "query since_minutes start end limit direction step",
+        "result_type entries series rows_total truncated",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

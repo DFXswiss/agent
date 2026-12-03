@@ -77,6 +77,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.rebase": ({"repo", "branch", "onto"}, {"upstream", "expected_sha"}),
     # HOT-58
     "github.bundle": ({"repo"}, {"ref", "base"}),
+    # ADR-440 (LOKI-01)
+    "loki.query": ({"query"}, {"since_minutes", "start", "end", "limit", "direction", "step"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",

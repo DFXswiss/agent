@@ -96,6 +96,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "inbox",
         "install",
         "login",
+        "loki",
         "mac",
         "mail",
         "metrics",
