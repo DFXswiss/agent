@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-cost-warning-put.request.json",
+  "title": "PUT /v1/orgs/{org}/cost-warning request",
+  "description": "The organization's thresholds of the cost warning (03-api.md section 4.11b): the task's USD equivalent in micro-USD and its model requests, each a positive integer or null for the platform's default.",
+  "type": "object",
+  "properties": {
+    "usd_micro": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "requests": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "usd_micro",
+    "requests"
+  ],
+  "additionalProperties": false
+}

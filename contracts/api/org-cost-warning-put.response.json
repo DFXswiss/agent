@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-cost-warning-put.response.json",
+  "title": "PUT /v1/orgs/{org}/cost-warning response",
+  "description": "The thresholds in force after the change (03-api.md section 4.11b), as GET /v1/orgs/{org}/cost-warning answers them.",
+  "$ref": "org-cost-warning.response.json"
+}

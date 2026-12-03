@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-cost-warning.request.json",
+  "title": "GET /v1/orgs/{org}/cost-warning request",
+  "description": "no query parameters (03-api.md section 4.11b)",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

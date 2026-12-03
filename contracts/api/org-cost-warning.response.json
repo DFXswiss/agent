@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-cost-warning.response.json",
+  "title": "GET /v1/orgs/{org}/cost-warning response",
+  "description": "Body of a successful response to GET and PUT /v1/orgs/{org}/cost-warning (03-api.md section 4.11b): the thresholds of the cost warning in force for the organization - the task's USD equivalent in micro-USD (ADR-477 section 7) and its model requests -, each with whether it is the platform's default (150 USD, 2,000 requests). The task owner gets the notification task.cost once a task reaches one of them; it only informs.",
+  "type": "object",
+  "properties": {
+    "usd_micro": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000000
+    },
+    "requests": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000
+    },
+    "usd_micro_default": {
+      "type": "boolean"
+    },
+    "requests_default": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "usd_micro",
+    "requests",
+    "usd_micro_default",
+    "requests_default"
+  ],
+  "additionalProperties": false
+}

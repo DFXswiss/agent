@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.cost_warning.json",
+  "title": "audit detail org.cost_warning",
+  "description": "detail of audit rows with action org.cost_warning: an admin changed the thresholds of the cost warning of the organization (03-api.md section 4.11b); each is the stored value, null for the platform's default. The target is the organization.",
+  "type": "object",
+  "properties": {
+    "usd_micro": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "requests": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "usd_micro",
+    "requests"
+  ],
+  "additionalProperties": false
+}
