@@ -32,8 +32,8 @@ Export every organization (one file each) and keep a database dump of the whole 
 
 Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
 §8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied
-migration it has no file for. It restores that export into an empty database migrated by the older release (§3);
-events after the export are lost as with every restore. Restore matches the members of a row by column name, so an
+migration it has no file for. The way back restores that export into an empty database migrated by the older release
+(section 3 of this runbook); events after the export are lost as with every restore. Restore matches the members of a row by column name, so an
 export restores into a database whose columns have another order.
 
 **Where it runs.** Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off

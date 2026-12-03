@@ -1383,16 +1383,17 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request's files once per head; a status is posted only when it changes. A read that fails is
    `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll.
    A series that the base's `.agent/migration-ids.json` names takes IDs
-   ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6): its findings are `changed`, `name`, `duplicate` (an ID twice across the ID series, or an ID a pull request
-   with a lower number adds too - the tie-break of §1) and `requires` (a `-- requires:` header line on no older stem
-   of the series); the status names a suggested ID and, as information, a late ID. The `-- requires:` lines are read
-   from the blobs of the new ID files, once per head. On a base with an ID series, a pull request that cannot be read
-   holds the status of every pull request of that base that adds an ID for that poll. A pull request that renames
-   migrations next to a duplicate on the base is a repair (ADR-504 §7): `released.txt` of that series is read once per
-   poll and base. It moves only unreleased files from the duplicate on, with their bytes (an ID file may change only
-   its `-- requires:` lines); a file `released.txt` lists, one before the duplicate or an edited one stays `changed`
-   with the undo text. The other renames stay `changed` with a repair text while the series does not end unique and
-   gapless or the file lists no release above its seed.
+   ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6): its findings are `changed`, `name`, `duplicate`
+   (an ID twice across the ID series, or an ID a pull request with a lower number adds too - the tie-break of §1) and
+   `requires` (a `-- requires:` header line on no older stem of the series); the status names a suggested ID and, as
+   information, a late ID. The `-- requires:` lines are read from the blobs of the new ID files, once per head. On a
+   base with an ID series, a pull request that cannot be read holds the status of every pull request of that base that
+   adds an ID for that poll. A pull request that renames migrations next to a duplicate on the base is a repair
+   (ADR-504 §7): `released.txt` of that series is read once per poll and base, and each rename of the series is judged
+   in this order - while the series would not end unique and gapless, `changed` with "the series is not unique and
+   gapless after it"; a file `released.txt` lists or one before the duplicate, `changed` with the undo text; while the
+   file lists no release above its seed, `changed` with "the review decides which files are unreleased"; then a rename
+   passes when its bytes stay (an ID file may change only its `-- requires:` lines), an edited one stays `changed`.
 
 Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
 `:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
