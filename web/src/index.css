@@ -100,7 +100,8 @@
 }
 
 /* Markdown of an answer as Claude Code draws it: bold headings of the text's size, `-` and numbered lists without
-   indentation of their own, inline code in its accent, code blocks without a box, a blank line between blocks. */
+   indentation of their own, inline code in the permission blue, code blocks without a box, a blank line between
+   blocks. */
 .claude-protocol [data-testid='markdown'] {
   gap: 1.25rem;
 }

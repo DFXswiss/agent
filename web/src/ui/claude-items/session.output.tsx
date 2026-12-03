@@ -1,9 +1,9 @@
 // Claude Code item `session.output` (reference Claude Code 2.1.330): `●` in the text colour and the message as
-// Markdown in Claude Code's manner (headings bold, `-` lists, inline code in its accent, code blocks without a box;
-// `index.css`), its further lines indented below the bullet. The Markdown is loaded lazily and built once the row comes
-// near the viewport (ADR-086), plain text until then; a very long message shows `CLIP_CHARS` characters at a time
-// (HOT-05); a cut message says so in a dim line; an output of an analysis task offers "Adopt" (ADR-097). The detailed
-// transcript (Ctrl+O) puts the time and the model above it, as Claude Code does.
+// Markdown in Claude Code's manner (headings bold, `-` lists, inline code in the permission blue, code blocks
+// without a box; `index.css`), its further lines indented below the bullet. The Markdown is loaded lazily and built
+// once the row comes near the viewport (ADR-086), plain text until then; a very long message shows `CLIP_CHARS`
+// characters at a time (HOT-05); a cut message says so in a dim line; an output of an analysis task offers "Adopt"
+// (ADR-097). The detailed transcript (Ctrl+O) puts the time and the model above it, as Claude Code does.
 import { lazy, Suspense } from 'react';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
