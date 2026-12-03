@@ -1482,8 +1482,9 @@ stored credentials (§8.2) shows the record with its length.
 - CPU health of a VM and a work VM (CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the badge of the hub's
   `cpu_state` ("CPU: enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
   its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
-  "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The
-  badge is a judgement of the sample: a row whose sample turned stale shows none. The charts add the CPU pressure
+  "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "not measured", like the memory
+  inside the VM. The badge is a judgement of the sample: a row whose sample turned stale shows none. The charts add the
+  CPU pressure
   ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its vCPUs and of
   its job limit); a workgroup VM's busy time is its "CPU" chart, so it has no second one. The stall counter
   (`cpu_psi_some_total_usec`) is stored and selectable but has no chart of its own: the CPU pressure is charted once.

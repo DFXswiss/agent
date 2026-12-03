@@ -689,7 +689,7 @@ describe('CPU health of VMs and work VMs', () => {
     await waitFor(() => expect(t.w.store.getState().monitoring.links).toMatchObject({ [S1]: 'vm-00000001' }));
     fireEvent.click(first.getByTestId('monitoring.vm.sessions-toggle'));
     const [silent, busy] = screen.getAllByTestId('monitoring.workvm').map((node) => within(node));
-    expect(silent!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('Not measurable in the VM');
+    expect(silent!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('not measured');
     expect(silent!.queryByTestId('monitoring.workvm.cpu-state')).toBeNull();
     expect(busy!.getByTestId('monitoring.workvm.cpu-state')).toHaveTextContent('CPU: tight');
     expect(busy!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('70%');

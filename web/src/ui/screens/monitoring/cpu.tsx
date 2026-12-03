@@ -2,7 +2,8 @@
 // 6): the badge of the hub's `cpu_state` (ok, tight, full - the light names of the memory state) and the values
 // measured inside the guest: the busy share, for a work VM also the busy share of its job limit (vCPUs − 1, which its
 // state was judged on), the CPU pressure and the load. An older hub sends neither: no badge and no values. The badge is
-// a judgement of now: the row leaves it out while its sample is stale; the values stay, greyed with their age.
+// a judgement of now: the row leaves it out while its sample is stale; the values stay, greyed with their age. A probe
+// that failed reads "not measured", the word the memory inside the VM uses on the same row (`vm-memory.pressure.none`).
 import { cpuHealth, type CpuState, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
 import { Metric, orNone } from './parts';
@@ -42,7 +43,7 @@ export function CpuValues(props: { readonly item: Sampled; readonly prefix: stri
   if (health.probe === 'unavailable')
     return (
       <Metric label={t('monitoring.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-health`}>
-        {t('monitoring.probe.unavailable')}
+        {t('vm-memory.pressure.none')}
       </Metric>
     );
   return (

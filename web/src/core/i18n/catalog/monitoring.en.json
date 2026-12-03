@@ -83,7 +83,6 @@
   "tree.above": "{count} rows above – show",
   "tree.top": "Back to the top",
   "chart.table.cut": "Showing the newest {shown} of {total} points.",
-  "probe.unavailable": "Not measurable in the VM",
   "cpu-state": "CPU: {level}",
   "cpu-state.ok": "enough reserve",
   "cpu-state.tight": "tight",
