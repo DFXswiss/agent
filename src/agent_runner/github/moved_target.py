@@ -178,7 +178,9 @@ _PAST = r"(?<!\bran\s)(?<!\bcame\s)(?<!\bwent\s)(?<!\bpassed\s)(?<!\bfinished\s)
 _LATER = r"(?!\s+(?:than|passed|ran|finished|succeeded|failed|completed|went|were|was|turned|got|became)\b)"
 """A "later" that is no past event ("the tests that ran later passed", "the suite ran later than planned", "the
 tests later turned green")."""
-_WAITING = r"(?:wait|waits|waiting|pause|pauses|pausing|paused|hold(?:ing)?\s+off)\b"
+_WAITING = r"(?:wait|waits|waiting|pause|pauses|pausing|hold(?:ing)?\s+off|go(?:es|ing)?\s+idle|idle)\b"
+"""A present hold, also going idle ("so I go idle"); a past "paused" reports what happened ("I paused, then ran the
+suite")."""
 _STOPPING = r"(?:stop|stops|stopping)\b"
 _DONE_THOUGHT = r"(?=\W*(?:$|[,;:.!?]))"
 """Nothing but the end of the thought follows."""
@@ -226,7 +228,7 @@ I'll wait for CI", "so I'm waiting for the owner's decision"), a pause or stop o
 watcher") or a "later" that already happened is none."""
 _DEFER = (
     r"(?:\bnot|n't)\s+(?:yet\s+)?(?:tested|run|reviewed)\b|\b(?:untested|defer\w*|postpone\w*|nicht\s+getestet|"
-    r"ungetestet|zurückgestellt|aufgeschoben)\b"
+    r"ungetestet|zurückgestellt|aufgeschoben|leave\s+(?:\w+\s+){0,3}?unfinished)\b"
 )
 """Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word."""
 _UNSETTLED = (
@@ -266,7 +268,7 @@ _HALT = (
     r"(?:(?:will|must)\s+)?)?(?:wait|waits|waiting|pause|pauses|pausing|stop|stopping|hold(?:ing)?\s+off)\b"
     + _TAIL
     + r"|(?:the\s+)?(?:tests?|suite|reviews?)\s+(?:(?:is|are)\s+)?(?:paused|on\s+hold|halted)\b"
-    r"|(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:darauf|ab|hier|jetzt|vorerst))*)"
+    r"|(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:ich|darauf|ab|hier|jetzt|vorerst))*)"
 )
 """Only waiting, pausing or stopping ("I'll wait", "I pause here for now", "the tests wait", "the suite is paused",
 "tests on hold", "I hold off with the tests", "I'll wait and test then", "wait until develop is stable", "waiting for
@@ -288,9 +290,11 @@ also with the reason after the waiting ("I wait because develop moved", "Waiting
 for a target that has not settled ("develop is not stable yet, so I wait")."""
 MOVED = re.compile(_MOVED)
 _BARE_WAIT = _LEAD + _HALT + r"\W*$"
-HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT)
-"""What follows a part that names the moving (`MOVED`) right after it: tests or reviews left undone or for later, or
-only waiting, pausing or stopping (`_HALT`). The part is the next clause of the sentence ("develop moved again; I will
+HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT + r"|^\W*(?:\w+\W+){0,6}?" + _WAIT)
+"""What follows a part that names the moving (`MOVED`) right after it: tests or reviews left undone or for later, only
+waiting, pausing or stopping (`_HALT`), or within its first words the same holding the ", so" form takes (`_WAIT`:
+"I'll wait and see", "I have no choice but to wait", "I'll do it later", "die Tests laufen später"). The part is
+the next clause of the sentence ("develop moved again; I will
 run the tests later") or the next piece of the same clause (`_PARTS`) or sentence ("develop moved again, I'll
 wait", "develop moved again and I wait", "develop moved again - I pause here"), so neither a `;` nor a missing "so"
 decides. Waiting for something else ("I am waiting for the owner's answer", "I wait until the test run finishes") is no
@@ -314,11 +318,17 @@ DONE = re.compile(
 not done") and not other work (a merge, lint)."""
 _STOP_ONLY = re.compile(_LEAD + r"(?:(?:i|we)(?:'ll|\s+will)?\s+)?stop(?:\s+(?:here|now|for\s+now))*\W*$")
 """A bare stop ("I stop here"): after reported tests or reviews it ends finished work, never a wait or a pause."""
+_STOP_END = re.compile(
+    r"\b(?:(?:so|then|and)\s+)?(?:(?:i|we)(?:'ll|\s+will)?\s+)?stop(?:\s+(?:here|now|for\s+now))*\W*$"
+)
+"""A bare stop at the end of a clause, taken out when the sentence or the text before reports finished tests or
+reviews ("suite green, both reviews posted, develop moved meanwhile, so I stop here")."""
 STILL = re.compile(
-    _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
+    _TARGET + r"\W+(?:(?!(?:never|not|nie|nicht|t)\b)\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|"
+    r"settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
 )
-"""The target branch standing still: waiting for that is the excuse itself."""
+"""The target branch standing still: waiting for that is the excuse itself (not "develop never stops moving")."""
 FINAL = re.compile(
     r"\b(?:wait|waits|waiting|until|warte|warten|wartet|erst)\b\W+(?:\w+\W+){0,4}?(?:final\s+state|final\s+head|"
     r"endstand|endzustand|fertigen\s+stand)"
@@ -332,10 +342,15 @@ _NOT_BUT = (
 than wait", "I won't merge it and wait" and "develop has not settled so I wait" wait."""
 _HELD = (
     r"(?:wait\w*|warte\w*|paus\w*|stop\w*\b(?!\s+moving)|hold\w*\s+off|defer\w*|postpon\w*|aufschieb\w*|aufgeschoben|"
-    r"zurückgestellt)"
+    r"zurückgestellt|go(?:es|ing)?\s+idle|idle|leave\s+(?:\w+\s+){0,3}?unfinished)"
 )
-_HELD_LIST = _HELD + r"\b(?:\s*(?:,|\bor\b|\bnor\b|\boder\b)\s*(?:to\s+)?(?:\w+\s+)?" + _HELD + r"\b)*"
-"""One or more such verbs in a row: "wait, to pause, to defer", "pause or defer"."""
+_OBJECT = r"(?:\s+(?:tests?|reviews?|work|it|the\s+\w+))*"
+_HELD_LIST = (
+    _HELD + r"\b" + _OBJECT + r"(?:\s*(?:,|\bor\b|\bnor\b|\boder\b)\s*(?:to\s+)?(?:(?:tests?|reviews?)\s+(?:or\s+)?)?"
+    r"(?:\w+\s+)?" + _HELD + r"\b" + _OBJECT + r")*(?:\s+(?:until|till|for)\s+[^,;.]*)?"
+)
+"""One or more such verbs in a row with their objects and what they would wait for: "wait, to pause, to defer tests
+or reviews or to leave work unfinished", "pause or defer anything", "wait until develop stops moving"."""
 NEGATED = re.compile(
     r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:" + _NOT_BUT + r"\w+\s+){0,3}?" + _HELD_LIST + "|"
     r"\bwarte\w*\s+(?:\w+\s+){0,2}?(?:nicht|nie)\b"
@@ -375,27 +390,22 @@ def reason(text: str) -> str | None:
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
         clauses = [NEGATED.sub(" ", clause) for clause in _CLAUSES.split(sentence.casefold())]
+        # a report of finished tests or reviews before or anywhere in the sentence ends a bare stop as finished work
+        reported = reported or any(DONE.search(clause) for clause in clauses)
         if _held(last, _PARTS.split(clauses[0])[0], reported):
             return f"{before} {sentence}"
         for index, clause in enumerate(clauses):
             following = clauses[index + 1] if index + 1 < len(clauses) else ""
-            parts = _PARTS.split(clause)
-            if _excuse(clause) or _held_in(parts, reported):
-                return sentence
-            reported = reported or any(DONE.search(part) for part in parts)
-            if _held(clause, following, reported):
+            read = _STOP_END.sub(" ", clause) if reported else clause
+            if _excuse(read) or _held_in(_PARTS.split(clause), reported) or _held(clause, following, reported):
                 return sentence
         last, before = _PARTS.split(clauses[-1])[-1], sentence
     return None
 
 
 def _held_in(parts: list[str], reported: bool) -> bool:
-    """Whether a part names the moving and the next one only holds the work (`_held`), with what an earlier part of
-    the same clause reported."""
-    for index, (part, after) in enumerate(itertools.pairwise(parts)):
-        if _held(part, after, reported or any(DONE.search(earlier) for earlier in parts[:index])):
-            return True
-    return False
+    """Whether a part names the moving and the next one only holds the work (`_held`, with what was reported)."""
+    return any(_held(part, after, reported) for part, after in itertools.pairwise(parts))
 
 
 def quote(sentence: str) -> str:

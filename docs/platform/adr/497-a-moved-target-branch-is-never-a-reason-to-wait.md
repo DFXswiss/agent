@@ -88,7 +88,8 @@ A case is:
    pause or stop ("develop moved again; I pause here", "develop moved again, I'll wait", "develop moved again. I'll
    wait.") count the same, as does the reason given after the waiting ("I
    wait because develop moved", "the suite is paused because develop moved"), so neither a `;` nor a missing "so"
-   decides; waiting for something else ("I wait until the test run finishes") and a bare stop after a report of finished
+   decides (the part right after the moving takes the same holding as the ", so" form, also going idle or leaving
+   work unfinished); waiting for something else ("I wait until the test run finishes") and a bare stop after a report of finished
    tests or reviews ("suite green, both reviews posted, develop moved meanwhile, and I stop here") are no excuse; a phrase whose negation is bound to the waiting, pausing, stopping or
    deferring ("never a reason to wait, to pause, to defer", "I did not wait for it", "I do not pause or defer
    anything", "no test was deferred", "ich warte nicht") states the rule and is taken out before the clause is read;
