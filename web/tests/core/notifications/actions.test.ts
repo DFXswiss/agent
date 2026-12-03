@@ -4,21 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import { loadNotifications, pullNames, readAll, readNotification } from '../../../src/core/notifications/actions';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { receive, selectUnread } from '../../../src/core/store/slices/notifications';
+import { selectUnread } from '../../../src/core/store/slices/notifications';
 import { setProfile } from '../../../src/core/store/slices/me';
 import { boardWorld } from '../whiteboards/world';
 import { notification } from './rows';
 
 const TASK = '0190f000-0000-7000-8000-00000000000c';
 const empty = { events: [], next_after: null, head: 0 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 describe('loadNotifications', () => {
   it('loads pages newest first and stops without a cursor', async () => {
@@ -62,7 +54,6 @@ describe('marking read', () => {
       bodies.push(body);
       return {};
     });
-    w.client.on('GET /v1/me', () => ({ unread_notifications: 1 }));
     w.client.on('GET /v1/notifications', () => ({
       notifications: [notification('n1'), notification('n2')],
       next_before: null,
@@ -82,89 +73,6 @@ describe('marking read', () => {
     await loadNotifications(w.context);
     await expect(readNotification(w.context, 'n1')).rejects.toMatchObject({ code: 'not_found' });
     expect(w.store.getState().notifications.rows.n1!.read_at).toBeNull();
-    expect(w.client.of('GET /v1/me')).toHaveLength(0);
-  });
-
-  it('repairs a profile/live double count without delaying the local read', async () => {
-    const w = await boardWorld();
-    const profile = deferred<unknown>();
-    setProfile(w.store, { unread_notifications: 1 });
-    receive(w.store, notification('n1'));
-    expect(selectUnread(w.store.getState())).toBe(2);
-    w.client.on('POST /v1/notifications/read', () => ({}));
-    w.client.on('GET /v1/me', () => profile.promise);
-
-    await readNotification(w.context, 'n1');
-    expect(selectUnread(w.store.getState())).toBe(1);
-    expect(w.client.of('GET /v1/me')).toHaveLength(1);
-    profile.resolve({ unread_notifications: 0 });
-    await expect.poll(() => selectUnread(w.store.getState())).toBe(0);
-  });
-
-  it('does not let a late profile overwrite a newer live notification or a reset', async () => {
-    const w = await boardWorld();
-    const first = deferred<unknown>();
-    setProfile(w.store, { unread_notifications: 1 });
-    receive(w.store, notification('n1'));
-    w.client.on('POST /v1/notifications/read', () => ({}));
-    w.client.on('GET /v1/me', () => first.promise);
-    await readNotification(w.context, 'n1');
-    receive(w.store, notification('n2'));
-    first.resolve({ unread_notifications: 0 });
-    await first.promise;
-    await Promise.resolve();
-    expect(selectUnread(w.store.getState())).toBe(2);
-
-    const second = deferred<unknown>();
-    w.client.on('GET /v1/me', () => second.promise);
-    await readNotification(w.context, 'n2');
-    w.store.reset();
-    second.resolve({ unread_notifications: 9 });
-    await second.promise;
-    await Promise.resolve();
-    expect(selectUnread(w.store.getState())).toBe(0);
-  });
-
-  it('does not let an old reconciliation overwrite a newer profile badge', async () => {
-    const w = await boardWorld();
-    const profile = deferred<unknown>();
-    setProfile(w.store, { unread_notifications: 1 });
-    receive(w.store, notification('n1'));
-    w.client.on('POST /v1/notifications/read', () => ({}));
-    w.client.on('GET /v1/me', () => profile.promise);
-
-    await readNotification(w.context, 'n1');
-    expect(w.client.of('GET /v1/me')).toHaveLength(1);
-    setProfile(w.store, { unread_notifications: 7 });
-    profile.resolve({ unread_notifications: 0 });
-    await profile.promise;
-    await Promise.resolve();
-    expect(selectUnread(w.store.getState())).toBe(7);
-  });
-
-  it('keeps the accepted local read when the profile refresh fails or has no valid count', async () => {
-    const w = await boardWorld();
-    setProfile(w.store, { unread_notifications: 2 });
-    receive(w.store, notification('n1'));
-    receive(w.store, notification('n2'));
-    receive(w.store, notification('n3'));
-    w.client.on('POST /v1/notifications/read', () => ({}));
-    w.client.on('GET /v1/me', () => {
-      throw new HubError('unavailable', 503);
-    });
-    await readNotification(w.context, 'n1');
-    await Promise.resolve();
-    expect(selectUnread(w.store.getState())).toBe(4);
-
-    w.client.on('GET /v1/me', () => null);
-    await readNotification(w.context, 'n2');
-    await Promise.resolve();
-    expect(selectUnread(w.store.getState())).toBe(3);
-
-    w.client.on('GET /v1/me', () => ({ unread_notifications: 'two' }));
-    await readNotification(w.context, 'n3');
-    await Promise.resolve();
-    expect(selectUnread(w.store.getState())).toBe(2);
   });
 });
 

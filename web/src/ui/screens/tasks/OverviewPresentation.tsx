@@ -18,9 +18,11 @@ import { WindowedList, type RowAttributes, type RowProps } from '../../lists/Win
 import { ModeChips } from '../../modes/ModeChips';
 import { Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
+import { waitsForAnswer, type BoardStage } from './board';
 import {
   ROW_AGENT,
   sameTaskItem,
+  RowFigures,
   TaskActivity,
   type TaskItemData,
   taskHref,
@@ -31,7 +33,7 @@ import {
 import { StatusBadge, UrgencyBadge } from './tickets';
 
 export type OverviewPresentation = 'list' | 'board';
-export type BoardStage = 'waiting' | 'working' | 'no-agent' | 'closed';
+export type { BoardStage } from './board';
 
 const STAGES: readonly BoardStage[] = ['waiting', 'working', 'no-agent', 'closed'];
 const PHONE = '(max-width: 767px)';
@@ -121,6 +123,7 @@ function ListSummary({ item, choose }: { readonly item: TaskItemData; readonly c
             </span>
           )}
         </span>
+        {item.figures && <RowFigures row={item.row} />}
         <AnalysisBadge row={item.row} testId="tasks.row.analysis" />
         <Link
           className="dw-task-open"
@@ -187,6 +190,7 @@ function TaskQuestion({
 function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly choose: () => void }) {
   const { t } = useI18n();
   const owner = item.owner ?? t('tasks.owner.unknown');
+  const attention = item.attention;
   return (
     <article className="dw-task-card" data-testid="tasks.row">
       <div className="dw-task-title-cell">
@@ -206,8 +210,8 @@ function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly 
         <span data-testid="tasks.row.owner">{owner}</span>
         <TaskActivity item={item} />
       </span>
-      {item.overview === 'waiting' && item.attention !== null && overviewOf(item.attention) === item.overview && (
-        <TaskQuestion wg={item.row.wg_id} row={item.attention} variant="board" />
+      {attention !== null && waitsForAnswer(item.overview ?? null) && overviewOf(attention) === 'waiting' && (
+        <TaskQuestion wg={item.row.wg_id} row={attention} variant="board" />
       )}
     </article>
   );
@@ -236,10 +240,11 @@ function BoardRow({ item }: RowProps<BoardItem>) {
 function Details({ item, variant }: { readonly item: TaskItemData; readonly variant: OverviewPresentation }) {
   const { t, locale } = useI18n();
   const created = parseTime(item.row.created_at);
+  const attention = item.attention;
   return (
     <div className="flex flex-col gap-4" data-testid="tasks.preview">
-      {variant === 'list' && item.attention !== null && (
-        <TaskQuestion wg={item.row.wg_id} row={item.attention} variant="preview" />
+      {variant === 'list' && attention !== null && (
+        <TaskQuestion wg={item.row.wg_id} row={attention} variant="preview" />
       )}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
         {variant === 'board' && (

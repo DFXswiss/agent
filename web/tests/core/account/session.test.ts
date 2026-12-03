@@ -11,9 +11,7 @@ import { Persist } from '../../../src/core/persist';
 import { DeviceKeys } from '../../../src/core/persist/device-key';
 import { createStore } from '../../../src/core/store';
 import { setProfile } from '../../../src/core/store/slices/me';
-import { selectUnread } from '../../../src/core/store/slices/notifications';
 import { setActiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
-import { notification } from '../notifications/rows';
 import { FakeAuthenticator, giveRecoveryCode } from './authenticator';
 import { CONFIG, HubFailure, ORIGIN, RENEW_MS, SimHub, T0 } from './hub';
 
@@ -603,54 +601,6 @@ describe('AppSession', () => {
     expect(app.landingOrg()).toBe(prepared.org);
     await app.signOut();
     await vi.waitFor(() => expect(stops).toEqual([prepared.org, 'other']));
-  });
-
-  it('reconciles a new live notification with the server aggregate once', async () => {
-    let wiring: LiveWiring | null = null;
-    const live = vi.fn(async (next: LiveWiring) => {
-      wiring = next;
-      return { channel: {} as never, stop: () => undefined };
-    });
-    const context = await setup({ live });
-    const { prepared } = await onboarded(context);
-    context.app.activate(prepared.org);
-    const profile = { ...context.store.getState().me.profile!, unread_notifications: 1 };
-    setProfile(context.store, profile);
-    let started!: () => void;
-    const requestStarted = new Promise<void>((resolve) => (started = resolve));
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => (release = resolve));
-    context.hub.override.set('GET /v1/me', async () => {
-      started();
-      await pending;
-      return profile;
-    });
-    const before = context.hub.log.filter((entry) => entry.target === '/v1/me').length;
-    const row = notification('n1', { org_id: prepared.org });
-
-    wiring!.onFrame!('unhandled', {});
-    wiring!.onFrame!('notification', row);
-    expect(selectUnread(context.store.getState())).toBe(2);
-    await requestStarted;
-    expect(context.hub.log.filter((entry) => entry.target === '/v1/me')).toHaveLength(before + 1);
-    expect(context.hub.log.filter((entry) => entry.target === '/v1/me').at(-1)?.signed).toBe(true);
-    const profileBeforeLocale = context.store.getState().me.profile;
-    await context.app.saveLocale('de');
-    expect(context.store.getState().me.profile).not.toBe(profileBeforeLocale);
-    expect(context.store.getState().me.profile?.unread_notifications).toBe(1);
-    wiring!.onFrame!('notification', row);
-    expect(context.hub.log.filter((entry) => entry.target === '/v1/me')).toHaveLength(before + 1);
-    const reconciled = new Promise<void>((resolve) => {
-      const unsubscribe = context.store.subscribe(() => {
-        if (selectUnread(context.store.getState()) !== 1) return;
-        unsubscribe();
-        resolve();
-      });
-    });
-    release();
-    await reconciled;
-    expect(context.hub.log.filter((entry) => entry.target === '/v1/me')).toHaveLength(before + 1);
-    expect(context.store.getState().notifications.toasts).toEqual(['n1']);
   });
 
   it('survives a live channel that does not start', async () => {

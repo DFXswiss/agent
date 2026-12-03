@@ -283,6 +283,20 @@ describe('pulls', () => {
     });
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(1);
   });
+
+  it('says whether its page limit left older events out', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes(`before=${NEWEST}`)
+        ? { events: [{ scope_seq: 3, event: {} }], next_before: 3, head: 3 }
+        : { events: [{ scope_seq: 2, event: {} }], next_before: null, head: 3 },
+    );
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'] })).toEqual({ count: 1, cut: true });
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'], pages: 2 })).toEqual({
+      count: 2,
+      cut: false,
+    });
+  });
 });
 
 describe('directory and titles', () => {

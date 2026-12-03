@@ -1,16 +1,31 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`): one overview of all
 // tasks, its selected list (or people), the composer and the subscriptions.
 //
-// - The overview (`Overview.tsx`, `core/attention/tiles.ts`) has four tiles over every org and workgroup the user reads:
-//   "Needs a decision", "No agent", "Running" and "Finished today". A tile is a switch
-//   (`?show=waiting|no_agent|working|done`, with "Needs a decision" as the default) and the one list directly below it
-//   contains exactly its tasks of this org. "By person" (`?by=person`) replaces that list with one row per person.
-// - The list of "Needs a decision" starts with the user's subscriptions that need a login or a human check. They count
-//   in that tile, but not in the open-task sum, because they are not tasks.
+// - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
+//   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
+//   the merge", "Needs a decision", "Stuck", "Paused", "Result ready", "No agent started", "Running"; every open task in exactly one,
+//   their sum "open") and "Finished today". A tile is a switch
+//   (`?show=answer|person|merge|decision|stuck|paused|result|todo|working|done`,
+//   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
+//   a windowed list paged by the hub
+//   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
+//   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
+// - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
+//   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
+//   they are no task); they stay until the hub no longer names the need.
+// - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
+//   (preselected with the default workgroup; only workgroups with `wg:write`) and the prompt field. The suggestion
+//   chips are shown while the organization has no task yet, otherwise behind "Suggestions". A user without write
+//   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
+//   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
+//   chosen otherwise.
+// - Last the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`): its provider
+//   line is the one count of the subscriptions on the platform (ADR-091 section 3b); the counter "Subscriptions: n
+//   available · m used up" above it counted other subscriptions under the same name and is gone.
 // - The DFX Work page head, welcome state and composer keep the approved native interaction: organization/workgroup,
 //   device placement, suggestions and process analysis. The welcome identifies a private org only for its founder.
-// - The user's subscriptions follow the work area. Their provider line is the one subscription count on the page.
-//   Live `attention` frames update the overview and list; there is no second set of counters or parallel start-page groups.
+// Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second);
+// there is no second set of counters or parallel start-page groups.
 import { useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
@@ -36,7 +51,6 @@ import { AttentionGroup } from './AttentionGroup';
 import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
 
-/** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 /** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
 const FORMER_TILES: Readonly<Record<string, Tile>> = { no_agent: 'stuck', waiting: 'answer' };
 
@@ -250,7 +264,7 @@ export function HomeScreen() {
               now={now}
               scope={scope}
               {...(show === 'done' && { extra: allTasks })}
-              {...(show === 'waiting' && {
+              {...(show === 'decision' && {
                 lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
                 leading: requests,
               })}

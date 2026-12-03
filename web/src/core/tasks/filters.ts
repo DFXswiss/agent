@@ -17,10 +17,13 @@ export interface HubFilter {
   /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`,
    * `working`): the start page's tiles, read by the hub from the tasks' attention records (query `situation`). */
   readonly overview?: string | null;
+  /** The broad stage of an authoritative Board list (ADR-108: query `overview`). Kept separate from the HOT-53
+   * situation because a Board request can carry both filters. */
+  readonly board?: string | null;
   readonly order?: string | null;
 }
 
-const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'order'] as const;
+const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'board', 'order'] as const;
 
 /** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
 export const OVERVIEWS = [
@@ -40,7 +43,10 @@ export type Overview = (typeof OVERVIEWS)[number];
  * Whether the list of `key` is filtered by the overview: a row does not carry its attention record, so a changed row
  * is not moved into or out of such a list here - the list loads again instead (`TaskTable`).
  */
-export const byOverview = (key: string | null): boolean => parseFilter(key).overview != null;
+export const byOverview = (key: string | null): boolean => {
+  const filter = parseFilter(key);
+  return filter.overview != null || filter.board != null;
+};
 
 /** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list
  * carries them as `consumption`. */
@@ -112,8 +118,9 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
   const filter = parseFilter(key);
   for (const name of NAMES) {
     const value = filter[name];
-    // the situation of the open tasks is the hub's query parameter `situation` (HOT-53)
-    if (value != null && (withOrder || name !== 'order')) params.set(name === 'overview' ? 'situation' : name, value);
+    // HOT-53 renamed the situation query while the Board keeps ADR-108's broad `overview` query.
+    if (value != null && (withOrder || name !== 'order'))
+      params.set(name === 'overview' ? 'situation' : name === 'board' ? 'overview' : name, value);
   }
 }
 

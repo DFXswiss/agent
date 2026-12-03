@@ -94,7 +94,7 @@ export function TaskCounters({
       <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
         {t('tasks.dashboard.total', { count: count(counts?.total) })}
       </p>
-      {/* the start page's three groups of the open tasks first (in progress, waiting for a question, no agent) */}
+      {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
       {groups.map(({ name, values, chosen, numbers, choose }) => {
         const items: KpiItem<string>[] = values.map((value) => {
           const valueCount = numbers?.[value];

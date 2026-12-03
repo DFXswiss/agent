@@ -555,6 +555,7 @@ describe('a task list row ordered by consumption', () => {
       owner: null,
       workgroup: null,
       now: Date.parse('2026-11-21T12:00:00.000Z'),
+      attention: null,
       figures: ordered,
     });
     const figures = {

@@ -80,12 +80,31 @@ const EMPTY_SUMMARY = {
   open_working: 0,
   open_waiting: 0,
   open_no_agent: 0,
+  closed_since: 0,
+  open_answer: 0,
+  open_person: 0,
+  open_merge: 0,
+  open_decision: 0,
+  open_stuck: 0,
+  open_paused: 0,
+  open_result: 0,
+  open_todo: 0,
 };
 
 const taskCounts = (total: number) => ({
   by_status: { todo: 0, inProgress: 0, completed: total },
   by_urgency: { low: 0, normal: total, high: 0, urgent: 0 },
-  by_overview: { working: 0, waiting: 0, no_agent: 0 },
+  by_situation: {
+    answer: 0,
+    person: 0,
+    merge: 0,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    result: 0,
+    todo: 0,
+    working: 0,
+  },
   total,
 });
 
@@ -488,16 +507,16 @@ describe('situation view', () => {
         },
       ],
     });
-    const tile = () => screen.getByTestId('overview.count.waiting');
-    // only the subscription asks: the list is not empty, the tile counts it (2 tasks of the summary + 1), the sum of the
+    const tile = () => screen.getByTestId('overview.count.decision');
+    // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + 1), the sum of the
     // open tasks does not (it is no task)
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => listed(true));
     t.client.on(`GET /v1/subscriptions/${SUB}`, () => {
       throw new HubError('forbidden', 403);
     });
-    const router = mount(t);
-    const group = screen.getByTestId('attention.group.needs_decision');
+    const router = mount(t, `/o/${t.org}?show=decision`);
+    const group = screen.getByTestId('attention.group.situation:decision');
     const entry = await within(group).findByTestId('attention.subscription');
     expect(entry).toHaveAttribute('data-key', SUB);
     expect(entry).toHaveTextContent('Check needed – pass the check now');
@@ -505,7 +524,7 @@ describe('situation view', () => {
       'href',
       `/subscriptions?login=${SUB}`,
     );
-    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
     // the list of another tile shows no subscription; the first tile shows it again
@@ -516,14 +535,14 @@ describe('situation view', () => {
     fireEvent.click(tile());
     expect(await screen.findByTestId('attention.subscription')).toBeInTheDocument();
     // with a task as well: the subscription stands first
-    const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'question' })] }));
+    const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'credit_empty' })] }));
     both.client.on('GET /v1/me/subscriptions', () => listed(true));
     both.client.on(`GET /v1/subscriptions/${SUB}`, () => {
       throw new HubError('forbidden', 403);
     });
     cleanupAll();
-    mount(both);
-    const second = screen.getByTestId('attention.group.needs_decision');
+    mount(both, `/o/${both.org}?show=decision`);
+    const second = screen.getByTestId('attention.group.situation:decision');
     const lead = await within(second).findByTestId('attention.subscriptions');
     const list = await within(second).findByTestId('attention.list');
     expect(lead.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -534,10 +553,10 @@ describe('situation view', () => {
       throw new HubError('forbidden', 403);
     });
     cleanupAll();
-    mount(none);
-    const third = screen.getByTestId('attention.group.needs_decision');
+    mount(none, `/o/${none.org}?show=decision`);
+    const third = screen.getByTestId('attention.group.situation:decision');
     expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('Nothing waits for a decision.');
-    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '2'));
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
     expect(within(third).queryByTestId('attention.subscription')).toBeNull();
   });
 
@@ -1067,7 +1086,7 @@ describe('the one overview of all tasks', () => {
       ],
     }));
     const router = mount(t);
-    await waitFor(() => expect(count('no_agent')).toHaveAttribute('data-count', '5'));
+    await waitFor(() => expect(count('stuck')).toHaveAttribute('data-count', '3'));
     // The DFX Work title is first; within its content the overview comes first and is the only set of counters.
     expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('home.head'));
     expect(screen.getByTestId('home.content').firstElementChild).toBe(screen.getByTestId('overview'));

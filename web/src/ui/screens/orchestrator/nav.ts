@@ -10,6 +10,6 @@ export const nav: NavEntry[] = [
     group: 'work',
     to: '/orchestrator',
     labelKey: 'orchestratornav.nav',
-    hidden: orchestratorHidden,
+    hidden: signedOut,
   },
 ];

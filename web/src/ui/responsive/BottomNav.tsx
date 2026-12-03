@@ -1,8 +1,8 @@
 // Bottom navigation below `md` (06-web.md section 12.1): Home, Orchestrator (ADR-320), Tasks, Notifications and More,
-// reachable with the thumb (Monitoring is under More). Tasks opens the task overview of the active org (all readable
-// workgroups, KOR-32). More opens a sheet with every other discovered navigation entry (ADR-027 section 4), the
-// footer header controls and the security page; an entry's badge shows there and as a dot on More. Shown only with an
-// active org (signed in).
+// reachable with the thumb (Monitoring and Subscriptions are under More). Tasks opens the task overview of the active org (all readable workgroups, KOR-32).
+// More opens a sheet with every other discovered navigation entry (ADR-027 section 4), the footer header controls,
+// settings and the security page; an entry's badge shows there and as a dot on More. Shown only with an active org
+// (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -38,8 +38,13 @@ function More({
   const links = [
     ...visible
       .filter((entry) => !BAR_IDS.includes(entry.id))
-      .map((entry) => ({ id: entry.id, to: navTarget(entry, org)!, label: t(entry.labelKey) })),
-    { id: 'security', to: '/security', label: t('security.nav') },
+      .map((entry) => ({
+        id: entry.id,
+        to: navTarget(entry, org)!,
+        label: t(entry.labelKey),
+        end: entry.nested !== true,
+      })),
+    { id: 'security', to: '/security', label: t('security.nav'), end: true },
   ];
   return (
     <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
@@ -49,6 +54,7 @@ function More({
             <NavLink
               className="flex min-h-11 items-center border-b border-[var(--border)] px-2 aria-[current=page]:font-semibold aria-[current=page]:text-[var(--primary)]"
               to={link.to}
+              end={link.end}
               onClick={onClose}
               data-testid={link.id === 'settings' ? 'shell.settings' : `shell.more.${link.id}`}
             >

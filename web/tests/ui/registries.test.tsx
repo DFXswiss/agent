@@ -102,7 +102,9 @@ describe('chat items (src/ui/chat-items/<kind>.tsx) and their Claude Code look (
 describe('header items (src/ui/shell/header/<area>.tsx)', () => {
   it('uses the specified glob', () => {
     expect(globPatterns('src/ui/registries/header-items.ts')).toEqual(["'../shell/header/*.tsx'"]);
-    expect(headerItems().map((item) => item.id)).toEqual(expect.arrayContaining(['org-switcher', 'credentials']));
+    expect(headerItems().map((item) => item.id)).toEqual(
+      expect.arrayContaining(['org-switcher', 'platform-fleet', 'credentials']),
+    );
   });
 
   it('collects fixture items', () => {

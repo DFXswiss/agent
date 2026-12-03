@@ -17,10 +17,11 @@
 // its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
 // `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
 // login is in the settings. Name, note, use, log out and remove are in the settings section "Claude subscriptions",
-// linked from the third level of each subscription. Below, "Who used how much" (ADR-103, `UsageOverview`): the people
-// who used the user's subscriptions, and the user's own use of other people's.
+// linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
+// subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
+// (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';

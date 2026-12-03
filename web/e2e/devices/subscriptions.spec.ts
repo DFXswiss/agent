@@ -6,8 +6,13 @@
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
 // kept in the test output. "Who used how much" (KOR-75, ADR-103): the
-// device reports a session's tokens on that subscription; the page shows the person, the tokens and the estimated share
-// of the measured 5-hour window, then the week and a chosen span.
+// device reports a session's tokens on that subscription; the sub-page `/subscriptions/usage`, linked from the page and
+// opened directly, shows the person, the tokens and the estimated share of the measured 5-hour window, then the week
+// and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
+// the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
+// "Fable" – checked as text only (E-46); with the preview of the next 7 days (ADR-091 §3d): its switch, its sentence,
+// its milestones, its marked values in the tooltip, the legend and the data table, and its value at now equal to the
+// figure of the list.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';

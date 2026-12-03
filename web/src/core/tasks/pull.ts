@@ -65,6 +65,22 @@ export async function pullEvents(
   scopeId: string,
   query: PullQuery,
 ): Promise<number> {
+  return (await pullPages(context, org, scopeId, query)).count;
+}
+
+/** What a pull read: the number of events and whether older ones remain that its page limit left out. */
+export interface Pulled {
+  readonly count: number;
+  readonly cut: boolean;
+}
+
+/** `pullEvents`, also saying whether the page limit left older events out. */
+export async function pullPages(
+  context: TasksContext,
+  org: string,
+  scopeId: string,
+  query: PullQuery,
+): Promise<Pulled> {
   const generation = context.store.generation;
   const filter = {
     kinds: query.kinds,

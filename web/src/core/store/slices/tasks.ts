@@ -313,7 +313,11 @@ function applyTasks(state: TasksState, rows: readonly TaskRow[]): TasksState {
   const tasks = withRows(state, rows);
   if (tasks === state.tasks) return state;
   let lists = state.lists;
-  for (const row of rows) if (tasks[row.task_id] === row) lists = placeInLists(lists, tasks, row);
+  // A row was applied when the stored row changed; the applied object may carry figures kept from the row it replaced.
+  for (const row of rows) {
+    const applied = tasks[row.task_id]!;
+    if (applied !== state.tasks[row.task_id]) lists = placeInLists(lists, tasks, applied);
+  }
   return { ...state, tasks, lists };
 }
 
@@ -323,7 +327,12 @@ export function putTasks(store: Store, rows: readonly TaskRow[]): void {
   store.update('tasks', (state) => {
     const next = applyTasks(state, rows);
     if (next === state) return state;
-    const changedWgs = new Set(rows.filter((row) => next.tasks[row.task_id] === row).map((row) => row.wg_id));
+    const changedWgs = new Set(
+      rows.flatMap((row) => {
+        const applied = next.tasks[row.task_id]!;
+        return applied !== state.tasks[row.task_id] ? [applied.wg_id] : [];
+      }),
+    );
     const liveChanges = { ...next.liveChanges };
     for (const wg of changedWgs) liveChanges[wg] = (liveChanges[wg] ?? 0) + 1;
     return { ...next, liveChanges };
