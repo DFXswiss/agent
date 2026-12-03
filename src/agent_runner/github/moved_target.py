@@ -158,17 +158,30 @@ def _gap(words: int) -> str:
     return r"\W+(?:\w+\W+){0," + str(words) + "}?"
 
 
+_LATER_WORK = (
+    r"\b(?:tests?|suite|reviews?)\b(?:\W+(?!(?:finish|end|complete)\w*\b)\w+){0,3}?\W+(?:later|afterwards|später)\b"
+)
+"""Tests or reviews left for later: "I will run the tests later", "the reviews follow later" (not a suite that
+"finishes later": it runs)."""
 CAUSES = (
     re.compile(_MOVED + _gap(3) + _SO + _gap(6) + _WAIT),
     re.compile(_SINCE + _gap(3) + _MOVED + _gap(6) + _WAIT),
     re.compile(_MOVED + _gap(6) + _DEFER),
     re.compile(_DEFER + _gap(3) + _SINCE + _gap(3) + _MOVED),
+    re.compile(_MOVED + _gap(12) + _LATER_WORK),
 )
 """The moved target branch given as the reason to wait, stop or defer: the parts a few words apart in one clause."""
 MOVED = re.compile(_MOVED)
-HOLD = re.compile(_WAIT + "|" + _DEFER)
-"""A clause that names the moving (`MOVED`) and a later clause of the same sentence that waits, stops or defers
-(`HOLD`): "develop moved again; I will run the tests later"."""
+_BARE_WAIT = (
+    r"^\W*(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now))*\s+)?(?:wait|waiting)\b(?:\s+for\s+(?:it|that|develop|main|"
+    r"master|the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip))?(?:\s+until\b.*)?\W*$"
+    r"|^\W*(?:ich\s+)?warte\w*(?:\s+(?:darauf|ab))?\W*$"
+)
+HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT)
+"""A clause that names the moving (`MOVED`) and a later clause of the same sentence that leaves tests or reviews
+undone or for later, or that only waits ("I'll wait", "wait for develop"): "develop moved again; I will run the
+tests later". A later clause that waits for something else ("I am waiting for the owner's answer", "CI runs until it
+finishes") is no excuse."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
@@ -179,17 +192,18 @@ FINAL = re.compile(
     r"endstand|endzustand|fertigen\s+stand)"
 )
 """Waiting for a "final state" (the session's own change decides it, never the target branch)."""
-_NOT_BUT = r"(?!(?:but|except|other|außer|ausser)\b)"
-"""A word that is no "but": "no choice but to wait" waits."""
+_NOT_BUT = r"(?!(?:but|except|other|and|außer|ausser|und)\b)"
+"""A word that is no "but" and no "and": "no choice but to wait" and "I won't merge it and wait" wait."""
 NEGATED = re.compile(
     r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:" + _NOT_BUT + r"\w+\s+){0,3}?(?:wait\w*|warte\w*)\b"
     r"|\bwarte\w*\s+(?:\w+\s+){0,2}?(?:nicht|nie)\b"
     r"|\bstop(?:s|ped)?\s+waiting\b|\bno\s+longer\s+wait|\bdefer\w*\s+nothing\b|\bnothing\s+(?:is\s+|was\s+)?deferred\b"
 )
-"""A negation bound to the waiting: the clause states the rule ("never a reason to wait", "I did not wait for it",
-"won't wait", "I stop waiting", "deferred nothing", "kein Grund zu warten", "ich warte nicht"); a negation elsewhere
-("develop never stops moving, so I wait", "no reason to continue: ... so I wait") or one a "but" undoes ("no choice
-but to wait") does not count."""
+"""A negation bound to the waiting ("never a reason to wait", "I did not wait for it", "won't wait", "I stop waiting",
+"deferred nothing", "kein Grund zu warten", "ich warte nicht"): only that phrase is taken out of the clause, the rest
+is still read. A negation elsewhere ("develop never stops moving, so I wait", "no reason to continue: ... so I wait"),
+one a "but" undoes ("no choice but to wait") or one of another verb ("I won't merge it and wait") does not count; it
+never reaches across a comma."""
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSES = re.compile(r"[;:]")
 
@@ -204,7 +218,7 @@ def reason(text: str) -> str | None:
     when there is none."""
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
-        clauses = [clause for clause in _CLAUSES.split(sentence.casefold()) if not NEGATED.search(clause)]
+        clauses = [NEGATED.sub(" ", clause) for clause in _CLAUSES.split(sentence.casefold())]
         for index, clause in enumerate(clauses):
             later = clauses[index + 1 :]
             if _excuse(clause) or (MOVED.search(clause) and any(HOLD.search(other) for other in later)):

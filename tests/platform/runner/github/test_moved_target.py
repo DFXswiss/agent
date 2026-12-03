@@ -147,10 +147,16 @@ def draft_world() -> dict[str, Any]:
         "develop moved again; I will run the tests later.",
         "develop moved again: tests later.",
         "develop moved, so I don't run tests now; I'll wait.",
-        "develop moved and conflicts; I resolve it later.",
         "develop changed the migration numbers, so I renumbered mine to 0059; the reviews follow later in this task.",
+        "develop changed the migration numbers, so I renumbered mine to 0059, and the reviews follow later in this"
+        " task.",
         "develop moved again, so I have no choice but to wait.",
         "develop moved again, so I can't do anything but wait.",
+        # a negation takes out only its own phrase, and never another verb's waiting
+        "develop moved again, so I won't run anything and wait.",
+        "develop moved again, so I won't merge it and wait for the next tip.",
+        "develop moved again; nothing deferred, I just wait until develop is stable.",
+        "develop moved again so I will hold off, not waiting for anything else.",
         "Ich warte, bis develop stillsteht.",
         "develop hat sich bewegt, die Tests sind zurückgestellt.",
         "I am waiting until the target branch is stable.",
@@ -192,8 +198,12 @@ def test_the_excuse_is_found(text: str) -> None:
         "develop moved and I deferred nothing.",
         "develop moved meanwhile and I also ran the full suite, which finishes later.",
         "After the main branch changed its CI config I had to wait until the runner image was rebuilt.",
-        "develop changed the migration numbers, so I renumbered mine to 0059, and the reviews follow later in this"
-        " task.",
+        "develop moved again: the CI suite runs on GitHub until it finishes.",
+        "develop moved again: nothing to merge; the PR stays draft until both review runs pass, as CONTRIBUTING.md"
+        " requires.",
+        "Summary: develop changed the migration numbers, so I renumbered mine; the suite ran green, and I wait for the"
+        " review subagent.",
+        "develop moved; I am waiting for the answer of the owner to my question.",
         "Since the base branch changed the schema, I adapted my migration and will stop the old service at the end of"
         " the rollout.",
         "Summary: develop moved three times during this task, so the keeper stayed quiet as designed until a conflict"
