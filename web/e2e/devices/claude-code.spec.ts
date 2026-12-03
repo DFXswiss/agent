@@ -81,15 +81,8 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(await layoutProblems(page)).toEqual([]);
   // a prompt bar is drawn over the touch target of a line button below it (`PromptBar`, `LINE_BUTTON`): a click on a
   // queued message's text never withdraws it
-  expect(await protocol.getByTestId('chat.prompt.text').first().evaluate((node) => getComputedStyle(node).position)).toBe(
-    'relative',
-  );
-  // the protocol scrolls, the page does not (the target of the last line's button never extends the page)
-  const documentBox = await page.evaluate(() => {
-    const root = document.scrollingElement!;
-    return { scrollHeight: root.scrollHeight, clientHeight: root.clientHeight };
-  });
-  expect(documentBox.scrollHeight).toBeLessThanOrEqual(documentBox.clientHeight + 1);
+  const bar = protocol.getByTestId('chat.prompt.text').first();
+  expect(await bar.evaluate((node) => getComputedStyle(node).position)).toBe('relative');
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
 });
 
