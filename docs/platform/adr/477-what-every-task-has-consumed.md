@@ -102,8 +102,8 @@ organization's backup (`agent_hub.backup.tables`, by the org's sessions), so a r
 for `reservation_counter` (section 7, `latest`, one row per session, VM, resource and price). `market_price` is the
 platform's list (`record`, append-only for the writer, which may only insert; prices in exact pico-USD): like the
 price list it is in every org's backup, whole; the migration seeds its first entries and a restore replaces them by
-the exported ones - so, unlike the price list, it carries no refuse-change trigger, which would refuse that. The market price list
-is read by admins of an organization (`GET /v1/orgs/{org}/market-prices`, `org:admin`, read log
+the exported ones - so, unlike the price list, it carries no refuse-change trigger, which would refuse that. The
+market price list is read by admins of an organization (`GET /v1/orgs/{org}/market-prices`, `org:admin`, read log
 `read.org.market_prices`).
 
 ### 6. Waiting and run time of test runs and work VM jobs
