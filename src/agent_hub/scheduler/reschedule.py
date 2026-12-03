@@ -7,9 +7,9 @@ scheduler's inputs once per workgroup and runs the scheduler for each of its wai
 task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
 session there; a new VM it needs takes a slot), so a device that comes back with one free slot does not get every
 waiting session: with a device the session is placed (hint `session.start`, task `starting`); without one the task
-keeps waiting and gets the current reason; a session whose reason did not change is left untouched. Each session is handled in its own short transaction under the lock
-order of the tasks area (task row, then session row); a session that got a device or ended meanwhile is skipped. The
-effects go out after each commit.
+keeps waiting and gets the current reason; a session whose reason did not change is left untouched. Each session is
+handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
+that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""MIG-01 for migration 0070_local_sessions_removed (ADR-484): it applies on the previous schema with data. Every live
+"""MIG-01 for migration 0071_local_sessions_removed (ADR-484): it applies on the previous schema with data. Every live
 local session ends `failed` with `local_session_removed` and a transition of the hub; its task fails with the same
 reason when that session is its newest main session and nothing else works in it; the attention records of those
 tasks are derived again by `attention.backfill`; ended local sessions, other sessions and closed tasks are left as

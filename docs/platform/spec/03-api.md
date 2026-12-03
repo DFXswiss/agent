@@ -216,7 +216,7 @@ waiting,no_agent}` (ignoring the `overview` filter). A captured task nobody star
 
 **Local sessions (E-47, removed by ADR-484).** The hub takes no local session any more: `POST /v1/tasks` names no
 `local_session` (an old client that sends it gets `400 request_invalid`), and `POST /v1/sessions/{session}/local`
-and `/input` are gone. Migration `0070_local_sessions_removed` ended every live local session `failed` with
+and `/input` are gone. Migration `0071_local_sessions_removed` ended every live local session `failed` with
 `local_session_removed` and failed its task with that reason when it was the task's newest main session and nothing
 else worked in it; a prompt starts such a task again on the platform. The rows, transitions and events of ended local
 sessions stay readable (the columns `local_session`, `local_seen_at`, `local_control` stay in `hub.session` as

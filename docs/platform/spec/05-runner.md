@@ -2585,7 +2585,7 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 
 A local session ran on its starter's own computer, which is no device: no runner followed it; the agent tool's
-bridge did, and ADR-484 removed the local session altogether (migration `0070_local_sessions_removed`). The runner
+bridge did, and ADR-484 removed the local session altogether (migration `0071_local_sessions_removed`). The runner
 area `agent_runner/localsessions/` and the device-state section `local_sessions` are gone. The first version (a runner area that adopted the tmux sessions
 of the own Mac enrolled as an org device) is described in ADR-308 and in the history of this file; hub migration
 0065 ends the local sessions it left.

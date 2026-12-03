@@ -1,4 +1,4 @@
--- 0070_local_sessions_removed: the local session of KONZEPT E-47 is removed (ADR-484; 02-data-model.md section 2.4).
+-- 0071_local_sessions_removed: the local session of KONZEPT E-47 is removed (ADR-484; 02-data-model.md section 2.4).
 --
 -- The hub no longer takes a local session: no `POST /v1/tasks` with `local_session`, no
 -- `POST /v1/sessions/<session>/local` or `/input`, no job `localsessions.unreachable`. A local session that is still

@@ -5,7 +5,8 @@ The vector org (the main log of 27 entries, the platform log prefix of the case)
 hub stores it; the case's `now` is the receipt time, its `rotated_at` the receipt time of the scope's current epoch
 (`scope_epoch.created_at`) and its `session_device` the device of the header's session (`hub.session`, a row of the
 tasks area), its `session_starter` the person who started it as a local session (no device, ADR-308 second
-revision; since ADR-484 the hub takes no text log of a local session, so those cases are refused). Differences that follow from the hub being the receiver, not a reader:
+revision; since ADR-484 the hub takes no text log of a local session, so those cases are refused). Differences that
+follow from the hub being the receiver, not a reader:
 
 - `log_fork` (an `lh` beyond the head) is `header_invalid` at the hub (decision HUB-05, 7);
 - reader cases run with the hub's own checks as well (E5 at receipt, E6, E7); a reader-valid event whose epoch is not

@@ -416,17 +416,25 @@ class Delivery:
             ready, outcome = self._write(name, session_id, prompt_id, text)
             if not ready:
                 continue  # suspended or stopped between the check and the lock: wait again
-            if outcome:
+            again = self._again(session_id, prompt_id, outcome, attempts)
+            if again is None:
                 return True
-            if outcome is None and attempts < RETRIES:
-                if self._used(session_id, prompt_id) is not False:
-                    return True  # accepted in the meantime (a late answer of the hook)
-                attempts += 1  # the TUI showed or submitted other text than the prompt: empty it, start again
-                continue
-            break
+            if not again:
+                break
+            attempts += 1  # the TUI showed or submitted other text than the prompt: empty it, start again
         # Not verified, or the text left the input but the hook never took it (changed by a completion, blocked).
         if not self._closed.is_set():
             self._give_up(name, session_id, prompt_id)
+        return False
+
+    def _again(self, session_id: str, prompt_id: str, outcome: bool | None, attempts: int) -> bool | None:
+        """After one attempt: ``None`` when the prompt is accepted (now, or meanwhile by a late answer of the hook),
+        ``True`` to try again (the TUI showed or submitted other text than the prompt, attempts left), ``False`` to
+        give up (not written, not verified, or no attempts left)."""
+        if outcome:
+            return None
+        if outcome is None and attempts < RETRIES:
+            return None if self._used(session_id, prompt_id) is not False else True
         return False
 
     def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:

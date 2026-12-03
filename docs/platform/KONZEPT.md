@@ -1282,7 +1282,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `via_agent`. Die lokale Session von E-47 ist
   entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
   beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
-  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0070_local_sessions_removed`).
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0071_local_sessions_removed`).
 
 <a id="e-52"></a>
 
