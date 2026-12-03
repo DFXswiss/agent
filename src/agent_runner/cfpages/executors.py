@@ -50,7 +50,6 @@ from agent_runner.workvm.manager import NOT_ENABLED, WorkVms
 from agent_runner.workvm.service import workvms_for
 
 MAX_MESSAGE = 600
-PROBE_BYTES = 5 * 1024 * 1024
 BUSY = "Cloudflare is not available right now; try again later."
 SLOW = "Cloudflare did not answer in time; try again later."
 BROKEN = "Cloudflare answered with something that is no Pages answer."
@@ -65,6 +64,12 @@ NO_VM = (
 UPLOAD_TOKEN = "Cloudflare refused the upload token of the assets also after asking for a new one; try again later."
 NO_DIR = "The work VM could not pack {path}: name a directory below /workspace that exists."
 AFTER = " The deployment {deployment} was created; check it before deploying again."
+UNANSWERED = (
+    "Cloudflare did not answer the request to {action}; it may have been carried out. Check the project's deployments"
+    " before you {action} again."
+)
+CONNECT_FAILURES = (httpx.ConnectError, httpx.ConnectTimeout)
+"""Errors that leave no request at Cloudflare: the connection was never made."""
 CHANGED = "A file of the work VM changed on the device during the upload: {said} Nothing was deployed."
 FAILED = (
     "Cloudflare could not deploy {deployment} (stage {stage} failed); production still serves {previous}. Fix the build"
@@ -85,12 +90,22 @@ def _message(text: str | None, secrets: tuple[str, ...]) -> str:
 
 
 def failure(  # noqa: PLR0911 - one return per kind of refusal
-    refused: client.Refused, secrets: tuple[str, ...], *, created: str | None = None
+    refused: client.Refused,
+    secrets: tuple[str, ...],
+    *,
+    created: str | None = None,
+    sent: str | None = None,
 ) -> OperationFailed:
-    """The failure of a refusal (module docstring); `created` names a deployment that exists already (no retry)."""
+    """The failure of a refusal (module docstring); `created` names a deployment that exists already, `sent` the
+    action whose request left the device (`deploy`, `roll back`) - a `5xx` then may hide an action Cloudflare carried
+    out, so nothing is retried; a `429` was not carried out."""
     said = _message(refused.message, secrets)
     after = AFTER.format(deployment=created) if created else ""
-    if refused.status == 429 or refused.status >= 500:
+    if refused.status == 429:
+        return OperationFailed("upstream_error", retryable=created is None, message=BUSY + after)
+    if refused.status >= 500:
+        if sent and not created:
+            return OperationFailed("upstream_error", message=UNANSWERED.format(action=sent))
         return OperationFailed("upstream_error", retryable=created is None, message=BUSY + after)
     if refused.status in (401, 403) and refused.stage in ASSET_STAGES:
         return OperationFailed("upstream_error", retryable=True, message=UPLOAD_TOKEN)
@@ -119,17 +134,40 @@ def _address(project: client.Project, deployment: client.Deployment, production:
     return deployment.url
 
 
-def _probe(plan: files.Plan, missing: set[str], smoke_path: str | None) -> tuple[str, str] | None:
-    by_path = {asset.path: asset for asset in plan.assets}
-    if smoke_path is not None:
-        asset = by_path.get(smoke_path.lstrip("/"))
-        if asset is None:
-            raise OperationFailed("params_invalid", message=f"smoke_path {smoke_path} is no deployed file of dir.")
-        return asset.path, asset.sha256
+def lost(error: httpx.HTTPError, *, created: str | None = None, sent: str | None = None) -> OperationFailed:
+    """The failure of a request without an answer: retryable only while nothing can have changed at Cloudflare -
+    before the request of `sent` left the device, or when its connection was never made; `created` names a
+    deployment that exists already."""
+    unanswered = sent is not None and not isinstance(error, CONNECT_FAILURES)
+    code = "timeout" if isinstance(error, httpx.TimeoutException) else "upstream_error"
+    if created:
+        return OperationFailed(code, message=(SLOW if code == "timeout" else BUSY) + AFTER.format(deployment=created))
+    if unanswered:
+        return OperationFailed(code, message=UNANSWERED.format(action=sent))
+    return OperationFailed(code, retryable=True, message=SLOW if code == "timeout" else BUSY)
+
+
+def _named_probe(plan: files.Plan, smoke_path: str | None) -> files.Asset | None:
+    """The deployed file the session names as the probe, checked before anything is uploaded."""
+    if smoke_path is None:
+        return None
+    asset = {asset.path: asset for asset in plan.assets}.get(smoke_path)
+    if asset is None:
+        raise OperationFailed("params_invalid", message=f"smoke_path {smoke_path} is no deployed file of dir.")
+    if asset.size > client.PROBE_LIMIT:
+        raise OperationFailed(
+            "params_invalid", message=f"smoke_path {smoke_path} has {asset.size} bytes; the smoke test reads 5 MiB."
+        )
+    return asset
+
+
+def _probe(plan: files.Plan, missing: set[str], named: files.Asset | None) -> tuple[str, str] | None:
+    if named is not None:
+        return named.path, named.sha256
     for asset in plan.assets:
         if (
             asset.key in missing
-            and asset.size <= PROBE_BYTES
+            and asset.size <= client.PROBE_LIMIT
             and files.extension(asset.path).lower() not in ("html", "htm")
         ):
             return asset.path, asset.sha256
@@ -262,17 +300,20 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
         "smoke": None,
     }
     created: str | None = None
+    sent: str | None = None  # `deploy` once the create request left the device: a lost answer may hide a deployment
     try:
         workvms = _workvms(ctx)
         async with bulkio.scratch_dir(Path(workvms.deps.scratch)) as scratch:
             plan = await _plan(ctx, workvms, scratch)
             detail["digest"] = plan.digest
+            named = _named_probe(plan, params.get("smoke_path"))
             async with client.Api(token) as api:
                 project = await api.project(project_name)
                 detail["previous_deployment_id"] = project.canonical_id
                 missing = await _upload(api, plan, project_name)
-                probe = _probe(plan, missing, params.get("smoke_path"))
+                probe = _probe(plan, missing, named)
                 fields, parts = _form(plan, params)
+                sent = "deploy"
                 deployment = await api.deploy(project_name, fields, parts)
                 created = detail["deployment_id"] = deployment.id
                 deployment = await api.settled(project_name, deployment)
@@ -283,13 +324,11 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
             address = _address(project, deployment, production)
             smoke = await client.smoke(address, probe, ctx.operation.id) if address else NO_ADDRESS
     except client.Refused as refused:
-        failed = failure(refused, (*token.secrets(),), created=created)
+        failed = failure(refused, (*token.secrets(),), created=created, sent=sent)
     except files.Refused as changed:
         failed = OperationFailed("upstream_error", retryable=True, message=CHANGED.format(said=changed.message))
-    except httpx.TimeoutException:
-        failed = OperationFailed("timeout", retryable=created is None, message=SLOW)
-    except httpx.TransportError:
-        failed = OperationFailed("upstream_error", retryable=created is None, message=BUSY)
+    except httpx.HTTPError as error:
+        failed = lost(error, created=created, sent=sent)
     except OperationFailed as broken:
         failed = broken
     else:
@@ -326,19 +365,19 @@ async def rollback(ctx: OperationContext) -> dict[str, Any]:
         "digest": None,
         "smoke": None,
     }
+    sent: str | None = None
     try:
         async with client.Api(token) as api:
             project = await api.project(project_name)
             detail["previous_deployment_id"] = project.canonical_id
+            sent = "roll back"
             deployment = await api.rollback(project_name, target)
         address = _address(project, deployment, True)
         smoke = await client.smoke(address, None, ctx.operation.id) if address else NO_ADDRESS
     except client.Refused as refused:
-        failed = failure(refused, (*token.secrets(),))
-    except httpx.TimeoutException:
-        failed = OperationFailed("timeout", retryable=True, message=SLOW)
-    except httpx.TransportError:
-        failed = OperationFailed("upstream_error", retryable=True, message=BUSY)
+        failed = failure(refused, (*token.secrets(),), sent=sent)
+    except httpx.HTTPError as error:
+        failed = lost(error, sent=sent)
     else:
         detail["smoke"] = "ok" if smoke.ok else "failed"
         await _audit(ctx, token, detail, "ok")

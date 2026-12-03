@@ -77,7 +77,9 @@ Nothing is released or listed by default.
 - Smoke test against the real address: production at the project's first custom domain (else its `pages.dev`
   subdomain), a preview at its branch alias. `/` must answer 2xx, and a probe file must have the deployed content: the
   session's `smoke_path`, else the first non-HTML file Cloudflare did not hold before (a file only this deployment
-  serves), with a query that bypasses caches; 12 tries 5 s apart. A failed smoke test does not fail the operation - the
+  serves), with a query that bypasses caches; 12 tries 5 s apart. The site is the session's, so the device follows a
+  redirect only to `https` on the same host (at most 3), reads at most 5 MiB of a body and ends each try after 30 s:
+  a deployed site cannot make the device reach its own network or hang it. A failed smoke test does not fail the operation - the
   deployment exists - the answer says so and the session rolls back.
 - Result: `{project, branch, environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes,
   digest, functions, smoke}`.
@@ -91,8 +93,9 @@ earlier deployment again; the result names it, the one before it and the smoke t
   `upstream_error` naming the token's permission - except at the asset requests, which use the upload JWT: it lives a
   few minutes, so the device asks for a new one before it expires and once more after a `401`/`403`, and a second
   refusal is a retryable `upstream_error` naming the upload token. `429`/`5xx`, no answer or a timeout are retryable
-  **only before the deployment exists** - a retry afterwards would deploy twice, so the message names the deployment
-  instead. A deployment whose stage failed names the production deployment that still serves; one that did not finish
+  **only before the create request leaves the device** (or when its connection was never made, or for a `429`) - a
+  lost answer may hide a deployment Cloudflare made, and a retry would deploy twice and lose the way back; the message
+  says to check the project's deployments first (the rollback request likewise). A deployment whose stage failed names the production deployment that still serves; one that did not finish
   in time says that it may still go live and names the way back. A message passes only as printable ASCII, bounded,
   with the token, the account and the upload JWT replaced by `[hidden]`.
 - The check of §3 is one helper with `dfx.debug` (`agent_runner.credentials.released`): opening the owner's released

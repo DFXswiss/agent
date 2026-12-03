@@ -599,6 +599,10 @@
   "src/agent_runner/catchup/plan.py": {
    "MAX_WRAPS": "answer"
   },
+  "src/agent_runner/cfpages/client.py": {
+   "MAX_REDIRECTS": "retry",
+   "PROBE_LIMIT": "size"
+  },
   "src/agent_runner/cfpages/executors.py": {
    "MAX_MESSAGE": "size"
   },

@@ -8,6 +8,7 @@ import asyncio
 import base64
 import hashlib
 import json
+from collections.abc import AsyncIterator
 
 import httpx
 import pytest
@@ -126,3 +127,71 @@ def test_the_smoke_test_follows_redirects_and_compares_the_probe(monkeypatch: py
     odd = asyncio.run(client.smoke("https://app.example.test", ("static/a b#c%.js", digest), "op"))
     assert odd.matched is True
     assert seen == ["/", "/static/a%20b%23c%25.js?agent-smoke=op"]  # the probe's name is no query or fragment
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://elsewhere.example.test/",  # another host
+        "http://app.example.test/",  # no https
+        "http://127.0.0.1:8080/admin",  # the device's own network
+        "https://app.example.test:8443/home",  # another port of the same host: followed
+    ],
+)
+def test_the_smoke_test_follows_no_redirect_off_the_address(monkeypatch: pytest.MonkeyPatch, location: str) -> None:
+    """The deployed site belongs to the session: a redirect is followed only to https on the same host, else its
+    status is the answer."""
+    monkeypatch.setattr(client, "SMOKE_ATTEMPTS", 1)
+    requested: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if request.url.path == "/":
+            return httpx.Response(302, headers={"location": location})
+        return httpx.Response(200, content=b"followed")
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(handle))
+    found = asyncio.run(client.smoke("https://app.example.test", None, "op"))
+    followed = location.startswith("https://app.example.test")
+    assert (found.ok, found.status) == ((True, 200) if followed else (False, 302))
+    assert len(requested) == (2 if followed else 1)
+
+
+def test_the_smoke_test_bounds_redirects_bodies_and_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def pause(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(client, "sleep", pause)
+    monkeypatch.setattr(client, "SMOKE_ATTEMPTS", 1)
+
+    def loop(request: httpx.Request) -> httpx.Response:  # a redirect to itself, forever
+        return httpx.Response(301, headers={"location": "/"})
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(loop))
+    endless_redirects = asyncio.run(client.smoke("https://app.example.test", None, "op"))
+    assert (endless_redirects.ok, endless_redirects.status) == (False, 301)
+    content = b"x" * 64
+    digest = hashlib.sha256(content).hexdigest()
+    monkeypatch.setattr(client, "PROBE_LIMIT", 16)
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(lambda _request: httpx.Response(200, content=content)))
+    oversized = asyncio.run(client.smoke("https://app.example.test", ("big.js", digest), "op"))
+    assert (oversized.ok, oversized.status, oversized.matched) == (False, 200, False)
+
+    async def endless() -> AsyncIterator[bytes]:
+        while True:
+            await asyncio.sleep(0.05)
+            yield b"."
+
+    monkeypatch.setattr(client, "SMOKE_DEADLINE", 0.2)
+    monkeypatch.setattr(client, "PROBE_LIMIT", 1024 * 1024)
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(200, content=b"")
+        return httpx.Response(200, content=endless())
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(slow))
+    stuck = asyncio.run(client.smoke("https://app.example.test", ("slow.js", digest), "op"))
+    assert (stuck.ok, stuck.status, stuck.matched) == (False, None, False)
+    plain = asyncio.run(client.smoke("https://app.example.test", None, "op"))
+    assert plain.ok is True

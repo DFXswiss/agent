@@ -24,7 +24,9 @@ raises `httpx.TimeoutException` / `httpx.TransportError`.
 
 The smoke test (`smoke`) is a plain `GET` of the real address without any credential: `/` must answer 2xx and, when a
 probe file is named, its content must be the deployed one (the deployment is live there, not an older one). It tries
-`SMOKE_ATTEMPTS` times `SMOKE_PAUSE` apart (a new production deployment reaches the edge within seconds).
+`SMOKE_ATTEMPTS` times `SMOKE_PAUSE` apart (a new production deployment reaches the edge within seconds). The deployed
+site is the session's, so the device follows a redirect only to `https` on the same host and at most `MAX_REDIRECTS`
+times, reads at most `PROBE_LIMIT` bytes of a body (none of `/`) and ends each try after `SMOKE_DEADLINE`.
 """
 
 from __future__ import annotations
@@ -54,6 +56,11 @@ STATUS_PAUSE = 2.0
 SMOKE_ATTEMPTS = 12
 SMOKE_PAUSE = 5.0
 SMOKE_TIMEOUT = 10.0
+SMOKE_DEADLINE = 30.0
+"""One try of the smoke test ends after this many seconds, however the site answers."""
+MAX_REDIRECTS = 3
+PROBE_LIMIT = 5 * 1024 * 1024
+"""The largest probe file the smoke test reads."""
 JWT_MARGIN = 30.0
 """An upload JWT is renewed this many seconds before its `exp`."""
 JWT_DEFAULT_SECONDS = 240.0
@@ -336,31 +343,62 @@ class Smoke:
         }
 
 
-async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response | None:
+async def _read(client: httpx.AsyncClient, url: str, host: str, limit: int) -> tuple[int | None, bytes | None]:
+    """`(status, body)` of a `GET` of `url`: a redirect is followed by hand, at most `MAX_REDIRECTS` times and only
+    to `https` on `host` (the deployed site decides where it points; the device never follows it elsewhere, so a
+    session cannot make it reach the device's own network); another one is answered with its `3xx` and no body. At
+    most `limit` bytes of the body are read - a longer one is no body (None); `limit` 0 reads none. Any HTTP error is
+    `(None, None)`."""
+    status: int | None = None
     try:
-        return await client.get(url)
+        for _hop in range(MAX_REDIRECTS + 1):
+            async with client.stream("GET", url) as response:
+                status = response.status_code
+                if not response.is_redirect:
+                    body = bytearray()
+                    if limit:
+                        async for chunk in response.aiter_bytes():
+                            body += chunk
+                            if len(body) > limit:
+                                return status, None
+                    return status, bytes(body)
+                target = response.url.join(response.headers.get("location", ""))
+            if target.scheme != "https" or target.host != host:
+                return status, None
+            url = str(target)
     except httpx.HTTPError:
-        return None
+        return None, None
+    return status, None
+
+
+async def _attempt(
+    client: httpx.AsyncClient, url: str, probe: tuple[str, str] | None, marker: str
+) -> tuple[int | None, bool | None]:
+    """One try of the smoke test: the status of `/` and, when it is 2xx and a probe is named, whether the probe has
+    the deployed content."""
+    host = httpx.URL(url).host
+    status, _body = await _read(client, f"{url}/", host, 0)
+    if status is None or not 200 <= status < 300 or probe is None:
+        return status, None
+    _probe_status, content = await _read(client, f"{url}/{quote(probe[0])}?agent-smoke={marker}", host, PROBE_LIMIT)
+    return status, content is not None and hashlib.sha256(content).hexdigest() == probe[1]
 
 
 async def smoke(url: str, probe: tuple[str, str] | None, marker: str) -> Smoke:
     """The smoke test of the real address `url` (module docstring); `probe` is `(path, sha256)` of a deployed file,
-    `marker` makes every probe request a new one for the caches."""
+    `marker` makes every probe request a new one for the caches. Each try ends after `SMOKE_DEADLINE` at the latest."""
     status: int | None = None
     matched: bool | None = None
     async with httpx.AsyncClient(
-        timeout=SMOKE_TIMEOUT, transport=transport, follow_redirects=True, verify=tls_context()
+        timeout=SMOKE_TIMEOUT, transport=transport, follow_redirects=False, verify=tls_context()
     ) as client:
         for attempt in range(1, SMOKE_ATTEMPTS + 1):
-            response = await _get(client, f"{url}/")
-            status = None if response is None else response.status_code
-            if response is not None and response.is_success:
-                if probe is None:
-                    return Smoke(url, True, status, attempt, None, None)
-                answer = await _get(client, f"{url}/{quote(probe[0])}?agent-smoke={marker}")
-                matched = answer is not None and hashlib.sha256(answer.content).hexdigest() == probe[1]
-                if matched:
-                    return Smoke(url, True, status, attempt, probe[0], True)
+            try:
+                status, matched = await asyncio.wait_for(_attempt(client, url, probe, marker), SMOKE_DEADLINE)
+            except TimeoutError:
+                status, matched = None, None if probe is None else False
+            if status is not None and 200 <= status < 300 and (probe is None or matched):
+                return Smoke(url, True, status, attempt, None if probe is None else probe[0], matched)
             if attempt < SMOKE_ATTEMPTS:
                 await sleep(SMOKE_PAUSE)
     return Smoke(url, False, status, SMOKE_ATTEMPTS, None if probe is None else probe[0], matched)

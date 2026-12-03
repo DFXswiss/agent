@@ -428,6 +428,22 @@ def test_the_upload_jwt_is_renewed_before_it_expires_and_after_a_refusal(
     run(store_dsn, monkeypatch, tmp_path, body)
 
 
+def test_a_named_probe_is_checked_before_anything_is_uploaded(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+        missing = await _fails(env, op_env, {**PARAMS, "smoke_path": "static/js/gone.js"})
+        assert missing.message == "smoke_path static/js/gone.js is no deployed file of dir."
+        monkeypatch.setattr(client, "PROBE_LIMIT", 10)
+        large = await _fails(env, op_env, {**PARAMS, "smoke_path": "index.html"})
+        size = len(BUILD["index.html"])
+        assert large.message == f"smoke_path index.html has {size} bytes; the smoke test reads 5 MiB."
+        assert api.requests == []  # refused before the project was read or an asset uploaded
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
 def test_a_file_that_changes_during_the_upload_deploys_nothing(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -646,6 +662,25 @@ def test_a_failure_after_the_deployment_exists_is_never_retried(
             early = await _fails(env, op_env)
             assert (early.code, early.retryable) == (code, True)
             api.raises.clear()
+        # the create request itself: an answer lost after it left the device may hide a deployment - no retry,
+        # except when the connection was never made or Cloudflare refused it for its rate
+        unanswered = executors.UNANSWERED.format(action="deploy")
+        cases: list[tuple[httpx.HTTPError, str, bool, str]] = [
+            (httpx.ReadTimeout("slow"), "timeout", False, unanswered),
+            (httpx.RemoteProtocolError("dropped"), "upstream_error", False, unanswered),
+            (httpx.ConnectError("down"), "upstream_error", True, executors.BUSY),
+            (httpx.ConnectTimeout("no route"), "timeout", True, executors.SLOW),
+        ]
+        for lost_answer, code, retryable, message in cases:
+            api.raises["deploy"] = lost_answer
+            failed = await _fails(env, op_env)
+            assert (failed.code, failed.retryable, failed.message) == (code, retryable, message), lost_answer
+            api.raises.clear()
+        for status, retryable, message in ((502, False, unanswered), (429, True, executors.BUSY)):
+            api.answers["deploy"] = (status, {"success": False, "errors": []})
+            failed = await _fails(env, op_env)
+            assert (failed.code, failed.retryable, failed.message) == ("upstream_error", retryable, message), status
+            api.answers.clear()
 
     run(store_dsn, monkeypatch, tmp_path, body)
 
@@ -702,11 +737,21 @@ def test_production_rolls_back_to_an_earlier_deployment(
         unknown = await _fails(env, op_env, ROLLBACK)
         assert (unknown.code, unknown.message) == ("not_found", "Cloudflare knows no such deployment of the project.")
         api.answers.clear()
-        for error, code in ((httpx.ReadTimeout("slow"), "timeout"), (httpx.ConnectError("down"), "upstream_error")):
+        # a lost answer of the rollback request may hide a rollback Cloudflare made: no retry, which would report the
+        # target itself as the deployment before it; a connection that was never made is retried
+        for error, code, retryable in (
+            (httpx.ReadTimeout("slow"), "timeout", False),
+            (httpx.ConnectError("down"), "upstream_error", True),
+        ):
             api.raises["rollback"] = error
             failed = await _fails(env, op_env, ROLLBACK)
-            assert (failed.code, failed.retryable) == (code, True)
+            assert (failed.code, failed.retryable) == (code, retryable)
+            if not retryable:
+                assert failed.message == executors.UNANSWERED.format(action="roll back")
             api.raises.clear()
+        api.answers["rollback"] = (503, {"success": False, "errors": []})
+        assert (await _fails(env, op_env, ROLLBACK)).retryable is False
+        api.answers.clear()
         api.project = {"name": PROJECT}
         monkeypatch.setattr(api, "_deployment", lambda _stage: {"id": PREVIOUS})
         bare = await rollback(context(env, op_env, ROLLBACK))
@@ -715,6 +760,7 @@ def test_production_rolls_back_to_an_earlier_deployment(
             "ok",
             "not_found",
             "timeout",
+            "upstream_error",
             "upstream_error",
             "ok",
         ]

@@ -2429,14 +2429,16 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   `POST …/deployments/{id}/rollback`.
 - **Smoke test**: production at the first custom domain (else `<subdomain>`), a preview at its branch alias (else the
   deployment URL): `/` 2xx and the probe (`smoke_path`, else the first non-HTML asset of at most 5 MiB Cloudflare did not
-  hold before) with the deployed SHA-256, up to 12 tries 5 s apart, redirects followed, no credential. A failed smoke
-  test is reported, not an error.
+  hold before) with the deployed SHA-256, up to 12 tries 5 s apart, no credential. The site is the session's: a
+  redirect is followed only to `https` on the same host and at most 3 times (else its status is the answer), a body is
+  read up to 5 MiB (none of `/`), each try ends after 30 s. A failed smoke test is reported, not an error.
 - **Failures**: `400` → `params_invalid` with Cloudflare's message; `404` of the project or upload token / of the
   rollback → `not_found`; `401`/`403` → `upstream_error` naming the token's permission, but at `check-missing`,
   `upload` and `upsert-hashes` (the upload JWT, renewed 30 s before its `exp` and once after a `401`/`403`) a second
   refusal → retryable `upstream_error` naming the upload token; `429`/`5xx`, no answer and a timeout →
-  `upstream_error`/`timeout`, retryable only before the deployment exists (afterwards the message names the
-  deployment); a file that changed on the device during the upload → retryable `upstream_error`; a failed stage →
+  `upstream_error`/`timeout`, retryable only before the create (or rollback) request left the device or when its
+  connection was never made - a lost answer to it may hide a deployment, so it says to check the deployments first,
+  and a `429` was not carried out; after the deployment exists the message names it; a file that changed on the device during the upload → retryable `upstream_error`; a failed stage →
   `upstream_error` naming the production deployment that still serves; not finished after 120 s → `upstream_error`
   saying it may still go live, with the way back. Messages pass as printable ASCII with the token and the account ID
   replaced by `[hidden]` (`credentials.released.scrubbed`); the client replaces the upload JWT in its own refusals.

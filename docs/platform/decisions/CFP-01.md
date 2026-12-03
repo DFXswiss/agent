@@ -23,14 +23,19 @@ Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through
    history itself.
 7. **A failed smoke test is no failed operation.** The deployment exists either way; the answer says what the real
    address served, and the session decides on the rollback.
-8. **No retry after the deployment exists.** A retryable failure before `POST .../deployments` is retried by the
-   pipeline; after it, a retry would deploy twice, so it fails with the deployment's ID in the message.
-9. **Migration number.** The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); develop ended at
-   0074 when this was written, so the kind's migration is 0075 rather than the 0079 named in the order. The runner needs
-   no migration.
-10. **One check for released credentials.** `dfx.debug` and the Pages operations ask the same question: may the task
+8. **No retry once the create request left the device.** A retryable failure before `POST .../deployments` is retried
+   by the pipeline; once that request is sent, a lost answer may hide a deployment Cloudflare made, and a retry would
+   deploy twice and name the first one as the way back - so it fails and says to check the deployments (a connection
+   that was never made and a `429` stay retryable). The rollback request follows the same rule.
+9. **The smoke test does not trust the site.** The deployed site is the session's: the device follows a redirect only
+   to `https` on the same host, reads a bounded body and ends each try after a deadline, so a site cannot point the
+   device at its own network or keep it busy.
+10. **Migration number.** The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); develop ended
+    at 0074 when this was written, so the kind's migration is 0075 rather than the 0079 named in the order. The runner
+    needs no migration.
+11. **One check for released credentials.** `dfx.debug` and the Pages operations ask the same question: may the task
     owner's sealed, released credential serve this operation in this workgroup? `agent_runner.credentials.released`
     answers it once (`open_released`, with the kind's own refusal texts) and passes a message of the outside service
     on without secrets (`scrubbed`); `dfxdebug.access` and `cfpages.access` keep only their own rules.
-11. **`agents.md`.** The guide (`src/agent_platform/guide.md`, served as `/agents.md`, ADR-492) and the harness rules
+12. **`agents.md`.** The guide (`src/agent_platform/guide.md`, served as `/agents.md`, ADR-492) and the harness rules
     describe the credential and both operations.
