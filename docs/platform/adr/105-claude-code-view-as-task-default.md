@@ -176,7 +176,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   while it runs). Drawing both needs the guest to journal them (`agent_guest/transcript.py`), a change of the guest, its
   journal contract and the golden image; on 2026-12-02 the owner was asked whether to make it in this change (option
   A) or keep this change to the web client (option B). That decision is open; until then B holds, and both stay a
-  deviation from the acceptance of this addendum. Further: code in a diff or an answer is not syntax-coloured; the
+  deviation from the acceptance of this addendum. Claude Code's own subagent call (`Agent`) shows "Backgrounded agent
+  …" below its head and later "Agent "…" finished"; the tab shows the head and the call's result below it, the one
+  thing the guest journals of the call (`session.tool`), as the fixture's section `agent` records. Further: code in a
+  diff or an answer is not syntax-coloured; the
   spinner's verb is "Working" and its tokens are not known; the status line leaves out "(shift+tab to cycle)", which
   does nothing in the browser, and adds "ctrl+o to expand" as a line button, because a touch screen has no Ctrl+O and the
   detailed transcript holds the hook decisions; the secondary colour
