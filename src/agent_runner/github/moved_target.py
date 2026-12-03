@@ -9,7 +9,7 @@ every move and went idle with "develop moved again, merged, not tested". The ses
 **Which sessions** (`run_once`, in the branch keeper's tick, `keeper.TICK_S`): the main sessions of the tasks with a
 pull request they opened on this device (`CANDIDATES`: the keeper's candidates and also pull requests from a fork).
 A turn end is named by the ID of the session's last assistant message. Its check is stored in `runner.moved_target`
-(runner migration `0058_moved_target`) and is final once its outcome is known - no excuse, legitimate, a conflict,
+(runner migration `0059_moved_target`) and is final once its outcome is known - no excuse, legitimate, a conflict,
 nothing to work on, answered or exhausted - so a turn end is counted and answered once, also over a restart of the
 daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
 is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again. A

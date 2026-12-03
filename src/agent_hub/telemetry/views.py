@@ -37,6 +37,7 @@ VIEWS = (
     "audit",
     "settings",
     "platform-invites",
+    "platform-fleet",
     "security",
     "invite",
     "login",

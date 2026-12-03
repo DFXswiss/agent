@@ -7,7 +7,7 @@ import json
 from typing import Any
 from uuid import UUID
 
-from agent_hub.monitoring import stream
+from agent_hub.monitoring import read, stream
 from agent_hub.monitoring.stream import FRAME_BYTES, frames_of, publish_metrics
 from agent_hub.stream.bus import NOTIFY_LIMIT, encode
 from agent_hub.stream.publish import MemoryPublisher, Published
@@ -66,6 +66,43 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
         if sample["entity_id"] == watch.own.id and str(item.audience.id) == mine.id
     )
     assert own["sample"]["cpu_ratio"] == 2.5
+
+
+MEMORY = {
+    "guest_mem_total_bytes": 8 * 2**30,
+    "guest_mem_available_bytes": 2**30,
+    "mem_reserve_bytes": 820 * 2**20,
+    "swap_total_bytes": 0,
+    "mem_psi_some_avg10": 0.5,
+    "mem_psi_some_avg60": 0.25,
+    "mem_psi_full_avg10": None,
+    "mem_psi_full_avg60": None,
+    "oom_kills": 1,
+    "mem_state": "full",
+    "mem_alarms": ["reserve", "pressure"],
+}
+
+
+def test_frames_and_the_overview_carry_the_memory_inside_a_vm(watch: Watch, published: MemoryPublisher) -> None:
+    """08-monitoring.md section 1.1: a VM sample with the memory inside carries it in the live frame (checked against
+    the frame contract) and in the overview's `latest`; a sample without it carries none of its fields."""
+    inside = watch.vm(watch.own, watch.mine.default_wg)
+    plain = watch.vm(watch.own, watch.mine.default_wg)
+    watch.sample("vm", inside, watch.own, memory=MEMORY)
+    watch.sample("vm", plain, watch.own)
+    publish_metrics(watch.hub.app.state.hub)
+    found = {
+        sample["entity_id"]: sample["sample"]
+        for item in metrics(published)
+        for sample in item.data["samples"]
+        if sample["entity_kind"] == "vm"
+    }
+    assert {key: found[inside][key] for key in MEMORY} == MEMORY
+    assert not set(MEMORY) & set(found[plain])
+    with watch.hub.pool.connection() as connection:
+        latest = read.latest_samples(connection, "vm", [inside, plain])
+    assert {key: latest[inside][key] for key in MEMORY} == MEMORY
+    assert not set(MEMORY) & set(latest[plain])
 
 
 def test_the_stream_filter_lets_a_member_see_only_readable_frames(watch: Watch, published: MemoryPublisher) -> None:

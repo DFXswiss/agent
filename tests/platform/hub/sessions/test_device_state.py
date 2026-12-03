@@ -196,6 +196,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},
             "prompt_queue": {"via_agent": [], "withdrawn": []},
+            "restore_reports": True,
         }
 
 

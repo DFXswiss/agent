@@ -1,0 +1,58 @@
+// Platform overview of devices and VMs (06-web.md section 7.6) against the real hub: the route and the header link exist
+// only for platform admins (the verified platform log grants `operator` or `inviter`); the hub refuses everybody else.
+// An admin sees every device of the platform – also those of orgs the admin is not a member of, which other specs of
+// the suite enroll in parallel – and per device its VMs in groups; names of foreign orgs never appear, only IDs with
+// "private" or "Team".
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures/test.ts';
+import { addAuthenticator } from './helpers/authenticator.ts';
+import { onboard } from './helpers/onboard.ts';
+import { appendPlatform } from './helpers/platform.ts';
+import { PageUser } from './helpers/user.ts';
+
+/** Opens `path` with a reload (the identity is locked again and unlocks with the passkey). */
+async function visit(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await page.getByTestId('login.submit').click();
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
+test('a platform admin sees every device and its VMs, nobody else does', async ({ page, baseURL }) => {
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL!, name: 'Ada Lovelace' });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  // without a platform role: no link, the route is not available, the hub refuses
+  await expect(page.getByTestId('shell.settings')).toBeVisible();
+  await expect(page.getByTestId('shell.platform-fleet')).toHaveCount(0);
+  await visit(page, '/platform/fleet');
+  await expect(page.getByTestId('platform-fleet.forbidden')).toBeVisible();
+  await expect(user.request('GET', '/v1/platform/fleet')).rejects.toThrow(/403/);
+
+  // the operator grants `operator`; the next sign-in verifies it from the platform log
+  await appendPlatform(baseURL!, [{ type: 'role_grant', subject: user.userId, role: 'operator' }]);
+  await visit(page, '/platform/fleet');
+  await expect(page.getByTestId('shell.platform-fleet')).toBeVisible();
+  await expect(page.getByTestId('platform-fleet.screen')).toBeVisible();
+  await expect(page.getByTestId('platform-fleet.live')).toBeVisible();
+  await expect(page.getByTestId('platform-fleet.summary').or(page.getByTestId('platform-fleet.error'))).toBeVisible();
+  await expect(page.getByTestId('platform-fleet.error')).toHaveCount(0);
+  const fleet = (await user.request('GET', '/v1/platform/fleet')) as {
+    devices: { device_id: string; org_ids: string[] }[];
+    vms: { vm_id: string; device_id: string }[];
+    orgs: { org_id: string; private: boolean }[];
+  };
+  // the hub sends IDs and values only, never a name
+  expect(JSON.stringify(fleet)).not.toMatch(/"(name|label|title)"/);
+  // other specs enroll and remove devices in parallel: the list or the empty note, whichever the read found
+  await expect(page.getByTestId('platform-fleet.devices').or(page.getByTestId('platform-fleet.empty'))).toBeVisible();
+  const shown = page.getByTestId('platform-fleet.device');
+  if ((await shown.count()) > 0) {
+    // every device has the six groups of VMs
+    await expect(shown.first().getByTestId('platform-fleet.group')).toHaveCount(6);
+    const foreign = fleet.orgs.find((item) => item.org_id !== ada.org);
+    const label = page.locator(`[data-testid="platform-fleet.org"][data-org="${foreign?.org_id ?? ''}"]`).first();
+    if (foreign !== undefined && (await label.count()) > 0) {
+      await expect(label).toHaveAttribute('data-kind', /^(private|team|private-of)$/);
+    }
+  }
+});
