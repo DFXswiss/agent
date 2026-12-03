@@ -213,6 +213,9 @@ class Pairing:
             raise PlatformError("invalid_argument") from None
         self.reason = reason
         """The reason of `--replace` (`guard_existing`): on the confirming page and in `replacements.jsonl`."""
+        self.replacing = home.stored_agent() if reason is not None else None
+        """The agent stored here when this pairing started with a reason: the only one it may journal as replaced
+        once a `key_revoked` deleted that state before this pairing stored its own (`Home.replace_state`)."""
         try:
             agent_crypto.check_label({"name": name, "host": host})
             if message is not None:
@@ -277,8 +280,9 @@ class Pairing:
             raise PlatformError("state_damaged") from None
         pairing.pairing_id = str(pending["pairing_id"])
         pairing.agent = agent
-        reason = pending.get("reason")
+        reason, replacing = pending.get("reason"), pending.get("replacing")
         pairing.reason = reason if isinstance(reason, str) else None
+        pairing.replacing = replacing if isinstance(replacing, str) and pairing.reason is not None else None
         pairing.config_root = pending.get("platform_root_key")
         pairing.expires_at = str(pending.get("expires_at"))
         return pairing
@@ -398,7 +402,7 @@ class Pairing:
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
         # never silent (ADR-082 section 9.14): journaled with the reason (or that one completed meanwhile) first
-        self.home.replace_state(self.pairing_id, self.reason)
+        self.home.replace_state(self.pairing_id, self.reason, self.replacing)
         where = self.home.store_keys(self.pairing_id, self.agent)
         self.home.save(
             {

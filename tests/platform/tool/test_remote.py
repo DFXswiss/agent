@@ -180,7 +180,7 @@ def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool
     for extra in (["--replace"], ["--reason", "x"]):
         assert wait(tool, *extra)[1]["error"] == "invalid_argument", extra
     start(tool, hub, "--replace", "--reason", "moved to the server")
-    assert pending(tool)["reason"] == "moved to the server"
+    assert (pending(tool)["reason"], pending(tool)["replacing"]) == ("moved to the server", first["agent_id"])
     assert pending(tool)["key_store"] == "file"
     assert stat.S_IMODE((tool.home / "pending.key").stat().st_mode) == 0o600
     # the paired state stays in place while the pairing is pending

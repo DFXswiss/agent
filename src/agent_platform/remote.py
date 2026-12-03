@@ -111,6 +111,7 @@ def _begin(home: Home, pairing: Pairing, replace: bool, extra: Mapping[str, Any]
             "expires_at": pairing.expires_at,
             "label": {"name": pairing.name, "host": pairing.host},
             "key_store": where,
+            "replacing": pairing.replacing,  # the agent stored here at the start (`Home.replace_state`)
             **extra,
         }
     )

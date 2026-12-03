@@ -380,6 +380,15 @@ def test_parse_form() -> None:
     assert pairing.parse_form(b"p", pairing_id) is None
 
 
+def test_a_pairing_with_a_reason_remembers_the_agent_stored_when_it_started(tmp_path: Path) -> None:
+    """`Pairing.replacing` (ADR-082 section 9.14): the only agent the pairing may later journal as replaced."""
+    home = Home(tmp_path / "h", "/nonexistent", False)
+    assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h", reason="new key").replacing is None
+    home.save({"agent_id": "a1", "key_store": "file"})
+    assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h").replacing is None
+    assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h", reason="new key").replacing == "a1"
+
+
 def test_listener_binds_loopback_only(tmp_path: Path) -> None:
     home = Home(tmp_path / "h", "/nonexistent", False)
     pair = pairing.Pairing(home, "http://127.0.0.1:1", "n", "h")

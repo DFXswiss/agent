@@ -260,23 +260,32 @@ class Home:
     def replacements_file(self) -> Path:
         return self.path / REPLACEMENTS_FILE
 
-    def replace_state(self, agent_id: str, reason: str | None) -> None:
+    def stored_agent(self) -> str | None:
+        """The agent of the state stored here (None when nothing is paired or the state is unsound)."""
+        try:
+            agent = self.load().get("agent_id")
+        except PlatformError:
+            return None
+        return agent if isinstance(agent, str) else None
+
+    def replace_state(self, agent_id: str, reason: str | None, replacing: str | None = None) -> None:
         """Right before the state of the new pairing `agent_id` is stored (ADR-082 section 9.14). Nothing paired here:
         nothing to do. Otherwise the replacement is journaled first (`note_replacement`) and only then are the previous
         private keys deleted, so no failure after it loses the line. A pairing started without `--replace` finds a
         stored pairing here only when another one completed on this computer while it waited (a parallel `pair` or
         `register`): the person has confirmed it in the browser by then and the hub has replaced the stored agent
         already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`. Nothing paired
-        here any more although a replacement was asked for with a reason, and the newest line is the one `revoked_state`
-        wrote without a new agent (a command met `key_revoked` after the person confirmed): the reason is journaled all
-        the same, once, naming that revoked agent. A first pairing (also of a session) journals nothing."""
+        here any more although the pairing started with a reason while agent `replacing` was stored here, and the
+        newest line is the one `revoked_state` wrote for that agent without a new agent (a command met `key_revoked`
+        after the person confirmed): the reason is journaled all the same, once, naming that agent. Any other pairing
+        that finds nothing paired - a first one, one of a session, one started after the agent went - journals
+        nothing, since it replaced nobody here."""
         try:
             previous = self.load()
         except PlatformError as error:
             if error.code == "not_paired":
-                revoked = self._revoked_without_successor()
-                if reason is not None and revoked is not None:
-                    self.note_replacement({"agent_id": revoked}, agent_id, reason)
+                if reason is not None and replacing is not None and self._revoked_without_successor() == replacing:
+                    self.note_replacement({"agent_id": replacing}, agent_id, reason)
                 return
             previous = {}  # damaged: its keys cannot be named
         self.note_replacement(previous, agent_id, PARALLEL_REASON if reason is None else reason)

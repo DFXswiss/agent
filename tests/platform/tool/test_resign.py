@@ -291,19 +291,23 @@ def test_a_revoked_state_is_journaled_and_only_the_pairing_that_stores_its_state
     """`Home.revoked_state` (ADR-082 section 9.14): the hub revokes the stored agent once the person confirms a new
     pairing - and on a Disconnect - and a command may meet `key_revoked` before a pairing stores its state. Every
     deletion of a revoked state is journaled before it goes, without a new agent: a pending pairing may never be
-    confirmed. The pairing that then stores its state with a reason names itself and that reason, once."""
+    confirmed. The pairing that then stores its state with a reason names itself and that reason, once - and only for
+    the agent stored here when it started."""
     home = Home(tmp_path / "state", "security", False)
     home.save({"agent_id": "a1", "key_store": "file"})
-    home.save_pending({"pairing_id": "a2", "kind": "pair", "reason": "new key"})
+    assert home.stored_agent() == "a1"
+    home.save_pending({"pairing_id": "a2", "kind": "pair", "reason": "new key", "replacing": "a1"})
     home.revoked_state({"agent_id": "a1", "key_store": "file"})
-    assert not home.state_file.exists()
-    home.replace_state("a2", "new key")  # `pair --wait` stores it: it names itself and its reason
-    home.replace_state("a2", "new key")  # once
+    assert (home.stored_agent(), home.state_file.exists()) == (None, False)
+    home.replace_state("a2", "new key", "a1")  # `pair --wait` stores it: it names itself and its reason
+    home.replace_state("a2", "new key", "a1")  # once
     home.save({"agent_id": "a2", "key_store": "file"})
-    home.save_pending({"pairing_id": "a3", "kind": "pair", "reason": "new laptop"})  # never confirmed
-    home.revoked_state({"agent_id": "a2", "key_store": "file"})  # a Disconnect: a3 is named nowhere
-    home.replace_state("a4", None)  # nothing paired and no reason: nothing to journal
-    home.replace_state("a4", "again")  # a loopback pairing whose old state went meanwhile journals its reason
+    home.save_pending({"pairing_id": "a3", "kind": "pair", "reason": "new laptop", "replacing": "a2"})
+    home.revoked_state({"agent_id": "a2", "key_store": "file"})  # a Disconnect: a3, never confirmed, is named nowhere
+    home.replace_state("a4", None, "a2")  # nothing paired and no reason: nothing to journal
+    home.replace_state("a4", "new setup")  # started after a2 went (`--replace` on a computer not paired): nothing
+    home.replace_state("a4", "new setup", "a9")  # started while another agent was stored: nothing
+    home.replace_state("a4", "again", "a2")  # a loopback pairing started while a2 was stored journals its reason
     home.save({"agent_id": "a4", "key_store": "file"})
     home.revoked_state({"agent_id": "a4", "key_store": "file"})
     lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
@@ -315,6 +319,8 @@ def test_a_revoked_state_is_journaled_and_only_the_pairing_that_stores_its_state
         ("a4", None, REVOKED_REASON),
     ]
     assert home.replaced_here() == frozenset({"a1", "a2", "a4"})
+    home.state_file.write_text("{damaged")
+    assert home.stored_agent() is None
 
 
 def test_the_journal_is_checked_like_every_file_of_the_state_directory(tmp_path: Path) -> None:
@@ -358,7 +364,7 @@ def test_a_pairing_without_a_revoked_state_before_it_journals_nothing(tmp_path: 
         home.ensure_dir()
         home.replacements_file.write_text(journal)
         home.replacements_file.chmod(0o600)
-    home.replace_state("s1", "a session pairing")
+    home.replace_state("s1", "a reason", "a1")
     after = home.replacements_file.read_text() if home.replacements_file.exists() else None
     assert after == journal
 
