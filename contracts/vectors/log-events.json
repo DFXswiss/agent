@@ -4320,6 +4320,34 @@
           "ref": "empty",
           "session": "empty",
           "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "rules.org",
+        "right": "org_admin",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "empty",
+          "session": "empty",
+          "task": "empty",
+          "wg": "scope_id"
+        },
+        "kind": "rules.workgroup",
+        "right": "wg_write",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "empty",
+          "session": "empty",
+          "task": "empty",
           "wg": "scope_id"
         },
         "kind": "support.info",

@@ -549,6 +549,8 @@
         "whiteboard.edit",
         "whiteboard.delete",
         "settings.workgroup",
+        "rules.org",
+        "rules.workgroup",
         "support.info",
         "task.meta",
         "task.agent_name",
@@ -570,6 +572,19 @@
         "browser.state",
         "mac.state"
       ]
+    },
+    "rules_text": {
+      "type": "string",
+      "description": "Markdown rules text of a level (ADR-478 sections 2, 3 and 5): at most 20 000 characters, no NUL, and no line (lines end at LF or CR) that starts with '# Level ', the reserved headings of the harness file; may be empty",
+      "pattern": "^(?:[^#\u0000\n\r][^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)?(?:[\n\r](?:[^#\u0000\n\r][^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)?)*$",
+      "maxLength": 20000
+    },
+    "rules_text_set": {
+      "type": "string",
+      "description": "rules_text with at least one character that is not a space, tab or line break: 1 to 20 000 characters, no NUL, no line that starts with '# Level ' (ADR-344, ADR-478 section 3)",
+      "pattern": "^(?:[\t ]*[\n\r])*(?:[\t ]*[^#\u0000\n\r\t ][^\u0000\n\r]*|[\t ]+#[^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)(?:[\n\r](?:[^#\u0000\n\r][^\u0000\n\r]*|#(?:[^ \u0000\n\r][^\u0000\n\r]*| (?:[^L\u0000\n\r][^\u0000\n\r]*|L(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^v\u0000\n\r][^\u0000\n\r]*|v(?:[^e\u0000\n\r][^\u0000\n\r]*|e(?:[^l\u0000\n\r][^\u0000\n\r]*|l(?:[^ \u0000\n\r][^\u0000\n\r]*)?)?)?)?)?)?)?)?)*$",
+      "minLength": 1,
+      "maxLength": 20000
     },
     "credential_kind": {
       "type": "string",
@@ -1006,6 +1021,8 @@
             "whiteboard.edit",
             "whiteboard.delete",
             "settings.workgroup",
+            "rules.org",
+            "rules.workgroup",
             "support.info",
             "task.meta",
             "task.agent_name",
