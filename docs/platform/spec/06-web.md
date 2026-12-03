@@ -1457,8 +1457,8 @@ tab, paste the code); "Name and note", "Use" (only measure, for sessions of the 
 pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
 not verify). A record that does not verify says "Nicht prüfbar" with its code and the error catalog's text of it and
-offers only "Remove"; one whose author the logs do not name while a log of the user's organizations or the platform
-log is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082 §9.14). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
+offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
+log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082 §9.14). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
 further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
