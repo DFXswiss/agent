@@ -614,7 +614,7 @@ def test_a_suggestion_after_a_merge_lies_above_the_ids_the_keeper_gave() -> None
     assert f"give it the ID {later + 3}" in merged
 
 
-def test_the_first_new_id_lies_above_every_id_of_the_other_pull_requests() -> None:
+def test_new_ids_skip_the_ids_of_the_other_pull_requests() -> None:
     """The keeper sees all open pull requests: a restamp never takes an ID one of them has, also one that shares no ID
     with the branch (#6), but an unrelated far-future ID (#8, a typo) does not pull the new IDs along; and IDs that
     would not fit 14 digits are not given at all."""
