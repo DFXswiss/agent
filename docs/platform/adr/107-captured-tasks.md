@@ -206,8 +206,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
    rows `assignee` and `wg` leave. With `assignee=all` and no `wg` both answer as today.
 4. **Pull requests follow their task.** A pull request is the responsibility of the assignee of the task it is linked
    to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`me`, `all`, a user ID, `none`) with the same default (a
-   join with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing else. A
-   lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
+   join with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing
+   else. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
@@ -243,24 +243,34 @@ accepted this reading with the addendum; one setting turns it (point 3).
    - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a sealed
      body `{title, draft, head, head_sha}`; merged or closed is the existing `outcome`/`outcome_at`
      (`0058_task_completion`). It also gains, in clear like every time at the hub, `pushed_at` (time of the last push
-     to the head branch) and `facts_at` (time of the operation the facts come from), and `facts_session_id` (the
-     session whose operation wrote them). The runner writes them with `POST /v1/device/pr-links/facts {session_id,
-     epoch, tag, facts, facts_at, pushed_at?}` after each succeeded operation of the platform that changes them:
-     `github.create_pull_request` (title, draft, head), `github.update_pull_request` (title, draft), `github.push`,
-     `github.rebase` and a merge commit pushed to the head branch (head SHA, `pushed_at`). `facts_at` and `pushed_at`
-     are the end of that operation as the runner journaled it, never the hub's time of arrival. The runner works
+     to the head branch), `facts_at` (time of the operation the facts come from), `facts_op_id` (that operation's ID)
+     and `facts_session_id` (the session whose operation wrote them). The runner writes them with
+     `POST /v1/device/pr-links/facts {session_id, epoch, tag, facts, facts_at, facts_op_id, pushed_at?}` after each
+     succeeded operation of the platform that changes them: `github.create_pull_request`,
+     `github.update_pull_request`, `github.push`, `github.rebase` and a merge commit pushed to the head branch. Since
+     `facts` is one body that each write replaces and these operations know only part of it, the runner then reads the
+     pull request once from GitHub (title, draft, head, head SHA; one read per platform operation, never per listed
+     pull request) and always writes the whole body; while that read fails the item stays in the journal and is tried
+     again. `pushed_at` is set by `github.push`, `github.rebase` and a pushed merge commit. `facts_at` and `pushed_at`
+     are the end of the operation as the runner journaled it, never the hub's time of arrival. The runner works
      through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after a restart.
-     The hub keeps a write only when its `facts_at` is newer than the stored one and refuses an older or equal one as
-     a replay (`pushed_at` only moves forward), so a replay of the journal never overwrites newer facts.
+     The hub orders writes by `(facts_at, facts_op_id)` (UUIDv7, so two operations ending in the same millisecond
+     still have an order): it stores a write that is newer than the stored one, and answers an older or equal one
+     `200` with `"replayed": true` without changing anything, so the runner takes it as done and a replay of the
+     journal never overwrites newer facts (`pushed_at` only moves forward).
    - **How `facts` is sealed (new 04-crypto.md section 4.11b, written by the implementing pull request).** Key
      `k_body` of the link's epoch as in section 4.11a, with its own label so that a facts body can never stand for the
-     link body or the other way round: plaintext = `canonical({"draft":b,"head":"<branch>","head_sha":"<40 hex>",
-     "title":"<title>"})`, the title cut to 256 UTF-8 bytes at a character boundary, padded with zero bytes to 1024
-     bytes so that the lengths of title and branch do not show; `facts = b64u(nonce12‖AES-256-GCM(k_body, padded,
-     AAD))` with `AAD = P‖"pr-link-facts\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin‖"\0"‖facts_at`
-     (`origin` = `device:<facts_session_id>`, `facts_at` as stored). A reader refuses another length, a body that does
-     not open, padding that is not zero bytes or a plaintext that is not exactly that canonical form, and shows the
-     fields as unknown; so a hub can neither move facts to another link nor present older facts as newer.
+     link body or the other way round: plaintext = body JSON (section 1: UTF-8, sorted keys, non-ASCII allowed) of
+     `{"draft":b,"head":"<branch>"|null,"head_sha":"<40 hex>","title":"<title>"}`, padded with zero bytes to 1024
+     bytes so that the lengths of title and branch do not show. The body must fit: a branch name longer than 255 UTF-8
+     bytes is recorded as `null`, and the runner shortens the title at a character boundary until the encoded body
+     fits in 1024 bytes (with a branch of at most 255 bytes a title of several hundred bytes still fits).
+     `facts = b64u(nonce12‖AES-256-GCM(k_body, padded, AAD))` with
+     `AAD = P‖"pr-link-facts\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin‖"\0"‖facts_at‖"\0"‖facts_op_id`
+     (`origin` = `device:<facts_session_id>`, `facts_at` and `facts_op_id` as stored). A reader refuses another
+     length, a body that does not open, padding that is not zero bytes or a plaintext that is not exactly that body
+     JSON with these four keys, and shows the fields as unknown; so a hub can neither move facts to another link nor
+     present older facts as newer.
      Implementations `seal_pr_facts`/`open_pr_facts` in `agent_hub.crypto.context` and its runner copy and
      `sealPrFacts`/`openPrFacts` in `web/src/core/crypto/context.ts`, with vectors `pr_link_facts` and `pr_facts_*`
      negatives in `contracts/vectors/context.json`.
@@ -277,8 +287,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
      keeps it by default. The existing `--no-status` stays accepted and changes nothing (it is the default now); the
      guide (`src/agent_platform/guide.md` and its copies) and `agent-parity.md` say so.
    - **Links without facts.** Links made before this change, or linked by a person with `pr link`, show the fields as
-     unknown until a platform operation touches them. Once per device, the runner fills them from the succeeded
-     operations still in its journal; `pr list --status` fills the rest from GitHub.
+     unknown until a platform operation touches them. Once per device, the runner fills them for the links of the
+     succeeded operations still in its journal (with the read from GitHub described above). `pr list --status` only
+     shows the live state it reads through a device and writes nothing back; the stored facts change only through the
+     runner's writes.
    - **Limit.** A push or edit made on GitHub directly, not through the platform, appears only with `--status`.
    - **Evidence.** A hub test with 500 links in 20 workgroups: one query with an index on `(wg_id, pushed_at DESC)`,
      answered in under one second. A CLI test answers `pr list` from one recorded hub answer per organization and
@@ -290,8 +302,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
 - Tasks created without a person before this change become the owner's. A task meant for "anyone" must now be
   created with `assignee_id: null`.
 - The counters of the start page follow the stored view (all by default).
-- The filters use IDs the hub already holds. New in clear at the hub are: `pushed_at`, `facts_at` and
-  `facts_session_id` of a link (times and an ID, like `outcome_at`), the stored view `task_view_assignee` and
+- The filters use IDs the hub already holds. New in clear at the hub are: `pushed_at`, `facts_at`, `facts_op_id` and
+  `facts_session_id` of a link (times and IDs, like `outcome_at`), the stored view `task_view_assignee` and
   `task_view_wgs` of a person (a code and workgroup IDs), and `for` on the device's task list (the user ID a session
   acts for). Title, draft, branch and head SHA stay sealed (`facts`). The implementing pull request adds these rows to
   the list of what the hub sees in plaintext (04-crypto.md section 7, ADR-046).
