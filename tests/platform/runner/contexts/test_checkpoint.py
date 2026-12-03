@@ -185,6 +185,37 @@ def test_export_failures_drop_or_postpone_the_request(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_an_export_that_fails_on_a_full_disk_says_so_and_its_drop_alerts(rig: Rig) -> None:
+    """ADR-541, the finding of 2026-12-03: on the full VMs the exports were refused `unavailable` and 27 checkpoints
+    were dropped within an hour after 8 attempts, without a word of the disk. Now the postponed line names the full
+    disk, and a drop for it writes an alert line; a disk with room adds nothing."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        ck.guest.cpu_usec, ck.guest.disk_free = {}, 0
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 503, "unavailable")
+        assert await worker.take(await due_now(ck, sid)) == "postponed"
+        assert any(
+            line.endswith(f"checkpoint_postponed session_id={sid} export_refused error=unavailable vm_disk=full"
+                          " disk_free_mib=0")
+            for line in ck.lines
+        )  # fmt: skip
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET next_at = NULL, attempts = %s", (MAX_ATTEMPTS - 1,))
+        ck.guest.fail["export_context"] = GuestUnreachable("context_export")
+        [due] = await due_rows(ck)
+        assert await worker.take(due) == "dropped"
+        assert any("checkpoint_dropped" in line and "export_failed error=guest_unreachable vm_disk=full" in line
+                   for line in ck.lines)  # fmt: skip
+        assert f"runner.alert checkpoint_dropped session_id={sid} reason=vm_disk_full" in ck.lines
+        ck.guest.disk_free = 10 * 1024**3  # room again: nothing about the disk
+        assert await worker.take(await due_now(ck, sid)) == "postponed"
+        assert ck.lines[-1].endswith("export_failed error=guest_unreachable")
+
+    run(rig, body)
+
+
 def test_unusable_sessions_and_archives_are_dropped(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)

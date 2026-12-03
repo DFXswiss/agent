@@ -291,6 +291,39 @@ async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
     return [SessionOnVm(**row) for row in rows]
 
 
+@dataclass(frozen=True)
+class SessionAt:
+    """Where a session is and how it stands (`vm.workspaces`, ADR-541)."""
+
+    id: str
+    depth: int
+    state: str
+    vm_id: str | None
+
+
+_SESSION_AT = "SELECT id::text AS id, depth, state, vm_id FROM runner.session"
+
+
+async def ended_on(db: Any, vm_id: str, *, after: datetime, before: datetime) -> list[SessionAt]:
+    """The sessions on the VM that ended (`stopped`, `failed`) at or after `after` and before `before`, oldest end
+    first."""
+    rows = await _rows(
+        db,
+        _SESSION_AT + " WHERE vm_id = %s AND state IN ('stopped', 'failed') AND ended_at >= %s AND ended_at < %s"
+        " ORDER BY ended_at, id",
+        (vm_id, after, before),
+    )
+    return [SessionAt(**row) for row in rows]
+
+
+async def sessions_at(db: Any, session_ids: Sequence[str]) -> dict[str, SessionAt]:
+    """The local rows of the sessions among `session_ids` (a session this runner does not know is left out)."""
+    if not session_ids:
+        return {}
+    rows = await _rows(db, _SESSION_AT + " WHERE id = ANY(%s::uuid[])", (list(session_ids),))
+    return {row["id"]: SessionAt(**row) for row in rows}
+
+
 async def task_active_on(db: Any, vm_id: str, task_id: str, other_than: str) -> bool:
     """Whether a session of the task other than `other_than` lives on the VM and may work there (neither ended nor
     suspended): a session placed for that task does not leave the VM without room (HOT-48)."""

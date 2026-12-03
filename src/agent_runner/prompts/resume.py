@@ -248,32 +248,31 @@ class Resumer:
             if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
             made.append(row.id)
-            await self._create(guest, session, request)
+            await self._create(guest, session, request, row)
             if moved:
                 async with env.transaction() as conn:
                     await records.update(conn, session.id, vm_id=row.id)
-            await self.starter._provision(guest, session.id, credential)
+            await self.starter._provision(guest, session.id, credential, row)
             async with env.transaction() as conn:
                 await records.update(conn, session.id, model_access=choice.access, model_id=choice.model_id)
         await env.vms.touch(row.id)
 
-    @staticmethod
-    async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> None:
+    async def _create(
+        self, guest: Any, session: LocalSession, request: Mapping[str, Any], row: vm_records.VmRow
+    ) -> None:
         """`POST /v1/sessions` of the resume. A session left `resuming` by an earlier attempt whose request the guest
         already took may be answered `id_conflict` (a name in the context changed meanwhile): the credential that
-        follows still starts it."""
+        follows still starts it. Any other refusal is `sandbox_failed`, or `vm_disk_full` while the VM's disk is
+        short (`Starter._refused`, ADR-541)."""
         try:
             answer = await guest.create_session(request)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
-        except GuestRefused as exc:
-            if exc.error == "id_conflict" and session.state == "resuming":
+        except GuestError as exc:
+            if isinstance(exc, GuestRefused) and exc.error == "id_conflict" and session.state == "resuming":
                 return
             details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
-            raise StartFailed("sandbox_failed", details) from None
-        except GuestError as exc:
-            details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
-            raise StartFailed("sandbox_failed", details) from None
+            raise await self.starter._refused(row, details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
 

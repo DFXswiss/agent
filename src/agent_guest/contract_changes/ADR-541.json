@@ -1,0 +1,7 @@
+{
+  "summary": "The guest removes the sandbox of a stopped, failed or suspended session on the runner's control action remove, and a session failure may be vm_disk_full (ADR-541).",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason",
+    "contracts/guest/session-control.request.json"
+  ]
+}

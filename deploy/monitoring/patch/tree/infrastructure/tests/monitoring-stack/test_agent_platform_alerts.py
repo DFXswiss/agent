@@ -45,6 +45,7 @@ UIDS = [
     "agent-runner-guest-memory-growing",
     "agent-runner-threads-high",
     "agent-runner-github-quota-low",
+    "agent-runner-vm-disk-low",
 ]
 
 

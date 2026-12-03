@@ -34,6 +34,10 @@ device time. Failures end the session `failed` with the reason of `session-failu
   log line and the chat's `session.status` event; a start that restored a checkpoint marks it (`sessions.events`), so
   the next start of the task goes without it (`contexts.restore`). The request is sent once more without the sender
   line only when the refusal names no field or one of the initial prompt (`without_speaker`);
+- the guest refused the sandbox or the credential while the VM's disk is short (measured right after the refusal,
+  `vm.room.disk_room`, ADR-541; the guest cannot write the sandbox): `vm_disk_full`, with the same `details` plus the
+  VM and its free disk (`sessions.failure.disk_details`) - on 2026-12-03 forty starts on a full VM all ended
+  `sandbox_failed`, which said nothing of the disk. The disk is noted for the placement (`VmManager.note_disk`);
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
 Any other error of a step (store, extension provider) fails the session with `agent_start_failed` - except a store that
@@ -74,6 +78,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import records as vm_records
+from agent_runner.vm import room
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
@@ -305,8 +310,8 @@ class Starter:
             self.observe(sid, "model")
             request = await self._request(desired, choice)
             guest_made[0] = True
-            await self._create(guest, request, row.id)
-            await self._provision(guest, sid, credential)
+            await self._create(guest, request, row)
+            await self._provision(guest, sid, credential, row)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -340,8 +345,8 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
-                await self._create(guest, await self._request(desired, choice), row.id)
-                await self._provision(guest, sid, credential)
+                await self._create(guest, await self._request(desired, choice), row)
+                await self._provision(guest, sid, credential, row)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             return False
@@ -479,7 +484,7 @@ class Starter:
             await amender.amend(env.context, session, request)
         return request
 
-    async def _create(self, guest: GuestClient, request: Mapping[str, Any], vm_id: str) -> None:
+    async def _create(self, guest: GuestClient, request: Mapping[str, Any], row: VmRow) -> None:
         try:
             try:
                 answer = await guest.create_session(request)
@@ -487,23 +492,38 @@ class Starter:
                 older = without_speaker(request, refused)
                 if older is None:
                     raise
-                await speaker.unsupported(self.env, vm_id, f"session_id={request['session_id']} channel=start")
+                await speaker.unsupported(self.env, row.id, f"session_id={request['session_id']} channel=start")
                 answer = await guest.create_session(older)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
             details = failure.guest_details("create_session", error, restore=failure.restored_object(request))
-            raise StartFailed("sandbox_failed", details) from None
+            raise await self._refused(row, details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
 
-    async def _provision(self, guest: GuestClient, session_id: str, credential: Mapping[str, Any]) -> None:
+    async def _provision(
+        self, guest: GuestClient, session_id: str, credential: Mapping[str, Any], row: VmRow
+    ) -> None:
         try:
             await guest.put_credential(session_id, credential)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
-            raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
+            raise await self._refused(row, failure.guest_details("credential", error)) from None
+
+    async def _refused(self, row: VmRow, details: dict[str, object]) -> StartFailed:
+        """The failure of a sandbox the guest refused: `vm_disk_full` when the VM's disk is short now (ADR-541: the
+        guest cannot write the sandbox; measured like the room check, `vm.room.disk_room`, and noted for the
+        placement), else `sandbox_failed` - both with the guest's `details`."""
+        metrics = await room.measure(self.env.client, row)
+        disk = None if metrics is None else room.disk_room(metrics)
+        if disk is None:
+            return StartFailed("sandbox_failed", details)
+        self.env.vms.note_disk(row.id, disk)
+        if not disk.short:
+            return StartFailed("sandbox_failed", details)
+        return StartFailed("vm_disk_full", failure.disk_details(details, row.id, disk))
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):

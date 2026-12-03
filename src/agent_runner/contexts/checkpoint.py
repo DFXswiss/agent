@@ -37,8 +37,12 @@ with a log line; an unreachable guest or a missing epoch key postpones it with b
 A refused archive (`ArchiveInvalid`) is dropped - among them `context_incomplete`, a conversation without a complete
 turn: nothing to save yet (the guest's export waits for a quiet transcript and refuses such a conversation itself,
 `state_conflict`; this check also holds against an older guest). A guest refusal `unavailable` (a passing fault of
-the guest) is postponed like an unreachable guest. What a drop means is stored (`store.drop_due`, HOT-24, ADR-093
-addendum): `nothing` for `state_conflict`/`context_incomplete` of a session that never had a checkpoint here (nothing
+the guest) is postponed like an unreachable guest. An export that is postponed while the VM's disk is short - the
+guest stages the archive on that disk and refuses with `unavailable` when it is full - names it on its line
+(`vm_disk=full disk_free_mib=`, ADR-541), and a drop of such an export also writes the alert line `runner.alert
+checkpoint_dropped session_id= reason=vm_disk_full`: on 2026-12-03 27 checkpoints were dropped on full VMs within one
+hour without a word of the disk. What a drop means is stored (`store.drop_due`, HOT-24, ADR-093 addendum): `nothing`
+for `state_conflict`/`context_incomplete` of a session that never had a checkpoint here (nothing
 to save: it holds no VM); `impossible` with the reason (`export_refused:not_found` - also a guest without the export
 route -, `export_refused:size_exceeded`) for a refusal that stays as long as the guest stays - the session is not made
 due again until it worked again; `dropped` for everything else (the session or its VM is gone, the attempts ran out,
@@ -89,6 +93,7 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
+from agent_runner.vm import room
 
 MAX_ATTEMPTS = 8
 BACKOFF_BASE_S = 5.0
@@ -147,6 +152,8 @@ IMPOSSIBLE_REFUSALS = frozenset({"not_found", "size_exceeded"})
 (both `not_found`), or the transcript is over its limit (it only grows). HOT-24."""
 RETRY_REFUSALS = frozenset({"unavailable"})
 """Guest refusals of a passing fault (a file that changed while it was read, an error of the handler): postponed."""
+DISK_FULL = "vm_disk=full"
+"""The mark of an export that failed while the VM's disk was short (`_disk`, ADR-541)."""
 
 
 def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool) -> _Stop:
@@ -290,11 +297,21 @@ class Checkpointer:
         except GuestRefused as refused:
             why = f"export_refused error={refused.error}"
             if refused.error in RETRY_REFUSALS:
-                raise _Stop(why, postpone=True) from None
+                raise _Stop(why + await self._disk(vm), postpone=True) from None
             first = await self._first(due)
             raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first) from None
         except GuestError as failed:
-            raise _Stop(f"export_failed error={failed.code}", postpone=True) from None
+            raise _Stop(f"export_failed error={failed.code}" + await self._disk(vm), postpone=True) from None
+
+    async def _disk(self, vm: Any) -> str:
+        """` vm_disk=full disk_free_mib=<n>` when the VM's disk is short now (ADR-541: the guest stages the archive on
+        that disk, and a full one refuses it as `unavailable`), else empty - so a checkpoint postponed or dropped for a
+        full disk says so."""
+        metrics = await room.measure(self.env.sessions.client, vm)
+        disk = None if metrics is None else room.disk_room(metrics)
+        if disk is None or not disk.short:
+            return ""
+        return f" {DISK_FULL} disk_free_mib={disk.free_mib}"
 
     def _seal(self, session: records.LocalSession, key: tuple[int, bytes], tar: Path) -> StoredObject:
         """Compress, seal and cache the archive (runs in a worker thread)."""
@@ -356,6 +373,9 @@ class Checkpointer:
                 conn, due.session_id, due_at=due.due_at, at=self.env.now(), outcome=outcome, reason=reason
             )
         self.env.line(f"checkpoint_dropped session_id={due.session_id} {why} outcome={outcome}")
+        if DISK_FULL in why.split():
+            # given up for a full disk (ADR-541): the operator learns of it, not only the contexts log
+            self.env.sessions.log(f"runner.alert checkpoint_dropped session_id={due.session_id} reason=vm_disk_full")
         return "dropped"
 
     async def _first(self, due: DueSession) -> bool:

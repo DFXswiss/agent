@@ -535,7 +535,7 @@ point 9).
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
   [code=]` - the chosen VM, its size, the room measured there, the VMs passed over with their result
-  (`<vm_id>:full|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
+  (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
   when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
   names which), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
@@ -544,7 +544,7 @@ point 9).
   (`reason=preferred fits=no|unknown`) names why (`stay=`, §3.3.1), and the runner writes the alert line
   `runner.alert vm_placed_full vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
-  `unmeasured`, `size`, `golden`, `cordoned`; 08-monitoring.md §3).
+  `unmeasured`, `size`, `golden`, `cordoned`, `disk`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
 
@@ -552,12 +552,21 @@ Before a **new task** (a main session without a preferred VM) is placed on a run
 through its guest (`GET /v1/metrics`, the answer the monitoring samples, 08-monitoring.md §2; at most 2 s, `vm.room`).
 The unit is the **task** - its main session and its subagents on that VM, grouped by `runner.session.task_id` -,
 because subagents start on the VM of their parent while it has room. The new task fits while one more task as large as the largest task on the VM
-now still fits - **both** hold:
+now still fits - **all three** hold:
 
 | Resource | Rule | Threshold and why |
 |---|---|---|
 | RAM | `MemAvailable` of the VM − what the largest task uses ≥ 10 % of the VM's RAM | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The 10 % stay for the guest itself (guest API, journald, page cache) and short peaks; below it the guest's OOM killer would end a running session, which must never happen. |
 | CPU | (1-minute load of the VM + the largest task's share) / its **own** vCPUs (`runner.vm.cpus`) ≤ `VM_LOAD_MAX_PERCENT` (default 85 %) | The guest reports no CPU rate per session, so the load is shared evenly over the open sessions and the largest task's share is that per-session load times its sessions. At a load per vCPU of 1.0 processes wait for a CPU and every tool call gets slower; 85 % after one more such task keeps about one vCPU in seven free for bursts (a build, a test run). The finding of 2026-11-27 - 11 sessions, load 4.3 on 4 vCPUs = 108 % already before, tool calls timing out - is full by this rule; the 1-minute load smooths single spikes. |
+| Disk (ADR-541) | free disk of the guest's root file system (`disk_total_bytes − disk_used_bytes` of the same answer; `/srv/sessions` lies on it) ≥ 2 GiB + 5 % of the file system (`vm.room.disk_need_mib`) | 2 GiB (`DISK_SESSION_MIB`) for one more session's workspace (300-560 MB measured on 2026-12-03) and the staging of one checkpoint export or restore, which the guest writes in part files on that disk; 5 % (`DISK_ROOT_SHARE`) are the ext4 blocks reserved for root that the guest reports as free but a session user cannot write. On a 19 GiB disk: 3021 MiB, about 84 % used. The finding of 2026-12-03 - a VM at 100 % with 4.9 GB of RAM free, every start `sandbox_failed` - is full by this rule; the VM is passed over as `disk` (`passed_over=<vm>:disk`, `disk_free_mib= disk_need_mib=` in `runner.vm.session_room`). A VM that cannot be measured has no room, its disk unknown like its memory. |
+
+**A stopped VM with a short disk** (ADR-541). The disk last measured is noted per VM (every room check, a failed start,
+and the metrics task, which measures every running VM each round, §14). A stopped VM whose disk was short is not
+restarted for a new task: step 3 of §3.3 replaces it by a new VM when its sessions may move (the golden switch's rule,
+§3.6; log `vm.disk_replaced`), else passes it over as `disk` and leaves it for its own sessions; a session that prefers
+it leaves it like a closed VM ("Closed VMs" below) unless it is tied there. That is the way out for a full VM the runner
+cannot clean (§6.3 "Workspaces"): it takes no new session, stops when idle and is replaced. The noted disk lives in the
+daemon's memory; after a restart the next measurement brings it back.
 
 **Sessions placed but not started yet.** The placement names the VM of a session (`records.assign_session`) under
 the workgroup lock, long before the guest starts it and reports it in `GET /v1/metrics`. Each session of the VM that
@@ -1398,11 +1407,24 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile. The next prompt of a suspended one, or one that
   already waits, resumes it like any suspended session (its VM is started again, `--resume`).
-- Task closed → all sessions `stopping` → `stopped`; directories kept 7 days, then deleted by control.
+- Task closed → all sessions `stopping` → `stopped`; directories kept 7 days, then deleted by control - unless the
+  runner removes them earlier (below).
+- Workspaces (ADR-541, `vm.workspaces`, task `vm-idle` every 10 min): the runner asks the guest of each running VM
+  whose golden knows the change `ADR-541` to remove (`POST /v1/sessions/{id}/control {"action":"remove"}`, 03-api.md
+  §7.1) the sandboxes of the sessions that ended on it 1 hour to 7 days ago and of the sessions its guest reports
+  `suspended` whose row names another VM (they moved and continue there) or that ended. Never removed: a session the
+  runner does not know, one that lives on the VM (its row names the VM and it has not ended), and a main session whose
+  newest checkpoint is not complete (`Retire.checkpoints`: due, dropped, missing, incomplete, impossible - its workspace
+  may be the only copy). A subagent has no checkpoint (ADR-072); once it ended or moved nobody reads its workspace
+  again. At most 200 per VM and pass; a refusal or an unreachable guest ends the VM's turn. Log line
+  `runner.vm.workspaces vm_id= removed= failed= kept= [held=<reason>:<n>,...] [more=]`. On 2026-12-03 about 280
+  sandboxes (22 GB of them of sessions ended hours before) filled the 20 GiB disks of two VMs.
 - Failure reasons: the closed list `contracts/enums/session-failure-reasons.json` (`03-api.md` §11):
   `model_access_unavailable`, `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-  `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`.
+  `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`, … and `vm_disk_full` (ADR-541: the guest refused the
+  sandbox or the credential of a start or resume while the VM's disk was short - measured right after the refusal -,
+  with the VM and its free disk in the details).
 
 ### 6.4 Capture
 

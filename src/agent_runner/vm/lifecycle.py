@@ -84,8 +84,17 @@ chooses such a VM (the steps above leave it out), the golden switch leaves it al
 `vm-pool`) deletes it once no session on it lives any more and it was not used for `DEDICATED_GRACE_S` - its task was
 closed or its sessions ended.
 
+A VM whose **disk** is short (ADR-541: less free than one more session and one checkpoint staging need, `vm.room`)
+has no room: a running one is passed over as `disk` in every step that measures it, like a full one. The disk last
+measured is noted per VM (`note_disk`: the room checks and the metrics task, which measures every running VM each
+round), so a VM stopped with a short disk is not restarted for a new task either: in step 3 it is replaced by a new VM
+when its sessions may move (`_movable`, the golden switch's rule; `vm.disk_replaced`), else passed over as `disk` and
+left for its own sessions; in step 1 a session that may leave it does (`_stays`), like a closed VM. That is the way out
+for a full VM the runner cannot clean (`vm.workspaces`): it takes no new session, stops when idle and is replaced.
+
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
-reason (`full`, `unmeasured`, `size`, `golden`, `cordoned`) and the reason of the choice: `runner.vm.placement wg_id=
+reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and the reason of the choice:
+`runner.vm.placement wg_id=
 vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib=
 load_pct= passed_over= [from= via=] [stay=] [cordoned=] [code=]` - `moved` names the full (or closed) preferred VM
 left (`from=`) and how the new one was found (`via=`), `stay=` why a session stayed on a preferred VM without room
@@ -162,7 +171,8 @@ from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields
 from agent_runner.vm.records import GoldenRef, VmRow
-from agent_runner.vm.room import Room
+from agent_runner.vm.room import DiskRoom, Room
+from agent_runner.vm.workspaces import WorkspacePass
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
@@ -212,8 +222,8 @@ class Placement:
     `capacity_exhausted`, before the other VMs of an older golden; never a closed VM."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
-        """Count one room check (`room`, `full`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM passed
-        over."""
+        """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
+        passed over."""
         env.room_checks[result] = env.room_checks.get(result, 0) + 1
         if result != "room":
             self.checked.append(f"{vm_id}:{result}")
@@ -280,6 +290,10 @@ class VmManager:
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
         # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
         self.on_demand: OnDemand | None = None
+        # the VMs whose disk was short when last measured (`note_disk`, ADR-541)
+        self._short_disks: dict[str, DiskRoom] = {}
+        # the removal of the workspaces of ended and moved sessions (task `vm-idle`, ADR-541)
+        self.workspaces = WorkspacePass(self)
 
     # -- coordination ------------------------------------------------------------------------------------------
 
@@ -496,7 +510,7 @@ class VmManager:
         names the stay only once the VM is taken: a failed restart leaves no `stay=` on the refusal."""
         room = placement.rooms.get(row.id)
         if room is None and row.state not in STOPPED_STATES:
-            room = placement.rooms[row.id] = await self.env.session_room(row)
+            room = placement.rooms[row.id] = await self._measure(row)
         if row.state in STOPPED_STATES:
             row = await self._restart(row)
         else:
@@ -558,7 +572,7 @@ class VmManager:
             if exc.code != "capacity_exhausted":
                 raise
             for row in placement.outdated:
-                room = placement.rooms[row.id] = await env.session_room(row)
+                room = placement.rooms[row.id] = await self._measure(row)
                 if room.fits:
                     return await self._stay(placement, row, exc.code)
             for row in outdated:
@@ -579,16 +593,39 @@ class VmManager:
 
     async def _room_on(self, row: VmRow, placement: Placement) -> bool:
         """Measure the room of the running VM `row` for a new task (`vm.room`, HOT-32); True (and the placement's
-        reason `room`) when the task fits there, else the VM is passed over as `full` or `unmeasured`."""
+        reason `room`) when the task fits there, else the VM is passed over as `disk`, `full` or `unmeasured`
+        (`Room.result`)."""
         env = self.env
-        room = await env.session_room(row)
+        room = await self._measure(row)
+        placement.check(env, row.id, room.result)
         if room.fits:
-            placement.check(env, row.id, "room")
             placement.reason, placement.room = "room", room
             await self.touch(row.id)
             return True
-        placement.check(env, row.id, "full" if room.measured else "unmeasured")
         return False
+
+    async def _measure(self, row: VmRow) -> Room:
+        """The room of the running VM `row` (`env.session_room`); its disk is noted for the stopped VM it may become
+        (`note_disk`, ADR-541)."""
+        room = await self.env.session_room(row)
+        if room.measured:
+            self.note_disk(row.id, room.disk)
+        return room
+
+    def note_disk(self, vm_id: str, disk: DiskRoom | None) -> None:
+        """Note the disk last measured on the VM (the room check, the metrics task): a stopped VM whose disk was short
+        when it was last measured is not restarted for a new task (`_from_stopped_or_new`, ADR-541). None (a guest
+        that did not answer) keeps what was noted before."""
+        if disk is None:
+            return
+        if disk.short:
+            self._short_disks[vm_id] = disk
+        else:
+            self._short_disks.pop(vm_id, None)
+
+    def short_disk(self, vm_id: str) -> DiskRoom | None:
+        """The short disk last measured on the VM, None when it was not short (or never measured)."""
+        return self._short_disks.get(vm_id)
 
     async def _from_stopped_or_new(
         self,
@@ -608,6 +645,19 @@ class VmManager:
         settings = env.settings
         stopped = [row for row in live if row.state in STOPPED_STATES and self._open(row, placement)]
         for row in list(stopped):
+            disk = self.short_disk(row.id)
+            if disk is not None:
+                # its disk was short when it was last measured (ADR-541): never restarted for a new task; replaced by a
+                # new VM when its sessions may move (the golden switch's rule), else left for its own sessions
+                stopped.remove(row)
+                if golden is not None and await self._movable(row):
+                    env.log("vm.disk_replaced", {"vm_id": row.id, **disk.fields()})
+                    placement.reason = "replaced"
+                    return await self.replacement(
+                        golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=True
+                    )
+                placement.check(env, row.id, "disk")
+                continue
             if settings.current_size(row):
                 if golden is not None and row.golden_version != golden.version and not await self._movable(row):
                     placement.check(env, row.id, "golden")
@@ -668,22 +718,25 @@ class VmManager:
                 result = None if closed else await self._new_task_rule(found, bond)
                 if result is None:
                     # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
-                    room = placement.rooms[found.id] = await self.env.session_room(found)
+                    room = placement.rooms[found.id] = await self._measure(found)
                     takes = room.fits and not closed
                     why = None if takes else await self._stays(found, bond)
                     if takes or why is not None:
                         placement.room, placement.stay = room, why
                         await self.touch(found.id)
                         return found, lost
-                    result = "cordoned" if closed else "full" if room.measured else "unmeasured"
+                    result = "cordoned" if closed else room.result
                 elif result == "golden":
                     placement.outdated.append(found)
                 self._leave(found, result, placement)
                 continue
             if found is not None and found.state in STOPPED_STATES:
-                why = await self._stays(found, bond) if closed else None
-                if closed and why is None:
-                    self._leave(found, "cordoned", placement)  # not restarted for a session that may go elsewhere
+                # closed for new sessions, or its disk was short when it was last measured (ADR-541): restarted only
+                # for a session tied to it
+                shut = "cordoned" if closed else "disk" if self.short_disk(found.id) is not None else None
+                why = await self._stays(found, bond) if shut is not None else None
+                if shut is not None and why is None:
+                    self._leave(found, shut, placement)  # not restarted for a session that may go elsewhere
                     continue
                 if not closed and await self._new_task_rule(found, bond) is not None:
                     continue  # a new subagent: steps 3 and 4 judge this stopped VM as for a new task
@@ -1227,6 +1280,7 @@ class VmManager:
     def _forget(self, vm_id: str) -> None:
         self._failures.pop(vm_id, None)
         self._recovered.discard(vm_id)
+        self._short_disks.pop(vm_id, None)
 
     # -- periodic passes ---------------------------------------------------------------------------------------
 

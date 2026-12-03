@@ -79,6 +79,8 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         (_inputs("failed", main_reason="vm_start_failed"), Attention("blocked", "guest_error", "session", MAIN)),
         (_inputs("failed", main_reason="guest_unreachable"), Attention("blocked", "guest_error", "session", MAIN)),
         (_inputs("failed", main_reason="sandbox_failed"), Attention("blocked", "guest_error", "session", MAIN)),
+        # ADR-541: the VM's disk was full - the agent's computer had a problem
+        (_inputs("failed", main_reason="vm_disk_full"), Attention("blocked", "guest_error", "session", MAIN)),
         (_inputs("failed", main_reason="capacity_exhausted"), Attention("blocked", "no_capacity", "session", MAIN)),
         # HOT-34: the workgroup's VM was set aside and no replacement could be made - said as it is
         (_inputs("failed", main_reason="vm_set_aside"), Attention("blocked", "vm_set_aside", "session", MAIN)),

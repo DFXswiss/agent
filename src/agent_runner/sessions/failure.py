@@ -13,7 +13,9 @@ task's chat, which the web and `task show` read:
   missing field) is left out;
 - `restored_from`: the checkpoint the request restored (`restore.object_id`), when it restored one;
 - `cause`: one English sentence of all that, for the tool (`task show` returns the event); the web composes its own
-  text in the reader's language from the fields above.
+  text in the reader's language from the fields above;
+- for `vm_disk_full` (ADR-541, `disk_details`) also `vm_id`, `disk_free_mib` and `disk_need_mib`, and the `cause`
+  begins with the full disk.
 
 Every text is printable ASCII and at most `TEXT_MAX` characters (the contract's bound for `details`); `log_text`
 renders the fields except `cause` for the runner's fact line (`runner.session start_failed ... step=... fields=...`).
@@ -26,6 +28,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.vm.room import DiskRoom
 
 TEXT_MAX = 256
 _PRINTABLE_RE = re.compile(r"[^ -~]")
@@ -60,12 +63,19 @@ def guest_details(step: str, error: GuestError, *, restore: str | None = None) -
     return details
 
 
+def disk_details(details: Mapping[str, object], vm_id: str, disk: DiskRoom) -> dict[str, object]:
+    """The `details` of a start the guest refused while the VM's disk was short (`vm_disk_full`, ADR-541): those of
+    the refusal plus `vm_id`, `disk_free_mib` and `disk_need_mib`, and a `cause` that says so first."""
+    cause = f"The disk of VM {vm_id} was full ({disk.free_mib} MiB free, {disk.need_mib} MiB needed). "
+    return {**details, "vm_id": vm_id, **disk.fields(), "cause": _text(cause + str(details.get("cause", "")))}
+
+
 def log_text(details: Mapping[str, object] | None) -> str:
     """The details as fields of a fact line (empty without details); values without spaces."""
     if not details:
         return ""
     parts = []
-    for key in ("step", "guest_error", "guest_status", "fields", "restored_from"):
+    for key in ("step", "guest_error", "guest_status", "fields", "restored_from", "disk_free_mib", "disk_need_mib"):
         value = details.get(key)
         if value is not None:
             parts.append(f"{key}={str(value).replace(' ', ',')}")

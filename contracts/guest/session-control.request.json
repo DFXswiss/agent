@@ -10,7 +10,8 @@
       "enum": [
         "interrupt",
         "stop",
-        "suspend"
+        "suspend",
+        "remove"
       ]
     }
   },

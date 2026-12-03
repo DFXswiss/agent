@@ -30,6 +30,7 @@ from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.room import DiskRoom
 
 from ..vm.guests import NOW, ORG, WG_A, WG_B, Harness
 from .conftest import GUEST_FIXTURES, FakeRun, fixture, tools
@@ -401,7 +402,7 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     from agent_runner.metrics.parsers import GuestMetrics  # noqa: PLC0415
 
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
-    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1234}, 0.1, ())
+    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1234, **DISK_VALUES}, 0.1, ())
     sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
@@ -428,9 +429,51 @@ def test_the_vm_entry_carries_the_guest_services() -> None:
 
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
     services = {"control": GuestService(30_000_000, 12), "api": GuestService(20_000_000, 5)}
-    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1}, 0.1, (), services=services)
+    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1, **DISK_VALUES}, 0.1, (), services=services)
     sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert entry.guest_services == services
+    assert entry.guest_disk == DiskRoom(11 * 1024, 3072)  # ADR-541
     unanswered = sampler._vm_entry(row=row, instance=None, host=None, guest=None, clock=1.0, states={}, broken=False)
-    assert unanswered.guest_services == {}
+    assert (unanswered.guest_services, unanswered.guest_disk) == ({}, None)
+
+
+DISK_VALUES = {"disk_total_bytes": 20 * 1024**3, "disk_used_bytes": 9 * 1024**3}
+
+
+class DiskManager:
+    def __init__(self) -> None:
+        self.noted: list[tuple[str, DiskRoom | None]] = []
+
+    def note_disk(self, vm_id: str, disk: DiskRoom | None) -> None:
+        self.noted.append((vm_id, disk))
+
+
+def test_the_disk_of_every_answering_vm_goes_to_the_placement_and_a_short_one_alerts_once() -> None:
+    """ADR-541: the metrics task measures every running VM each round; its disk goes to the VM manager (a VM stopped with
+    a short disk is not restarted for a new task) and a VM whose disk becomes short writes `runner.alert vm_disk_low`
+    once, until it has room again."""
+    from agent_runner.metrics.snapshot import VmEntry  # noqa: PLC0415
+
+    log = io.StringIO()
+    sampler = Sampler(SimpleNamespace(log=log), tools(FakeRun({})))
+    short, roomy = DiskRoom(0, 3021), DiskRoom(11 * 1024, 3072)
+
+    def entry(vm_id: str, disk: DiskRoom | None, wg: str | None = WG_A) -> VmEntry:
+        return VmEntry(vm_id, wg, "running", True, None, None, 8 * 1024**3, None, None, None, None, None, {},
+                       guest_disk=disk)  # fmt: skip
+
+    manager = DiskManager()
+    sampler._disks(manager, (entry("vm-293647c4", short), entry("vm-38d1ae87", roomy), entry("vm-0000000a", None)))
+    sampler._disks(manager, (entry("vm-293647c4", short), entry("vm-1e878d4a", short, None)))
+    sampler._disks(manager, (entry("vm-293647c4", roomy),))
+    assert manager.noted == [
+        ("vm-293647c4", short), ("vm-38d1ae87", roomy), ("vm-293647c4", short), ("vm-1e878d4a", short),
+        ("vm-293647c4", roomy),
+    ]  # fmt: skip
+    assert log.getvalue().splitlines() == [
+        f"runner.alert vm_disk_low vm_id=vm-293647c4 wg_id={WG_A} free_mib=0 need_mib=3021",
+        "runner.alert vm_disk_low vm_id=vm-1e878d4a wg_id= free_mib=0 need_mib=3021",
+        f"runner.metrics vm_disk_ok vm_id=vm-293647c4 wg_id={WG_A} free_mib=11264 need_mib=3072",
+    ]
+    assert sampler.disk_short == set()  # vm-1e878d4a is gone from the round: forgotten

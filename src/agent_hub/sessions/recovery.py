@@ -78,6 +78,7 @@ CAUSES = frozenset(
         "device_shutdown",
         "hook_unavailable",
         "vm_set_aside",
+        "vm_disk_full",
         MODEL_ACCESS,
         STALLED,
     }

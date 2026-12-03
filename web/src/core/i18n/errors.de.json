@@ -764,6 +764,11 @@
     "body": "Dieser Eintrag wurde inzwischen geändert.",
     "action": "Lade neu und wende deine Änderung noch einmal an."
   },
+  "vm_disk_full": {
+    "title": "Disk der Workgroup-VM voll",
+    "body": "Die Disk der virtuellen Maschine, auf die die Session kam, war voll; ihre Sandbox konnte deshalb nicht vorbereitet werden. Die VM nimmt keine neue Session, bis sie wieder Platz hat, und der Betreiber ist alarmiert.",
+    "action": "Starte den Task noch einmal: Der nächste Versuch geht auf eine VM mit Platz und macht beim letzten Checkpoint weiter."
+  },
   "vm_set_aside": {
     "title": "VM der Workgroup ausgesondert",
     "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für den Betreiber beiseitegestellt; eine neue konnte noch nicht angelegt werden.",

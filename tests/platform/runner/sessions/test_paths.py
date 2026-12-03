@@ -19,6 +19,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import UNHEALTHY_LIMIT, VmManager
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.room import DiskRoom
 
 from ..reconcile.rig import Rig, standard_world
 from .kit import FakeGuest, desired, kit
@@ -62,6 +63,9 @@ class PathVms:
 
     async def wait_reconciled(self) -> None:
         await self.manager.wait_reconciled()
+
+    def note_disk(self, vm_id: str, disk: DiskRoom | None) -> None:
+        self.manager.note_disk(vm_id, disk)
 
 
 def run(rig: Rig, harness: Any, body: Any) -> None:

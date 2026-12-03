@@ -147,6 +147,15 @@
 # value of a VM says nothing about this. The runner log line
 # runner.alert vm_memory names the VM, its light and the alarms.
 #
+# agent-runner-vm-disk-low (warning, 15m). The free disk inside a workgroup VM
+# has been below what it must keep to take a session for 15 minutes:
+# agent_runner_vm_guest_disk_short == 1 (ADR-541: 2 GiB for one session and one
+# checkpoint staging plus the 5 % root reserve). The VM takes no new session
+# meanwhile, and the runner removes the workspaces of ended and moved sessions
+# every 10 minutes; a VM still short after that holds something the runner may
+# not remove (resting sessions without a complete checkpoint) or cannot see. The
+# runner log line runner.alert vm_disk_low names the VM and its free MiB.
+#
 # agent-runner-workvm-boundary (critical, 0m). The network boundary of the work
 # VMs does not hold (HOT-57): agent_runner_workvm_boundary_ok is 0 - the watcher
 # does not run (no fresh state) or the loaded anchor does not match. The runner
@@ -1206,6 +1215,61 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 max by (server, vm, kind) (agent_runner_vm_memory_alarm)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-disk-low
+        title: Agent VM disk short
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The disk inside a workgroup VM of a runner device has been short for 15 minutes
+          description: >-
+            agent_runner_vm_guest_disk_short is 1: the free disk of the VM's guest
+            is below what it must keep to take a session (ADR-541), so it takes no
+            new session, and the runner's removal of ended and moved workspaces did
+            not bring it back. The runner log line runner.alert vm_disk_low names
+            the VM and its free MiB; the VM is replaced once it is idle and its
+            sessions may move.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, vm) (agent_runner_vm_guest_disk_short)
               instant: true
               range: false
               intervalMs: 1000

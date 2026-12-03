@@ -32,6 +32,7 @@ from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
+from agent_runner.vm.room import DiskRoom, disk_need_mib
 from agent_runner.workvm.manager import SlotState
 
 WG = "01930002-0000-7000-8000-00000000000a"
@@ -128,9 +129,19 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             oom_recent=False,
         ),
         guest_services={"control": GuestService(60_000_000 + 1000 * step, 30), "api": GuestService(30_000_000, 6)},
+        # the disk inside the VM (ADR-541): 11 GiB of 20 free, room for a session (the alert `agent-runner-vm-disk-low`)
+        guest_disk=DiskRoom(11 * 1024, disk_need_mib(20 * 1024)),
     )
     pool = replace(
-        running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={}, memory=None, guest_services={}
+        running,
+        vm_id=POOL_VM,
+        wg_id=None,
+        state="pool",
+        probe_ok=False,
+        sessions={},
+        memory=None,
+        guest_services={},
+        guest_disk=None,
     )
     stopped = replace(
         running,
@@ -145,6 +156,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_tx_bytes=None,
         sessions={},
         memory=None,
+        guest_disk=None,
     )
     values: dict[str, int | None] = {
         "cpu_usage_usec": 2_500_000,

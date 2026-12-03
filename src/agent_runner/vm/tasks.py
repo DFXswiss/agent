@@ -3,7 +3,9 @@
 | Task | Loop |
 |---|---|
 | `vm-pool` | reconciliation (once), on-demand pass, refill, golden switch and clean-up, test VMs, replace, rebuild |
-| `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
+| `vm-idle` | health probe every 5 s, idle stop every 60 s, workspace removal every 10 min (after the reconciliation) |
+
+The workspace removal (`vm.workspaces`, ADR-541) asks the guests to remove the sandboxes of ended and moved sessions.
 
 `vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
 Its last steps delete the VMs of finished test tasks (ADR-112), carry out the operators' `agent-runner vm replace`
@@ -39,7 +41,7 @@ from agent_runner.host import cli_program
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
-from agent_runner.vm import lima, records, room
+from agent_runner.vm import lima, records, room, workspaces
 from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, measured_used_mib, physical_memory_mib
 from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.lifecycle import VmManager
@@ -199,12 +201,16 @@ async def run_idle(context: Any) -> None:
     await manager.wait_reconciled()
     sleep, clock = context.host.sleep, context.host.clock
     last_idle = clock()
+    last_workspaces = clock() - workspaces.INTERVAL_S  # the first pass right after the start
     guard = _pass(context)
     while not context.stopping.is_set():
         await guard("health_pass", manager.health_pass())
         if clock() - last_idle >= IDLE_INTERVAL_S:
             last_idle = clock()
             await guard("idle_pass", manager.idle_pass())
+        if clock() - last_workspaces >= workspaces.INTERVAL_S:
+            last_workspaces = clock()
+            await guard("workspaces_pass", manager.workspaces.run_pass())
         await sleep(HEALTH_INTERVAL_S)
 
 

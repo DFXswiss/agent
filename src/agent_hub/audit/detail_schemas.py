@@ -2025,6 +2025,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_set_aside",
                         "stalled",
                         "local_unreachable",
+                        "vm_disk_full",
                     ],
                 }
             ],
@@ -2140,6 +2141,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_set_aside",
                         "stalled",
                         "local_unreachable",
+                        "vm_disk_full",
                     ],
                 }
             ],
@@ -2185,6 +2187,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_set_aside",
                         "stalled",
                         "local_unreachable",
+                        "vm_disk_full",
                     ],
                 }
             ],

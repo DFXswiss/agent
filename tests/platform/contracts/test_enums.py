@@ -111,6 +111,8 @@ SPEC_SESSION_FAILURES = (
     " stalled"
     # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
     " local_unreachable"
+    # ADR-541 (contracts/changes/ADR-541.md): the guest refused the sandbox while the VM's disk was short
+    " vm_disk_full"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

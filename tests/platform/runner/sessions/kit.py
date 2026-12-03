@@ -42,6 +42,7 @@ from agent_runner.sync.outbox import open_item
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.room import DiskRoom
 
 from ..reconcile.rig import DEVICE, Env, pid, scope_key
 
@@ -107,6 +108,8 @@ class FakeGuest:
     closed: int = 0
     cpu_usec: dict[str, int] | None = None
     """The CPU time per session `GET /v1/metrics` reports (HOT-42); None: the guest does not answer it."""
+    disk_free: int = 10 * 1024**3
+    """The free bytes of the guest's 20 GiB disk `GET /v1/metrics` reports (ADR-541)."""
 
     async def __aenter__(self) -> FakeGuest:
         return self
@@ -157,8 +160,9 @@ class FakeGuest:
         """`GET /v1/metrics` with the sessions of `cpu_usec`."""
         if self.cpu_usec is None:
             raise guest_unreachable()
-        vm: dict[str, Any] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
-        vm |= {"mem_used_bytes": 2 * 1024**3, "mem_total_bytes": 8 * 1024**3, "disk_total_bytes": 2, "load1": 0.4}
+        vm: dict[str, Any] = dict.fromkeys(("cpu_usage_usec", "uptime_seconds"), 1)
+        vm |= {"mem_used_bytes": 2 * 1024**3, "mem_total_bytes": 8 * 1024**3, "load1": 0.4}
+        vm |= {"disk_total_bytes": 20 * 1024**3, "disk_used_bytes": 20 * 1024**3 - self.disk_free}
         vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
         sessions = []
         for sid, used in self.cpu_usec.items():
@@ -202,6 +206,8 @@ class FakeVms:
     `test_subagent_placement.py`)."""
     tasks: list[str | None] = field(default_factory=list)
     """The task each placement named for the VM start queue (VM-QUEUE)."""
+    disks: list[tuple[str, DiskRoom | None]] = field(default_factory=list)
+    """The disks noted for the placement (`note_disk`, ADR-541)."""
 
     async def ensure_vm(
         self,
@@ -267,6 +273,9 @@ class FakeVms:
 
     async def wait_reconciled(self) -> None:
         return None
+
+    def note_disk(self, vm_id: str, disk: DiskRoom | None) -> None:
+        self.disks.append((vm_id, disk))
 
 
 async def add_golden(env: Env, version: str = GOLDEN, claude: str = CLAUDE, guest: str = GUEST_VERSION) -> None:

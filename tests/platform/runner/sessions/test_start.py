@@ -24,10 +24,11 @@ from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, Gues
 from agent_runner.inbox.pull import inbox_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
-from agent_runner.sessions import harness, records
+from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.start import Starter, StartTimer
 from agent_runner.vm.lifecycle import Bond
+from agent_runner.vm.room import DiskRoom
 
 from ..credentials.kit import ck, github_body, make_record
 from ..reconcile.rig import Rig, World, seal, standard_world
@@ -323,6 +324,51 @@ def test_guest_refusals(rig: Rig, operation: str, error: Exception, reason: str,
         assert ("control", (session_id(), "stop")) in found.guest.calls
 
     run(rig, body)
+
+
+@pytest.mark.parametrize("operation", ["create_session", "put_credential"])
+def test_a_refusal_while_the_vms_disk_is_short_fails_with_vm_disk_full(rig: Rig, operation: str) -> None:
+    """ADR-541, the finding of 2026-12-03: forty starts on a VM at 100 % disk all ended `sandbox_failed`, which said
+    nothing of the disk. A refusal of the sandbox or the credential while the VM's disk is short (measured right after
+    it) is `vm_disk_full`, with the guest's details, the VM and its disk; the disk is noted for the placement."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        found.guest.cpu_usec = {}  # the guest answers its metrics
+        found.guest.disk_free = 0
+        found.guest.fail[operation] = GuestRefused("sessions", 500, "sandbox_failed")
+        await _fails(found, "vm_disk_full")
+        [(vm_id, disk)] = found.vms.disks
+        assert disk == DiskRoom(0, 3072)
+        line = next(line for line in found.lines if "start_failed" in line)
+        assert line.endswith("guest_error=sandbox_failed guest_status=500 disk_free_mib=0 disk_need_mib=3072")
+        assert ("control", (session_id(), "stop")) in found.guest.calls
+
+    run(rig, body)
+
+
+def test_a_refusal_with_room_on_the_disk_or_without_a_measurement_stays_sandbox_failed(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        found.guest.cpu_usec = {}
+        found.guest.fail["create_session"] = GuestRefused("sessions", 500, "sandbox_failed")
+        await _fails(found, "sandbox_failed")
+        assert [disk for _vm, disk in found.vms.disks] == [DiskRoom(10 * 1024, 3072)]  # noted: room again
+
+    run(rig, body)
+
+
+def test_the_details_of_a_full_disk() -> None:
+    details = {"step": "create_session", "guest_error": "sandbox_failed", "guest_status": 500, "cause": "The VM ..."}
+    found = failure.disk_details(details, "vm-293647c4", DiskRoom(0, 3021))
+    assert found == {
+        **details,
+        "vm_id": "vm-293647c4",
+        "disk_free_mib": 0,
+        "disk_need_mib": 3021,
+        "cause": "The disk of VM vm-293647c4 was full (0 MiB free, 3021 MiB needed). The VM ...",
+    }
+    assert failure.log_text(found).endswith(" disk_free_mib=0 disk_need_mib=3021")
 
 
 def test_unexpected_create_answer_is_a_sandbox_failure_and_a_failing_stop_is_ignored(rig: Rig) -> None:

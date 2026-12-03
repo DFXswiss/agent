@@ -10,7 +10,8 @@ Interface:
 
 * ``Session`` - row of the ``session`` table
 * ``State(journal)`` - loads sessions and the persisted assignment/broken flags
-* ``State.sessions()``, ``State.session(id)``, ``State.save_session(session, db=None)``
+* ``State.sessions()``, ``State.session(id)``, ``State.save_session(session, db=None)``,
+  ``State.forget_session(id)`` (the control action ``remove`` of a suspended session, ADR-541)
 * ``State.resolve(token_sha256_hex) -> Session | None`` - only sessions that are not ``stopped``/``failed``
 * ``State.assignment``, ``State.assign(vm_id, org_id, wg_id)`` - once per VM (``already_assigned``; ``state_conflict``
   when broken); repeating the same assignment is accepted
@@ -107,6 +108,21 @@ class State:
     def _cache(self, session: Session) -> None:
         with self._lock:
             self._sessions[session.id] = session
+
+    def forget_session(self, session_id: str) -> None:
+        """Delete the session's row with its prompts, pings and pending calls (the control action ``remove`` of a
+        suspended session that continues elsewhere, ADR-541): the ID is unknown here afterwards and may be created
+        again. Its journal records stay until they are acknowledged and pruned."""
+        with self.journal.transaction() as db:
+            db.execute("DELETE FROM session WHERE id = ?", (session_id,))
+            db.execute("DELETE FROM prompt_registry WHERE session_id = ?", (session_id,))
+            db.execute("DELETE FROM ping WHERE session_id = ?", (session_id,))
+            db.execute("DELETE FROM pending WHERE session_id = ?", (session_id,))
+            self.journal.after_commit(lambda: self._drop(session_id))
+
+    def _drop(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
 
     def resolve(self, token_hash: str) -> Session | None:
         wanted = token_hash.encode("ascii", "replace")

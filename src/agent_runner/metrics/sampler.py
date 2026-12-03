@@ -12,9 +12,10 @@
 
 VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the guest's answer and from the work VMs'
 `/proc` (`agent_runner.metrics.memory`); one `memory.Watch` judges every VM's light and logs `runner.alert vm_memory`
-when a VM enters an alarm. VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers
-exist, else the VZ process' `%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink
-that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
+when a VM enters an alarm. The free disk of every VM's guest (`vm.room.disk_room`, ADR-541) goes to the VM
+manager (`note_disk`) and logs `runner.alert vm_disk_low` when a VM's disk becomes short. VM CPU: the guest's
+`cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process' `%cpu` from `ps`.
+Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
 nothing here depends on the hub being reachable.
 """
 
@@ -44,6 +45,7 @@ from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
+from agent_runner.vm import room
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.vm.records import VmRow
 from agent_runner.vm.tasks import manager_for
@@ -75,6 +77,8 @@ class Sampler:
         self.vm_cpu: dict[str, tuple[int, float]] = {}
         self.final_sent: set[str] = set()
         self.memory = memory.Watch(self._clock, self.runner_line)
+        self.disk_short: set[str] = set()
+        """The VMs whose disk is short now (`_disks`: the alert line once per episode, ADR-541)."""
 
     def _clock(self) -> float:
         """The host's monotonic clock (read at each call: tests replace the context's clock)."""
@@ -126,6 +130,7 @@ class Sampler:
         if uptime is None and guest is not None:
             uptime = guest.vm["uptime_seconds"]
         return VmEntry(
+            guest_disk=room.disk_room(guest) if guest is not None else None,
             vm_id=row.id,
             wg_id=row.wg_id,
             state=row.state,
@@ -145,6 +150,24 @@ class Sampler:
             guest_services=dict(guest.services) if guest is not None else {},
             cordoned=cordoned,
         )
+
+    def _disks(self, manager: Any, vms: tuple[VmEntry, ...]) -> None:
+        """The disk of every VM whose guest answered goes to the VM manager (`note_disk`: a VM stopped with a short
+        disk is not restarted for a new task, ADR-541); a VM whose disk becomes short writes the alert line
+        `runner.alert vm_disk_low` once, until it has room again (`runner.metrics vm_disk_ok`)."""
+        for entry in vms:
+            disk = entry.guest_disk
+            if disk is None:
+                continue
+            manager.note_disk(entry.vm_id, disk)
+            fields = f"vm_id={entry.vm_id} wg_id={entry.wg_id or ''} free_mib={disk.free_mib} need_mib={disk.need_mib}"
+            if disk.short and entry.vm_id not in self.disk_short:
+                self.disk_short.add(entry.vm_id)
+                self.runner_line(f"alert vm_disk_low {fields}")
+            elif not disk.short and entry.vm_id in self.disk_short:
+                self.disk_short.discard(entry.vm_id)
+                self.line(f"vm_disk_ok {fields}")
+        self.disk_short &= {entry.vm_id for entry in vms}
 
     async def snapshot(self) -> Snapshot:
         context = self.context
@@ -188,6 +211,7 @@ class Sampler:
             )
             for row in rows
         )
+        self._disks(manager, vms)
         async with reads.connection() as conn:
             fatal = await sync_outbox.sync_fatal(conn)
             backlog = await sync_outbox.backlog(conn)

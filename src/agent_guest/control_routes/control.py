@@ -11,6 +11,9 @@ other actions are this module's ``CONTROL_ACTIONS``:
 * ``suspend`` - only from ``idle`` (``suspended`` again answers ``{}``; every other state ``409 state_conflict``):
   stop the unit and close the window, keep directories and transcript (``sessions.stop_session(..., "suspended")``).
   Resume is a new ``POST /v1/sessions`` with ``resume_claude_session_id`` (GST-02, ``--resume``).
+* ``remove`` - the sandbox of a ``stopped``, ``failed`` or ``suspended`` session is removed now
+  (``sessions.SessionManager.remove``, ADR-541: the runner's removal of ended and moved workspaces); every other state
+  ``409 state_conflict``, a user that could not be removed ``503 unavailable``.
 
 api.sock op ``session.turn_ended {session_id, claude_session_id: string | null, failed: bool, stop_error?} -> {state}``
 (called by the ``hook_addons/idle.py`` addon for ``Stop`` and, with ``failed`` true and the error class
@@ -93,7 +96,11 @@ def suspend(context: ControlContext, session_id: str) -> None:
         sessions.stop_session(context, session_id, "suspended")
 
 
-CONTROL_ACTIONS = {"interrupt": interrupt, "suspend": suspend}
+def remove(context: ControlContext, session_id: str) -> None:
+    sessions.manager(context).remove(session_id)
+
+
+CONTROL_ACTIONS = {"interrupt": interrupt, "suspend": suspend, "remove": remove}
 
 
 def mark_idle(

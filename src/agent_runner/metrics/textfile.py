@@ -15,6 +15,10 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 `_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
 it (decisions/RUN-15.md).
 
+The disk inside the workgroup VMs (ADR-541; only while the guest answered):
+`agent_runner_vm_guest_disk_free_bytes{vm,wg}` and `agent_runner_vm_guest_disk_short{vm,wg}` (1 while it is below what
+the VM must keep to take a session, `vm.room.disk_need_mib`), which the alert `agent-runner-vm-disk-low` watches.
+
 The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
 measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes.
 
@@ -347,6 +351,13 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
             "agent_runner_vm_guest_service_memory_bytes", "Resident memory of a guest service inside the VM."
         ),
         "service_threads": _gauge("agent_runner_vm_guest_service_threads", "Threads of a guest service inside the VM."),
+        "guest_disk_free": _gauge(
+            "agent_runner_vm_guest_disk_free_bytes", "Free bytes of the guest's root file system (session workspaces)."
+        ),
+        "guest_disk_short": _gauge(
+            "agent_runner_vm_guest_disk_short",
+            "1 while the guest's free disk is below what one more session and one checkpoint staging need.",
+        ),
     }
     for vm in snapshot.vms:
         labels: Labels = (("vm", vm.vm_id), ("wg", vm.wg_id or ""))
@@ -368,6 +379,9 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         for service, values in sorted(vm.guest_services.items()):
             gauges["service_mem"].add((*labels, ("service", service)), values.rss_bytes)
             gauges["service_threads"].add((*labels, ("service", service)), values.threads)
+        if vm.guest_disk is not None:
+            gauges["guest_disk_free"].add(labels, vm.guest_disk.free_mib * MIB)
+            gauges["guest_disk_short"].add(labels, vm.guest_disk.short)
     return list(gauges.values())
 
 

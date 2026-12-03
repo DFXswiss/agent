@@ -114,6 +114,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "vm_start_failed": (BLOCKED, "guest_error"),
         "guest_unreachable": (BLOCKED, "guest_error"),
         "sandbox_failed": (BLOCKED, "guest_error"),
+        # the VM's disk was full when the start failed (ADR-541): the agent's computer had a problem
+        "vm_disk_full": (BLOCKED, "guest_error"),
         "capacity_exhausted": (BLOCKED, "no_capacity"),
         # the workgroup's VM could not be started again and no replacement could be made (HOT-34): said as it is
         "vm_set_aside": (BLOCKED, "vm_set_aside"),

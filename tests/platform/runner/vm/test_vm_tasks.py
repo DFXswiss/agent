@@ -20,7 +20,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import extensions, outbox
 from agent_runner.sync.runtime import ATTRIBUTE, SyncRuntime
-from agent_runner.vm import heartbeat, records, tasks, uninstall
+from agent_runner.vm import heartbeat, records, tasks, uninstall, workspaces
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
@@ -47,7 +47,12 @@ class Stopper:
         self.reconciled = False
         self.golden_switch = self
         self.golden_cleanup = SimpleNamespace(run_pass=self.cleanup)
+        self.workspaces = SimpleNamespace(run_pass=self.workspace_pass)
         self.on_demand: Any = None
+
+    async def workspace_pass(self) -> int:
+        self.calls.append("workspaces")
+        return 0
 
     async def clean_pass(self) -> dict[str, int]:
         self.calls.append("on_demand")
@@ -183,8 +188,22 @@ def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: An
     assert calls[0] == "reconciled"
     assert calls.count("health") == 13
     assert calls.count("idle") == 1
-    assert calls.index("idle") == calls.index("health") + 12 + 1
+    # the removal of ended and moved workspaces right after the start, then every 10 minutes (ADR-541)
+    assert calls[1:3] == ["health", "workspaces"]
+    assert calls.count("workspaces") == 1
+    assert calls.index("idle") == calls.index("health") + 12 + 2
     assert set(fake_clock.sleeps) == {5.0}
+
+
+def test_the_workspace_removal_runs_every_10_minutes(fake_clock: Any) -> None:
+    async def body() -> list[str]:
+        ctx = context(fake_clock)
+        fake = Stopper(ctx.stopping, rounds=int(workspaces.INTERVAL_S / tasks.HEALTH_INTERVAL_S) + 1)
+        vars(ctx)[tasks.MANAGER_KEY] = fake
+        await tasks.run_idle(ctx)
+        return fake.calls
+
+    assert asyncio.run(body()).count("workspaces") == 2
 
 
 def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

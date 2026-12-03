@@ -46,6 +46,7 @@ RULE_UIDS = (
     "agent-runner-guest-memory-growing",
     "agent-runner-threads-high",
     "agent-runner-github-quota-low",
+    "agent-runner-vm-disk-low",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")

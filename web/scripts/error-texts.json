@@ -1715,6 +1715,18 @@
       "action": "Lade neu und wende deine Änderung noch einmal an."
     }
   },
+  "vm_disk_full": {
+    "en": {
+      "title": "Workgroup VM disk full",
+      "body": "The disk of the virtual machine the session was placed on was full, so its sandbox could not be prepared. The VM takes no new session until it has room again, and the operator is alerted.",
+      "action": "Retry the task: the next attempt goes to a VM with room and continues from the last checkpoint."
+    },
+    "de": {
+      "title": "Disk der Workgroup-VM voll",
+      "body": "Die Disk der virtuellen Maschine, auf die die Session kam, war voll; ihre Sandbox konnte deshalb nicht vorbereitet werden. Die VM nimmt keine neue Session, bis sie wieder Platz hat, und der Betreiber ist alarmiert.",
+      "action": "Starte den Task noch einmal: Der nächste Versuch geht auf eine VM mit Platz und macht beim letzten Checkpoint weiter."
+    }
+  },
   "vm_set_aside": {
     "en": {
       "title": "Workgroup VM set aside",

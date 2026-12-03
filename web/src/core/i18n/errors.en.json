@@ -764,6 +764,11 @@
     "body": "This item was changed meanwhile.",
     "action": "Reload and apply your change again."
   },
+  "vm_disk_full": {
+    "title": "Workgroup VM disk full",
+    "body": "The disk of the virtual machine the session was placed on was full, so its sandbox could not be prepared. The VM takes no new session until it has room again, and the operator is alerted.",
+    "action": "Retry the task: the next attempt goes to a VM with room and continues from the last checkpoint."
+  },
   "vm_set_aside": {
     "title": "Workgroup VM set aside",
     "body": "The virtual machine of this workgroup would not start again and was set aside for the operator; a new one could not be made yet.",

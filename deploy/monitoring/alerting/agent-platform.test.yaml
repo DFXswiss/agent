@@ -550,6 +550,29 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: wvm-0000beef, kind: work }
 
+  # Disk inside a workgroup VM short (ADR-541): a VM short from the start fires at minute 15; a VM short for 10 minutes
+  # (the runner removed ended workspaces) and one with room never fire, checked after the window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_guest_disk_short{server="test-device", vm="vm-293647c4", wg="w"}'
+        values: '1x100'
+      - series: 'agent_runner_vm_guest_disk_short{server="test-device", vm="vm-38d1ae87", wg="w"}'
+        values: '1x40 0x60'
+      - series: 'agent_runner_vm_guest_disk_short{server="test-device", vm="vm-0a1b2c3e", wg="w"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: agent-runner-vm-disk-low
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: agent-runner-vm-disk-low
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-293647c4 }
+      - eval_time: 24m
+        alertname: agent-runner-vm-disk-low
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-293647c4 }
+
   # Guest services memory high (HOT-55): 200 + 150 MB from the start fires at minute 15; a VM at 100 + 100 MB never
   # fires.
   - interval: 15s

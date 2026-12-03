@@ -316,7 +316,8 @@
         "device_failed",
         "vm_set_aside",
         "stalled",
-        "local_unreachable"
+        "local_unreachable",
+        "vm_disk_full"
       ],
       "description": "enums/session-failure-reasons.json"
     },

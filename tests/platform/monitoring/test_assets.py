@@ -180,6 +180,7 @@ SPEC_RULES = {
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
     "agent-runner-github-quota-low": "0m",  # HOT-52
+    "agent-runner-vm-disk-low": "15m",  # ADR-541: longer than the runner's removal pass of 10 minutes
 }
 
 
@@ -354,6 +355,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
     assert expr("agent-runner-vm-memory") == "max by (server, vm, kind) (agent_runner_vm_memory_alarm)"
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-vm-disk-low") == "max by (server, vm) (agent_runner_vm_guest_disk_short)"
+    assert evaluator("agent-runner-vm-disk-low") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
     assert expr("agent-runner-github-quota-low") == (

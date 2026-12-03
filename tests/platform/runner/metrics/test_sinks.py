@@ -558,7 +558,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned", "disk")
 
 
 def test_device_counters_read_their_sources() -> None:
@@ -680,3 +680,21 @@ def test_the_guest_services_of_a_vm_are_gauges_for_the_alerts() -> None:
     assert "# TYPE agent_runner_vm_guest_service_memory_bytes gauge" in text
     series = [line for line in text.splitlines() if line.startswith("agent_runner_vm_guest_service_memory_bytes{")]
     assert len(series) == 2
+
+
+def test_the_disk_inside_a_vm_is_a_gauge_for_the_alert() -> None:
+    """ADR-541: `agent-runner-vm-disk-low` watches `agent_runner_vm_guest_disk_short`; a VM whose guest did not answer
+    has no series (no guessed value)."""
+    from agent_runner.vm.room import DiskRoom  # noqa: PLC0415
+
+    found = snapshot()
+    disks = (DiskRoom(0, 3021), DiskRoom(11 * 1024, 3072))
+    vms = tuple(replace(vm, guest_disk=disk) for vm, disk in zip(found.vms, disks, strict=False))
+    text = textfile.render(textfile.metrics_of(replace(found, vms=(*vms, *found.vms[len(vms) :]))))
+    first = f'vm="{found.vms[0].vm_id}",wg="{found.vms[0].wg_id or ""}"'
+    assert f"agent_runner_vm_guest_disk_free_bytes{{{first}}} 0" in text
+    assert f"agent_runner_vm_guest_disk_short{{{first}}} 1" in text
+    assert "# TYPE agent_runner_vm_guest_disk_short gauge" in text
+    series = [line for line in text.splitlines() if line.startswith("agent_runner_vm_guest_disk_short{")]
+    assert len(series) == min(len(found.vms), 2)
+    assert "agent_runner_vm_guest_disk_free_bytes" not in textfile.render(textfile.metrics_of(snapshot()))

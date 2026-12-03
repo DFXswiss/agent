@@ -17,6 +17,7 @@ from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
+from agent_runner.vm.room import DiskRoom
 from agent_runner.workvm.manager import SlotState
 
 # VM states (02-data-model.md section 2.4 without `deleted`) and the ones in which the VM must answer its guest probe.
@@ -84,6 +85,9 @@ class VmEntry:
     cordoned: bool = False
     """Closed for new sessions by an operator (`agent-runner vm cordon`, a requested `vm replace`;
     `records.cordoned`)."""
+    guest_disk: DiskRoom | None = None
+    """The free disk of the guest's root file system and what the VM must keep (`vm.room.disk_room`, ADR-541); None
+    while the guest did not answer."""
 
 
 @dataclass(frozen=True)

@@ -217,6 +217,15 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         _pk, outcome = await resumed(env, create_session=GuestProtocolError("sessions"))
         assert outcome == "sandbox_failed"
 
+    async def disk_full(env: Any) -> None:
+        # ADR-541: the VM's disk is short when the guest refuses the resume - the reason says so
+        pk = await setup(env)
+        pk.guest.cpu_usec, pk.guest.disk_free = {}, 0
+        sid = await pk.add_session(state="suspended")
+        pk.guest.fail["create_session"] = GuestRefused("sessions", 500, "sandbox_failed")
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "vm_disk_full"
+        assert any("resume_failed" in line and "disk_free_mib=0" in line for line in pk.lines)
+
     async def wrong_answer(env: Any) -> None:
         pk = await setup(env)
         pk.guest.create_answer = {"state": "working"}
@@ -265,7 +274,7 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         sid = await pk.add_session(state="suspended")
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "model_access_unavailable"
 
-    for case in (body, protocol, wrong_answer, capacity, other_vm, unreachable_vm, unexpected, no_key):
+    for case in (body, protocol, disk_full, wrong_answer, capacity, other_vm, unreachable_vm, unexpected, no_key):
         run(rig, case)
 
 

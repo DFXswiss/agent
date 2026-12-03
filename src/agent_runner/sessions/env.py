@@ -27,6 +27,7 @@ from agent_runner.store.pool import reader
 from agent_runner.sync.outbox import deferred
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.room import DiskRoom
 
 
 class Vms(Protocol):
@@ -50,6 +51,8 @@ class Vms(Protocol):
     async def touch(self, vm_id: str) -> None: ...
 
     async def wait_reconciled(self) -> None: ...
+
+    def note_disk(self, vm_id: str, disk: DiskRoom | None) -> None: ...
 
 
 async def _no_refresh() -> None:

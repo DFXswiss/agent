@@ -47,7 +47,9 @@ failed session's unit is stopped as well.
 
 ``stop`` (``POST /v1/sessions/{id}/control {"action":"stop"}``): ``systemctl stop agent-session-<id>`` (SIGTERM, 10 s,
 SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``stopped``. Directories, user and harness
-file are kept ``RETENTION_SECONDS`` (7 days) and then removed by the cleanup job (``cleanup``). ``stop(..., final=
+file are kept ``RETENTION_SECONDS`` (7 days) and then removed by the cleanup job (``cleanup``), unless the runner
+removes them earlier with the control action ``remove`` (``remove``, ADR-541: the runner knows which ended or moved
+session holds nothing it still needs; a 20 GiB VM filled up within a day on 2026-12-03). ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
 control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03).
@@ -147,6 +149,10 @@ TOKEN_BYTES = 32
 # States in which the unit may run (the watcher owns the end); suspended/stopped/failed sessions have no unit.
 ENDED_STATES = frozenset({"suspended", "stopped", "failed"})
 FINAL_STATES = frozenset({"stopped", "failed"})
+REMOVABLE_STATES = frozenset({"suspended", "stopped", "failed"})
+"""States whose sandbox the control action ``remove`` takes away (ADR-541): no agent runs."""
+TRASH_DIR = ".removed"
+"""Directory below the sessions root where ``remove`` moves a session's directory before it deletes it."""
 EVENTS = ("sandbox_ready", "agent_starting", "agent_ended")
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 CGROUP_ROOT = "/sys/fs/cgroup"
@@ -1140,9 +1146,10 @@ class SessionManager:
     # -- retention --------------------------------------------------------------------------------------
 
     def cleanup(self) -> list[str]:
-        """Remove directories, harness file and user of sessions that ended (``stopped``/``failed``) 7 days ago, and
-        context stagings that were never used (``contexts.prune``)."""
+        """Remove directories, harness file and user of sessions that ended (``stopped``/``failed``) 7 days ago,
+        context stagings that were never used (``contexts.prune``) and what a ``remove`` left in the trash."""
         contexts.prune(self.paths.sessions_root, time.time())
+        self._empty_trash()
         now = self.context.journal.clock.now()
         removed = []
         for session in self.context.state.sessions():
@@ -1154,15 +1161,66 @@ class SessionManager:
                 continue
             # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
             shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
-            Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
-            name = unit.user_name(session.id)
-            if session.uid >= 0 and self.system.user_uid(name) == session.uid and not self.system.remove_user(name):
-                continue  # retried by the next run; the metadata file keeps the end time
-            Path(self._meta_file(session.id)).unlink(missing_ok=True)
-            Path(self._deferred_file(session.id)).unlink(missing_ok=True)
-            toolsready.forget(self.context, session.id)
-            removed.append(session.id)
+            if self._remove_rest(session):
+                removed.append(session.id)
         return removed
+
+    def _remove_rest(self, session: Session) -> bool:
+        """Harness file, user, meta and deferred file of a session whose directory is gone; False when its user could
+        not be removed (the meta file keeps what the next run needs)."""
+        Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
+        name = unit.user_name(session.id)
+        if session.uid >= 0 and self.system.user_uid(name) == session.uid and not self.system.remove_user(name):
+            return False
+        Path(self._meta_file(session.id)).unlink(missing_ok=True)
+        Path(self._deferred_file(session.id)).unlink(missing_ok=True)
+        toolsready.forget(self.context, session.id)
+        return True
+
+    def remove(self, session_id: str) -> None:
+        """The control action ``remove`` (ADR-541): the sandbox of a session that does not run here - ``stopped``,
+        ``failed``, or ``suspended`` because it continues on another VM - is removed now instead of after the
+        retention: its directory (moved into the trash ``<sessions_root>/.removed`` under the lock, deleted after
+        it), harness file, user and meta file. A ``suspended`` session is forgotten as well (its row, prompts, pings
+        and pending calls), so the same ID may be created here again later (a restore that brings it back); an ended
+        one keeps its row, a new request for it stays ``state_conflict``. Any other state, or a session that is being
+        started or stopped, is ``state_conflict``; a user that could not be removed is ``unavailable`` (the next
+        ``remove`` or the cleanup tries again)."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            if session is None:
+                raise SessionError("not_found")
+            busy = session_id in self._running or session_id in self._stopping or session_id in self._starts
+            if session.state not in REMOVABLE_STATES or busy:
+                raise SessionError("state_conflict")
+            trash = self._to_trash(session_id)
+            if not self._remove_rest(session):
+                raise SessionError("unavailable")
+            if session.state == "suspended":
+                self.context.state.forget_session(session_id)
+        if trash is not None:
+            shutil.rmtree(trash, ignore_errors=True)
+
+    def _to_trash(self, session_id: str) -> str | None:
+        """Move the session's directory into the trash (one rename, no walk under the lock); None when it is gone."""
+        trash = f"{self.paths.sessions_root}/{TRASH_DIR}"
+        os.makedirs(trash, mode=0o700, exist_ok=True)
+        target = f"{trash}/{session_id}.{secrets.token_hex(4)}"
+        try:
+            os.rename(self.paths.session_dir(session_id), target)
+        except FileNotFoundError:
+            return None
+        return target
+
+    def _empty_trash(self) -> None:
+        """Delete what a ``remove`` moved into the trash and could not delete (the process ended meanwhile)."""
+        trash = f"{self.paths.sessions_root}/{TRASH_DIR}"
+        try:
+            names = os.listdir(trash)
+        except FileNotFoundError:
+            return
+        for name in names:
+            shutil.rmtree(f"{trash}/{name}", ignore_errors=True)
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:
         while not self._closed.wait(interval):
