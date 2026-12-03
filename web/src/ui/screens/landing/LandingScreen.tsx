@@ -12,7 +12,7 @@ import { useAppEnv } from '../../shell/context';
 import { DfxLogo } from '../../shell/DfxLogo';
 import { startTarget } from '../login/StartRedirect';
 import { FeatureIcon, HeroArt, ICON_NAMES } from './art';
-import { LandingFooter } from './LandingFooter';
+import { LandingFooter, supportUrl } from './LandingFooter';
 
 const SECTIONS = ['how', 'features', 'security', 'teams'] as const;
 const STEPS = ['1', '2', '3'] as const;
@@ -26,7 +26,6 @@ const OUTLINE =
   'inline-flex min-h-11 items-center justify-center rounded border border-white/70 px-5 font-semibold text-white hover:bg-white/10';
 const H2 = 'text-3xl font-bold tracking-tight text-white sm:text-4xl';
 const LEAD = 'text-lg font-light leading-relaxed text-gray-200';
-const SUPPORT_URL = (locale: string) => `https://app.dfx.swiss/support?lang=${locale}`;
 
 /** The button of the header and the hero: "Sign in", or "Open app" on an unlocked browser. */
 function EntryButton({ className, testId }: { readonly className: string; readonly testId: string }) {
@@ -284,7 +283,7 @@ function CallToAction() {
         <p className={LEAD}>{t('landing.cta.body')}</p>
         <div className="flex flex-wrap justify-center gap-3">
           <EntryButton className={PRIMARY} testId="landing.cta" />
-          <a className={OUTLINE} href={SUPPORT_URL(locale)} data-testid="landing.cta.contact">
+          <a className={OUTLINE} href={supportUrl(locale)} data-testid="landing.cta.contact">
             {t('landing.cta.contact')}
           </a>
         </div>

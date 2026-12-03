@@ -7,6 +7,9 @@ import { useI18n } from '../../i18n';
 
 type Entry = { readonly key: string; readonly href: string };
 
+/** The DFX support page in the language `locale` (footer and closing band). */
+export const supportUrl = (locale: Locale): string => `https://app.dfx.swiss/support?lang=${locale}`;
+
 /** The external entries of the footer in the language `locale` (links of the footer of dfx.swiss). */
 export function footerLinks(locale: Locale): { readonly resources: Entry[]; readonly company: Entry[] } {
   const docs = (page: string) => `https://docs.dfx.swiss/${locale}/${page}.html`;
@@ -14,7 +17,7 @@ export function footerLinks(locale: Locale): { readonly resources: Entry[]; read
     resources: [
       { key: 'brand-kit', href: 'https://github.com/DFXswiss/landing-page/tree/develop/DFX_Brand_Kit' },
       { key: 'github', href: 'https://github.com/DFXswiss/agent' },
-      { key: 'support', href: `https://app.dfx.swiss/support?lang=${locale}` },
+      { key: 'support', href: supportUrl(locale) },
       { key: 'status', href: 'https://status.dfx.swiss/' },
     ],
     company: [
