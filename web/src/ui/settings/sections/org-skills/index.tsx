@@ -4,6 +4,7 @@
 // commit they were pinned to or their error. Admins set and remove a source for the organization or one workgroup
 // (`core/org-skills/skills.ts`, a sealed `settings.skills` event); members read it. There is no default.
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { formatEventTime, localTimeZone } from '../../../../core/i18n';
 import {
   loadRecent,
   loadSources,
@@ -52,7 +53,10 @@ function SourceText({ setting, testId }: { readonly setting: SourceSetting | und
 
 function RecentStarts({ org, wg }: { readonly org: string; readonly wg: string | null }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  // the audit time in the user's locale and zone (06-web.md section 2.5), like the other audit lists
+  const when = (at: string) =>
+    formatEventTime(Date.parse(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   const reason = useReason();
   const [rows, setRows] = useState<readonly RecentStart[] | { readonly code: string } | null>(null);
   const load = useCallback(
@@ -76,11 +80,11 @@ function RecentStarts({ org, wg }: { readonly org: string; readonly wg: string |
         <li key={index} data-testid="skills.recent.row" data-outcome={row.outcome ?? ''}>
           {row.outcome === 'loaded'
             ? t('settings.skills.recent.loaded', {
-                at: row.at,
+                at: when(row.at),
                 sha: (row.sha ?? '').slice(0, 12),
                 count: row.skills ?? 0,
               })
-            : t('settings.skills.recent.failed-start', { at: row.at, error: row.error ?? '' })}
+            : t('settings.skills.recent.failed-start', { at: when(row.at), error: row.error ?? '' })}
         </li>
       ))}
     </ul>
@@ -228,7 +232,7 @@ export function OrgSkillsSection() {
   const { app } = useAppEnv();
   const org = useStore((state) => state.session.activeOrg, app.store);
   return (
-    <div className="flex flex-col gap-3" data-testid="settings.org-skills">
+    <div className="flex flex-col gap-3" data-testid="skills.root">
       <ActiveOrg testId="skills.org" />
       {org !== null && <OrgSkills key={org} org={org} />}
     </div>

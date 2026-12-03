@@ -3,6 +3,7 @@
 // read it; form errors, refused saves and failed reads are named.
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { formatEventTime, localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
@@ -134,6 +135,11 @@ describe('the section', () => {
     expect(shown.map((item) => item.getAttribute('data-outcome'))).toEqual(['loaded', 'failed', 'loaded', '']);
     expect(shown[0]).toHaveTextContent(`2 skills of commit ${'c'.repeat(12)}`);
     expect(shown[1]).toHaveTextContent('failed (symlink)');
+    // the time in the user's locale and zone, never the hub's ISO text (06-web.md section 2.5, review 1 of #433)
+    const time = formatEventTime(Date.parse(at), { locale: 'en', timeZone: localTimeZone(), now: t.context.now() });
+    expect(shown[0]!.textContent!.startsWith(`${time}: `)).toBe(true);
+    expect(shown[1]!.textContent!.startsWith(`${time}: `)).toBe(true);
+    expect(shown.some((item) => item.textContent!.includes(at))).toBe(false);
     // a row without commit, count, outcome or error still says what it can
     expect(shown[2]).toHaveTextContent('0 skills of commit');
     expect(shown[3]).toHaveTextContent('failed ()');
