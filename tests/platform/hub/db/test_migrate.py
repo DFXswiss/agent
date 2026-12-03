@@ -32,26 +32,21 @@ from agent_hub.db.migrate import (
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-PACKAGE = load_migrations(MIGRATIONS)
-COUNT = len(PACKAGE)
-"""The number of migrations the package ships, numbered ones and IDs."""
-NUMBERED = [f"{m.version:04d}_{m.name}.sql" for m in PACKAGE if not m.is_id]
-"""The numbered migrations of the package (the baseline of ADR-504 section 7); numbered test files follow them."""
-ID = max(20261203101530, PACKAGE[-1].version + 1)
-"""An ID of ADR-504 above every migration of the package: the UTC time a migration was created."""
+COUNT = len(load_migrations(MIGRATIONS))
+"""The number of migrations the package ships; test files are numbered after them."""
+ID = 20261203101530
+"""An ID of ADR-504: the UTC time a migration was created."""
 
 
 def _name(offset: int, name: str) -> str:
-    """The file name of a numbered test migration `offset` places after the last numbered package migration."""
-    return f"{len(NUMBERED) + offset:04d}_{name}.sql"
+    """The file name of a test migration `offset` places after the last package migration."""
+    return f"{COUNT + offset:04d}_{name}.sql"
 
 
-def _copy_migrations(target: Path, *, numbered_only: bool = False) -> Path:
-    """A copy of the package migrations; `numbered_only`: the numbered ones, as a hub before ADR-504 had them."""
+def _copy_migrations(target: Path) -> Path:
     target.mkdir()
-    names = NUMBERED if numbered_only else [path.name for path in MIGRATIONS.glob("*.sql")]
-    for name in names:
-        shutil.copy(MIGRATIONS / name, target / name)
+    for path in MIGRATIONS.glob("*.sql"):
+        shutil.copy(path, target / path.name)
     return target
 
 
@@ -147,7 +142,7 @@ def test_applies_on_an_empty_database_and_is_unchanged_on_rerun(hub_db: HubDatab
     assert run_migrate(hub_db.migrate_env()) == (f"applied {COUNT}", 0)
     checksum = hashlib.sha256((MIGRATIONS / "0001_hub.sql").read_bytes()).hexdigest()
     assert _versions(hub_db)[0] == (1, "hub", checksum)
-    assert [row[0] for row in _versions(hub_db)] == [m.version for m in PACKAGE]
+    assert [row[0] for row in _versions(hub_db)] == list(range(1, COUNT + 1))
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {COUNT}", 0)
     assert len(_versions(hub_db)) == COUNT
 
@@ -169,14 +164,13 @@ def test_a_later_migration_applies_on_the_previous_schema_with_data(
         ("0190f0f0-0000-7000-8000-000000000001",),
     )
     directory = _copy_migrations(tmp_path / "m")
-    # A later migration is an ID (ADR-504): a number below an applied ID would be refused.
-    (directory / f"{ID}_note.sql").write_text(
+    (directory / _name(1, "note")).write_text(
         "ALTER TABLE hub.principal ADD COLUMN note_seq integer NULL;\n"
         "GRANT SELECT ON hub.schema_version TO {writer};\n"
         "SELECT '{{}}'::jsonb, 10 % 3;\n"
     )
     assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
-    assert _versions(migrated_db)[-1][:2] == (ID, "note")
+    assert _versions(migrated_db)[-1][:2] == (COUNT + 1, "note")
     assert writer.execute("SELECT count(*), max(note_seq) FROM hub.principal").fetchone() == (1, None)
     assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"unchanged {COUNT + 1}", 0)
     # The package itself knows only its own versions: a database ahead of the code is refused.
@@ -232,34 +226,26 @@ def test_a_fresh_database_with_numbers_only_is_widened_too(hub_db: HubDatabase) 
     assert _version_type(hub_db) == "bigint"
 
 
-def _numbers_in_an_integer_column(db: HubDatabase, directory: Path) -> None:
-    """A hub of the release before ADR-504: the numbered migrations applied into an `integer` version column."""
-    assert run_migrate(db.migrate_env(), directory=directory) == (f"applied {len(NUMBERED)}", 0)
-    with db.admin() as admin:
+def test_an_integer_version_column_is_widened_on_an_unchanged_run(migrated_db: HubDatabase) -> None:
+    with migrated_db.admin() as admin:
         admin.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE integer")
-    assert _version_type(db) == "integer"
-
-
-def test_an_integer_version_column_is_widened_on_an_unchanged_run(hub_db: HubDatabase, tmp_path: Path) -> None:
-    directory = _copy_migrations(tmp_path / "m", numbered_only=True)
-    _numbers_in_an_integer_column(hub_db, directory)
-    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"unchanged {len(NUMBERED)}", 0)
-    assert _version_type(hub_db) == "bigint"
-    with hub_db.admin() as admin:
+    assert _version_type(migrated_db) == "integer"
+    assert run_migrate(migrated_db.migrate_env()) == (f"unchanged {COUNT}", 0)
+    assert _version_type(migrated_db) == "bigint"
+    with migrated_db.admin() as admin:
         privilege = "SELECT has_table_privilege(%s, 'hub.schema_version', 'SELECT')"
-        assert admin.execute(privilege, (hub_db.writer_role,)).fetchone() == (True,)
+        assert admin.execute(privilege, (migrated_db.writer_role,)).fetchone() == (True,)
 
 
-def test_an_integer_column_is_widened_before_the_first_id_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
-    # Now the package's IDs (if any) and one more ID are pending.
-    directory = _copy_migrations(tmp_path / "m", numbered_only=True)
-    _numbers_in_an_integer_column(hub_db, directory)
-    for name in {path.name for path in MIGRATIONS.glob("*.sql")} - set(NUMBERED):
-        shutil.copy(MIGRATIONS / name, directory / name)
+def test_an_integer_column_is_widened_before_the_first_id_migration(migrated_db: HubDatabase, tmp_path: Path) -> None:
+    # A hub of the release before ADR-504: numbers applied into an `integer` column, now an ID is pending.
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE integer")
+    directory = _copy_migrations(tmp_path / "m")
     (directory / f"{ID}_first.sql").write_text("SELECT 1;\n")
-    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
-    assert _versions(hub_db)[-1][:2] == (ID, "first")
-    assert _version_type(hub_db) == "bigint"
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+    assert _versions(migrated_db)[-1][:2] == (ID, "first")
+    assert _version_type(migrated_db) == "bigint"
 
 
 def test_a_late_id_applies_after_a_newer_one(migrated_db: HubDatabase, tmp_path: Path) -> None:
