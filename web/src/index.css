@@ -133,8 +133,10 @@
 .claude-protocol [data-testid='markdown'] pre code {
   color: inherit;
 }
+/* a link stays underlined: its colour alone would not tell it from the text (WCAG 1.4.1, axe link-in-text-block) */
 .claude-protocol [data-testid='markdown'] a {
   color: #b1b9f9;
+  text-decoration: underline;
 }
 .claude-protocol [data-testid='markdown'] blockquote {
   border-left-color: #999999;

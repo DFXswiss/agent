@@ -23,9 +23,12 @@ const WRAP = 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
  */
 export const CLAUDE_LINES = 'claude-lines';
 
-/** A button in the look of its line: no frame, the text's colour, underlined on hover and focus. */
-export const LINE_BUTTON =
-  'text-left hover:underline focus-visible:underline [@media(pointer:coarse)]:min-h-11 disabled:opacity-50';
+/**
+ * A button in the look of its line: no frame, the text's colour, underlined on hover and focus. Its touch target is
+ * 44 × 44 CSS pixels (06-web.md section 12): 12 pixels of padding above and below its 20-pixel line, taken back by as
+ * much negative margin, so the line keeps its height.
+ */
+export const LINE_BUTTON = 'min-w-11 -my-3 py-3 text-left hover:underline focus-visible:underline disabled:opacity-50';
 
 export function ClaudeLine({
   children,
