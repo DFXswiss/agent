@@ -195,7 +195,8 @@ function FieldLine({
               className={BUTTON}
               disabled={unique.checking}
               onClick={() => void unique.check()}
-              aria-label={t('ticketing.value.check-named', { name: def.name })}
+              // the name holds the visible text (WCAG 2.5.3); while checking, the visible text alone
+              aria-label={unique.checking ? undefined : t('ticketing.value.check-named', { name: def.name })}
               data-testid="task.custom.check"
             >
               {t(unique.checking ? 'ticketing.value.checking' : 'ticketing.value.check')}

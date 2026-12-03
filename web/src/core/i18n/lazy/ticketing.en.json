@@ -12,7 +12,7 @@
   "views.search": "Search the saved views",
   "newest.failed": "The newest version could not be read: {reason}",
   "value.check": "Check uniqueness",
-  "value.check-named": "Check whether {name} is unique",
+  "value.check-named": "Check uniqueness of {name}",
   "value.checking": "Checking …",
   "value.unique": "No other task of the topic holds this value.",
   "value.check-failed": "Not every task of the topic could be read, so the value could not be checked.",

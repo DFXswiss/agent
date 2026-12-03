@@ -12,7 +12,7 @@
   "views.search": "Gespeicherte Ansichten durchsuchen",
   "newest.failed": "Die neueste Fassung konnte nicht gelesen werden: {reason}",
   "value.check": "Eindeutigkeit prüfen",
-  "value.check-named": "Prüfen, ob {name} eindeutig ist",
+  "value.check-named": "Eindeutigkeit prüfen: {name}",
   "value.checking": "Wird geprüft …",
   "value.unique": "Keine andere Aufgabe des Themas hat diesen Wert.",
   "value.check-failed": "Nicht jede Aufgabe des Themas konnte gelesen werden; der Wert konnte nicht geprüft werden.",

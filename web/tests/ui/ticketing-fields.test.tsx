@@ -611,7 +611,7 @@ describe('the custom fields and labels of a task', () => {
     expect(hints('f-code')).toEqual([]);
     expect(within(line('f-points')).queryByTestId('task.custom.check')).toBeNull();
     const check = within(line('f-code')).getByTestId('task.custom.check');
-    expect(check).toHaveAccessibleName('Check whether Code is unique');
+    expect(check).toHaveAccessibleName('Check uniqueness of Code');
     fireEvent.click(check);
     await waitFor(() => expect(hints('f-code')).toEqual(['duplicate']));
     expect(topicReads().length).toBeGreaterThan(0);
@@ -636,6 +636,7 @@ describe('the custom fields and labels of a task', () => {
     await waitFor(() => expect(hints('f-code')).toEqual([]));
     fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
     expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveTextContent('Checking …');
+    expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveAccessibleName('Checking …');
     expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
       'No other task of the topic holds this value.',
     );
