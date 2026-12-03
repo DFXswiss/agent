@@ -963,8 +963,10 @@ class WorkVms:
                             message=self._wait_text(waiter, (self.deps.now() - began).total_seconds()),
                         )  # fmt: skip
                     await self._pause(released)
-        except BaseException as error:
-            if not (isinstance(error, OperationFailed) and error.code == "timeout"):
+        except BaseException:
+            # only the queue time-out above keeps the place; any other end - also a `timeout` that `attempt` raises for
+            # a slot taken meanwhile (`_insert`, `_from_pool`) - ends it (second review of bf842933)
+            if place.kept_until is None:
                 self._end_place(waiter, place)
             await self._leave(waiter)
             raise

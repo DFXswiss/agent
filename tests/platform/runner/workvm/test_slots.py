@@ -18,6 +18,7 @@ import pytest
 from agent_monitoring import sample
 from psycopg.rows import dict_row
 
+from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.metrics import textfile
 from agent_runner.metrics import workvm as workvm_metrics
@@ -394,6 +395,26 @@ def test_a_parallel_request_that_times_out_keeps_no_place_of_its_key(world: Worl
     after_second, still_first, kept = world.run(body)
     assert after_second == (True, None, None)
     assert (still_first, kept) == (True, True)
+
+
+def test_a_slot_taken_inside_the_queue_ends_the_place(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review of bf842933: a slot taken meanwhile is answered with the same code `timeout` as the queue time-out,
+    but it is no time-out of the queue - the place ends and is not left behind as if a request still waited."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+
+    async def taken(db: Any, vm: Any) -> Any:
+        raise RunnerError("workvm_exists")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        monkeypatch.setattr(records, "insert", taken)
+        with pytest.raises(OperationFailed) as conflict:
+            await vms.request(of(TASK), {})
+        return [conflict.value.code, conflict.value.message, dict(vms.places), list(vms.queue)]
+
+    code, message, places, queue = world.run(body)
+    assert (code, message) == ("timeout", "The work VM slot was taken; try again.")
+    assert places == {}
+    assert queue == []
 
 
 def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half_hour(world: World) -> None:
