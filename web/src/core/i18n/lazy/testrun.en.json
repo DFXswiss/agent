@@ -34,7 +34,6 @@
   "memory.open": "Memory timeline",
   "memory.title": "Memory of the run",
   "memory.none": "No memory timeline for this run (yet: it arrives a few seconds after the end).",
-  "memory.failed": "The memory timeline could not be loaded: {reason}",
   "peak": "Peak {value}",
   "memory.oom": "Killed by the OOM killer",
   "memory.job": "Run",

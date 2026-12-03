@@ -82,14 +82,13 @@ export const CPU_METRIC_UNITS: Readonly<Record<CpuMetric, 'ratio' | 'psi' | 'cou
 export type JobSeries = 'job_bytes' | 'available_bytes' | 'psi_some_avg10' | 'psi_full_avg10' | 'job_cores';
 
 /**
- * `ratio`: a share 0…1; `psi`: a pressure share in percent 0…100 as the kernel reports it; `stall`: a counter of
- * microseconds shown as the share of each second spent stalled (the rate of the counter over 1 000 000); `load`: a
- * plain number with two decimals.
+ * `ratio`: a share 0…1; `psi`: a pressure share in percent 0…100 as the kernel reports it; `load`: a plain number with
+ * two decimals.
  */
-export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio' | 'psi' | 'load' | 'stall';
+export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio' | 'psi' | 'load';
 
 export interface ChartSpec {
-  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'busy' | 'wait' | 'load' | 'stall';
+  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'busy' | 'wait' | 'load';
   readonly unit: ChartUnit;
   readonly metrics: readonly Metric[];
 }
@@ -102,20 +101,18 @@ export const CHARTS: readonly ChartSpec[] = [
 ];
 
 /**
- * The CPU health charts of a VM and a work VM, measured inside the guest (CPU-HEALTH): the busy share (a work VM's with
- * the busy share of its job limit), the CPU pressure, the load, and the stall time as its share of each second.
+ * The CPU health charts of a VM and a work VM, measured inside the guest (CPU-HEALTH): the CPU pressure and the load,
+ * and for a work VM first the busy share with the busy share of its job limit. A workgroup VM has no busy chart: its
+ * `cpu` chart (`cpu_ratio`) is already the guest's busy time, while a work VM's is the host's cost of the VM. The stall
+ * counter (`cpu_psi_some_total_usec`) has no chart of its own: `wait` shows the CPU pressure.
  */
 export function cpuCharts(kind: 'vm' | 'workvm'): readonly ChartSpec[] {
-  return [
-    {
-      id: 'busy',
-      unit: 'ratio',
-      metrics: kind === 'workvm' ? ['cpu_busy_ratio', 'cpu_job_busy_ratio'] : ['cpu_busy_ratio'],
-    },
+  const pressure: readonly ChartSpec[] = [
     { id: 'wait', unit: 'psi', metrics: ['cpu_psi_some_avg10'] },
     { id: 'load', unit: 'load', metrics: ['load1'] },
-    { id: 'stall', unit: 'stall', metrics: ['cpu_psi_some_total_usec'] },
   ];
+  if (kind === 'vm') return pressure;
+  return [{ id: 'busy', unit: 'ratio', metrics: ['cpu_busy_ratio', 'cpu_job_busy_ratio'] }, ...pressure];
 }
 
 /** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also their `cpuCharts`. */
@@ -191,25 +188,14 @@ export interface ChartData {
   readonly series: readonly ChartSeries[];
 }
 
-/** Microseconds per second: the rate of a stall counter over this is the share of each second spent stalled. */
-const USEC_PER_SECOND = 1_000_000;
-
-/** The points a chart of `unit` shows of a metric's points: counters as rates (`rate`) or as stalled shares (`stall`). */
-function shownPoints(unit: ChartUnit, raw: readonly Point[]): readonly Point[] {
-  if (unit === 'rate') return counterRates(raw);
-  if (unit === 'stall')
-    return counterRates(raw).map(([at, value]): Point => [at, value === null ? null : value / USEC_PER_SECOND]);
-  return raw;
-}
-
 /**
  * The data of a chart from the points of its metrics (same window, so the same buckets): x from the first metric,
- * values aligned by bucket time (rates for the `rate` unit, stalled shares for the `stall` unit).
+ * values aligned by bucket time (rates for the `rate` unit).
  */
 export function chartData(spec: ChartSpec, points: Readonly<Partial<Record<Metric, readonly Point[]>>>): ChartData {
   const shown = spec.metrics.map((metric) => {
     const raw = points[metric] ?? [];
-    return { metric, points: shownPoints(spec.unit, raw) };
+    return { metric, points: spec.unit === 'rate' ? counterRates(raw) : raw };
   });
   const times = [...new Set(shown.flatMap((item) => item.points.map(([at]) => at)))].sort((a, b) => a - b);
   return {

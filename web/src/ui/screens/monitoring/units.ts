@@ -78,7 +78,6 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     cores: units.cores,
     ratio: units.percent,
     psi: units.psi,
-    stall: units.percent,
     load: units.load,
   };
   return { ...units, of: (unit) => byUnit[unit] };

@@ -570,17 +570,26 @@ describe('CPU health of VMs and work VMs', () => {
     const pool = within(vm('vm-00000002'));
     expect(pool.queryByTestId('monitoring.vm.cpu-state')).toBeNull();
     expect(pool.queryByTestId('monitoring.vm.cpu-wait')).toBeNull();
-    // the CPU charts of the VM: the busy share and the CPU pressure in percent
+    // the CPU charts of the VM: the CPU pressure in percent and the load; its busy time is its "CPU" chart, once
     fireEvent.click(first.getByTestId('monitoring.vm.charts-toggle'));
     const panel = within(await first.findByTestId('monitoring.charts'));
-    const chart = (id: string) => panel.getAllByTestId('monitoring.chart').find((node) => node.dataset.chart === id)!;
-    await waitFor(() => expect(chart('wait')).toBeDefined());
-    expect(within(chart('busy')).getByRole('heading')).toHaveTextContent('CPU busy');
-    expect(within(chart('busy')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Busy: 50%');
-    expect(within(chart('wait')).getByRole('heading')).toHaveTextContent('CPU pressure');
-    expect(within(chart('wait')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25%');
-    expect(metrics).toEqual(expect.arrayContaining(['cpu_busy_ratio', 'cpu_psi_some_avg10', 'load1']));
+    const chart = (id: string) => panel.getAllByTestId('monitoring.chart').find((node) => node.dataset.chart === id);
+    await waitFor(() =>
+      expect(panel.getAllByTestId('monitoring.chart').map((node) => node.dataset.chart)).toEqual([
+        'cpu',
+        'memory',
+        'disk',
+        'network',
+        'wait',
+        'load',
+      ]),
+    );
+    expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
+    expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25%');
+    expect(metrics).toEqual(expect.arrayContaining(['cpu_ratio', 'cpu_psi_some_avg10', 'load1']));
+    expect(metrics).not.toContain('cpu_busy_ratio');
     expect(metrics).not.toContain('cpu_job_busy_ratio');
+    expect(metrics).not.toContain('cpu_psi_some_total_usec');
     // the work VMs: a probe that did not answer, a measured one with the busy share of its job limit
     await waitFor(() => expect(t.w.store.getState().monitoring.links).toMatchObject({ [S1]: 'vm-00000001' }));
     fireEvent.click(first.getByTestId('monitoring.vm.sessions-toggle'));

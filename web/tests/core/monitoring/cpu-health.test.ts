@@ -24,6 +24,7 @@ import {
 } from '../../../src/core/monitoring/overview';
 import { chartData, chartsOf, cpuCharts, CPU_METRIC_UNITS, type Point } from '../../../src/core/monitoring/series';
 import { formatLoad } from '../../../src/core/monitoring/units';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { WEB_DIR } from '../../helpers';
 import { GIB, jobBody, overviewBody, sample, T0 } from './fixtures';
 
@@ -124,16 +125,19 @@ describe('CPU state of a VM and a work VM', () => {
 
 describe('CPU health charts', () => {
   it('belong to a VM and a work VM with their units', () => {
-    expect(chartsOf('vm').slice(-4)).toEqual(cpuCharts('vm'));
-    expect(chartsOf('workvm').map((chart) => chart.id)).toContain('stall');
-    expect(chartsOf('device').map((chart) => chart.id)).not.toContain('busy');
-    expect(cpuCharts('vm')[0]!.metrics).toEqual(['cpu_busy_ratio']);
+    expect(chartsOf('vm').slice(-2)).toEqual(cpuCharts('vm'));
+    expect(chartsOf('workvm').slice(-3)).toEqual(cpuCharts('workvm'));
+    expect(chartsOf('device').map((chart) => chart.id)).not.toContain('wait');
+    // a workgroup VM's busy time is its `cpu` chart already; a work VM's `cpu` chart is the host's cost of the VM
+    expect(cpuCharts('vm').map((chart) => chart.id)).toEqual(['wait', 'load']);
+    expect(cpuCharts('workvm').map((chart) => chart.id)).toEqual(['busy', 'wait', 'load']);
     expect(cpuCharts('workvm')[0]!.metrics).toEqual(['cpu_busy_ratio', 'cpu_job_busy_ratio']);
+    // the CPU pressure is charted once (`wait`); the stall counter stays a series without a chart of its own
     expect(
       cpuCharts('workvm')
         .flatMap((chart) => chart.metrics)
         .sort(),
-    ).toEqual(Object.keys(CPU_METRIC_UNITS).sort());
+    ).toEqual(Object.keys(CPU_METRIC_UNITS).filter((metric) => metric !== 'cpu_psi_some_total_usec'));
     expect(CPU_METRIC_UNITS).toEqual({
       cpu_busy_ratio: 'ratio',
       cpu_job_busy_ratio: 'ratio',
@@ -144,16 +148,13 @@ describe('CPU health charts', () => {
     expect(cpuCharts('vm').find((chart) => chart.id === 'wait')!.unit).toBe('psi');
   });
 
-  it('shows the stall counter as the share of each second spent waiting (a reset or a gap is no value)', () => {
-    const stall = cpuCharts('vm').find((chart) => chart.id === 'stall')!;
+  it('shows the pressure and the load as they were stored', () => {
+    const wait = cpuCharts('vm').find((chart) => chart.id === 'wait')!;
     const points: Point[] = [
-      [T0, 1_000_000],
-      [T0 + 15_000, 4_000_000],
-      [T0 + 30_000, null],
-      [T0 + 45_000, 100],
+      [T0, 25],
+      [T0 + 15_000, null],
     ];
-    const data = chartData(stall, { cpu_psi_some_total_usec: points });
-    expect(data.series[0]!.values).toEqual([null, 0.2, null, null]);
+    expect(chartData(wait, { cpu_psi_some_avg10: points }).series[0]!.values).toEqual([25, null]);
     const load = cpuCharts('vm').find((chart) => chart.id === 'load')!;
     expect(chartData(load, { load1: [[T0, 1.5]] }).series.map((item) => item.values)).toEqual([[1.5]]);
   });
@@ -161,6 +162,21 @@ describe('CPU health charts', () => {
   it('formats the load with two decimals', () => {
     expect(formatLoad(1.25, 'en')).toBe('1.25');
     expect(formatLoad(7.5, 'de')).toBe('7,50');
+  });
+});
+
+describe('a malformed job timeline', () => {
+  it.each([
+    ['no object', null],
+    ['no job ID', jobBody({ job_id: 7 })],
+    ['a start that is no time', jobBody({ started_at: 'soon' })],
+    ['a negative step', jobBody({ step_ms: -1 })],
+    ['an OOM count that is no number', jobBody({ oom_kills: '1' })],
+    ['an OOM flag that is no boolean', jobBody({ oom_killed: 'yes' })],
+    ['points that are no list', jobBody({ samples: {} })],
+    ['a session ID that is no text', jobBody({ session_id: 3 })],
+  ])('is unavailable: %s', (_case, body) => {
+    expect(() => parseJobTimeline(body)).toThrow(HubError);
   });
 });
 

@@ -13,7 +13,8 @@ idle and iowait - in microseconds; with `cpu_usage_usec` it gives the busy share
 `cpu_psi_some_avg10` (the `avg10` of the `some` line of `/proc/pressure/cpu` in percent 0..100) and
 `cpu_psi_some_total_usec` (its stall time in microseconds). A kernel without PSI leaves the pressure out; an older guest
 sends none of them, and the runner then reports the VM's CPU health as `unavailable`. The guest version for these
-fields is still to be assigned.
+fields is not written by hand: under ADR-491 it follows from the change file
+`src/agent_guest/contract_changes/CPU-HEALTH.json` (`python scripts/guest_version.py` reports 0.34.0 with it).
 
 ## Metric samples: CPU health of VMs and work VMs (additive)
 

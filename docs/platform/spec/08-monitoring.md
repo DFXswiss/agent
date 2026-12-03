@@ -270,8 +270,11 @@ above 20 % (`CPU_FULL_PRESSURE`), `tight` above 70 % (`CPU_TIGHT_BUSY`) or 5 % (
 unmeasured value, while the pressure alone may still show `tight` or `full`. A work VM is judged on the busy share of
 its job limit (`cpu_job_busy_ratio`, §1) when its runner sent it, so a job that uses all it may is `full`. The live
 `metrics` frames carry the `cpu_state` of each VM's and work VM's sample, so a badge always belongs to the values shown
-beside it; a row whose sample has turned stale since shows no badge (a judgement of then is no state of now). The VM's
-charts include the CPU health series.
+beside it; a row whose sample has turned stale since shows no badge (a judgement of then is no state of now). The charts
+of a VM and a work VM add the CPU pressure (`cpu_psi_some_avg10`) and the load (`load1`), and a work VM's also the busy
+share with that of its job limit (`cpu_busy_ratio`, `cpu_job_busy_ratio`): a workgroup VM's `cpu` chart is already the
+guest's busy time (`cpu_ratio`), a work VM's is the host's cost. `cpu_psi_some_total_usec` is stored and readable as a
+series but has no chart of its own (one chart per CPU pressure).
 
 ### 6.1 UI health of the web clients (early warning, ADR-086 §5, KOR-35)
 

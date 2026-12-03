@@ -1439,8 +1439,10 @@ stored credentials (§8.2) shows the record with its length.
   `cpu_state` ("CPU: enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
   its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
   "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The
-  badge is a judgement of the sample: a row whose sample turned stale shows none. The charts include the CPU health
-  series (busy share, CPU pressure, load, time waiting for a CPU).
+  badge is a judgement of the sample: a row whose sample turned stale shows none. The charts add the CPU pressure
+  ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its vCPUs and of
+  its job limit); a workgroup VM's busy time is its "CPU" chart, so it has no second one. The stall counter
+  (`cpu_psi_some_total_usec`) is stored and selectable but has no chart of its own: the CPU pressure is charted once.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed

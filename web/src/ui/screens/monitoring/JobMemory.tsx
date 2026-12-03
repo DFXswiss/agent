@@ -83,7 +83,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
 
 function MemoryPanel({ id }: { readonly id: string }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const entry = useStore((state) => jobEntry(state.monitoring, id), app.store);
   useEffect(() => {
     void loadJob(app.tasks, id);
@@ -108,7 +108,7 @@ function MemoryPanel({ id }: { readonly id: string }) {
       )}
       {entry.status === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="job.memory.failed" data-code={entry.code}>
-          {t('testrun.memory.failed', { reason: error(entry.code!).title })}
+          {t('monitoring.chart.failed', { title: t('testrun.memory.title'), code: entry.code! })}
         </p>
       )}
       {entry.timeline !== null && <Timeline timeline={entry.timeline} />}

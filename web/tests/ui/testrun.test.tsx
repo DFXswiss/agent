@@ -469,6 +469,16 @@ describe('memory timeline of a test run', () => {
     expect(await within(pressure).findByTestId('uplot')).toHaveTextContent(
       'Memory pressure in the VM: Some stalled, Fully stalled',
     );
+    // its table names the time of each point like the memory chart's, newest first
+    const times = (chart: HTMLElement) =>
+      within(chart)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent);
+    fireEvent.click(within(pressure).getByTestId('monitoring.chart.table-toggle'));
+    const pressureRows = within(pressure).getAllByTestId('monitoring.chart.table.row');
+    expect(pressureRows).toHaveLength(3);
+    expect(pressureRows[0]).toHaveTextContent('5%1%');
+    expect(times(pressure).every((text) => text !== null && text !== '')).toBe(true);
     // the CPU between the points: none around the missed point (a gap, never 0), so no chart and no peak
     expect(screen.getByTestId('job.cpu.peak')).toHaveTextContent('Peak –');
     const cpu = document.querySelector<HTMLElement>('[data-chart="job-cpu"]')!;
@@ -476,8 +486,9 @@ describe('memory timeline of a test run', () => {
     // the missed point is a gap, never 0
     const memory = document.querySelector<HTMLElement>('[data-chart="job-memory"]')!;
     fireEvent.click(within(memory).getByTestId('monitoring.chart.table-toggle'));
-    const rows = screen.getAllByTestId('monitoring.chart.table.row');
+    const rows = within(memory).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(3);
+    expect(times(memory)).toEqual(times(pressure));
     expect(rows[0]).toHaveTextContent('3.0 GiB4.0 GiB');
     expect(
       within(rows[1]!)
@@ -572,7 +583,8 @@ describe('memory timeline of a test run', () => {
     fireEvent.click(screen.getByTestId('job.memory.open'));
     const failed = await screen.findByTestId('job.memory.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
-    expect(failed).toHaveTextContent('The memory timeline could not be loaded:');
+    // the monitoring charts' text with the timeline's title and the code
+    expect(failed).toHaveTextContent('Memory of the run: the series could not be loaded (unavailable).');
   });
 });
 

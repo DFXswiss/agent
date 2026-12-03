@@ -263,6 +263,17 @@ describe('monitoring slice', () => {
     expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(4);
   });
 
+  it('notes a malformed job timeline as a failed read', async () => {
+    const t = setup();
+    t.client.on('GET /v1/monitoring/job', () => jobBody({ oom_killed: 'yes' }));
+    await loadJob(t.context, 'tr-0123456789ab');
+    expect(jobEntry(t.store.getState().monitoring, 'tr-0123456789ab')).toEqual({
+      status: 'error',
+      code: 'unavailable',
+      timeline: null,
+    });
+  });
+
   it('does not read a job timeline twice at once and drops answers after a reset', async () => {
     const t = setup();
     for (const answer of [Promise.resolve(jobBody()), Promise.reject(new HubError('not_found', 404))]) {

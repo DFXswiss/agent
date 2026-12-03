@@ -53,6 +53,7 @@ def test_the_sections_of_the_probe() -> None:
         ("", (None, None)),
         ("some avg10=100.5 avg60=0 avg300=0 total=1\n", (None, None)),  # above 100 % is no reading
         ("some avg10=nan avg60=0 avg300=0 total=1\n", (None, None)),
+        ("some avg10=x total=1\n", (None, None)),  # not a number at all
         ("some avg10=1.0 avg60=0 avg300=0 total=x\n", (None, None)),
         ("full avg10=1.0 avg60=0 avg300=0 total=1\n", (None, None)),
         ("some avg10=0.00 avg60=0 avg300=0 total=0\n", (0.0, 0)),
@@ -104,6 +105,14 @@ def test_load(value: object, expected: float | None) -> None:
 )
 def test_percent(value: object, expected: float | None) -> None:
     assert cpu.percent(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0, 0.0), (0.25, 0.25), (1, 1.0), (1.5, None), (-0.1, None), (True, None), (float("nan"), None), ("0.5", None)],
+)
+def test_ratio(value: object, expected: float | None) -> None:
+    assert cpu.ratio(value) == expected
 
 
 @pytest.mark.parametrize(
