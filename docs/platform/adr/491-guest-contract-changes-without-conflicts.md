@@ -47,8 +47,9 @@ that it produces no conflicts."
 2. **The version is derived.** `agent_guest.contract_version` reads `contract_changes/base.json` (`0.32.0`, the last
    version of the former rule) and raises its minor by the number of change files: `__version__` is no tracked line any
    more. Each change on `develop` adds a file, so every set of contracts on `develop` has its own version and the
-   versions rise in the order of the merges. The golden build derives the same version from the tree
-   (`golden.load_source`); a tree of the former rule keeps its `__version__` line and has no named changes.
+   versions rise in the order of the merges. The golden build and guest version check derive the same version from the
+   tree (`golden.load_guest_source`, with `golden.load_source` adding the build-pin checks); a tree of the former rule
+   keeps its `__version__` line and has no named changes.
 3. **The check compares with the base, and with develop as it will be.** `scripts/guest_version.py` (and
    `test_this_tree_keeps_hot_23` in the test suite) compares the tree with its merge base with `origin/develop` and
    fails with one line per finding when the guest's contracts changed and no change file was added, when the added

@@ -286,7 +286,7 @@ def test_codex_startup_failure_ends_the_session_and_stops_the_unit(
     assert manager.start(SESSION) is True
     wait_for(lambda: state_of(context) == "failed")
     assert records(context, "session.state")[-1]["reason"] == "agent_start_failed"
-    assert unit.UNIT_PREFIX + SESSION in fake_system.stopped
+    wait_for(lambda: unit.UNIT_PREFIX + SESSION in fake_system.stopped)
 
 
 def test_codex_config_creation_failure_rolls_back_before_start(

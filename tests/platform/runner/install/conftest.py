@@ -198,7 +198,15 @@ def write_golden_source(tree: Path, claude: str = "2.1.330", guest: str = "0.1.0
     (tree / "images/golden.yaml").write_text("vmType: vz\n", encoding="utf-8")
     (tree / "images/provision/install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     (tree / "images/versions.json").write_text(
-        json.dumps({"claude_code": claude, "ubuntu_image_digest": "sha256:" + "0" * 64}), encoding="utf-8"
+        json.dumps(
+            {
+                "claude_code": claude,
+                "codex": "0.166.0",
+                "codex_tarball_sha256": "0" * 64,
+                "ubuntu_image_digest": "sha256:" + "0" * 64,
+            }
+        ),
+        encoding="utf-8",
     )
     (tree / "src/agent_guest").mkdir(parents=True)
     (tree / "src/agent_guest/__init__.py").write_text(f'__version__ = "{guest}"\n', encoding="utf-8")

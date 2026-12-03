@@ -71,6 +71,13 @@
    "LIMIT": "page",
    "MAX_KEYS": "answer"
   },
+  "src/agent_guest/codex_stdio.py": {
+   "MAX_LINE": "size",
+   "MAX_MESSAGES": "answer",
+   "MAX_PROMPT": "size",
+   "MAX_PROMPTS": "open",
+   "MAX_REQUEST_ID": "integer"
+  },
   "src/agent_guest/config.py": {
    "MAX_RECONCILE_SECONDS": "setting",
    "MAX_TOOLS_SECONDS": "time"
@@ -387,6 +394,7 @@
    "MAX_SUBSCRIPTIONS": "open"
   },
   "src/agent_hub/credentials/routes.py": {
+   "ROTATION_RECORDS": "answer",
    "MAX_SAFE_INTEGER": "integer"
   },
   "src/agent_hub/crypto/agent.py": {
@@ -1882,6 +1890,7 @@
   },
   "contracts/api/config.response.json": {
    "/properties/models/properties/api_key/maxItems": "answer",
+   "/properties/models/properties/openai_api_key/maxItems": "answer",
    "/properties/models/properties/platform/maxItems": "answer",
    "/properties/models/properties/subscription/maxItems": "answer"
   },
@@ -2637,11 +2646,12 @@
    "/properties/v/maximum": "integer"
   },
   "contracts/guest/session-credential.request.json": {
-   "/properties/budget/properties/journal_through/maximum": "integer",
-   "/properties/extra_headers/maxItems": "answer",
-   "/properties/models_allowed/items/properties/context_window/maximum": "integer",
-   "/properties/models_allowed/maxItems": "answer",
-   "/properties/provider_allowlist/maxItems": "answer"
+   "/$defs/budget/properties/journal_through/maximum": "integer",
+   "/$defs/extra_headers/maxItems": "answer",
+   "/$defs/models_allowed/items/properties/context_window/maximum": "integer",
+   "/$defs/models_allowed/maxItems": "answer",
+   "/$defs/provider_allowlist/maxItems": "answer",
+   "/oneOf/1/properties/extra_headers/maxItems": "answer"
   },
   "contracts/guest/session-files-export.request.json": {
    "/properties/head/maximum": "size",
@@ -2745,6 +2755,7 @@
   },
   "contracts/model-catalog.json": {
    "/properties/access/properties/api_key/properties/allowed/maxItems": "answer",
+   "/properties/access/properties/openai_api_key/properties/allowed/maxItems": "answer",
    "/properties/access/properties/platform/properties/allowed/maxItems": "answer",
    "/properties/access/properties/platform/properties/providers_allowed/maxItems": "answer",
    "/properties/access/properties/subscription/properties/allowed/maxItems": "answer",

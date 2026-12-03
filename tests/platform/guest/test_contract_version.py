@@ -82,8 +82,8 @@ def dump(path: Path, value: Any) -> None:
 
 
 def tree(root: Path, *, legacy: str | None = None, base: str = "0.31.0") -> Path:
-    """What `golden.load_source` and `guest_contracts` read: the guest's contracts, a reference into `common.json`, and
-    either `contract_changes/base.json` or (`legacy`) the version line of the former rule."""
+    """What `golden.load_guest_source` and `guest_contracts` read: the guest's contracts, a reference into
+    `common.json`, and either `contract_changes/base.json` or (`legacy`) the version line of the former rule."""
     write(root / "images" / "golden.yaml", "vmType: vz\n")
     write(root / "images" / "provision" / "install.sh", "#!/bin/sh\n")
     dump(root / "images" / "versions.json", {"claude_code": "2.1.400", "ubuntu_image_digest": "sha256:ab"})
@@ -174,12 +174,26 @@ def test_two_pull_requests_merge_in_either_order(tmp_path: Path, capsys: pytest.
             assert capsys.readouterr().out == f"agent_guest {version}\n"
         assert SCRIPT.main(["--base", base], root=repo) == 0
         assert capsys.readouterr().out == "agent_guest 0.33.0\n"
-        assert golden.load_source(root=repo).guest_changes == ("HOT-1", "HOT-2")
+        assert golden.load_guest_source(root=repo).guest_changes == ("HOT-1", "HOT-2")
         merged.add(git(repo, "rev-parse", "HEAD^{tree}").stdout)
     assert len(merged) == 1  # both orders give the same tree
     with_base = tmp_path / "base"
     with_base.mkdir()
-    assert golden.load_source(root=SCRIPT.base_tree(repo, base, with_base)).guest_version == "0.31.0"
+    assert golden.load_guest_source(root=SCRIPT.base_tree(repo, base, with_base)).guest_version == "0.31.0"
+
+
+def test_a_branch_can_add_build_pins_to_an_unpinned_base(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The guest comparison reads a base from before the Codex build pins without weakening build input checks."""
+    repo, _ = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "codex-pins").returncode == 0
+    versions = json.loads((repo / "images" / "versions.json").read_text(encoding="utf-8"))
+    versions.update(codex="0.166.0", codex_tarball_sha256="a" * 64)
+    dump(repo / "images" / "versions.json", versions)
+    edit(repo, "guest/objects.json", add_property("first", "y"))
+    assert SCRIPT.main(["--record", "CODEX-PINS", "--summary", "first takes y."], root=repo) == 0
+    assert capsys.readouterr().out == ("wrote src/agent_guest/contract_changes/CODEX-PINS.json\nagent_guest 0.32.0\n")
+    assert SCRIPT.main([], root=repo) == 0
+    assert capsys.readouterr().out == "agent_guest 0.32.0\n"
 
 
 def test_a_contract_change_without_a_change_file_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

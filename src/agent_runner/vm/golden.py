@@ -256,13 +256,16 @@ def default_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def load_source(template: Path | None = None, *, root: Path | None = None) -> Source:
-    """Read and check the build input; `template` (GOLDEN_TEMPLATE) defaults to `<root>/images/golden.yaml`.
+def load_guest_source(template: Path | None = None, *, root: Path | None = None) -> Source:
+    """Read the guest parts of a source tree; `template` defaults to `<root>/images/golden.yaml`.
 
     The tree is the template's `images/..` directory, so a configured template brings its own provisioning
-    files and pins. The guest version is derived from the tree's `src/agent_guest/contract_changes/`
+    files, contracts and `images/versions.json`. The guest version is derived from the tree's
+    `src/agent_guest/contract_changes/`
     (`agent_guest.contract_version`, ADR-491); a tree of the former rule without that directory has it in the line
     `__version__ = "..."` of `src/agent_guest/__init__.py` and no named changes.
+
+    This is the reader of `scripts/guest_version.py`, which must read bases older than the current build pins.
     """
     path = template if template is not None else (root or default_root()) / "images" / "golden.yaml"
     tree = path.resolve().parent.parent
@@ -278,26 +281,43 @@ def load_source(template: Path | None = None, *, root: Path | None = None) -> So
             guest_changes, guest = (), None if match is None else match.group(1)
     except (OSError, ValueError):
         raise RunnerError("golden_source_missing") from None
-    claude = versions.get("claude_code") if isinstance(versions, dict) else None
-    codex = versions.get("codex") if isinstance(versions, dict) else None
-    codex_sha256 = versions.get("codex_tarball_sha256") if isinstance(versions, dict) else None
-    digest = versions.get("ubuntu_image_digest") if isinstance(versions, dict) else None
+    versions = versions if isinstance(versions, dict) else {}
     if (
         not path.is_file()
         or not (tree / "images" / "provision" / "install.sh").is_file()
         or not (tree / "contracts").is_dir()
         or guest is None
-        or not isinstance(claude, str)
+        or not _VERSION_PART_RE.fullmatch(guest)
+    ):
+        raise RunnerError("golden_source_missing")
+    return Source(root=tree, template=path, versions=versions, guest_version=guest, guest_changes=guest_changes)
+
+
+def load_source(template: Path | None = None, *, root: Path | None = None) -> Source:
+    """Read and check the build input; `template` (GOLDEN_TEMPLATE) defaults to `<root>/images/golden.yaml`.
+
+    The tree is the template's `images/..` directory, so a configured template brings its own provisioning
+    files and pins. The guest version is derived from the tree's `src/agent_guest/contract_changes/`
+    (`agent_guest.contract_version`, ADR-491); a tree of the former rule without that directory has it in the line
+    `__version__ = "..."` of `src/agent_guest/__init__.py` and no named changes.
+    """
+    source = load_guest_source(template, root=root)
+    versions = source.versions
+    claude = versions.get("claude_code")
+    codex = versions.get("codex")
+    codex_sha256 = versions.get("codex_tarball_sha256")
+    digest = versions.get("ubuntu_image_digest")
+    if (
+        not isinstance(claude, str)
         or not isinstance(codex, str)
         or not isinstance(codex_sha256, str)
         or not isinstance(digest, str)
         or not _VERSION_PART_RE.fullmatch(claude)
-        or not _VERSION_PART_RE.fullmatch(guest)
         or not _VERSION_PART_RE.fullmatch(codex)
         or not re.fullmatch(r"[0-9a-f]{64}", codex_sha256)
     ):
         raise RunnerError("golden_source_missing")
-    return Source(root=tree, template=path, versions=versions, guest_version=guest, guest_changes=guest_changes)
+    return source
 
 
 def _bundle_members(source: Source) -> list[tuple[str, Path]]:

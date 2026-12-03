@@ -72,7 +72,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 LEDGER = Path("src") / "agent_guest" / "contract_changes"
 BASE_REF = "origin/develop"
 TREE = ("images", "src/agent_guest", "contracts")
-"""What `golden.load_source` and `guest_contracts` read of a tree."""
+"""What `golden.load_guest_source` and `guest_contracts` read of a tree."""
 ARCHIVE = (
     "images/golden.yaml",
     "images/versions.json",
@@ -83,7 +83,7 @@ ARCHIVE = (
     *(f":(exclude)contracts/{name}" for name in sorted(golden.CONTRACT_TOP_SKIP)),
 )
 """The pathspecs of `TREE` that `base_tree` takes from git: what the golden bundles of `contracts/` and what
-`golden.load_source` needs of `images/`."""
+`golden.load_guest_source` needs of `images/`."""
 WHOLE = ("guest", "mcp")
 HISTORY = 30
 """How many of develop's newest commits that touch the guest's contracts `history` checks (about a week)."""
@@ -116,7 +116,7 @@ def part(document: Any, pointer: str) -> Any:
 def guest_contracts(root: Path = REPO_ROOT) -> dict[str, bytes]:
     """`contracts/<file>` (a whole file below `WHOLE`) or `contracts/<file>#<pointer>` (a referenced part of another
     bundled file) -> its canonical JSON, for the tree `root`."""
-    source = golden.load_source(root=root)
+    source = golden.load_guest_source(root=root)
     bundled = {path.resolve(): name for name, path in golden._bundle_members(source) if name.startswith("contracts/")}
     whole = {path for path, name in bundled.items() if name.split("/")[1] in WHOLE}
     documents: dict[Path, Any] = {}
@@ -308,8 +308,9 @@ def changed_parts(old: Mapping[str, bytes], new: Mapping[str, bytes]) -> list[st
 
 
 def unreadable(exc: Exception) -> str:
-    """The finding of a tree whose guest version or contracts cannot be read: a `RunnerError` of `golden.load_source`,
-    or a contract that is no JSON, a `$ref` to a part that does not exist, a version that is no `<n>.<n>.<n>`."""
+    """The finding of a tree whose guest version or contracts cannot be read: a `RunnerError` of
+    `golden.load_guest_source`, or a contract that is no JSON, a `$ref` to a part that does not exist, a version that
+    is no `<n>.<n>.<n>`."""
     if isinstance(exc, RunnerError):
         return f"the guest version cannot be read ({exc.code}) from {LEDGER.as_posix()} or __init__.py"
     return f"the guest contracts or versions cannot be compared: {type(exc).__name__}: {exc}"
@@ -367,8 +368,8 @@ def check(base_root: Path, head_root: Path) -> list[str]:
         ]
     try:
         added = added_changes(base_root, head_root)
-        base_version = golden.load_source(root=base_root).guest_version
-        head_version = golden.load_source(root=head_root).guest_version
+        base_version = golden.load_guest_source(root=base_root).guest_version
+        head_version = golden.load_guest_source(root=head_root).guest_version
     except (OSError, ValueError) as exc:
         return [f"{LEDGER.as_posix()}: {exc}"]
     except RunnerError as exc:
@@ -479,7 +480,7 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
         print(line)
     if findings:
         return 1
-    print(f"agent_guest {golden.load_source(root=root).guest_version}")
+    print(f"agent_guest {golden.load_guest_source(root=root).guest_version}")
     return 0
 
 
