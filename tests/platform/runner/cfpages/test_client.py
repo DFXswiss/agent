@@ -5,6 +5,7 @@ test's probe."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 
@@ -13,7 +14,7 @@ import pytest
 
 from agent_runner.cfpages import client
 
-from .kit import DEPLOYMENT
+from .kit import DEPLOYMENT, JWT, JWT_EXP
 
 
 def test_uploads_go_in_buckets_of_files_and_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,6 +63,20 @@ def test_a_deployment_object_keeps_only_what_has_the_contracts_form() -> None:
     assert (bare.url, bare.aliases, bare.environment) == (None, [], None)
 
 
+def _jwt(payload: bytes) -> str:
+    return "eyJhbGciOiJIUzI1NiJ9." + base64.urlsafe_b64encode(payload).decode().rstrip("=") + ".c2ln"
+
+
+def test_the_expiry_of_an_upload_jwt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client, "wall", lambda: 1000.0)
+    assert client.jwt_expiry(JWT) == JWT_EXP
+    assert client.jwt_expiry(_jwt(b'{"exp": 1700000000.5}')) == 1700000000.5
+    default = 1000.0 + client.JWT_DEFAULT_SECONDS
+    for broken in ("no-dots", "a.!!!.c", _jwt(b"not json"), _jwt(b"[1]"), _jwt(b'{"iat": 1}'), _jwt(b'{"exp": "x"}')):
+        assert client.jwt_expiry(broken) == default, broken
+    assert client.jwt_expiry(_jwt(b'{"exp": true}')) == default  # a boolean is no time
+
+
 def _site(answers: dict[str, httpx.Response]) -> httpx.MockTransport:
     def handle(request: httpx.Request) -> httpx.Response:
         return answers.get(request.url.path, httpx.Response(404))
@@ -101,3 +116,13 @@ def test_the_smoke_test_follows_redirects_and_compares_the_probe(monkeypatch: py
     assert (stale.ok, stale.attempts, stale.matched) == (False, 2, False)
     missing = asyncio.run(client.smoke("https://app.example.test", ("gone.js", digest), "op"))
     assert (missing.ok, missing.matched) == (False, False)
+    seen: list[str] = []
+
+    def encoded(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, content=content)
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(encoded))
+    odd = asyncio.run(client.smoke("https://app.example.test", ("static/a b#c%.js", digest), "op"))
+    assert odd.matched is True
+    assert seen == ["/", "/static/a%20b%23c%25.js?agent-smoke=op"]  # the probe's name is no query or fragment

@@ -28,5 +28,9 @@ Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through
 9. **Migration number.** The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); develop ended at
    0074 when this was written, so the kind's migration is 0075 rather than the 0079 named in the order. The runner needs
    no migration.
-10. **`agents.md`.** The guide (`src/agent_platform/guide.md`, served as `/agents.md`, ADR-492) and the harness rules
+10. **One check for released credentials.** `dfx.debug` and the Pages operations ask the same question: may the task
+    owner's sealed, released credential serve this operation in this workgroup? `agent_runner.credentials.released`
+    answers it once (`open_released`, with the kind's own refusal texts) and passes a message of the outside service
+    on without secrets (`scrubbed`); `dfxdebug.access` and `cfpages.access` keep only their own rules.
+11. **`agents.md`.** The guide (`src/agent_platform/guide.md`, served as `/agents.md`, ADR-492) and the harness rules
     describe the credential and both operations.

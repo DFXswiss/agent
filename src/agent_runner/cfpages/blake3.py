@@ -10,6 +10,7 @@ installed (the same function, faster). Tests compare both with the official test
 
 from __future__ import annotations
 
+import importlib
 import struct
 from collections.abc import Callable
 
@@ -97,12 +98,13 @@ def reference(data: bytes) -> bytes:
 
 
 def _native() -> Callable[[bytes], bytes] | None:
-    """`blake3.blake3(data).digest` when the module `blake3` is installed, else None."""
+    """`blake3.blake3(data).digest` when the module `blake3` is installed, else None (imported by name: it is
+    optional and has no type stubs)."""
     try:
-        import blake3  # noqa: PLC0415 - optional, faster
+        hasher = importlib.import_module("blake3").blake3
     except ImportError:
         return None
-    return lambda data: bytes(blake3.blake3(data).digest())
+    return lambda data: bytes(hasher(data).digest())
 
 
 digest: Callable[[bytes], bytes] = _native() or reference

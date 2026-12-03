@@ -88,9 +88,15 @@ earlier deployment again; the result names it, the one before it and the smoke t
 
 ### 6. Refusals and audit
 - Cloudflare's `400` is `params_invalid` with its message; an unknown project or deployment `not_found`; `401`/`403`
-  `upstream_error` naming the token's permission; `429`/`5xx`, no answer or a timeout are retryable **only before the
-  deployment exists** - a retry afterwards would deploy twice, so the message names the deployment instead. A message
-  passes only as printable ASCII, bounded, with the token and the account replaced by `[hidden]`.
+  `upstream_error` naming the token's permission - except at the asset requests, which use the upload JWT: it lives a
+  few minutes, so the device asks for a new one before it expires and once more after a `401`/`403`, and a second
+  refusal is a retryable `upstream_error` naming the upload token. `429`/`5xx`, no answer or a timeout are retryable
+  **only before the deployment exists** - a retry afterwards would deploy twice, so the message names the deployment
+  instead. A deployment whose stage failed names the production deployment that still serves; one that did not finish
+  in time says that it may still go live and names the way back. A message passes only as printable ASCII, bounded,
+  with the token, the account and the upload JWT replaced by `[hidden]`.
+- The check of §3 is one helper with `dfx.debug` (`agent_runner.credentials.released`): opening the owner's released
+  record and refusing with the kind's own texts, and passing a message of the outside service on without secrets.
 - Every attempt that passed the access check writes the audit item `cloudflare.pages` (target kind `credential`,
   target the token's record): `{operation_id, owner_id, kind: deploy|rollback, project, commit_hash, deployment_id,
   previous_deployment_id, digest, smoke, result}` - who (the owner, whose instruction it was), which project, which

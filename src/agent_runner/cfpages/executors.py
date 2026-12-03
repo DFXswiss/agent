@@ -19,9 +19,12 @@ checks `/` at the real address.
 
 Failures reach the session in plain words (E-05): files that cannot be deployed and Cloudflare's `400` are
 `params_invalid`; an unknown project or deployment `not_found`; a refused token (`401`, `403`) `upstream_error` naming
-the token's scope; `429`/`5xx` and no answer before the deployment is created are retryable (`upstream_error`,
-`timeout`), never after it: a retry would deploy twice. A message passes only as printable ASCII, bounded, without the
-token, the account ID or the upload JWT.
+the token's scope - but a refused upload JWT (the asset requests; the client asks for a new one once first) is
+retryable and names the upload token; `429`/`5xx` and no answer before the deployment is created are retryable
+(`upstream_error`, `timeout`), never after it: a retry would deploy twice. A deployment that failed names the
+production deployment that still serves; one that did not finish in time says it may still go live and names the way
+back. A message passes only as printable ASCII, bounded, without the token or the account ID (the client removes the
+upload JWT from its own refusals; `credentials.released.scrubbed`).
 
 **Audit**: every attempt that passed the access check writes `cloudflare.pages` through the outbox (target the token's
 record): the operation, the owner, `kind` (`deploy`, `rollback`), project, commit hash, deployment ID, the previous
@@ -39,6 +42,7 @@ import httpx
 
 from agent_runner import bulkio
 from agent_runner.cfpages import access, client, files
+from agent_runner.credentials import released
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.workvm.jobs import WorkVmError
@@ -58,26 +62,38 @@ NO_VM = (
     "The session has no running work VM with the files. Build the app in the work VM (workvm_exec), then request the"
     " deployment again."
 )
+UPLOAD_TOKEN = "Cloudflare refused the upload token of the assets also after asking for a new one; try again later."
 NO_DIR = "The work VM could not pack {path}: name a directory below /workspace that exists."
 AFTER = " The deployment {deployment} was created; check it before deploying again."
+CHANGED = "A file of the work VM changed on the device during the upload: {said} Nothing was deployed."
+FAILED = (
+    "Cloudflare could not deploy {deployment} (stage {stage} failed); production still serves {previous}. Fix the build"
+    " and deploy again."
+)
+UNFINISHED = (
+    "Cloudflare had not finished the deployment {deployment} after {seconds} s (stage {stage}, {status}); it may still"
+    " go live. Check it, and roll back to {previous} with cloudflare.pages_rollback if it should not."
+)
+ASSET_STAGES = frozenset({"check_missing", "upload", "upsert"})
+"""The requests made with the upload JWT, not with the owner's token."""
 NO_ADDRESS = client.Smoke(None, False, None, 0, None, None)
 """The smoke test when Cloudflare named no address at all."""
 
 
 def _message(text: str | None, secrets: tuple[str, ...]) -> str:
-    found = text or ""
-    for secret in secrets:
-        found = found.replace(secret, "[hidden]")
-    found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
-    return found[:MAX_MESSAGE]
+    return released.scrubbed(text, secrets, MAX_MESSAGE)
 
 
-def failure(refused: client.Refused, secrets: tuple[str, ...], *, created: str | None = None) -> OperationFailed:
+def failure(  # noqa: PLR0911 - one return per kind of refusal
+    refused: client.Refused, secrets: tuple[str, ...], *, created: str | None = None
+) -> OperationFailed:
     """The failure of a refusal (module docstring); `created` names a deployment that exists already (no retry)."""
     said = _message(refused.message, secrets)
     after = AFTER.format(deployment=created) if created else ""
     if refused.status == 429 or refused.status >= 500:
         return OperationFailed("upstream_error", retryable=created is None, message=BUSY + after)
+    if refused.status in (401, 403) and refused.stage in ASSET_STAGES:
+        return OperationFailed("upstream_error", retryable=True, message=UPLOAD_TOKEN)
     if refused.status in (401, 403):
         return OperationFailed("upstream_error", message=TOKEN + after)
     if refused.status == 404 and refused.stage in ("project", "upload_token"):
@@ -177,10 +193,12 @@ async def _plan(ctx: OperationContext, workvms: WorkVms, scratch: Path) -> files
 
 
 async def _upload(api: client.Api, plan: files.Plan, project: str) -> set[str]:
-    """Upload what Cloudflare does not hold (module docstring of `client`); the keys that were missing."""
-    jwt = await api.upload_token(project)
+    """Upload what Cloudflare does not hold (module docstring of `client`); the keys that were missing. The client
+    renews the upload JWT itself when it expires."""
     keys = sorted({asset.key for asset in plan.assets})
-    missing = await api.missing(jwt, keys) if keys else set()
+    if not keys:
+        return set()
+    missing = await api.missing(project, keys)
     first = {asset.key: asset for asset in reversed(plan.assets)}
     wanted = [(key, first[key].size) for key in keys if key in missing]
     for bucket in client.buckets(wanted):
@@ -188,10 +206,25 @@ async def _upload(api: client.Api, plan: files.Plan, project: str) -> set[str]:
             client.Upload(key, first[key].content_type, await bulkio.run(files.read_asset, plan, first[key]))
             for key in bucket
         ]
-        await api.upload(jwt, uploads)
-    if keys:
-        await api.upsert(jwt, keys)
+        await api.upload(project, uploads)
+    await api.upsert(project, keys)
     return missing
+
+
+def _unsettled(deployment: client.Deployment, previous: str | None) -> OperationFailed | None:
+    """The failure of a deployment whose stage `deploy` did not succeed: failed (production unchanged), or not
+    finished in time (it may still go live); None for a deployment that succeeded."""
+    if deployment.stage == "deploy" and deployment.status == "success":
+        return None
+    named = previous or "the previous deployment"
+    if deployment.status == "failure":
+        message = FAILED.format(deployment=deployment.id, stage=deployment.stage, previous=named)
+    else:
+        seconds = int(client.STATUS_ATTEMPTS * client.STATUS_PAUSE)
+        message = UNFINISHED.format(
+            deployment=deployment.id, seconds=seconds, stage=deployment.stage, status=deployment.status, previous=named
+        )
+    return OperationFailed("upstream_error", message=message)
 
 
 def _form(plan: files.Plan, params: Any) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
@@ -243,17 +276,16 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
                 deployment = await api.deploy(project_name, fields, parts)
                 created = detail["deployment_id"] = deployment.id
                 deployment = await api.settled(project_name, deployment)
-            if deployment.stage != "deploy" or deployment.status != "success":
-                raise OperationFailed(
-                    "upstream_error",
-                    message=f"Cloudflare did not finish the deployment {deployment.id} (stage {deployment.stage},"
-                    f" {deployment.status}); it serves the previous deployment.",
-                )
+            unsettled = _unsettled(deployment, project.canonical_id)
+            if unsettled is not None:
+                raise unsettled
             production = params["branch"] == project.production_branch
             address = _address(project, deployment, production)
             smoke = await client.smoke(address, probe, ctx.operation.id) if address else NO_ADDRESS
     except client.Refused as refused:
         failed = failure(refused, (*token.secrets(),), created=created)
+    except files.Refused as changed:
+        failed = OperationFailed("upstream_error", retryable=True, message=CHANGED.format(said=changed.message))
     except httpx.TimeoutException:
         failed = OperationFailed("timeout", retryable=created is None, message=SLOW)
     except httpx.TransportError:

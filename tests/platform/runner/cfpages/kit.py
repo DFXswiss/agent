@@ -28,7 +28,10 @@ WG = pid("a/wg/default")
 OTHER_WG = pid("a/wg/one")
 TOKEN = "CFPAGES-token-double-0123456789"
 ACCOUNT = "fedcba9876543210fedcba9876543210"
-JWT = "header.upload-jwt-double.signature"
+JWT_EXP = 4102444800
+"""The `exp` of the double's upload JWT (2100-01-01): it does not expire unless a test moves `client.wall`."""
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOiA0MTAyNDQ0ODAwfQ.c2lnbmF0dXJlLW9mLXRoZS1kb3VibGU"
+"""An upload JWT whose payload is `{"exp": 4102444800}`."""
 PROJECT = "app-prd"
 DEPLOYMENT = "8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
 PREVIOUS = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"

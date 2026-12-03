@@ -2403,7 +2403,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
-- **Whose token** (`cfpages.access`, pre-check and again at the execution): the task owner's `cloudflare_pages` record
+- **Whose token** (`cfpages.access` on `credentials.released.open_released`, the check `dfx.debug` uses too; pre-check
+  and again at the execution): the task owner's `cloudflare_pages` record
   (device route `/v1/device/credentials/{owner}/cloudflare_pages`, cached like every record), only when the person
   whose instruction started the turn is the task owner (`rights_denied`; HOT-28 continuations as for `dfx.debug`), the
   record verifies and opens (`not_found` naming `agent-platform credentials set-cloudflare-pages`, or a device that
@@ -2431,10 +2432,14 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   hold before) with the deployed SHA-256, up to 12 tries 5 s apart, redirects followed, no credential. A failed smoke
   test is reported, not an error.
 - **Failures**: `400` → `params_invalid` with Cloudflare's message; `404` of the project or upload token / of the
-  rollback → `not_found`; `401`/`403` → `upstream_error` naming the token's permission; `429`/`5xx`, no answer and a
-  timeout → `upstream_error`/`timeout`, retryable only before the deployment exists (afterwards the message names the
-  deployment); a deployment that failed or did not finish → `upstream_error`. Messages pass as printable ASCII with
-  the token and the account ID replaced by `[hidden]`; the upload JWT never leaves `cfpages.client`.
+  rollback → `not_found`; `401`/`403` → `upstream_error` naming the token's permission, but at `check-missing`,
+  `upload` and `upsert-hashes` (the upload JWT, renewed 30 s before its `exp` and once after a `401`/`403`) a second
+  refusal → retryable `upstream_error` naming the upload token; `429`/`5xx`, no answer and a timeout →
+  `upstream_error`/`timeout`, retryable only before the deployment exists (afterwards the message names the
+  deployment); a file that changed on the device during the upload → retryable `upstream_error`; a failed stage →
+  `upstream_error` naming the production deployment that still serves; not finished after 120 s → `upstream_error`
+  saying it may still go live, with the way back. Messages pass as printable ASCII with the token and the account ID
+  replaced by `[hidden]` (`credentials.released.scrubbed`); the client replaces the upload JWT in its own refusals.
 - **Audit**: the outbox item `audit` `cloudflare.pages` (target `credential`/the token's record) with
   `{operation_id, owner_id, kind, project, commit_hash, deployment_id, previous_deployment_id, digest, smoke, result}`
   after every attempt that passed the access check - never the token or the account (nor the branch: the audit chain

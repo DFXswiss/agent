@@ -105,7 +105,53 @@ VALID: dict[str, dict[str, Any]] = {
         "limit": 10000,
         "offset": 1000000,
     },
+    # ADR-524 section 4
+    "cloudflare.pages_deploy": {
+        "project": "app-prd",
+        "branch": "release/1.2",
+        "commit_hash": "0123456789abcdef0123456789abcdef01234567",
+        "commit_message": "Release 1.2.\n\nWith Functions.",
+        "dir": "deploy/build",
+        "functions": "deploy/functions",
+        "digest": "f" * 64,
+        "smoke_path": "static/version.json",
+    },
+    "cloudflare.pages_rollback": {"project": "app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"},
 }
+
+
+@pytest.mark.parametrize(
+    ("changes", "pointer"),
+    [
+        ({"dir": "/etc"}, "/params/dir"),
+        ({"dir": "deploy/../etc"}, "/params/dir"),
+        ({"dir": "deploy/.git/x"}, "/params/dir"),
+        ({"dir": "a/" * 600}, "/params/dir"),
+        ({"dir": "x" * 1025}, "/params/dir"),
+        ({"dir": 7}, "/params/dir"),
+        ({"functions": "deploy//functions"}, "/params/functions"),
+        ({"smoke_path": "/index.html"}, "/params/smoke_path"),
+        ({"commit_message": "with \x00 NUL"}, "/params/commit_message"),
+        ({"commit_message": ""}, "/params/commit_message"),
+        ({"commit_message": "m" * 2001}, "/params/commit_message"),
+        ({"commit_hash": "0123456"}, "/params/commit_hash"),
+        ({"branch": "-main"}, "/params/branch"),
+        ({"project": "App"}, "/params/project"),
+        ({"digest": "F" * 64}, "/params/digest"),
+    ],
+)
+def test_a_deployment_names_relative_paths_of_the_work_vm(changes: dict[str, Any], pointer: str) -> None:
+    """ADR-524 section 4: `dir`, `functions` and `smoke_path` are relative paths below `/workspace` without `.`, `..`
+    or `.git` segments; the commit message has no NUL; the other fields keep their forms."""
+    params = {**VALID["cloudflare.pages_deploy"], **changes}
+    failed = refused("cloudflare.pages_deploy", params)
+    assert (failed.code, failed.pointers) == ("params_invalid", [pointer])
+
+
+def test_a_rollback_names_a_deployment_id() -> None:
+    for deployment_id in ("1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D", "1a2b3c4d", 7):
+        params = {**VALID["cloudflare.pages_rollback"], "deployment_id": deployment_id}
+        assert refused("cloudflare.pages_rollback", params).pointers == ["/params/deployment_id"]
 
 
 def request(op_type: str, params: dict[str, Any], **changes: Any) -> checks.CheckRequest:

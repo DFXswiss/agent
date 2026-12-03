@@ -5,7 +5,9 @@ With the owner's token (`Authorization: Bearer`, scope "Cloudflare Pages: Edit" 
 
 1. `GET /accounts/{account}/pages/projects/{project}` - the project: its `subdomain`, custom `domains`,
    `production_branch` and the current production deployment (`canonical_deployment`);
-2. `GET .../upload-token` -> `{jwt}`, a short-lived token for the asset store (it never leaves this module);
+2. `GET .../upload-token` -> `{jwt}`, a short-lived token for the asset store (it never leaves this module: a refusal
+   carries it as `[hidden]`); a new one is asked for `JWT_MARGIN` before its `exp`, and once more after a `401`/`403`
+   of an asset request, which is then repeated;
 3. with the JWT: `POST /pages/assets/check-missing {hashes}` -> the keys Cloudflare does not hold yet,
    `POST /pages/assets/upload` with those assets (`[{key, value: base64, metadata: {contentType}, base64: true}]`, in
    buckets of at most `BUCKET_FILES` files and `BUCKET_BYTES` bytes) and `POST /pages/assets/upsert-hashes {hashes}`
@@ -32,9 +34,11 @@ import base64
 import hashlib
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -50,10 +54,15 @@ STATUS_PAUSE = 2.0
 SMOKE_ATTEMPTS = 12
 SMOKE_PAUSE = 5.0
 SMOKE_TIMEOUT = 10.0
+JWT_MARGIN = 30.0
+"""An upload JWT is renewed this many seconds before its `exp`."""
+JWT_DEFAULT_SECONDS = 240.0
 transport: httpx.AsyncBaseTransport | None = None
 """Tests replace the transport (None: the network)."""
 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 """Tests replace the pause between status reads and smoke attempts."""
+wall: Callable[[], float] = time.time
+"""Tests replace the clock of the upload JWT's expiry."""
 
 
 class Refused(Exception):
@@ -153,6 +162,8 @@ class Api:
 
     def __init__(self, token: Token) -> None:
         self._token = token
+        self._jwt: str | None = None
+        self._jwt_until = 0.0
         self._client = httpx.AsyncClient(
             timeout=TIMEOUT_SECONDS,
             transport=transport,
@@ -173,7 +184,32 @@ class Api:
     async def _call(self, stage: str, method: str, url: str, *, bearer: str | None = None, **kw: Any) -> Any:
         headers = {"Authorization": f"Bearer {bearer or self._token.token}"}
         response = await self._client.request(method, url, headers=headers, **kw)
-        return _envelope(response, stage)
+        try:
+            return _envelope(response, stage)
+        except Refused as refused:
+            if bearer and refused.message:
+                refused.message = refused.message.replace(bearer, "[hidden]")  # the upload JWT never leaves here
+            raise
+
+    async def _upload_jwt(self, project: str, *, renew: bool) -> str:
+        """The upload JWT: a new one when none is held, when it expires within `JWT_MARGIN` or when `renew`."""
+        if renew or self._jwt is None or wall() >= self._jwt_until:
+            self._jwt = await self.upload_token(project)
+            self._jwt_until = jwt_expiry(self._jwt) - JWT_MARGIN
+        return self._jwt
+
+    async def _assets(self, project: str, stage: str, path: str, payload: Any) -> Any:
+        """A request of the asset store with the upload JWT; after a `401`/`403` once more with a new JWT (it lives a
+        few minutes, and wrangler renews it the same way)."""
+        url = f"{API}/pages/assets/{path}"
+        try:
+            return await self._call(
+                stage, "POST", url, bearer=await self._upload_jwt(project, renew=False), json=payload
+            )
+        except Refused as refused:
+            if refused.status not in (401, 403):
+                raise
+        return await self._call(stage, "POST", url, bearer=await self._upload_jwt(project, renew=True), json=payload)
 
     async def project(self, project: str) -> Project:
         result = await self._call("project", "GET", self._project_path(project))
@@ -196,15 +232,13 @@ class Api:
             raise Refused(200, None, stage="upload_token")
         return jwt
 
-    async def missing(self, jwt: str, keys: Sequence[str]) -> set[str]:
-        result = await self._call(
-            "check_missing", "POST", f"{API}/pages/assets/check-missing", bearer=jwt, json={"hashes": list(keys)}
-        )
+    async def missing(self, project: str, keys: Sequence[str]) -> set[str]:
+        result = await self._assets(project, "check_missing", "check-missing", {"hashes": list(keys)})
         if not isinstance(result, list):
             raise Refused(200, None, stage="check_missing")
         return {key for key in result if isinstance(key, str)}
 
-    async def upload(self, jwt: str, uploads: Sequence[Upload]) -> None:
+    async def upload(self, project: str, uploads: Sequence[Upload]) -> None:
         payload = [
             {
                 "key": item.key,
@@ -214,10 +248,10 @@ class Api:
             }
             for item in uploads
         ]
-        await self._call("upload", "POST", f"{API}/pages/assets/upload", bearer=jwt, json=payload)
+        await self._assets(project, "upload", "upload", payload)
 
-    async def upsert(self, jwt: str, keys: Sequence[str]) -> None:
-        await self._call("upsert", "POST", f"{API}/pages/assets/upsert-hashes", bearer=jwt, json={"hashes": list(keys)})
+    async def upsert(self, project: str, keys: Sequence[str]) -> None:
+        await self._assets(project, "upsert", "upsert-hashes", {"hashes": list(keys)})
 
     async def deploy(self, project: str, fields: Mapping[str, str], files: Sequence[tuple[str, bytes]]) -> Deployment:
         parts = [(name, (name, data, "application/octet-stream")) for name, data in files]
@@ -231,11 +265,11 @@ class Api:
         return deployment_of(result, "status")
 
     async def settled(self, project: str, deployment: Deployment) -> Deployment:
-        """The deployment once its stage `deploy` ended (`success` or `failure`), read every `STATUS_PAUSE`; the last
+        """The deployment once a stage failed or the stage `deploy` succeeded, read every `STATUS_PAUSE`; the last
         state read after `STATUS_ATTEMPTS` reads."""
         found = deployment
         for _ in range(STATUS_ATTEMPTS):
-            if found.stage == "deploy" and found.status in ("success", "failure"):
+            if found.status == "failure" or (found.stage == "deploy" and found.status == "success"):
                 return found
             await sleep(STATUS_PAUSE)
             found = await self.deployment(project, deployment.id)
@@ -246,6 +280,20 @@ class Api:
             "rollback", "POST", f"{self._project_path(project)}/deployments/{deployment_id}/rollback"
         )
         return deployment_of(result, "rollback")
+
+
+def jwt_expiry(jwt: str) -> float:
+    """The `exp` of a JWT's payload in seconds since the epoch; a JWT without a readable one counts as valid for
+    `JWT_DEFAULT_SECONDS` from now (a `401`/`403` still renews it)."""
+    try:
+        payload = jwt.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        expiry = claims["exp"]
+    except (IndexError, ValueError, TypeError, KeyError):
+        return wall() + JWT_DEFAULT_SECONDS
+    if type(expiry) not in (int, float):
+        return wall() + JWT_DEFAULT_SECONDS
+    return float(expiry)
 
 
 def buckets(items: Sequence[tuple[str, int]]) -> list[list[str]]:
@@ -309,7 +357,7 @@ async def smoke(url: str, probe: tuple[str, str] | None, marker: str) -> Smoke:
             if response is not None and response.is_success:
                 if probe is None:
                     return Smoke(url, True, status, attempt, None, None)
-                answer = await _get(client, f"{url}/{probe[0]}?agent-smoke={marker}")
+                answer = await _get(client, f"{url}/{quote(probe[0])}?agent-smoke={marker}")
                 matched = answer is not None and hashlib.sha256(answer.content).hexdigest() == probe[1]
                 if matched:
                     return Smoke(url, True, status, attempt, probe[0], True)

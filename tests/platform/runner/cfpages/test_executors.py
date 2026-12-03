@@ -43,6 +43,7 @@ from .kit import (
     DOMAIN,
     FUNCTIONS,
     JWT,
+    JWT_EXP,
     ORG,
     OTHER_WG,
     PREVIOUS,
@@ -357,15 +358,94 @@ def test_the_device_waits_until_cloudflare_has_deployed(
         failed = await _fails(env, op_env)
         assert (failed.code, failed.retryable) == ("upstream_error", False)
         assert failed.message == (
-            f"Cloudflare did not finish the deployment {DEPLOYMENT} (stage deploy, failure); it serves the previous"
-            " deployment."
+            f"Cloudflare could not deploy {DEPLOYMENT} (stage deploy failed); production still serves {PREVIOUS}. Fix"
+            " the build and deploy again."
         )
+        api.stages = [("queued", "active"), ("build", "failure")]  # a failure before the stage deploy ends the wait
+        api.reads = 0
+        early = await _fails(env, op_env)
+        assert (api.reads, "(stage build failed)" in str(early.message)) == (1, True)
         monkeypatch.setattr(client, "STATUS_ATTEMPTS", 2)
         api.stages = [("deploy", "active")]
         stuck = await _fails(env, op_env)
-        assert "(stage deploy, active)" in str(stuck.message)
+        assert stuck.message == (
+            f"Cloudflare had not finished the deployment {DEPLOYMENT} after 4 s (stage deploy, active); it may still go"
+            f" live. Check it, and roll back to {PREVIOUS} with cloudflare.pages_rollback if it should not."
+        )
         audit = op_env.audits()[-1]["detail"]
         assert (audit["deployment_id"], audit["result"]) == (DEPLOYMENT, "upstream_error")
+        api.project = {"name": PROJECT}  # no production deployment before: the text names none by its ID
+        assert "roll back to the previous deployment" in str((await _fails(env, op_env)).message)
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
+def test_the_upload_jwt_is_renewed_before_it_expires_and_after_a_refusal(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Cloudflare's upload JWT lives a few minutes: the client asks for a new one when it expires within
+    `JWT_MARGIN`, and once more when an asset request is refused with it - then the request is repeated."""
+
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+        await deploy(context(env, op_env, PARAMS))
+        assert sum(path.endswith("/upload-token") for path in api.api_paths()) == 1  # one JWT for every request
+        api.requests.clear()
+        api.stored.clear()
+        monkeypatch.setattr(client, "wall", lambda: JWT_EXP - client.JWT_MARGIN)  # it expires now: a new one each time
+        await deploy(context(env, op_env, PARAMS))
+        assert [path.rsplit("/", 1)[-1] for path in api.api_paths()[1:]][:6] == [
+            "upload-token",
+            "check-missing",
+            "upload-token",
+            "upload",
+            "upload-token",
+            "upsert-hashes",
+        ]
+        monkeypatch.setattr(client, "wall", lambda: 0.0)
+        api.requests.clear()
+        api.stored.clear()
+        refused_once = {"done": False}
+        original = api._upload
+
+        def once(request: httpx.Request) -> httpx.Response:
+            if not refused_once["done"]:
+                refused_once["done"] = True
+                return httpx.Response(403, json={"success": False, "errors": [{"message": "Expired JWT"}]})
+            return original(request)
+
+        monkeypatch.setattr(api, "_upload", once)
+        found = await deploy(context(env, op_env, PARAMS))
+        assert found["uploaded"] == 3  # Cloudflare holds none of them: all three are uploaded, after one refusal
+        assert [path.rsplit("/", 1)[-1] for path in api.api_paths()[1:]][:5] == [
+            "upload-token",
+            "check-missing",
+            "upload",
+            "upload-token",
+            "upload",
+        ]
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
+def test_a_file_that_changes_during_the_upload_deploys_nothing(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+
+        def changed(_plan: Any, asset: Any) -> bytes:
+            raise files.Refused(f"The asset {asset.path} changed on the device; deploy again.")
+
+        monkeypatch.setattr(files, "read_asset", changed)
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.retryable) == ("upstream_error", True)
+        message = str(failed.message)
+        assert message.startswith("A file of the work VM changed on the device during the upload: The asset ")
+        assert message.endswith(" changed on the device; deploy again. Nothing was deployed.")
+        assert api.deployed == []
+        audit = op_env.audits()[-1]["detail"]
+        assert (audit["result"], audit["deployment_id"]) == ("upstream_error", None)
 
     run(store_dsn, monkeypatch, tmp_path, body)
 
@@ -493,7 +573,16 @@ REFUSALS: list[tuple[str, tuple[int, Any], str, str, bool]] = [
         "Cloudflare Pages: Edit",
         False,
     ),
-    ("upload", (403, {"success": False, "errors": []}), "upstream_error", "Cloudflare Pages: Edit", False),
+    # the asset requests: a refused upload JWT is asked for again, and a second refusal names the upload token
+    ("upload", (403, {"success": False, "errors": []}), "upstream_error", "upload token of the assets", True),
+    ("upsert", (401, {"success": False, "errors": []}), "upstream_error", "upload token of the assets", True),
+    (
+        "check_missing",
+        (400, {"success": False, "errors": [{"message": f"Hashes of {JWT} are invalid"}]}),
+        "params_invalid",
+        "Cloudflare refused it: Hashes of [hidden] are invalid.",
+        False,
+    ),
     ("check_missing", (429, {"success": False, "errors": []}), "upstream_error", "not available right now", True),
     ("upsert", (502, b"<html>bad gateway</html>"), "upstream_error", "not available right now", True),
     (
