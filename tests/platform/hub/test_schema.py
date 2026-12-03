@@ -697,7 +697,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
     # the workgroup of a personal rules record as its owner's client tells it (migration
-    # 0074_personal_rules_per_workgroup, ADR-478 section 3)
+    # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1196,7 +1196,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
-        ("personal_rules_use", "owner_id, wg_id"),  # migration 0074_personal_rules_per_workgroup (ADR-478)
+        ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
