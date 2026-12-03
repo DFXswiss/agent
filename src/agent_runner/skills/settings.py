@@ -3,7 +3,7 @@
 An org admin writes a `settings.skills` event (org scope): header `ref` the organization ID names the organization's
 source, a workgroup ID that workgroup's override; body `{source: {repo, ref, manifest} | null}`. The inbox consumer
 `skills.settings` (`skills.consumers`) keeps the newest verified event per `(organization, ref)` as received with the
-author's verified signing key in `runner.skill_settings` (migration `0058_skill_settings`), one row per target;
+author's verified signing key in `runner.skill_settings` (migration `0063_skill_settings`), one row per target;
 "newest" is the hub's scope order (`scope_seq`).
 
 `load(conn, storage_key, org_id, wg_id)` is the setting of one session start: the workgroup's override when the

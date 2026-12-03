@@ -7,6 +7,8 @@
 // - merge criteria and separate duties (KOR-51, ADR-094 sections 5 and 6): optional, off by default; the body carries
 //   `merge_criteria` only when one criterion is set and `separate_duties` only when it is on, so a workgroup that sets
 //   nothing writes the same body as before.
+// - `unsigned_commits` (FIX-03): optional, off by default; whether a task may leave a commit unsigned on request. The
+//   form has no field for it (the agent tool sets it, `wg settings --unsigned-commits`); a stored value is kept.
 // - `parseSettings`: the form input (one repository and one pattern per line) → the event body, or the errors per
 //   line. Repositories must match the section 9 regex (`repo_invalid`), patterns the contract's character set
 //   (`pattern_invalid`); duplicates (after lower-casing repositories) are dropped; at most 500 repositories and 100
@@ -53,10 +55,12 @@ export interface WorkgroupSettings {
   readonly pr_draft_default: boolean;
   readonly merge_criteria?: MergeCriteria;
   readonly separate_duties?: boolean;
+  readonly unsigned_commits?: boolean;
 }
 
 const PROFILE_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 const CRITERIA_KEYS = ['passed_verdicts', 'verdict_profile', 'checks_green', 'github_approvals'];
+const OPTIONAL_KEYS = ['merge_criteria', 'separate_duties', 'unsigned_commits'];
 
 export const DEFAULTS: WorkgroupSettings = {
   repositories: [],
@@ -74,6 +78,8 @@ export interface SettingsInput {
   readonly mergeChecksGreen?: boolean;
   readonly mergeApprovals?: number;
   readonly separateDuties?: boolean;
+  /** Unsigned commits on request (FIX-03); no form field, kept as stored so a save never drops it. */
+  readonly unsignedCommits?: boolean;
 }
 
 export interface FieldError {
@@ -145,6 +151,7 @@ export function parseSettings(input: SettingsInput): Parsed {
       pr_draft_default: input.prDraftDefault,
       ...(criteria === null ? {} : { merge_criteria: criteria }),
       ...(input.separateDuties === true ? { separate_duties: true } : {}),
+      ...(input.unsignedCommits === true ? { unsigned_commits: true } : {}),
     },
   };
 }
@@ -188,6 +195,7 @@ export function toInput(settings: WorkgroupSettings): SettingsInput {
     mergeChecksGreen: settings.merge_criteria?.checks_green ?? false,
     mergeApprovals: settings.merge_criteria?.github_approvals ?? 0,
     separateDuties: settings.separate_duties ?? false,
+    unsignedCommits: settings.unsigned_commits ?? false,
   };
 }
 
@@ -197,7 +205,7 @@ const LOWER_REPO_RE = /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/;
 export function checkBody(body: unknown): WorkgroupSettings | null {
   if (!isRecord(body)) return null;
   const keys = Object.keys(body)
-    .filter((key) => key !== 'merge_criteria' && key !== 'separate_duties')
+    .filter((key) => !OPTIONAL_KEYS.includes(key))
     .sort();
   if (keys.join(',') !== 'pr_draft_default,protected_branches,repositories') return null;
   const { repositories, protected_branches: patterns, pr_draft_default: draft } = body;
@@ -205,6 +213,8 @@ export function checkBody(body: unknown): WorkgroupSettings | null {
   if (criteria === null) return null;
   const separate = body.separate_duties;
   if (separate !== undefined && typeof separate !== 'boolean') return null;
+  const unsigned = body.unsigned_commits;
+  if (unsigned !== undefined && typeof unsigned !== 'boolean') return null;
   const list = (value: unknown, re: RegExp, max: number): value is string[] =>
     Array.isArray(value) && value.length <= max && value.every((item) => typeof item === 'string' && re.test(item));
   if (!list(repositories, LOWER_REPO_RE, MAX_REPOSITORIES) || !list(patterns, PATTERN_RE, MAX_PATTERNS)) return null;
@@ -215,6 +225,7 @@ export function checkBody(body: unknown): WorkgroupSettings | null {
     pr_draft_default: draft,
     ...(criteria === undefined ? {} : { merge_criteria: criteria }),
     ...(separate === undefined ? {} : { separate_duties: separate }),
+    ...(unsigned === undefined ? {} : { unsigned_commits: unsigned }),
   };
 }
 

@@ -40,7 +40,7 @@
         },
         "skills": {
           "type": "array",
-          "description": "the organization's skill set of this start (ADR-433 section 4; guest 0.33.0 and later): installed read-only and root-owned at $CLAUDE_CONFIG_DIR/skills/<name>/ before sandbox_ready, replacing any earlier set, and the SKILL.md of every skill rendered into the harness file under # Organization skills, before the personal rules; absent: no skills directory and no such block. The names are unique; every skill has a UTF-8 SKILL.md; the decoded files of the set are at most 1048576 bytes together, the SKILL.md files at most 131072",
+          "description": "the organization's skill set of this start (ADR-433 section 4; guests with the change ADR-433-skills): installed read-only and root-owned at $CLAUDE_CONFIG_DIR/skills/<name>/ before sandbox_ready, replacing any earlier set, and the SKILL.md of every skill rendered into the harness file under # Organization skills, before the personal rules; absent: no skills directory and no such block. The names are unique; every skill has a UTF-8 SKILL.md; the decoded files of the set are at most 1048576 bytes together, the SKILL.md files at most 131072",
           "items": {
             "$ref": "../skills/manifest.json#/$defs/skill"
           },

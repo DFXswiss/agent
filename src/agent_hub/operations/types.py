@@ -57,6 +57,7 @@ OPERATION_TYPES = frozenset(
         "task.mode",
         "github.rebase",
         "github.bundle",
+        "github.list_commits",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

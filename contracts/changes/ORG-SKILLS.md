@@ -27,9 +27,10 @@ rule E-52). This record replaces the placeholder that #422 left on `develop`.
 - `POST /v1/sessions` adds the optional `harness.skills` (1 to 64 skills): installed root-owned and read-only at
   `$CLAUDE_CONFIG_DIR/skills/`, and the `SKILL.md` of every skill rendered into the harness file under
   `# Organization skills` (before the personal rules; the sandbox keeps the `Skill` tool from the model). Sent only to
-  guests 0.33.0 and later; a session whose organization has a source and
-  whose guest is older fails `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
-- Version 0.33.0: the contracts the guest bundles change (`scripts/guest_version.py`, HOT-23).
+  guests with the change `ADR-433-skills`; a session whose organization has a source and whose guest lacks it fails
+  `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
+- Guest change `src/agent_guest/contract_changes/ADR-433-skills.json` (`scripts/guest_version.py --record`, ADR-491):
+  the contracts the guest bundles change, so the derived guest version moves.
 
 ## Outbox and audit
 - `enums/outbox-audit-actions.json`, `enums/audit-actions.json` (group `session`): `session.skills`;
@@ -40,7 +41,7 @@ rule E-52). This record replaces the placeholder that #422 left on `develop`.
 - `vectors/log-events.json`: the kind matrix includes `settings.skills`.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
-migration `0058_skill_settings`), writes the `skills` status and the audit row, and fails a start with
-`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0068_skill_sets` widens the
+migration `0063_skill_settings`), writes the `skills` status and the audit row, and fails a start with
+`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0071_skill_sets` widens the
 notification kinds) and derives the attention record. An older hub refuses the new audit action and failure reason,
-so the roll-out is hub first, then the runners and the goldens (guest 0.33.0).
+so the roll-out is hub first, then the runners and the goldens (guest change `ADR-433-skills`).

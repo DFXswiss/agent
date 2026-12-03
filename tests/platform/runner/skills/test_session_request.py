@@ -25,6 +25,7 @@ from agent_runner.sessions.start import StartFailed
 from agent_runner.skills import fetch, session_request, settings
 from agent_runner.skills.manifest import Skill, SkillFile, SkillSet, Source
 from agent_runner.skills.settings import Setting, Unreadable
+from agent_runner.subagents.guest_features import Change, Feature
 
 SHA = "e" * 40
 SETTING = "01a23652-0000-7000-8000-000000000009"
@@ -97,8 +98,8 @@ def prepared(
         assert (key, org, wg) == (b"k", local().org_id, local().wg_id)
         return found
 
-    async def current(_pool: object, vm: str | None, version: tuple[int, int, int]) -> bool:
-        assert (vm, version) == ("vm-00000001", (0, 33, 0))
+    async def current(_pool: object, vm: str | None, version: Feature) -> bool:
+        assert (vm, version) == ("vm-00000001", Change("ADR-433-skills"))
         return guest
 
     async def load_set(_context: object, owner: str, source: Source) -> SkillSet:

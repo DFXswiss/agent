@@ -6,7 +6,7 @@ also for a session resumed on its own VM, so no start ever goes without the set:
 
 1. the source of the session's workgroup (`skills.settings.load`: the workgroup's override, else the organization's
    source). None: nothing is added and nothing recorded (no admin named a source; the platform has no default);
-2. the guest must take `harness.skills` (`SKILLS_GUEST` or later, `guest_features.current_guest`), else
+2. the guest must take `harness.skills` (its golden has the change `SKILLS_GUEST`, `guest_features.current_guest`), else
    `guest_outdated` - an older guest would start the session without the skills;
 3. the set (`skills.fetch.load`: pinned with the task owner's own GitHub connection, read, validated, kept per commit);
 4. `harness.skills` of the request: the guest installs the set root-owned and read-only.
@@ -30,10 +30,10 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.start import StartFailed
 from agent_runner.skills import fetch, settings
 from agent_runner.skills.settings import Setting, Unreadable
-from agent_runner.subagents.guest_features import current_guest
+from agent_runner.subagents.guest_features import Change, current_guest
 
-SKILLS_GUEST = (0, 33, 0)
-"""The first guest version that takes `harness.skills` (ADR-433 section 4)."""
+SKILLS_GUEST = Change("ADR-433-skills")
+"""The guest change that takes `harness.skills` (ADR-433 section 4; a gate names its change, ADR-491)."""
 ACTION = "session.skills"
 REASON = "skills_unavailable"
 

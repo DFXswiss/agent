@@ -387,7 +387,9 @@ class UsageBody(Strict):
 
 
 class RuntimeBody(Strict):
-    """`runtime` (KOR-31, ADR-062): VM runtime of a platform device attributed to one session."""
+    """`runtime` (KOR-31, ADR-062, ADR-477 section 7): the time a VM was held for one session, from every device of
+    billing api 2 (a platform device's item is also charged; the reserved capacity of every device is recorded for the
+    USD equivalent)."""
 
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
@@ -401,6 +403,16 @@ class RuntimeBody(Strict):
     triggered_by: Uuid7 | None = None
     """The person whose turn requested the VM (a work VM) or who acted while it was metered (a session VM; ADR-083
     section 2); null for several authors or none, absent from an older runner."""
+    cpus: Annotated[int, Field(ge=1, le=1024)] | None = None
+    memory_mib: Annotated[int, Field(ge=1, le=16_777_216)] | None = None
+    disk_gib: Annotated[int, Field(ge=1, le=1_048_576)] | None = None
+    """The VM's reserved capacity (ADR-477 section 7: the USD equivalent prices it); absent from an older runner and
+    for a dedicated Mac, never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> RuntimeBody:
+        _absent_not_null(self, ("cpus", "memory_mib", "disk_gib"))
+        return self
 
 
 class QuotaWindow(Strict):

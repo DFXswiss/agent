@@ -241,6 +241,59 @@ counts as "no limit" (the behaviour before this ADR).
 > - Not chosen: moving a running or suspended child (no checkpoint: it would lose its conversation), ending children
 >   for a switch, and keeping the parent's VM for a subagent while its parent works there.
 
+> **Addendum 10 (2026-12-02): an operator closes one workgroup VM for new sessions.** Finding on 2026-12-02 on a
+> production runner: four workgroup VMs of an older golden had an overloaded guest control service, and the operator
+> requested `agent-runner vm replace` for each of them. None ran: the replacement waits until no session on the VM
+> works and no child lives there, and the placement kept putting sessions on exactly these VMs. The exclusions that
+> existed (a VM set aside, a guest below the minimum, an older size, an older golden for new tasks) are automatic; an
+> operator could not say "this VM gets nothing new".
+>
+> - `agent-runner vm cordon VM_ID` closes one live workgroup VM of the device for new sessions, `vm uncordon VM_ID`
+>   opens it again (05-runner.md §1.2, `runner.vm_cordon`). A requested `vm replace` closes its VM the same way from the
+>   request until it is carried out or ends, so new placements can no longer starve it. Refused like `vm replace`: an
+>   invalid ID, an unknown or deleted VM, a pool VM, a VM made for one task (ADR-112).
+> - A closed VM takes no new session through any step of §4: steps 3 and 4 pass it over (`passed_over=<vm>:cordoned`,
+>   `agent_runner_vm_room_checks_total{result="cordoned"}`) - a running one even with room, a stopped one is neither
+>   restarted nor replaced for a new session, and a closed VM of an older golden is no fallback for
+>   `capacity_exhausted` (addendum 8). In steps 1 and 2 it counts like a preferred VM without room (addendum 6), by the
+>   same rule (`VmManager._stays`), so there is no second mechanism: a session leaves it when nothing live ties it
+>   there.
+> - (a) A resume whose own VM is closed leaves it only with a complete checkpoint to continue from (the rule of the
+>   golden switch, ADR-093); without one it stays (`stay=checkpoint_due` …), because moving would lose work. A new main
+>   session stays while another session of its task works there (`stay=task_active`).
+> - (b) A subagent whose parent lives on the closed VM follows the same rule. Since addendum 9 a new subagent may
+>   leave its parent's VM, so it leaves a closed VM like any other session (`passed_over=<vm>:cordoned`); the closed
+>   check comes before the new-task rule of addendum 9, so a closed parent VM of an older golden is never its
+>   `capacity_exhausted` fallback. A resumed child keeps its own VM (`stay=subagent`), closed or not. The closed state
+>   adds no rule of its own for subagents.
+> - Nothing running is refused: a session that may leave but whose move finds no VM (`capacity_exhausted` and the like)
+>   stays on the closed VM as the last resort - a stopped one is restarted for it - and the placement says so
+>   (`stay=<code> cordoned=cordon|replace`). New tasks are refused instead (`capacity_exhausted`) and the hub places the
+>   next attempt.
+> - The command touches no session: nothing is stopped, interrupted or failed; the VM drains and its idle stop follows
+>   as for every VM. The answer names the sessions on it now (`working`, `resting`, `children`).
+> - Kept in the runner store: the state survives a restart of the runner and ends with `vm uncordon` or by itself once
+>   the VM is deleted or replaced (the pool task removes the row, `runner.vm.cordon_ended`). Visible in `agent-runner
+>   status` (`runner.status.vm … cordoned=`), as the gauge `agent_runner_vm_cordoned{vm,wg}` and in every placement on
+>   the VM (`cordoned=`).
+> - **Stored on the device, and why that keeps [E-50](../KONZEPT.md#e-50).** E-50 requires that everything a
+>   session needs - passwords, tokens, keys, connected accounts, subscriptions, settings - is stored on
+>   agent.dfx.swiss and available on every device without a manual step per device. The closed state is none of
+>   that: it is an operator's instruction about one Lima instance that exists only on this device and goes with it,
+>   like a VM set aside (HOT-34) or a requested replacement (HOT-38, migration 0045), which are kept in the same store
+>   for the same reason. No session needs it on another device, and another device has no such VM to close. A
+>   session that moves to another device takes nothing of it along and loses nothing by it.
+> - Open point (not built here): the hub does not know the state. Its device choice (§3) still counts a closed VM's
+>   room, so it may choose this device for a session of the workgroup, which the runner then places on another VM of
+>   the workgroup (or refuses with `capacity_exhausted` when none can be had); a user's VM choice (§6) may name a
+>   closed VM, and the web shows it like any other. Proposal: the runner reports the closed state with its VMs (a field
+>   of the VM status the hub already projects into `hub.vm`), the hub's level 1 and 2 skip a closed VM and the web
+>   shows it; an operator action on the hub that closes a VM would be a signed request to the runner like the switch
+>   requests of HOT-24, never a second store of the state.
+> - Not chosen: stopping or moving the sessions of the VM (it would end running work), a fixed list of closed VMs in the
+>   runner's configuration (it would need a restart and outlive the VM), and a second placement rule for closed VMs
+>   beside the rule of a full preferred VM.
+
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
 `vms_running`, `sessions_active`, `work_vms_running` (the work VMs of the runner's other areas, reported through the
@@ -270,7 +323,9 @@ use the room of the running VMs first.
 - Otherwise the device is skipped. Order: (level, most free slots, most free VM memory, smallest device ID), as
   before. Every placement within one re-scheduling round is booked on the chosen device (a pending session; at
   level 3 also a slot and a VM of the workgroup), so equal inputs give equal choices and one free slot does not attract
-  every waiting session.
+  every waiting session. *Since [ADR-471](471-platform-devices-serve-every-organization.md) §4 the free room of the
+  device comes first: no capacity warning, then the free host RAM measured from the best device in whole session VMs,
+  then this order.*
 - With `sessions_per_vm = 0` every running VM always has room: the order is exactly that of 03-api §4.6.2 before.
 - The hub tells the runner per session whether it may create a VM for it (`vm_new_allowed`, false while the workgroup
   is at `AGENT_HUB_VMS_PER_WG`), so the runner's step 5 (§4) keeps the hub's limit.
@@ -307,7 +362,11 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   After a decertification the admin batch owed by the org (04-crypto §4.7) is `device_unassign_org` (when assigned to
   the organization) plus `device_unassign` for every explicit assignment, plus R. "Exclusive for one workgroup" stays
   the per-workgroup `device_assign`. Clients decide which devices may receive keys only from signed entries of the
-  verified log, never from the hub's lists (`assigned_via`, `assigned_org` are display data). A new platform device serves no organization until an admin assigns it: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
+  verified log, never from the hub's lists (`assigned_via`, `assigned_org` are display data). *Since
+  [ADR-471](471-platform-devices-serve-every-organization.md) ([E-50](../KONZEPT.md#e-50)) a certified platform
+  device needs no admin: it appends its own `device_assign_org` to every organization with platform access in which
+  it never was a principal, or that it joined by itself and is no longer assigned to; an admin's `remove` keeps it
+  out.*
 - Rights and keys follow from "assigned": the device reads the org scope and every workgroup scope and is eligible for
   the credential key of every member (04-crypto §2, §6.3 W2). The rotation obligation R needs no new rule: after
   `device_unassign_org` it is every workgroup the device can no longer read and the org scope when nothing is left.
