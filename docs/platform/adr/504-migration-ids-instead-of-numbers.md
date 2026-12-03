@@ -3,7 +3,8 @@
 Status: Proposed (2026-12-02). Once accepted and switched on for a series (section 7, step 2), it supersedes for that
 series ADR-027 §5 (a later migration takes the next free number) and ADR-386 sections 3 and 4 and the numbering rule of
 section 1; the required check of ADR-386 §1 (without making "up to date before merging" a precondition) and the
-check of ADR-386 §2 stay, the check with changed findings (section 6 below). Series that are not switched on keep ADR-027 §5 and ADR-386 unchanged.
+check of ADR-386 §2 stay, the check with changed findings (section 6 below). Series that are not switched on keep
+ADR-027 §5 and ADR-386 unchanged.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -65,8 +66,8 @@ What the current model relies on (ADR-386 "What relies on the gapless series"), 
 | **Django** (dependencies) | Each migration lists its dependencies; two leaf nodes in an app are a conflict, `makemigrations --merge` writes a merge migration; applied set in `django_migrations` | As Alembic with merge revisions. `django-linear-migrations` even forces a git conflict (`max_migration.txt`) to serialize on purpose. |
 
 Two families: models that **serialize** (Flyway default, Alembic and Django with merge revisions, our numbers) need an
-action after every other merge - exactly what produced the seven colliding numbers above. Models that **do not serialize** (Rails, Flyway
-`outOfOrder`, Alembic `upgrade heads`) never collide but accept that an existing database may apply a late migration
+action after every other merge - exactly what produced the seven colliding numbers above. Models that **do not
+serialize** (Rails, Flyway `outOfOrder`, Alembic `upgrade heads`) never collide but accept that an existing database may apply a late migration
 after newer ones. ADR-386 rejected the second family for that reason. It is a real risk, but a checkable one for us:
 our long-lived databases migrate at fixed points (a hub release, a runner release), so the histories that can occur in
 production are known (section 4). What Alembic and Django add over Rails - declared dependencies - this decision takes
