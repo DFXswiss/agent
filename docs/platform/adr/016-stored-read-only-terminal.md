@@ -1,7 +1,6 @@
 # ADR-016: Stored, read-only terminal view
 
 Status: Superseded by [E-46](../KONZEPT.md#e-46) (2026-12-01; accepted 2026-11-21)
-
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the ban on typing into a session's terminal ("there is no terminal input path", "read-only") is removed by the owner's decision; text typed into a session's tmux pane is accepted as a turn without author (05-runner.md §5.4). The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): §6, §13, [E-46](../KONZEPT.md#e-46)

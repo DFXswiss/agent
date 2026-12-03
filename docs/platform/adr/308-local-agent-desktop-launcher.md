@@ -6,7 +6,6 @@ section "The local session is removed" names what went and what an existing inst
 (2026-11-30); revised 2026-12-01 for [E-46](../KONZEPT.md#e-46) (text only); **revised 2026-12-01 (second revision): a
 local session needs no execution device** – the user's computer is no device of the organization, runs no runner, no
 service as root, builds no image and keeps no VM. The text below is the decision as it was.
-
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): its "no keystroke path" (§6 Punkt 7 for local sessions) is no rule any more; the ADR is superseded anyway.
 
 - [KONZEPT](../KONZEPT.md): [E-47](../KONZEPT.md#e-47), [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
