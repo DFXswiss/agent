@@ -239,8 +239,7 @@ accepted this reading with the addendum; one setting turns it (point 3).
 7. **Existing tasks.** Migration `0074_task_assignee_owner` (the next free number of the hub series on develop
    `5718208`, 2026-12-03; the implementing pull request takes the number that is free at its time and renames the
    file when the platform reports a conflict; it also adds the two columns of point 8 and the link columns of point
-   9) sets
-   `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
+   9) sets `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
 8. **The start page filter and the stored view ([E-50](../KONZEPT.md#e-50)).** The start page ("All tasks – n
    open", the situation tiles, "Finished today" and the lists "By situation" / "By person") gets two filters,
@@ -291,8 +290,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
      item stays in the runner's journal and is sealed again under the current key, like a failed GitHub read. The hub
      applies the facts of the first candidate whose link exists in the workgroup, whatever task it belongs to and
      whoever made it (this device, another device or a person with `pr link`); the link's task, origin and epoch stay,
-     and the answer names the candidate it applied (`epoch`, `tag`), which the runner keeps in its journal for the
-     pull request, so its later outcome report (`POST /v1/device/pr-outcomes`) names that existing link. Whether a
+     and the answer names the candidate it applied (`epoch`, `tag`). Facts change no outcome: merged or closed is still
+     reported only by the session that registered the link (`POST /v1/device/pr-outcomes`, unchanged). Whether a
      request with facts may register a link is decided by `sealed`: a request with facts that also carries `sealed`
      with the top-level `epoch` and `tag` of its first candidate (the runner sends this only after
      `github.create_pull_request`) registers that link for the operation's task when no candidate exists, and then
