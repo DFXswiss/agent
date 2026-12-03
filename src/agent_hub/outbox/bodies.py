@@ -156,14 +156,12 @@ VmId = Annotated[str, StringConstraints(pattern=r"^vm-[0-9a-f]{8}$")]
 LabelText = Annotated[str, StringConstraints(pattern=r"^[ -~]{1,64}$")]
 StateText = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
-Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
-"""Memory pressure (PSI) in percent of wall time."""
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
 Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
 Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
-Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
-"""A pressure share (PSI) in percent 0..100, as the kernel reports it."""
+Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+"""Pressure (PSI) in percent of wall time, as the kernel reports it: the memory's and the CPU's (CPU-HEALTH)."""
 ModelAccess = Literal["subscription", "api_key", "platform"]
 OperationErrorCode = Literal[
     "unknown_type",
@@ -659,7 +657,7 @@ class MetricSample(Strict):
     # CPU-HEALTH: optional (an older runner sends none of them), measured inside the guest of a VM or work VM
     cpu_busy_ratio: Ratio | None = None
     cpu_job_busy_ratio: Ratio | None = None
-    cpu_psi_some_avg10: Percent | None = None
+    cpu_psi_some_avg10: Psi | None = None
     cpu_psi_some_total_usec: Count | None = None
     load1: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None = None
     cpu_probe: Literal["ok", "unavailable"] | None = None
