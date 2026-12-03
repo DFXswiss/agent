@@ -46,6 +46,7 @@ RIGHTS = frozenset(
         "task:read",
         "task:write",
         "platform:inviter",
+        "platform:admin",
         "community:moderator",
         "device:any",
         "device",

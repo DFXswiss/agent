@@ -68,6 +68,7 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `wg:read`, `wg:write` | access to the workgroup (default workgroup: every member has write) |
 | `task:read`, `task:write` | `wg:read` / `wg:write` on the task's workgroup |
 | `platform:inviter` | platform role from the platform log |
+| `platform:admin` | platform admin: the platform role `operator` or `inviter` from the platform log (granted by the root and not revoked; the switch `open_platform_invites` grants nothing here) |
 | `community:moderator` | community moderator, granted by the operator at the hub (`14-community.md` §4.4, ADR-069) |
 | `device:any` | valid device signature, device `active` or `pending_certification` (only `GET /v1/device/state`) |
 | `device` | valid device signature, device `active` |
@@ -529,6 +530,7 @@ a response with header `final:true` arrives (success or error – the outcome is
 | `GET /v1/orgs/{org}/audit/verify` | org:admin | → `{ok,head:{seq,hash},checkpoint}` |
 | `POST /v1/telemetry/ui` | anon | `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5) |
 | `GET /v1/platform/ui-health` | platform:inviter | `?days=` (1–90, default 7) → `{from,rows:[{day,version,view,reports,count,blocked_ms,max_bucket}]}` newest day first, at most 10 000 rows (`truncated`) |
+| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,capacity,capacity_low,name_hint?,latest,stale}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale}],orgs:[{org_id,private,owner_id}],devices_truncated?,vms_truncated?,orgs_truncated?}`: every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text (names are sealed, `06-web.md` §7.6); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
 (org:member), `GET /v1/workgroups/{wg}/charges` (wg:read) and `GET /v1/tasks/{task}/charges` (task:read) (section
@@ -830,7 +832,7 @@ JSON bodies except tar streams.
 | `POST /v1/sessions/{id}/orchestrator/export` | `{}` → `{pairing_id, files}`: the claimed orchestrator's state directory, for its move to another VM (ADR-320 §4, `05-runner.md` §17.7) |
 | `POST /v1/sessions/{id}/orchestrator/import` | `{pairing_id, files}` → `{}`: the exported state into this VM for the running main session (ADR-320 §4) |
 | `POST /v1/relay/{id}/answer` | `{status,headers,body}` or `{error:"refused"|"hub_unreachable"|"too_large"}` → `{}` (answers a `hub.relay` record, `05-runner.md` §17.2) |
-| `GET /v1/metrics` | → `{vm:{cpu_usage_usec,mem_used_bytes,mem_total_bytes,disk_used_bytes,disk_total_bytes,net_rx_bytes,net_tx_bytes,uptime_seconds,load1},sessions:[{session_id,cpu_usage_usec,mem_current_bytes,mem_max_bytes,tasks_current,io_read_bytes,io_write_bytes,workspace_bytes,state}]}` |
+| `GET /v1/metrics` | → `{vm:{cpu_usage_usec,mem_used_bytes,mem_total_bytes,disk_used_bytes,disk_total_bytes,net_rx_bytes,net_tx_bytes,uptime_seconds,load1,mem_free_bytes?,swap_total_bytes?,mem_psi_some_avg10?,mem_psi_some_avg60?,mem_psi_full_avg10?,mem_psi_full_avg60?,oom_kills?},sessions:[{session_id,cpu_usage_usec,mem_current_bytes,mem_max_bytes,tasks_current,io_read_bytes,io_write_bytes,workspace_bytes,state}]}`; the `?` fields of the memory inside the VM only when the guest's kernel has their source (`08-monitoring.md` §1.1) |
 | `POST /v1/profile` | `{process:"control"|"server", mode:"record"|"dump", seconds?, rate?, threads?, gil?, idle?, native?, subprocesses?}` → `{process,mode,pid,format,bytes,sha256,data}`: a py-spy profile of the control or API process for a platform operator (`05-runner.md` §5.6; never local variables; `409 state_conflict` while one of that process runs) |
 
 ### 7.2 Journal record bodies (`kind` → `body`)

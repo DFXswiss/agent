@@ -1,0 +1,4 @@
+nr_free_pages 1710530
+nr_zone_inactive_anon 1024
+oom_kill 2
+pgfault 99999

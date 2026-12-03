@@ -18,7 +18,7 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 | Metric (logical) | Device (physical Mac) | VM (Lima) | Session (sandbox unit) |
 |---|---|---|---|
 | CPU | `host_statistics` via `sysctl`/`top -l 1` parsing → used cores ratio | VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta | cgroup `cpu.stat usage_usec` delta |
-| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | VZ physical footprint (`ps rss`; high-water mark) + hostagent RSS; guest `mem_used/mem_total` | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
+| RAM | `vm_stat` + `sysctl hw.memsize` → used/free/reclaimable bytes | physical footprint (`phys_footprint`, `top -l 1 -stats pid,mem -pid <pid>`, what `footprint` reports) of the VZ process + that of the hostagent, never the RSS (below); guest `mem_used/mem_total` | cgroup `memory.current`, `memory.max`, `memory.events oom_kill` |
 | Disk | `df -k` of the volume holding `$LIMA_HOME` | allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total | workspace bytes (scanner), cgroup `io.stat` read/write bytes |
 | Network | `netstat -ib` counters of active interfaces | `nettop -P -L 1 -p <hostagent pid>` bytes (usernet runs in hostagent), guest `/proc/net/dev` | cgroup socket counters are not available: per-session model traffic bytes from the gateway (`usage` records: request/response bytes) |
 | Runtime | `sysctl kern.boottime` | VZ process `etime`, guest `uptime` | session `created_at`/state durations |
@@ -29,6 +29,51 @@ Sampling interval 15 s (same as the existing scrape interval). All values histor
 VZ process lookup: `lsof -t <lima instance dir>/disk` (same user, no sudo), excluding the hostagent PID
 (Spike A `vm-metrics.sh`). Command parsing is stdlib `subprocess` with fixed argv, 5 s timeout; a failing probe
 yields `probe_ok 0` for that target, never an exception that stops sampling.
+
+VM memory is what the VM really costs the device: the physical footprint of the VZ process plus that of its hostagent.
+The resident set size of a VZ process keeps every guest page it touched once, which macOS does not take back; measured
+on one VM of 8 GiB: RSS 15.3 GiB, footprint 8.2 GiB, and the monitoring showed "16 GiB / 8.0 GiB (203.4 %)". Without a
+footprint of the VZ process the value is unknown (null), never the RSS. The footprint includes the VZ process' own
+overhead and may lie a little above the configured RAM: a share is shown only between values that fit together
+(`used ≤ limit`), else the two values without a percentage.
+
+### 1.1 Memory inside a VM and its light
+
+The host value of a VM is full soon after the VM started and says nothing about pressure: the guest keeps freed pages
+in its caches and the host never gets them back (three VMs that all showed "8.0 GB of 8 GB" on the host had 63 %,
+65 % and 12 % available inside, 2026-12-01). Whether a VM has room is therefore read inside it, for workgroup VMs and
+work VMs alike (`agent_runner.metrics.memory`):
+
+| Value | Source | Sample field (`02-data-model.md` §2.8) |
+|---|---|---|
+| total / available | `MemTotal` / `MemAvailable` of `/proc/meminfo` (what the kernel hands out without swapping) | `guest_mem_total_bytes`, `guest_mem_available_bytes` |
+| swap set up | `SwapTotal` of `/proc/meminfo` (0: none; the images set up none) | `swap_total_bytes` |
+| pressure | `/proc/pressure/memory` (PSI: percent of wall time in which `some` task / all tasks (`full`) waited for memory, over 10 and 60 s); absent on a kernel without PSI | `mem_psi_{some,full}_avg{10,60}` |
+| OOM kills | `oom_kill` of `/proc/vmstat` (processes the kernel ended for lack of memory since boot) | `oom_kills` |
+| reserve | `room.reserve_mib` of `MemTotal` inside the VM (10 %, rounded up to whole MiB: 794 MiB for the 7936 MiB an 8 GiB VM reports): the RAM the placement always keeps free (`05-runner.md` §3.3.1, HOT-50) | `mem_reserve_bytes` |
+| light, alarms | below | `mem_state`, `mem_alarms` |
+
+A workgroup VM's guest reports the values in `GET /v1/metrics` (`03-api.md` §7.1, each only when its source exists); a
+work VM has no guest control process, so the runner reads the three files with `limactl shell <vm> cat /proc/meminfo
+/proc/pressure/memory /proc/vmstat` (2 s, ADR-059 addendum 7). Values are clamped to the contract (percent ≤ 100,
+counts ≤ 2^53 − 1): root inside a work VM may forge its `/proc` view, and the hub refuses an item with a value outside
+the contract.
+
+The light (`mem_state`), one rule for the monitoring (§6), the platform overview (§6.2) and the alert (§5):
+
+- `full` ("am Anschlag"): available below the reserve, or `full` pressure over 60 s above 0, or an OOM kill within
+  15 min;
+- `tight` ("knapp"): available below twice the reserve, or `some` pressure over 60 s above 0;
+- `ok` ("genug Reserve"): otherwise.
+
+Alarms (`mem_alarms`): `reserve` (available below the reserve), `pressure` (`full` pressure over 60 s above 0: every
+task waited for memory) and `oom` (an OOM kill within 15 min; the first reading of a VM is the baseline, a counter that
+went back is a reboot) - exactly the reasons of `full`. `tight` is no alarm: small `some` values are normal page-cache
+reclaim on a busy, healthy VM. Each time the set of alarms of a VM changes to a non-empty one (it enters an alarm or
+gains or loses one of several) the runner logs `runner.alert vm_memory vm_id=… state=… alarms=… available_mib=…
+reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_ok` once (the light may still be `tight`).
+The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the
+allocated RAM) next to it, the light, pressure, OOM kills and swap; the host value only as an extra.
 
 ## 2. Sampling pipeline (runner)
 
@@ -92,6 +137,10 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_probe_ok` | gauge | `vm`, `wg` |
 | `agent_runner_vm_state` | gauge (1 for the current state) | `vm`, `wg`, `state` |
 | `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds` | gauge | `vm`, `wg` |
+| `agent_runner_vm_guest_memory_available_bytes`, `agent_runner_vm_guest_memory_total_bytes`, `agent_runner_vm_guest_memory_reserve_bytes`, `agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_alarm` (1 while the VM has an alarm, §1.1) | gauge | `vm`, `kind` (`agent`, `work`) |
+| `agent_runner_vm_memory_pressure_percent` (PSI, §1.1) | gauge | `vm`, `kind`, `level` (`some`, `full`), `window` (`10s`, `60s`) |
+| `agent_runner_vm_memory_state` (1 for the current light, §1.1) | gauge | `vm`, `kind`, `state` (`ok`, `tight`, `full`) |
+| `agent_runner_vm_oom_kills_total` (OOM kills inside the VM since its boot) | counter | `vm`, `kind` |
 | `agent_runner_vm_cordoned` (1 while the workgroup VM is closed for new sessions - `agent-runner vm cordon`, or a requested `vm replace` that waits -, else 0; it drains, its sessions stay; ADR-075 addendum 10, `05-runner.md` §3.3) | gauge | `vm`, `wg` |
 | `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total` | counter | `vm`, `wg` |
 | `agent_runner_vm_sessions` | gauge | `vm`, `wg`, `state` |
@@ -155,6 +204,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-session-oom` | `increase(agent_runner_session_oom_kills_total[15m]) > 0` | 0m |
 | `agent-runner-sync-fatal` | `agent_runner_device_sync_fatal == 1` | 0m |
 | `agent-runner-hub-disconnected` | `agent_runner_device_hub_connected == 0` | 10m |
+| `agent-runner-vm-memory` (warning) | `max by (server, vm, kind)(agent_runner_vm_memory_alarm) > 0` (§1.1; the log line `runner.alert vm_memory` names the VM, the light and the alarms) | 5m |
 | `agent-runner-vm-broken` (critical) | `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM) | 0m |
 | `agent-hub-database-per-task` (HOT-37, ADR-111 §4) | `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`) | 30m |
 | `agent-runner-reads-slow` (critical, HOT-46) | `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage) | 0m |
@@ -173,7 +223,8 @@ first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be
 
 Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
 a preferred VM without room because something live ties it there or its move found no VM, with the reason `stay=`;
-05-runner.md §3.3.1, HOT-48) -, some also outbox audit rows
+05-runner.md §3.3.1, HOT-48), `vm_memory` (a VM entered a memory alarm, §1.1; also the alert `agent-runner-vm-memory`
+through its gauge) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the
@@ -237,6 +288,29 @@ Platform operators (`platform:inviter`) read the counters with `GET /v1/platform
 newest day first, at most 10 000 rows) or on the hub host with `agent-hub ui-health [--days N]` (one JSON line). A view
 type whose `count` or `max_bucket` rises after a release is the early warning that a list of that view does not
 withstand its amount of data.
+
+### 6.2 Platform overview of devices and VMs (platform admins)
+
+The monitoring of an org shows only its own VMs and sessions; a shared platform device thus shows a fraction of what
+runs on it (one Mac Studio ran 21 VMs while an org's view showed 6: the rest were agent VMs of other members' private
+orgs, the reserve VM and 13 work VMs). Platform admins – the platform role `operator` or `inviter` of the platform log
+(`platform:admin`, `03-api.md` §3) – read the whole platform with `GET /v1/platform/fleet` (`03-api.md` §4.11; every
+read in the audit, `read.platform.fleet`):
+
+- every device that is not removed, platform and org devices of every org: presence, version, capacity (`cpus`), the
+  newest device sample (CPU in cores against the CPUs, memory used / present, disk, network, uptime), `stale`;
+- per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
+  their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
+  is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
+  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
+  failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; `ci` is reserved
+  for the CI VMs of `16-ci-runners.md`. Each VM carries its newest sample, its org and workgroup and its occupying
+  sessions or, for a work VM, its session;
+- the orgs these name, with `private` and the founder of a private org.
+
+Operational data only: no name, no task, no title, no text. Names of orgs, workgroups and members are end-to-end
+encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6). The screen reads the
+overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
 
 ## 7. Tests
 

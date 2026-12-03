@@ -130,7 +130,8 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_guest/metrics.py": {
-   "MAX_COUNT": "integer"
+   "MAX_COUNT": "integer",
+   "_DIGITS_MAX": "integer"
   },
   "src/agent_guest/orchestrator.py": {
    "RELOAD_MAX_SECONDS": "time",
@@ -475,6 +476,12 @@
   },
   "src/agent_hub/platform/enrollments.py": {
    "MAX_ENROLLMENTS": "open"
+  },
+  "src/agent_hub/platform/fleet.py": {
+   "DEVICES_MAX": "page",
+   "ORGS_MAX": "page",
+   "ORG_IDS_MAX": "page",
+   "VMS_MAX": "page"
   },
   "src/agent_hub/platform/invites.py": {
    "MAX_LISTED": "page"
@@ -947,6 +954,9 @@
    "MAX_TO": "size",
    "limit": "page"
   },
+  "src/agent_runner/metrics/memory.py": {
+   "MAX_COUNT": "integer"
+  },
   "src/agent_runner/metrics/outbox.py": {
    "BACKLOG_LIMIT": "page",
    "MAX_AGE_S": "time",
@@ -960,6 +970,7 @@
    "memory_limit_bytes": "size"
   },
   "src/agent_runner/metrics/workvm.py": {
+   "PROC_LIMIT": "size",
    "disk_limit_bytes": "size",
    "memory_limit_bytes": "size"
   },
@@ -1645,6 +1656,9 @@
    "/properties/modes/maxItems": "answer"
   },
   "contracts/api/objects.json": {
+   "/$defs/metric_sample/properties/cpus/maximum": "integer",
+   "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
+   "/$defs/psi_percent/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
@@ -1732,6 +1746,12 @@
   "contracts/api/platform-enrollments.response.json": {
    "/properties/enrollments/maxItems": "answer",
    "/properties/log/maxItems": "answer"
+  },
+  "contracts/api/platform-fleet.response.json": {
+   "/properties/devices/items/properties/org_ids/maxItems": "page",
+   "/properties/devices/maxItems": "page",
+   "/properties/orgs/maxItems": "page",
+   "/properties/vms/maxItems": "page"
   },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
@@ -2003,6 +2023,9 @@
    "/$defs/body_session_hook_summary/properties/tools/maxProperties": "answer",
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
+  "contracts/guest/objects.json": {
+   "/$defs/psi_percent/maximum": "integer"
+  },
   "contracts/guest/orchestrator-export.response.json": {
    "/properties/files/maxProperties": "answer"
   },
@@ -2206,6 +2229,9 @@
    "/$defs/result_workvm_request/properties/memory_mib/maximum": "size"
   },
   "contracts/outbox/objects.json": {
+   "/$defs/metric_sample/properties/cpus/maximum": "integer",
+   "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
+   "/$defs/psi_percent/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/0/properties/detail/properties/rule/maximum": "integer",
    "/$defs/body_audit/oneOf/23/properties/detail/properties/value/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/28/properties/detail/properties/count/maximum": "page",
