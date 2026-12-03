@@ -878,7 +878,7 @@ strings of `[A-Za-z0-9_.:/@+=-]` up to 128 characters), a `target_id` outside th
 
 `POST http://127.0.0.1:7700/hooks/<Event>` with the Claude Code hook JSON body. Responses:
 PreToolUse → `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"|"deny","permissionDecisionReason":…}}`;
-UserPromptSubmit → `{}` (accepted) or `{"decision":"block","reason":"Prompts are accepted only from agent.dfx.swiss."}`;
+UserPromptSubmit → `{}` (accepted) or `{"decision":"block","reason":"Not taken: agent.dfx.swiss is delivering a prompt into this session right now; send this text again after it."}`;
 PreToolUse / PostToolUse / UserPromptSubmit with pending pings (never `Stop`) → additionally
 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":"agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."}}`;
 the first of these answers after a resume or restore carries the session notice once (`additionalContext` starting

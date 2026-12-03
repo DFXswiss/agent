@@ -1,8 +1,11 @@
 """Prompt delivery into the Claude Code TUI and the TUI-ready signal (05-runner.md §6.1 steps 5-6, §6.2, §6.3, §7).
 
-The only writers to a session pane are this module's ``Delivery.deliver`` (registered prompts) and
+The platform's writers to a session pane are this module's ``Delivery.deliver`` (registered prompts) and
 ``Delivery.interrupt`` (``Escape``); both go through the root tmux server (``/run/agent-guest/tmux.sock``) and hold
-the session's pane lock, so keystrokes of two writers never interleave. There is no other input path (ADR-016).
+the session's pane lock, so keystrokes of two writers never interleave. Typing straight into the pane is no longer
+forbidden (KONZEPT E-52; the UserPromptSubmit hook accepts such text as a turn without author, ``prompts``); while
+``deliver`` writes a registered prompt (``Delivery.writing``, ``delivering``) the hook refuses other text, so a
+delivery mixed with text the TUI put back is typed again instead of run.
 
 Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``PromptRegistry.register``):
 
@@ -289,6 +292,8 @@ class Delivery:
     _pane_locks: dict[str, threading.Lock] = field(default_factory=dict, init=False)
     _restarts: dict[str, int] = field(default_factory=dict, init=False)
     _interrupted: dict[str, float] = field(default_factory=dict, init=False)
+    _writing: set[str] = field(default_factory=set, init=False)
+    """Sessions whose pane this delivery is writing a registered prompt into, until the hook decided on it."""
     _threads: list[threading.Thread] = field(default_factory=list, init=False)
 
     # -- plumbing -----------------------------------------------------------------------------------------------
@@ -316,6 +321,19 @@ class Delivery:
     def pane_lock(self, session_id: str) -> threading.Lock:
         with self._lock:
             return self._pane_locks.setdefault(session_id, threading.Lock())
+
+    def writing(self, session_id: str) -> bool:
+        """This delivery writes a registered prompt into the session's pane now (from typing it until the hook
+        decided); the hook then refuses other text, which would be that prompt mixed with what the TUI put back."""
+        with self._lock:
+            return session_id in self._writing
+
+    def _mark(self, session_id: str, on: bool) -> None:
+        with self._lock:
+            if on:
+                self._writing.add(session_id)
+            else:
+                self._writing.discard(session_id)
 
     def close(self) -> None:
         """End the workers (their next pause returns ``False``) and wait for them; the control process stops."""
@@ -395,18 +413,11 @@ class Delivery:
                 return False
             if self._settle(session_id):
                 continue  # an interrupt ended the turn just now: look at the state again (a pause suspends it)
-            with self.pane_lock(session_id):
-                session = self._session(session_id)
-                if session is None or session.state not in READY_STATES:
-                    continue  # suspended or stopped between the check and the lock: wait again
-                try:
-                    outcome, mark = self._type(name, session_id, prompt_id, text)
-                except (tmux.TmuxError, OSError, subprocess.SubprocessError):
-                    outcome, mark = False, 0
+            ready, outcome = self._write(name, session_id, prompt_id, text)
+            if not ready:
+                continue  # suspended or stopped between the check and the lock: wait again
             if outcome:
-                outcome = self._await_acceptance(session_id, prompt_id, mark)
-                if outcome:
-                    return True
+                return True
             if outcome is None and attempts < RETRIES:
                 if self._used(session_id, prompt_id) is not False:
                     return True  # accepted in the meantime (a late answer of the hook)
@@ -417,6 +428,24 @@ class Delivery:
         if not self._closed.is_set():
             self._give_up(name, session_id, prompt_id)
         return False
+
+    def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:
+        """One attempt of steps 2-4 under the pane lock, marked as `writing` until the hook decided: ``(False, None)``
+        when the session left the ready states before the lock, else ``(True, outcome)`` of ``_await_acceptance``
+        (``False`` when the text could not be written)."""
+        self._mark(session_id, True)
+        try:
+            with self.pane_lock(session_id):
+                session = self._session(session_id)
+                if session is None or session.state not in READY_STATES:
+                    return False, None
+                try:
+                    written, mark = self._type(name, session_id, prompt_id, text)
+                except (tmux.TmuxError, OSError, subprocess.SubprocessError):
+                    written, mark = False, 0
+            return True, (self._await_acceptance(session_id, prompt_id, mark) if written else written)
+        finally:
+            self._mark(session_id, False)
 
     def _give_up(self, name: str, session_id: str, prompt_id: str) -> None:
         """Nothing of the prompt may stay in the input, and it is refused, so the runner learns the outcome and the row
@@ -698,6 +727,13 @@ def install(context: ControlContext, created: Delivery) -> Delivery:
     vars(context)[_DELIVERY] = created
     context.on_close(created.close)
     return created
+
+
+def delivering(context: ControlContext, session_id: str) -> bool:
+    """The delivery of this control process writes a registered prompt into the session's pane now
+    (``Delivery.writing``); ``False`` while no delivery was created."""
+    existing = vars(context).get(_DELIVERY)
+    return isinstance(existing, Delivery) and existing.writing(session_id)
 
 
 def manager(context: ControlContext) -> Delivery:

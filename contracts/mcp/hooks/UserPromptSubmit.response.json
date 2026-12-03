@@ -38,7 +38,7 @@
         },
         "reason": {
           "type": "string",
-          "const": "Prompts are accepted only from agent.dfx.swiss."
+          "const": "Not taken: agent.dfx.swiss is delivering a prompt into this session right now; send this text again after it."
         }
       },
       "required": [

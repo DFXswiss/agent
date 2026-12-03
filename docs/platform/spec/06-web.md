@@ -30,7 +30,7 @@ plaintext of confidential content to the hub.
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
 | Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
-| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
+| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | §5.5 (no read-only rule since KONZEPT E-52) |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
@@ -1703,7 +1703,6 @@ after the configuration check (`ui/app/boot.tsx`).
   Playwright (monocart), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
-  offline), chat and controls, read-only rights, terminal follow/history and no-input assertion (keystrokes produce
-  no request), whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
+  offline), chat and controls, read-only rights, terminal follow/history, whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
   model settings, monitoring, audit, platform invites, security page, CSP-violation listener on every page, mobile
   viewports.

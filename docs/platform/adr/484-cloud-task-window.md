@@ -1,8 +1,8 @@
 # ADR-484: A desktop program starts a normal cloud task, operated from a local tmux window
 
-Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7) (in the form of
-[E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47), and the `via_agent` mark
-of a window prompt below are for the owner to confirm with the merge; amended 2026-12-02: **the local session of
+Status: Accepted (2026-12-02); the `via_agent` mark of a window prompt below is for the owner to confirm with the
+merge (the change of [§6 Punkt 7](../KONZEPT.md#k-6-b7) is decided: changed 2026-12-02 by [E-52](../KONZEPT.md#e-52), section
+"Typing into a session's terminal is allowed"); amended 2026-12-02: **the local session of
 [E-47](../KONZEPT.md#e-47) is removed** and this program takes its place (section "The local session is removed");
 [ADR-308](308-local-agent-desktop-launcher.md) is superseded
 
@@ -90,18 +90,12 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    the task is done as for every task (browser, `task close`, `session stop`).
 
 ## What this changes in earlier decisions
-- **[§6 Punkt 7](../KONZEPT.md#k-6-b7) in the form of [E-43](../KONZEPT.md#e-43)**: E-43 changed
-  [§6 Punkt 6](../KONZEPT.md#k-6-b6): the standard view is the session's text log in the style of Claude Code with
-  exactly one input field, the chat is the second view, prompts come only through that input field, the terminal takes
-  no keystrokes, Esc interrupts the turn. The owner's words make a window on the person's computer a place to read and
-  to prompt. This ADR reads the window as a second rendering of exactly that standard view outside the browser – the
-  text log above, one input line below –, not as the terminal view of the session: the session's terminal is neither
-  shown nor reachable, there is no keystroke path into it, and a prompt from the input line is the same signed prompt
-  as one from the browser's input field. The rule's intent (no keystrokes into a session, prompts only as prompts)
-  holds; its letter ("nur über dieses Eingabefeld") is widened by the window's input line, a second place to write
-  prompts. The window has no Esc interrupt (the owner asked to read and to prompt); a turn is interrupted as before in
-  the browser or with `session interrupt`. **For the owner to confirm with the merge**; if he reads §6 Punkt 7 as "the
-  browser's input field only", the window would have to be read-only, which contradicts his words.
+- **[§6 Punkt 7](../KONZEPT.md#k-6-b7) in the form of [E-43](../KONZEPT.md#e-43)**: the window is a second rendering of the
+  standard view outside the browser - the text log above, one input line below -, and a prompt from the input
+  line is the same signed prompt as one from the browser's input field. That this is a second place to write
+  prompts is decided: the ban of §6 Punkt 7 (read-only, prompts only via the standard view) is removed by
+  [E-52](../KONZEPT.md#e-52). The window has no Esc interrupt (the owner asked to read and to prompt); a turn is
+  interrupted as before in the browser or with `session interrupt`.
 - **The record of a window prompt** ([E-49](../KONZEPT.md#e-49)): the window is the person's agent tool, and the hub
   marks every prompt that comes through the person's agent as `via_agent` (`agent_hub/tasks/service.py`,
   `agent_hub/sessions/prompts.py`): the queue shows it, and the session's sender line says that the hub reports it came
@@ -109,8 +103,7 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
   needs a change at the hub, which this decision does not make.
 - **[E-47](../KONZEPT.md#e-47)**'s sentence "Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert"
-  holds for §10, and for §6 Punkt 7 only with the widening above. **For the owner to confirm with the merge** together
-  with the point above.
+  holds for §10; for §6 Punkt 7 it is moot since [E-52](../KONZEPT.md#e-52).
 - **[E-46](../KONZEPT.md#e-46)** unchanged: the platform still stores and transmits text only; the window prints the
   text log the hub already holds and sends text prompts. It reads no screen and records nothing (no `pipe-pane`, no
   `capture-pane`).
@@ -122,6 +115,16 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   computer executes anything for the session.
 - **[E-50](../KONZEPT.md#e-50)**: another computer needs the paired agent tool to open a window; that is the open
   deviation "Kopplung und Schlüssel eines lokalen Agenten" of [KONZEPT part D](../KONZEPT.md#d-offen), not a new one.
+
+## Typing into a session's terminal is allowed
+The owner, 2026-12-02, on the rule that the platform allows no typing into the terminal of a platform session
+([§6 Punkt 7](../KONZEPT.md#k-6-b7) and what follows from it): "die regel ist dumm und muss vollständig entfernt werden"
+([E-52](../KONZEPT.md#e-52)). Decided, not a point to confirm.
+
+- **Removed.** The guest's UserPromptSubmit hook refused every text that was no registered platform prompt (`agent_guest.prompts`). It now accepts text typed straight into a session's tmux pane as a turn of no platform prompt: a fresh `prompt_id` that names no prompt, `session.hook` `allow`, `prompt_accepted`, no sender line. The runner already gives such a turn no acting person (`agent_runner.credentials.acting`), so no personal credential (GitHub identity, subscription of a person) acts in it. A repeat of a used prompt is typed text as well. E2E-35 and ATK-38 now expect acceptance; the read-only and no-keystroke sentences of [E-43](../KONZEPT.md#e-43), [E-47](../KONZEPT.md#e-47),
+  [E-51](../KONZEPT.md#e-51), ADR-016, ADR-025, ADR-036, ADR-064, ADR-105, ADR-308 and the specifications are removed or marked.
+- **Kept, and why.** Only while the guest itself writes a registered prompt into that pane (`Delivery.writing`) is other text refused: the TUI may put back an interrupted or refused text, and a delivery mixed with it must not run but be typed again (this guard is about the guest's own delivery, not about who may type). Failing closed (ADR-064): with the hooks down nothing is accepted. A platform prompt that is a bash or slash command (`!…`, `/name …`) is still not delivered: such a text never reaches the hook, so its delivery could not be verified. Also kept, as different rules: who may write to a task (rights), the signed `prompt` events as the record of who wrote what through the platform (a typed turn is no such event and acts for nobody), the encryption towards the hub, and [E-46](../KONZEPT.md#e-46) (nothing of screen, terminal or video is recorded or transmitted: the typed text is no event of the task, the model's answer is the session's text log as for every turn).
+- **Now possible, not built.** A typing terminal in the browser, keys such as Esc in the terminal, Shift+Tab, arrow keys and scrolling of the TUI, slash commands, and a guest or hub route that carries keys into a pane. None of it is built; the window needs none of it (it works with prompts).
 
 ## The local session is removed
 The owner, 2026-12-02, asked whether the icon "DFX Agent" of the local session stays for now: "das kann weg". So the
@@ -181,9 +184,8 @@ the old web an attempt to write to a local session is refused by the hub). Then 
 person's Mac, then `window install`, which ends what the local session left there. Runner and guest are unchanged.
 
 ## Alternatives considered
-- **Stream the session's terminal into the window** (tmux of the VM attached over a relay): a keystroke path into a
-  platform session and a terminal transfer – forbidden by [§6 Punkt 7](../KONZEPT.md#k-6-b7) and
-  [E-46](../KONZEPT.md#e-46), and a second path into the session beside prompts.
+- **Stream the session's terminal into the window** (tmux of the VM attached over a relay): a terminal transfer –
+  forbidden by [E-46](../KONZEPT.md#e-46) (the keystroke path is allowed since [E-52](../KONZEPT.md#e-52), but not built).
 - **Extend the local session (ADR-308) to run Claude Code in the cloud**: the bridge, the transcript reader and
   `session.input` exist for a session on the computer; a cloud session has its text log and prompts already, so the
   bridge would only duplicate `task follow` and `task prompt`.

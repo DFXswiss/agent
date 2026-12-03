@@ -2,6 +2,8 @@
 
 Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion)
 
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): §6 Punkt 7 no longer makes the view read-only and the "no keystroke path" of this ADR is no rule any more; the keys and modes of "What stays different" (scrolling the TUI, Shift+Tab, arrow keys, slash commands, a typing terminal) are now allowed but not built. The text below is the decision as it was.
+
 - [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: no
 - Summary: The task page opens on "Claude Code", indistinguishable from the local terminal: the main session's real TUI over the whole page, the TUI's own input box replaced in place by the web input in its exact look (one input only), the TUI's status line below it; Enter sends a signed prompt, Esc interrupts; no keystroke reaches the pane; the chat is the second tab; view type `task.terminal`

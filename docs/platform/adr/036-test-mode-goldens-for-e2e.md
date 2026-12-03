@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-11-22)
 
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): typing into a session's pane is no longer forbidden; E2E-35 now checks that typed text runs as a turn without author. A guest endpoint that types keys is still not built (nothing needs it). The text below is the decision as it was.
+
 - [KONZEPT](../KONZEPT.md): 07 §5.2, §9
 - Deviates from DESIGN.md: no
 

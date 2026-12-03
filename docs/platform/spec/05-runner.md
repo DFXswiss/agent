@@ -1129,9 +1129,13 @@ audit item `hook.denied` (session, tool name, rule number – never the path), m
 ### 5.4 UserPromptSubmit (prompt origin)
 
 `normalise(text)`: if the whole prompt matches `^<pasted_content id="[^"]*">\n(.*)\n</pasted_content id="[^"]*">$`
-(DOTALL) take the inner text; strip surrounding whitespace; NFC. Accept iff a row
-(`session_id`, `sha256_hex(normalise(text))`) exists in `prompt_registry` with `used_at` NULL; mark it used.
-Otherwise block (`03-api.md` §8.2), journal `session.state prompt_refused` and audit `session.prompt_refused`.
+(DOTALL) take the inner text; strip surrounding whitespace; NFC. A row (`session_id`,
+`sha256_hex(normalise(text))`) in `prompt_registry` with `used_at` NULL is accepted and marked used. Any other
+text is text typed into the pane, which KONZEPT E-52 allows: it is accepted under a fresh `prompt_id` that names no
+prompt (`prompt_accepted`, no sender line; the runner gives the turn no acting person). Only while the guest's own
+delivery writes a registered prompt into that pane (§6, `Delivery.writing`), and for an unreadable hook body or
+after `answer_by`, it is blocked (`03-api.md` §8.2), journaled `session.state prompt_refused` and audited
+`session.prompt_refused`.
 An accepted row's `speaker` (the sender line the runner registered with it, ADR-083 §1) is returned by `prompt.check`
 in the same transaction and becomes the first part of `additionalContext` of the answer (addon texts follow after a
 blank line); it is part of the decision, not an addon. A row without it gets no line.
@@ -1460,9 +1464,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   growing (ADR-086 §3, `limits.TerminalLimits`) → journal `session.terminal` → runner → encrypted events (≤ 64 KiB).
   An event holds ≤ 16 KiB data, a record's body JSON ≤ 64 KiB − 16 bytes; the runner splits a well-formed record
   of an older guest whose sealed event would still be too large into several `session.terminal` events (KOR-02).
-- Read-only by construction: no API accepts terminal input; the only writers to the pane are the prompt
-  delivery and interrupt of §6 (driven by verified prompt events and authorised control requests); nobody
-  attaches to tmux. Latency target pane → browser p95 < 1 s.
+- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events
+  and authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4), but no API
+  that carries keys is built. Latency target pane → browser p95 < 1 s.
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness

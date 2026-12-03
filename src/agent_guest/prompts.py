@@ -1,8 +1,12 @@
 """Prompt origin: registry of platform prompts and the UserPromptSubmit check (05-runner.md section 5.4, 4.6 no. 7).
 
-Only prompts the runner registered through ``POST /v1/sessions/{id}/prompts`` (``control_routes/prompts.py``) are
-accepted, each exactly once and only in its own session. Text typed into the pane by anybody else, a second
-submission of the same prompt and a prompt of another session are blocked.
+A prompt the runner registered through ``POST /v1/sessions/{id}/prompts`` (``control_routes/prompts.py``) is
+accepted once, in its own session, with its verified author. Text typed straight into the session's pane is allowed
+(KONZEPT E-52: the ban of §6 Punkt 7 is removed): it is accepted as a turn of no platform prompt - a fresh
+``prompt_id`` that names no prompt, so the runner gives the turn no acting person (``agent_runner.credentials.acting``)
+and no personal credential acts in it. Only while the guest itself writes a registered prompt into that pane
+(``delivering``, ``agent_guest.delivery``) is other text refused, so a delivery mixed with text the TUI put back
+never runs and is typed again.
 
 * ``normalise(text)`` - Claude Code's escaping of wrapper tags inside a prompt (``<\\pasted_content``,
   ``<\\/pasted_content``, seen with 2.1.330 before the UserPromptSubmit hook, ATS-02) undone; then, if the whole prompt
@@ -20,12 +24,13 @@ submission of the same prompt and a prompt of another session are blocked.
     prompt); each registration is accepted once, the oldest unused one first.
   - ``decide(session_id, prompt)`` -> ``(accepted, speaker)`` - in one transaction: an unused row with the hash ->
     mark it used, journal ``session.hook`` (allow) and ``session.state prompt_accepted {prompt_id}``, set the session
-    state ``working``, and return the sender line of exactly that row (``None`` when it has none);
-    otherwise (also ``prompt`` ``None`` for an unreadable hook body) journal ``session.hook`` (block) and
-    ``session.state prompt_refused {prompt_id, reason: "unregistered"}`` with a fresh UUIDv7 as ``prompt_id`` (the
-    refused text has no platform ID). The runner turns ``prompt_refused`` into the audit row
-    ``session.prompt_refused``. ``check`` is the decision alone. With ``answer_by`` a decision taken after that
-    time (``time.monotonic``) is the refusal (HOT-51 stage 2: the API process already answered ``block``).
+    state ``working``, and return the sender line of exactly that row (``None`` when it has none); no such row and
+    ``delivering`` false: the typed text is accepted the same way under a fresh UUIDv7 as ``prompt_id`` and without a
+    sender line; otherwise (a delivery of the guest in progress, or ``prompt`` ``None`` for an unreadable hook body)
+    journal ``session.hook`` (block) and ``session.state prompt_refused {prompt_id, reason: "unregistered"}`` with a
+    fresh UUIDv7 as ``prompt_id`` (the refused text has no platform ID). The runner turns ``prompt_refused`` into the
+    audit row ``session.prompt_refused``. ``check`` is the decision alone. With ``answer_by`` a decision taken after
+    that time (``time.monotonic``) is the refusal (HOT-51 stage 2: the API process already answered ``block``).
 """
 
 from __future__ import annotations
@@ -95,15 +100,17 @@ class PromptRegistry:
                 (session_id, digest, prompt_id, iso_ms(self.journal.clock.now()), speaker),
             )
 
-    def check(self, session_id: str, prompt: str | None) -> bool:
-        return self.decide(session_id, prompt)[0]
+    def check(self, session_id: str, prompt: str | None, *, delivering: bool = False) -> bool:
+        return self.decide(session_id, prompt, delivering=delivering)[0]
 
-    def decide(self, session_id: str, prompt: str | None, *, answer_by: float | None = None) -> tuple[bool, str | None]:
+    def decide(
+        self, session_id: str, prompt: str | None, *, answer_by: float | None = None, delivering: bool = False
+    ) -> tuple[bool, str | None]:
         now = self.journal.clock.now()
         at = iso_ms(now)
         with self.journal.transaction() as db:
             session = self._active(session_id)
-            row = None
+            row: tuple[str, str | None] | None = None
             # past `answer_by` (taken under the journal's lock, so the waiting for it counts) Claude Code already saw
             # the closed `block`: the decision is the refusal, never an acceptance it did not see (HOT-51 stage 2)
             if prompt is not None and (answer_by is None or MONOTONIC() <= answer_by):
@@ -113,6 +120,8 @@ class PromptRegistry:
                     " ORDER BY registered_at, rowid LIMIT 1",
                     (session_id, prompt_sha256(prompt)),
                 ).fetchone()
+                if row is None and not delivering:
+                    row = (uuid7(now), None)  # typed into the pane (E-52): a turn of no platform prompt
                 if row is not None and answer_by is not None and MONOTONIC() > answer_by:
                     row = None  # checked again right before the acceptance is written: still in time, or refused
             if row is None:

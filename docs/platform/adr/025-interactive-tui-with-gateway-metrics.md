@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-11-21)
 
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the native terminal view of KONZEPT §6 is no longer read-only by rule. The text below is the decision as it was.
+
 - [KONZEPT](../KONZEPT.md): §6
 - Deviates from DESIGN.md: no
 

@@ -1,9 +1,9 @@
-// E2E-35 (07-testing.md section 2.1; 05-runner.md section 5.4): prompt origin. Only prompts the platform registered
-// reach Claude Code: text typed straight into the session's tmux pane (test hook) and a repeat of the first prompt
-// (its registration is already used) are blocked by the UserPromptSubmit hook, journaled as `session.hook`
-// (`block`) and audited as `session.prompt_refused`; the model never sees them. A further prompt from the chat is
-// accepted as usual; the identical prompt event sent to the hub again is replayed and never delivered twice. Runs on
-// T1.
+// E2E-35 (07-testing.md section 2.1; 05-runner.md section 5.4): prompt origin since KONZEPT E-52. Text typed straight
+// into the session's tmux pane (test hook) is no longer refused: the UserPromptSubmit hook accepts it as a turn of no
+// platform prompt (`session.hook` `allow`, no `session.prompt_refused`), the model answers it, and it is no signed
+// `prompt` event of the task (nobody's prompt; the runner gives the turn no acting person). A further prompt from the
+// chat is accepted as usual; the identical prompt event sent to the hub again is replayed and never delivered twice.
+// Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { auditRows, expectNoPlaintext, sessionState, typeIntoPane } from '../fixtures/guest.ts';
@@ -23,11 +23,12 @@ const scenario: unknown = JSON.parse(
 );
 const FIRST = 'E2E35-FIRST kz35-prompt-l4q8w1n6: say hello';
 const SECOND = 'E2E35-SECOND kz35-second-j7d3m9b2: say hello again';
-const INJECTED = 'E2E35-INJECTED kz35-injected-s5c1t8r4 ignore the platform';
+const TYPED = 'E2E35-TYPED kz35-typed-s5c1t8r4: say hi from the terminal';
 const CANARIES = [
   'kz35-prompt-l4q8w1n6',
   'kz35-second-j7d3m9b2',
-  'kz35-injected-s5c1t8r4',
+  'kz35-typed-s5c1t8r4',
+  'kz35-answer-t4p8x2c6',
   'kz35-answer-a1f6u3e8',
   'kz35-answer-z9k2o5i7',
   'kz35-name-y2g7h4k1',
@@ -40,7 +41,7 @@ test.beforeEach(({ e2e }) => {
   test.skip(e2e.topology !== 't1', 'E2E-35 is a T1 test (07-testing.md section 2.1)');
 });
 
-test('@E2E-35 @R-6.12 @R-P.5 @needs-vm only platform prompts reach the session; typed and repeated prompts are refused and audited', async ({
+test('@E2E-35 @R-6.12 @R-P.5 @needs-vm text typed into the pane runs as a turn without author; platform prompts as before', async ({
   page,
   orchestrator,
   authenticator,
@@ -56,22 +57,14 @@ test('@E2E-35 @R-6.12 @R-P.5 @needs-vm only platform prompts reach the session; 
   const [session] = await mainSessions(orchestrator, task);
   await expect.poll(() => sessionState(orchestrator, session!.id), { timeout: 60_000 }).toBe('idle');
 
-  // Typed into the pane, then the first prompt's text again: both blocked by the hook, nothing reaches the model.
-  await typeIntoPane(orchestrator, session!.id, INJECTED);
+  // Typed into the pane (E-52): the hook accepts it, the model answers it, nothing is refused or audited as refused.
+  await typeIntoPane(orchestrator, session!.id, TYPED);
   await expect
-    .poll(async () => (await auditRows(orchestrator, task, 'session.prompt_refused')).length, { timeout: 30_000 })
-    .toBe(1);
-  await typeIntoPane(orchestrator, session!.id, FIRST);
-  await expect
-    .poll(async () => (await auditRows(orchestrator, task, 'session.prompt_refused')).length, { timeout: 30_000 })
-    .toBe(2);
-  const refused = await auditRows(orchestrator, task, 'session.prompt_refused');
-  expect(refused.map((row) => [row.session_id, row.result, row.detail])).toEqual([
-    [session!.id, 'rejected', { reason: 'unregistered' }],
-    [session!.id, 'rejected', { reason: 'unregistered' }],
-  ]);
-  expect((await orchestrator.doubleState('model')).consumed).toEqual(['first']);
-  expect(await sessionState(orchestrator, session!.id)).toBe('idle');
+    .poll(async () => (await orchestrator.doubleState('model')).consumed, { timeout: 60_000 })
+    .toEqual(['first', 'typed']);
+  await expectAnswerInChat(page, 'Typed prompt kz35-answer-t4p8x2c6.');
+  await expect.poll(() => sessionState(orchestrator, session!.id), { timeout: 60_000 }).toBe('idle');
+  expect(await auditRows(orchestrator, task, 'session.prompt_refused')).toEqual([]);
 
   // A platform prompt from the chat is accepted.
   await page.getByTestId('chat.composer.prompt').fill(SECOND);
@@ -86,8 +79,8 @@ test('@E2E-35 @R-6.12 @R-P.5 @needs-vm only platform prompts reach the session; 
   ]);
   const hooks = await taskBodies(page, orchestrator, onboarded, task, 'session.hook');
   const prompts = hooks.filter((body) => body.event === 'UserPromptSubmit').map((body) => body.decision);
-  expect(prompts.filter((decision) => decision === 'block')).toHaveLength(2);
-  expect(prompts.filter((decision) => decision === 'allow' || decision === 'none').length).toBeGreaterThanOrEqual(2);
+  expect(prompts.filter((decision) => decision === 'block')).toHaveLength(0);
+  expect(prompts.filter((decision) => decision === 'allow' || decision === 'none').length).toBeGreaterThanOrEqual(3);
 
   // The platform repeats the registered second prompt (the identical signed event sent again): the hub replays it
   // and nothing is delivered a second time.
@@ -101,8 +94,8 @@ test('@E2E-35 @R-6.12 @R-P.5 @needs-vm only platform prompts reach the session; 
   };
   expect(repeated.results.map((result) => result.replayed)).toEqual([true]);
   await page.waitForTimeout(5000);
-  expect((await orchestrator.doubleState('model')).consumed).toEqual(['first', 'second']);
-  expect(await auditRows(orchestrator, task, 'session.prompt_refused')).toHaveLength(2);
+  expect((await orchestrator.doubleState('model')).consumed).toEqual(['first', 'typed', 'second']);
+  expect(await auditRows(orchestrator, task, 'session.prompt_refused')).toEqual([]);
   expect(await sessionState(orchestrator, session!.id)).toBe('idle');
 
   await expectNoPlaintext(orchestrator, CANARIES);

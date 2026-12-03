@@ -65,7 +65,7 @@
   ],
   "user_prompt_submit": {
     "id": "prompt_not_registered",
-    "text": "Prompts are accepted only from agent.dfx.swiss."
+    "text": "Not taken: agent.dfx.swiss is delivering a prompt into this session right now; send this text again after it."
   },
   "notice": {
     "template": "agent.dfx.swiss notice: {n} new item(s) available ({kinds}). Use mcp__platform__get_notifications to see them.",

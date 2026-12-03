@@ -92,7 +92,11 @@ class FakeTui:
         self.submitted.append(submitted)
         self.text, self.pasted = "", False
         if self.hook:
-            accepted = PromptRegistry(self.context.journal, self.context.state).check(SESSION_ID, submitted)
+            # the hook's check op: other text than the prompt is refused while the delivery writes (E-52)
+            writing = delivery.delivering(self.context, SESSION_ID)
+            accepted = PromptRegistry(self.context.journal, self.context.state).check(
+                SESSION_ID, submitted, delivering=writing
+            )
             if not accepted and self.put_back_refused:
                 self.put_back(submitted)
 
@@ -659,7 +663,7 @@ def test_a_refusal_while_waiting_for_the_acceptance_is_not_final(
     def hook_late(elapsed: float) -> None:
         registry = PromptRegistry(context.journal, context.state)
         if len(tui.submitted) == 1 and not any(body["state"] == "prompt_refused" for body in journal(context)):
-            registry.check(SESSION_ID, "mixed " + text)
+            registry.check(SESSION_ID, "mixed " + text, delivering=delivery.delivering(context, SESSION_ID))
         elif len(tui.submitted) == 2 and not any(body["state"] == "prompt_accepted" for body in journal(context)):
             registry.check(SESSION_ID, text)
 
@@ -750,7 +754,7 @@ def test_a_prompt_accepted_after_a_refusal_is_not_typed_again(
 
     def refuse_then_accept() -> None:
         registry = PromptRegistry(context.journal, context.state)
-        registry.check(SESSION_ID, "mixed " + text)
+        registry.check(SESSION_ID, "mixed " + text, delivering=delivery.delivering(context, SESSION_ID))
         registry.check(SESSION_ID, text)
 
     tui.on_enter = refuse_then_accept
@@ -1435,3 +1439,20 @@ def test_a_prompt_accepted_after_the_acceptance_wait_is_neither_cleared_nor_refu
     assert not engine.deliver(SESSION_ID, PROMPT_ID, "Hello.")
     assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
     assert tui.keys.count(("C-e", "C-u")) == 0
+
+
+def test_the_delivery_marks_the_pane_while_it_writes(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """KONZEPT E-52: the hook refuses other text only while the delivery writes a registered prompt (from typing it
+    until the hook decided); before and after it, and for a session nobody delivers to, nothing is marked."""
+    put(context, "idle")
+    text = "Explain the build."
+    register(context, text)
+    seen: list[bool] = []
+    tui.on_enter = lambda: seen.append(delivery.delivering(context, SESSION_ID))
+    assert not delivery.delivering(context, SESSION_ID)
+    assert engine.deliver(SESSION_ID, PROMPT_ID, text)
+    assert seen == [True]
+    assert not delivery.delivering(context, SESSION_ID)
+    assert not engine._wait_ready("01a1ee56-5e00-7003-8f1b-340691d99fff", set())  # an unknown session takes nothing

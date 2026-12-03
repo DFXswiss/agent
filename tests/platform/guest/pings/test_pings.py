@@ -230,7 +230,9 @@ def test_an_idle_session_sees_the_ping_with_its_next_prompt(
     assert notifications_rows(context) == [(PING_A, None, None)]
     assert bodies(context, "ping.delivered") == []
     # A blocked prompt consumes nothing; the next platform prompt shows the notice.
+    monkeypatch.setattr(delivery, "delivering", lambda *_args: True)  # a delivery writes: typed text is refused
     typed = hooks_.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="typed")).json()
+    monkeypatch.undo()
     assert typed["decision"] == "block"
     assert context_of(typed) is None
     monkeypatch.setattr(delivery.Delivery, "submit", lambda *_args: None)

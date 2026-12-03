@@ -45,7 +45,7 @@ export const sessionVm = (orchestrator: Orchestrator, session: string) =>
 export const sessionClock = (orchestrator: Orchestrator, session: string) =>
   orchestrator.call<{ offset_ms: number; rtt_ms: number }>('GET', `/sessions/${uuid(session)}/clock`);
 
-/** Types `text` straight into the session's tmux pane (test hook; the prompt-origin hook must refuse it). */
+/** Types `text` straight into the session's tmux pane (test hook; since KONZEPT E-52 the hook accepts it as a turn without author). */
 export const typeIntoPane = (orchestrator: Orchestrator, session: string, text: string, enter = true) =>
   orchestrator.call<{ vm: string }>('POST', `/sessions/${uuid(session)}/type`, { text, enter });
 

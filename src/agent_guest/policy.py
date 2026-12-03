@@ -137,7 +137,9 @@ JS_WHITESPACE = (
 _DOTDOT_RE = re.compile(r"(?:^|[/{,])\.\.(?:$|[/},])")
 _BRACE_ABSOLUTE_RE = re.compile(r"[{,][/~]")
 
-BLOCK_REASON = "Prompts are accepted only from agent.dfx.swiss."
+BLOCK_REASON = (
+    "Not taken: agent.dfx.swiss is delivering a prompt into this session right now; send this text again after it."
+)
 TOOL_FORBIDDEN = (
     "Tool {name} is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools "
     "(mcp__platform__request_operation)."

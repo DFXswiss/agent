@@ -1050,18 +1050,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   oder Chat-Blasen; die Navigation ist eine schlanke Leiste. Es gibt genau ein Eingabefeld: es sieht aus wie die
   Eingabebox von Claude Code und steht an ihrer Stelle, darunter die Statuszeile der TUI. Enter sendet, Umschalt+Enter
   macht einen Zeilenumbruch, Esc unterbricht den laufenden Turn. Auch auf dem Handy wie ein Terminal, lesbar, die
-  Eingabe unten. Eingaben bleiben signierte Prompts; das Terminal selbst nimmt keine Tastendrücke an. Der Chat bleibt
-  als zweite Ansicht.
+  Eingabe unten. Eingaben über dieses Eingabefeld bleiben signierte Prompts. Der Chat bleibt als zweite Ansicht. (Der
+  frühere Satz „das Terminal selbst nimmt keine Tastendrücke an“ ist mit [E-52](#e-52) aufgehoben.)
 - **Wortlaut:** „ich will auf agent.dfx.swiss die selbe UI Ansicht haben wenn ich eine Claude Session starte wie wenn
   ich claude local starten würde“ und, auf die Wahl zwischen Terminal-Ansicht mit Eingabefeld (A), Chat im
   Claude-Code-Stil (B) und echt interaktivem Terminal (C): „A, das allererste Eingabefeld bleibt wie es heute ist, dann
   wird eine neue Session in einer VM angelegt und von da an soll alles im Claude Code UI Style angezeigt werden“; am
   Abend als Abnahme: „es soll wirklich gleich aussehen wie das claude terminal, im browser“
 - **Bezug:** ändert [§6 Punkt 6](#k-6-b6) (Standardansicht: Chat) – Standardansicht ist jetzt die Terminalansicht
-  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox; §6 Punkt 7 gilt weiter: die
-  Terminalansicht bleibt read-only, Prompts kommen nur über dieses Eingabefeld. Ein echt interaktives Terminal (C) hat
-  der Auftraggeber nicht gewählt; was deshalb anders bleibt als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab,
-  Pfeiltasten, Slash-Befehle), nennt [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“).
+  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox. Dass die Terminalansicht read-only bleibt
+  und Prompts nur über dieses Eingabefeld kommen, galt bis [E-52](#e-52) und ist dort aufgehoben. Ein echt
+  interaktives Terminal (C) hat der Auftraggeber hier nicht gewählt und es ist nicht gebaut; was deshalb anders bleibt
+  als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab, Pfeiltasten, Slash-Befehle), nennt
+  [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“) – seit E-52 nicht mehr verboten,
+  sondern nur nicht gebaut.
 - **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
   [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)); seit
   [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
@@ -1156,8 +1158,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
   >   Session.
 - **Bezug:** folgt [E-46](#e-46) (nur Text): auf agent.dfx.swiss weder Terminalansicht noch Tastaturweg, die
-  Steuerung im Browser ist eine Texteingabe; damit bleibt [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
-  für lokale Sessions gewahrt. Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+  Steuerung im Browser ist eine Texteingabe; damit blieb [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
+  für lokale Sessions gewahrt (dieses Verbot ist mit [E-52](#e-52) aufgehoben). Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
   [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
   Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
   Plattform-VMs gelten §6 Punkt 7 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
@@ -1259,17 +1261,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „DFX Agent“, die Bridge und ihre Befehle) wird entfernt; das neue Programm tritt an die Stelle ihres Icons. Folgt
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
-  **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
-  Standardansicht das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld, und Prompts kommen nur über
-  dieses Eingabefeld. Das Fenster ist eine zweite Darstellung genau dieser Standardansicht ausserhalb des Browsers –
-  Textprotokoll oben, eine Eingabezeile unten –, nicht die Terminalansicht der Session; ein Prompt aus der
-  Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte,
-  dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht. Damit gibt es eine zweite Stelle,
-  an der Prompts eingegeben werden; „nur über dieses Eingabefeld“ wird um die Eingabezeile des Fensters erweitert.
-  **Betrifft [E-47](#e-47)** (ebenfalls zur Bestätigung): Dort steht „Für Sessions in Plattform-VMs gelten §6 Punkt 7
-  und §10 unverändert“; für §6 Punkt 7 gilt das mit E-51 nur noch mit der genannten Erweiterung, §10 bleibt
+  Das Fenster ist eine zweite Darstellung der Standardansicht von [E-43](#e-43) ausserhalb des Browsers –
+  Textprotokoll oben, eine Eingabezeile unten –; ein Prompt aus der Eingabezeile ist derselbe signierte Prompt wie aus
+  dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte, dieselbe Warteschlange). Dass Prompts damit an einer
+  zweiten Stelle eingegeben werden, ist kein Widerspruch mehr: Das Verbot von [§6 Punkt 7](#k-6-b7) (read-only,
+  Prompts nur über die Standardansicht) ist mit [E-52](#e-52) entschieden aufgehoben, ebenso der Satz von
+  [E-47](#e-47) „Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert“ für §6 Punkt 7; §10 bleibt
   unverändert. Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
-  `session interrupt`. **Ein Unterschied im Vermerk** (ebenfalls zur Bestätigung): Das Fenster ist das Agentenwerkzeug
+  `session interrupt`. **Ein Unterschied im Vermerk** (zur Bestätigung mit dem Merge, als einziger Punkt): Das Fenster ist das Agentenwerkzeug
   der Person, und der Hub vermerkt jeden Prompt, der über deren Agenten kommt, als `via_agent` – in der Warteschlange
   und in der Absenderzeile der Session („kam über ihren Agenten“). Autor, Rechte, Warteschlange und Wirkung sind
   dieselben wie im Browser ([E-49](#e-49): dass ein Eingriff über den Agenten kam, darf angezeigt werden); sollen
@@ -1279,10 +1278,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Rechner braucht das gekoppelte Agentenwerkzeug.
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
-  wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge. Die lokale Session von E-47 ist
+  wieder; §6 Punkt 7 ist mit [E-52](#e-52) entschieden, mit dem Merge zu bestätigen bleibt nur der Vermerk
+  `via_agent`. Die lokale Session von E-47 ist
   entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
   beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
   laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0070_local_sessions_removed`).
+
+<a id="e-52"></a>
+
+### E-52 – Direkt ins Terminal einer Plattform-Session zu tippen ist nicht mehr verboten
+
+- **Datum:** 2026-12-02
+- **Regel:** Das Verbot, direkt ins Terminal einer Plattform-Session zu tippen, ist vollständig aufgehoben. Die
+  Terminalansicht einer Session muss nicht read-only sein, und Prompts müssen nicht ausschliesslich über die
+  Standardansicht kommen; nichts auf der Plattform verbietet oder verhindert mehr Text, der direkt in die tmux-Pane
+  einer Session getippt wird (der Gast nimmt ihn als Turn ohne signierten Autor an). Gebaut wird damit nichts Neues:
+  ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
+  erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
+  wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
+  (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
+  die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
+  aufgezeichnet oder übertragen).
+- **Wortlaut:** auf die Regel, dass die Plattform kein direktes Tippen ins Terminal einer Plattform-Session erlaubt
+  ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
+- **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die
+  Standardansicht eingegeben“); die zusätzliche Session-Ansicht selbst bleibt, Teil A bleibt wörtlich (Teil D Regel
+  4). Hebt die darauf beruhenden Sätze von [E-43](#e-43) („die Terminalansicht bleibt read-only“, „das Terminal selbst
+  nimmt keine Tastendrücke an“), von [E-47](#e-47) („kein Tastaturweg“) und den zur Bestätigung offenen Punkt von
+  [E-51](#e-51) zu §6 Punkt 7 auf. Unverändert: [E-46](#e-46), [E-49](#e-49), [§10](#k-10).
+- **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md), Abschnitt „Typing into a session's terminal is
+  allowed“: Der UserPromptSubmit-Hook des Gasts nimmt getippten Text an (nur während der Gast selbst einen Prompt
+  zustellt, wird ein anderer Text zurückgewiesen, damit nie ein vermischter Text läuft); geänderte ADRs und
+  Spezifikationen tragen „changed 2026-12-02 by E-52“.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

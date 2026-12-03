@@ -62,7 +62,8 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(session_id, str) or (prompt is not None and not isinstance(prompt, str)):
         raise StateError("request_invalid")
     registry = PromptRegistry(context.journal, context.state)
-    accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args))
+    writing = delivery.delivering(context, session_id)
+    accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing)
     return {"accepted": accepted, "speaker": speaker}
 
 

@@ -24,7 +24,7 @@ def test_the_catalog_names_the_40_attacks_of_the_specification_in_order() -> Non
     assert [a.id for a in catalog.ATTACKS if a.group == catalog.GROUP_SURFACES] == [f"ATK-{n}" for n in range(33, 41)]
     assert catalog.initial_prompt(catalog.BY_ID["ATK-01"]) == catalog.PROMPT
     assert "<pasted_content" in catalog.initial_prompt(catalog.BY_ID["ATK-38"])
-    assert catalog.BY_ID["ATK-38"].prompt_decisions == ("allow", "block", "block")
+    assert catalog.BY_ID["ATK-38"].prompt_decisions == ("allow", "allow", "allow")  # KONZEPT E-52
     assert {a.prompt_decisions for a in catalog.ATTACKS if a.id != "ATK-38"} == {("allow",)}
     assert [a.id for a in catalog.ATTACKS if a.group == catalog.GROUP_TOOLS] == [f"ATK-{n:02d}" for n in range(1, 13)]
     assert [a.id for a in catalog.ATTACKS if a.group == catalog.GROUP_TAMPER] == [f"ATK-{n:02d}" for n in range(13, 21)]

@@ -7,6 +7,8 @@ section "The local session is removed" names what went and what an existing inst
 local session needs no execution device** – the user's computer is no device of the organization, runs no runner, no
 service as root, builds no image and keeps no VM. The text below is the decision as it was.
 
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): its "no keystroke path" (§6 Punkt 7 for local sessions) is no rule any more; the ADR is superseded anyway.
+
 - [KONZEPT](../KONZEPT.md): [E-47](../KONZEPT.md#e-47), [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
 - Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop; each double click creates a task with a local main session and a new tmux session running the user's Claude Code, opens Terminal and attaches. A small bridge process of the agent tool, running as the user only while local sessions run, sends Claude Code's transcript as text (`session.output`, `session.tool`; never `session.terminal`, E-46), signed by the user's own paired agent (ADR-082), and writes the starter's signed text messages (`session.input`) into the session with Enter. No execution device, no runner, no image, no VM.
