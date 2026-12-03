@@ -516,6 +516,22 @@ def _titles_and_not_unique(ada: Person, org: str, topic: str) -> None:
         assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == ("invalid_argument", reason)
 
 
+def test_moving_a_task_into_a_topic_checks_its_unique_values(real: RealHub) -> None:
+    """`task edit --topic` keeps the task's values: a unique text another task of the new topic holds is refused."""
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+    other = str(run_ok(ada.tool, "topic", "create", "--org", org, "--name", "Other")["topic_id"])
+    capture = ("task", "capture", "--wg", wg, "--topic", topic, "--field", "ID=SEC-1")
+    one = str(run_ok(ada.tool, *capture, "--title", "One")["task_id"])
+    run_ok(ada.tool, "task", "edit", "--task", one, "--topic", other)  # the other topic has no unique field
+    run_ok(ada.tool, *capture, "--title", "Two")  # SEC-1 is free in the first topic now
+    back = ("task", "edit", "--task", one, "--topic", topic)
+    assert _error(ada, *back) == ("invalid_argument", "unique_taken")
+    moved = run_ok(ada.tool, *back, "--field", "ID=SEC-2")  # with a new value of its own it may move
+    assert moved["topic_id"] == topic
+    assert [row["value"] for row in moved["fields"] if row["name"] == "ID"] == ["SEC-2"]
+
+
 def test_view_ranges_and_a_cut_list(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     """The ranges of a saved view (task number, day of creation, day of the last activity, both bounds included) and
     `complete`/`read`/`cut` of a list the tool read only in part."""

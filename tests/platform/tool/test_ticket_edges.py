@@ -164,6 +164,49 @@ def test_import_compares_against_locked_values_and_meta() -> None:
     assert (plain.errors, plain.action) == ([], "update")  # no sealed field changes: the lock does not matter
 
 
+def test_the_not_unique_hint_never_fails_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task show`, `edit` and `capture` answer `not_unique: null` when the check cannot be made (another task's values
+    are locked, or the scan stopped); any other failure stays one."""
+    field = {"id": F1, "name": "ID", "type": "text", "unique": True}
+    monkeypatch.setattr(customfields, "task_values", lambda *_a, **_k: {T1: customfields.Stored({F1: "K-1"}, [])})
+    monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
+    for reason in ("unique_unchecked", "scan_incomplete"):
+
+        def scan(*_args: Any, why: str = reason) -> Any:
+            raise PlatformError("invalid_argument", reason=why)
+
+        monkeypatch.setattr(customfields, "topic_tasks", scan)
+        shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
+        assert [(row["name"], row["not_unique"]) for row in shown["fields"]] == [("ID", None)]
+
+    def broken(*_args: Any) -> Any:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(customfields, "topic_tasks", broken)
+    with pytest.raises(PlatformError) as error:
+        tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
+    assert error.value.code == "hub_unreachable"
+    monkeypatch.setattr(customfields, "topic_tasks", lambda *_args: [(WG, {"task_id": T2}, customfields.EMPTY)])
+    shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
+    assert [row["not_unique"] for row in shown["fields"]] == [False]
+
+
+def test_moving_a_task_checks_its_unique_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task moved into a topic keeps its values: each unique text is checked against the tasks of that topic, and
+    values that cannot be opened cannot be checked."""
+    field = {"id": F1, "name": "ID", "type": "text", "unique": True}
+    monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
+    held = [(WG, {"task_id": T2}, customfields.Stored({F1: "k-1"}, []))]
+    monkeypatch.setattr(customfields, "topic_tasks", lambda *_args: held)
+    with pytest.raises(PlatformError) as error:
+        tickets._check_moved(None, ORG, TOPIC, T1, customfields.Stored({F1: "K-1"}, []))  # type: ignore[arg-type]
+    assert _reason(error) == "unique_taken"
+    tickets._check_moved(None, ORG, TOPIC, T1, {F1: "K-2"})  # type: ignore[arg-type]
+    with pytest.raises(PlatformError) as error:
+        tickets._check_moved(None, ORG, TOPIC, T1, customfields.Stored({}, [], locked=True))  # type: ignore[arg-type]
+    assert _reason(error) == "unique_unchecked"
+
+
 def _meta_events(monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any] | None]) -> list[object]:
     """`scope_events` answers `events` (already opened: `open_item` passes them on); the writes are recorded."""
     monkeypatch.setattr(tickets, "scope_events", lambda *_args: events)

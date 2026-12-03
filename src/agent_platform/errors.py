@@ -271,8 +271,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "it again."
     ),
     ("hub_refused", "link_exists"): (
-        "The two tasks are linked like this already (for `relates` also the other way round): see "
-        "`agent-platform task links --task <task_id>`; nothing was changed."
+        "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "
+        "the reverse pair): see `agent-platform task links --task <task_id>`; nothing was changed."
     ),
     ("hub_refused", "link_limit"): (
         "The task has as many links as the platform allows: remove one it no longer needs with "

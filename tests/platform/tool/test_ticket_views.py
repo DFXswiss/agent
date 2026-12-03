@@ -502,18 +502,30 @@ def test_links_on_an_older_hub_and_their_answers() -> None:
     with pytest.raises(PlatformError) as error:
         tasklinks.task_link(refused, A, B, "relates")  # type: ignore[arg-type]
     assert error.value.fields["hub_error"] == "id_conflict"
-    # a 409 (the same link, or `relates` the other way round) and the hub's limit of links: their next steps
-    for hub_error, status, reason in (
-        ("id_conflict", 409, "link_exists"),
-        ("quota_exceeded", 403, "link_limit"),
-        ("forbidden", 429, "link_limit"),
-    ):
+    # only the hub's `conflict` (the link exists, either way round) and its bound of a task's links have next steps
+    cases: list[tuple[str, int, dict[str, object], str | None]] = [
+        ("conflict", 409, {}, "link_exists"),
+        ("quota_exceeded", 413, {"quota": {"scope": "task"}}, "link_limit"),
+        # any other 409, 413 or 429 keeps its generic handling
+        ("id_conflict", 409, {}, None),
+        ("quota_exceeded", 413, {"quota": {"scope": "org"}}, None),
+        ("quota_exceeded", 413, {"quota": "task"}, None),
+        ("rate_limited", 429, {}, None),
+    ]
+    for hub_error, status, detail, reason in cases:
         refusal = PlatformError("hub_refused", hub_error=hub_error, status=status)
+        refusal.detail = detail
         answers = {**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): refusal}
         with pytest.raises(PlatformError) as error:
             tasklinks.task_link(Hub(answers), A, B, "relates")  # type: ignore[arg-type]
-        assert (_reason(error), error.value.fields["status"]) == (reason, status)
-        assert "task links" in str(error.value.to_json()["next"]) or "unlink" in str(error.value.to_json()["next"])
+        assert (_reason(error), error.value.fields["hub_error"], error.value.fields["status"]) == (
+            reason,
+            hub_error,
+            status,
+        )
+        if reason is not None:
+            next_step = str(error.value.to_json()["next"])
+            assert "task links" in next_step or "unlink" in next_step
     gone = Hub(
         {
             **_tasks(A),

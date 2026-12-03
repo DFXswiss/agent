@@ -328,6 +328,9 @@ def test_view_of_a_task() -> None:
     ]
     assert [row["not_unique"] for row in shown] == [False] * 4
     assert [row["not_unique"] for row in cf.view(defined, None, stored, {F2})] == [False, True, False]
+    # not checked: null for a unique field of the task's topic, false for the others
+    unchecked = cf.view({topic: [SEVERITY, KEY]}, topic, cf.Stored({F2: "SEC-1"}, []), None)
+    assert [(row["name"], row["not_unique"]) for row in unchecked] == [("Severity", False), ("ID", None)]
     assert cf.view(defined, None, cf.EMPTY) == []
     assert cf.view(defined, topic, cf.Stored({}, [], locked=True)) == [
         {"field_id": None, "name": None, "value": "locked", "locked": True}

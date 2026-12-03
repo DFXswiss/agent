@@ -366,16 +366,39 @@ def _check_unique(account: Account, org: str, topic: str | None, task: str, cust
         customfields.check_unique(account, org, topic, custom.defined, (task, custom.changed))
 
 
+def _check_moved(
+    account: Account, org: str, topic: str, task: str, values: customfields.Stored | Mapping[str, Any]
+) -> None:
+    """A task moved into `topic` keeps its values: every unique text of them is checked against that topic's tasks
+    (`unique_taken`); values this user cannot open cannot be checked (`unique_unchecked`)."""
+    if isinstance(values, customfields.Stored):
+        if values.locked:
+            raise _invalid("unique_unchecked")
+        values = values.values
+    defined = customfields.definitions(account, org, topic).get(topic, [])
+    customfields.check_unique(account, org, topic, defined, (task, values))
+
+
+NOT_UNIQUE_UNKNOWN = ("unique_unchecked", "scan_incomplete")
+"""The reasons the "not unique" hint of `task show` cannot be given: it is then null, never a failure."""
+
+
 def custom_view(account: Account, org: str, wg: str, task: str, topic: str | None) -> dict[str, Any]:
     """The task's custom fields (`customfields.view`, a unique text another task of the topic holds marked
-    `not_unique`) and labels, as `task show` prints them."""
+    `not_unique`; null when that cannot be checked here) and labels, as `task show` prints them."""
     stored = customfields.task_values(account, org, wg, [task])[task]
     defined = customfields.definitions(account, org) if topic is not None or stored.values else {}
     known = labels.labels(account, org) if stored.labels else {}
     own = defined.get(topic, []) if topic is not None else []
-    doubled: set[str] = set()
+    doubled: set[str] | None = set()
     if customfields.unique_values(own, stored.values):
-        doubled = customfields.taken(customfields.topic_tasks(account, org, str(topic)), own, (task, stored.values))
+        try:
+            tasks = customfields.topic_tasks(account, org, str(topic))
+            doubled = customfields.taken(tasks, own, (task, stored.values))
+        except PlatformError as error:
+            if error.fields.get("reason") not in NOT_UNIQUE_UNKNOWN:
+                raise
+            doubled = None
     return {
         "fields": customfields.view(defined, topic, stored, doubled),
         "labels": labels.named(known, stored.labels),
@@ -542,10 +565,14 @@ def task_edit(account: Account, task: str, ticket: Ticket) -> dict[str, Any]:
         raise PlatformError("invalid_argument")
     custom = None
     topic = plain["topic_id"] if "topic_id" in plain else row.get("topic_id")
-    if ticket.custom():
+    moved = plain.get("topic_id") is not None and plain["topic_id"] != row.get("topic_id")
+    if ticket.custom() or moved:
         current = customfields.task_values(account, org, wg, [task])[task]
         custom = custom_changes(account, org, topic, current, ticket)
-        _check_unique(account, org, topic, task, custom)
+        if moved:
+            _check_moved(account, org, str(topic), task, current if custom is None else custom.values)
+        else:
+            _check_unique(account, org, topic, task, custom)
     if sealed:
         merged = merged_meta(editable_meta(account, org, wg, task), sealed)
         post_event(account, seal(account, org, (WG, wg), "task.meta", merged, wg=wg, task=task))

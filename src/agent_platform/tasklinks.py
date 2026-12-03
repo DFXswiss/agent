@@ -35,19 +35,22 @@ DIRECTIONS = ("out", "in")
 LINK_FIELDS = ("link_id", "from_task_id", "to_task_id", "kind", "created_by", "created_at", "direction")
 
 
-LIMIT_CODES = ("limit_exceeded", "quota_exceeded", "size_exceeded", "rate_limited")
-
-
 def _missing_route(error: PlatformError) -> bool:
     return error.fields.get("hub_error") == "not_found"
 
 
 def refused_link(error: PlatformError) -> PlatformError:
-    """A refused new link with the reason its next step names: `link_exists` for a `409` (the same pair and kind, or
-    `relates` the other way round), `link_limit` when the hub's limit of links is reached; any other refusal as it
-    came."""
+    """A refused new link with the reason its next step names: `link_exists` only for the hub's `conflict` (the same
+    pair and kind, or the reverse pair of any kind), `link_limit` only for `quota_exceeded` of the task's bound
+    (`detail.quota.scope` `task`); any other refusal (another `409` or `429`, a rate limit) as it came."""
     code, status = error.fields.get("hub_error"), error.fields.get("status")
-    reason = "link_exists" if status == 409 else "link_limit" if code in LIMIT_CODES or status in (413, 429) else None
+    quota = error.detail.get("quota")
+    scope = quota.get("scope") if isinstance(quota, dict) else None
+    reason = None
+    if code == "conflict":
+        reason = "link_exists"
+    elif code == "quota_exceeded" and scope == "task":
+        reason = "link_limit"
     if reason is None:
         return error
     return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)

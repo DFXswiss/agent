@@ -794,12 +794,13 @@ def view(
     defined: Mapping[str, list[dict[str, Any]]],
     topic: str | None,
     stored: Stored,
-    not_unique: Iterable[str] = (),
+    not_unique: Iterable[str] | None = (),
 ) -> list[dict[str, Any]]:
     """The fields of a task for `task show`: every field of its topic (archived ones only with a value) with its value,
     then the values of fields of another topic (`other_topic`); `fits` false for a value that no longer fits,
-    `not_unique` true for a unique field whose text another task of the topic holds too."""
-    doubled = set(not_unique)
+    `not_unique` true for a unique field whose text another task of the topic holds too (`not_unique` None: it could
+    not be checked, null for each unique field)."""
+    doubled = set(not_unique or ())
     if stored.locked:
         return [{"field_id": None, "name": None, "value": LOCKED, "locked": True}]
     own = defined.get(topic, []) if topic is not None else []
@@ -816,7 +817,7 @@ def view(
             "fits": value is None or (field is not None and fits(field, value)),
             "archived": bool(field and field.get("archived")),
             "other_topic": other,
-            "not_unique": field_id in doubled,
+            "not_unique": None if not_unique is None and field and field.get("unique") else field_id in doubled,
         }
 
     for field in own:

@@ -6,7 +6,7 @@ Design in [ADR-455](../adr/455-jira-like-tickets.md); contract changes in
 1. **Four kinds, one rule each, as the ADR names them.** `topic.fields`, `label.profile` and `view.profile` follow
    `topic.profile` row for row (org scope, user, `org_member`, `ref` set); `task.fields` follows a user's `task.meta`
    (`wg_write`, `task` set, `session` and `ref` empty). No device writes any of them, and the device pull leaves
-   `task.fields` out like `support.info` (`agent_hub.device.pull.NOT_PULLED`): sessions never need the values, so the
+   `task.fields` out like `support.info` (`agent_hub.device.pull.WG_KINDS` leaves both out): sessions never need the values, so the
    runner's store stays as it is. The org kinds were never pulled (`ORG_KINDS` is a closed list).
 2. **The hub checks the form, the clients the meaning.** Unique field names, unique IDs, `min <= max`, an option ID
    that belongs to the field, the view's ownership by the author of the first event of its `ref` and the uniqueness of
