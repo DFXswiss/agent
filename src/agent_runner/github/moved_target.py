@@ -249,7 +249,8 @@ def _own_gap(words: int) -> str:
 
 _LATER_WORK = (
     r"\b(?:tests?|suite|reviews?)\s+(?:(?:will|shall|can|must|then|only)\s+)*"
-    r"(?:(?:follow|come|run|happen|start)s?\s+|be\s+(?:run|done|held|started|written)\s+)?"
+    r"(?:(?:follow|come|run|happen|start)s?\s+|be\s+(?:run|done|held|started|written)\s+|waits?\s+until\s+|"
+    r"(?:are|is)\s+(?:left\s+)?for\s+|(?:gets?|are|is)\s+(?:run|done)\s+)?"
     + _PAST
     + r"(?:later|afterwards|später|tomorrow|morgen|(?:in\s+)?(?:the\s+)?next\s+(?:turn|time))\b"
     + _ELSEWHERE

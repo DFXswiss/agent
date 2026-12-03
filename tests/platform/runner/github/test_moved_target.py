@@ -257,6 +257,12 @@ def draft_world() -> dict[str, Any]:
         "develop moved again; I will run the tests later on the final head.",
         "develop moved again; the tests will be run later on my head.",
         "develop moved again; tests later on the new tip.",
+        "develop moved again, so the reviews wait until later.",
+        "develop moved again, so the full suite waits until later.",
+        "develop moved again, so the reviews are for later.",
+        "develop moved again, so the tests are left for later.",
+        "develop moved again, so the tests get run later.",
+        "develop moved again; the reviews wait until later.",
         # unfinished, negated or other work before the moving does not end the work
         "The tests are not done, develop moved again, I wait.",
         "The reviews are not posted yet, develop moved again, I wait.",
