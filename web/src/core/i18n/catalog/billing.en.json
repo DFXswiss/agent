@@ -10,7 +10,7 @@
   "prices.tokens": "{model}: {input} per million input tokens, {output} per million output tokens",
   "prices.hour": "VM {size}: {amount} per hour",
   "market.title": "Market prices of the USD equivalent",
-  "market.intro": "The USD equivalent of a task prices what it consumed at these market prices – a comparison value, never charged. Only the platform operator changes the list; a new price applies from its valid-from on.",
+  "market.intro": "The USD equivalent of a task prices what it consumed at these market prices – a comparison value, never charged. Only DFX changes the list; a new price applies from its valid-from on.",
   "market.row": "{resource}: {price} USD per {unit} – {provider}, {product}, {region}, read on {readOn}, valid from {validFrom}{current}",
   "market.current": " (in force)",
   "market.source": "price list",

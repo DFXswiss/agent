@@ -10,7 +10,7 @@
   "prices.tokens": "{model}: {input} je Million Eingabe-Tokens, {output} je Million Ausgabe-Tokens",
   "prices.hour": "VM {size}: {amount} je Stunde",
   "market.title": "Marktpreise des USD-Gegenwerts",
-  "market.intro": "Der USD-Gegenwert eines Tasks bewertet seinen Verbrauch zu diesen Marktpreisen – ein Vergleichswert, nie belastet. Nur der Betreiber der Plattform ändert die Liste; ein neuer Preis gilt ab seinem Gültig-ab.",
+  "market.intro": "Der USD-Gegenwert eines Tasks bewertet seinen Verbrauch zu diesen Marktpreisen – ein Vergleichswert, nie belastet. Nur DFX ändert die Liste; ein neuer Preis gilt ab seinem Gültig-ab.",
   "market.row": "{resource}: {price} USD je {unit} – {provider}, {product}, {region}, gelesen am {readOn}, gültig ab {validFrom}{current}",
   "market.current": " (in Kraft)",
   "market.source": "Preisliste",
