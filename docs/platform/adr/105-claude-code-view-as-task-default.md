@@ -210,8 +210,8 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
   edits follow without text between them (`editedFiles`): each edit call is paired with its own file item, the first
-  one of its session and path after it (else the nearest before it, which the scanner reported first), never across a
-  prompt or an answer; a run of file changes without an edit call (a checkout, a formatter) folds as in the chat, also
+  one of its session and path after it, never across a prompt or an answer (else the item directly before the call,
+  which the scanner reported first); a run of file changes without an edit call (a checkout, a formatter) folds as in the chat, also
   when Claude later edits one of its files.
 - **Operation stays as it was:** one input, Enter sends a signed prompt, Esc interrupts, the same permissions; Ctrl+O
   only switches what is shown.

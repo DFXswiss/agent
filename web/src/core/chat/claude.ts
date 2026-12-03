@@ -220,7 +220,7 @@ function filePaths(item: TimelineItem): string[] {
   return typeof item.body.path === 'string' ? [item.body.path, ...paths] : paths;
 }
 
-/** A prompt or an answer: the search for an edit's file item never passes one. */
+/** A prompt or an answer: the search for an edit's file item after the call never passes one. */
 const STRETCH_ENDS: ReadonlySet<string> = new Set([...PROMPTS, 'session.output']);
 
 interface EditPairs {
@@ -234,18 +234,21 @@ interface EditPairs {
  * Pairs each successful edit tool call with its own `session.file` item: the guest journals such a call twice, as
  * `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and right after it as `session.file`
  * (`hook_addons/file_changes.py`), unless its scanner reported the change just before. So the call takes the first
- * unpaired file item of the same session naming its path after it, else the nearest one before it; neither search
- * passes a prompt or an answer, so a checkout's file item from earlier in the conversation is never taken.
+ * unpaired file item of the same session naming its path after it, without passing a prompt or an answer, else the
+ * item directly before it when that one names its path; a checkout's file item from earlier in the conversation is
+ * never taken, also while the call's own file item has not arrived yet.
  */
 function editPairs(items: readonly TimelineItem[]): EditPairs {
   const calls = new Set<string>();
   const files = new Set<string>();
   const taken = new Set<number>();
-  const find = (from: number, step: 1 | -1, session: string, path: string): number | null => {
-    for (let index = from; index >= 0 && index < items.length; index += step) {
-      const item = items[index]!;
-      if (STRETCH_ENDS.has(item.kind)) return null;
-      if (!taken.has(index) && (item.sessionId ?? '') === session && filePaths(item).includes(path)) return index;
+  const names = (index: number, session: string, path: string): boolean => {
+    const item = items[index]!;
+    return !taken.has(index) && (item.sessionId ?? '') === session && filePaths(item).includes(path);
+  };
+  const after = (from: number, session: string, path: string): number | null => {
+    for (let index = from; index < items.length && !STRETCH_ENDS.has(items[index]!.kind); index += 1) {
+      if (names(index, session, path)) return index;
     }
     return null;
   };
@@ -253,7 +256,7 @@ function editPairs(items: readonly TimelineItem[]): EditPairs {
     const path = editedPath(item);
     if (path === null) return;
     const session = item.sessionId ?? '';
-    const file = find(index + 1, 1, session, path) ?? find(index - 1, -1, session, path);
+    const file = after(index + 1, session, path) ?? (index > 0 && names(index - 1, session, path) ? index - 1 : null);
     if (file === null) return;
     taken.add(file);
     calls.add(item.key);

@@ -343,7 +343,7 @@ describe('edits drawn once', () => {
   it('takes the file item the scanner reported just before the call, and leaves a call without one', () => {
     const scanned = file({ path: 's.py', op: 'edit' });
     const write = edit('Write', { file_path: 's.py' });
-    // a second edit of the same path whose change was not journaled: the earlier file item is taken
+    // a second edit of the same path whose change was not journaled: only the item directly before a call counts
     const again = edit('Edit', { file_path: 's.py' });
     const prompt = item('prompt');
     const late = edit('Edit', { file_path: 'q.py' });
@@ -359,6 +359,27 @@ describe('edits drawn once', () => {
     ];
     expect([...editedFiles(items)]).toEqual([scanned.key]);
     expect(withoutFileCalls(items)).toEqual(items.filter((entry) => entry !== write));
+  });
+
+  it("leaves a checkout's file to its run while the edit's own file item has not arrived", () => {
+    const checkout = [file({ path: 'x.py' }), file({ path: 'app.py' }), file({ path: 'y.py' })];
+    const update = edit('Edit', { file_path: 'app.py' });
+    const items = [item('prompt'), ...checkout, update];
+    expect(editedFiles(items)).toEqual(new Set());
+    const shown = groupFiles(withoutFileCalls(items), (entry) => editedFiles(items).has(entry.key));
+    expect(shown.map((entry) => entry.kind)).toEqual(['prompt', FILE_GROUP, 'session.tool']);
+    // an edit at the very start without its file item stays a call
+    const lone = edit('Edit', { file_path: 'l.py' });
+    expect(withoutFileCalls([lone])).toEqual([lone]);
+  });
+
+  it('gives one file item to one edit only', () => {
+    const first = edit('Edit', { file_path: 't.py' });
+    const second = edit('Edit', { file_path: 't.py' });
+    const change = file({ path: 't.py', op: 'edit' });
+    const items = [first, second, change];
+    expect([...editedFiles(items)]).toEqual([change.key]);
+    expect(withoutFileCalls(items)).toEqual([second, change]);
   });
 });
 
