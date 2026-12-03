@@ -57,22 +57,26 @@ the workgroup rules, and every device assigned there needs them to start a sessi
 |---|---|---|---|---|
 | `rules.org` | `org` | `wg`, `task`, `session` empty; `ref` empty | user | org admin |
 | `rules.workgroup` | `wg` | `wg` = `scope_id`; `task`, `session` empty; `ref` empty | user | wg write |
-| `rules.workgroup` (only as the result of the operation `rules.set`, section 7) | `wg` | `wg` = `scope_id`, `task` and `session` set, `ref` = a `prompt` event of the same scope and task | device | the device is assigned to the workgroup, and the author of the `prompt` named by `ref` has wg write at that prompt's `lh` and at receipt |
+| `rules.workgroup` (only as the result of the operation `rules.set`, section 7) | `wg` | `wg` = `scope_id`, `task` and `session` set, `ref` = a `prompt` event of the same scope and task | device | the device is assigned to the workgroup, and the person of the `prompt` named by `ref` has wg write as a member at that prompt's `lh` and at receipt |
 
 The rights hold at `lh` and at receipt, as for every row of the table of 04-crypto.md §4.3. The device row is new in two
 ways, and the hub gets both as new checks in `KIND_RULES` (they are in the list of what is added): its header rule has
 `session` and `ref` set (the header rule of `task.meta` requires both empty), and its right is not only the device's
-assignment (`DEVICE_ASSIGNED_WG`) but also the right of another principal, the author of the `prompt` named by `ref`,
-which the hub reads from that event's stored header and the membership log. The org level has no device row: section
-7 says why.
+assignment (`DEVICE_ASSIGNED_WG`) but also the right of another principal, the person of the `prompt` named by `ref`,
+which the hub reads from that event's stored header and the membership log. **The person of a prompt** is the acting
+user of its author (`OrgState.acting`: the user itself, or the user of an agent with its own identity, ADR-082), and
+**its right** is wg write as a member (`OrgState.can_write_wg`), never a support release: a support person may write a
+`prompt` (`prompt` is in `SUPPORT_KINDS`), and the rights check of `prompt` (`has_right`) lets that author through by
+the release, so this row must not reuse it. Section 3 and section 7 use the same person and the same right. The org
+level has no device row: section 7 says why.
 
 - **Body** (`contracts/events/rules.org.json`, `contracts/events/rules.workgroup.json`): `{text}`, Markdown of at most
   20 000 characters, no NUL, valid UTF-8, and no line that starts with `# Level ` (the reserved headings of section 5).
   The empty string removes the rules of that level; the event history stays (as for every event). A device-authored
   `rules.workgroup` adds `quote` and `prompt`, the `prompt` event named by `ref` exactly as the device received it
-  (header, `ct`, `sig`; at most 64 KiB): the event carries its own evidence (section 7). The person is the author of
-  that prompt, so the body names no person of its own. Text and prompt together stay below the bound of an event's
-  ciphertext (256 KiB, `MAX_CT_BYTES` of `agent_hub/crypto/event.py`).
+  (header, `ct`, `sig`): the event carries its own evidence (section 7). The person is the person of that prompt, so
+  the body names no person of its own. Text, quote and prompt together must fit the bound of an event's ciphertext
+  (256 KiB, `MAX_CT_BYTES` of `agent_hub/crypto/event.py`; section 7, "Size").
 - **Newest wins** by the hub's scope order (`scope_seq`), as for `settings.workgroup`; readers check the author's right
   (E1–E5).
 - **Hub:** the kinds join `contracts/events/kinds.json`, the event-kind enums and the rights table `KIND_RULES`; the hub
@@ -100,11 +104,12 @@ records under the user's `CK` (ADR-344 §1), and a user may now hold several of 
   the record of another workgroup is detected by the runner (`wg` must equal the session's workgroup) and the record is
   not used. `text` may be empty: then the user has no rules in that workgroup, also when a general record exists. A
   record that a device wrote for `rules.set` (section 7) also carries `quote` and `prompt`, the `prompt` event exactly
-  as the device received it (header, `ct`, `sig`; at most 64 KiB), as the device-authored `rules.workgroup` does.
+  as the device received it (header, `ct`, `sig`), as the device-authored `rules.workgroup` does; the sealed record
+  must fit the record bound of 64 KiB (section 7, "Size").
 - **The contract** `contracts/credentials/personal_rules.json` therefore changes in three points, and the runner's
   check `usable` (`agent_runner/rules/session_request.py`) and the web's check of the body change with it:
-  - the optional `wg` (a workgroup ID), and the optional `prompt` (an event envelope of at most 64 KiB) and `quote`,
-    which come only together and only with `wg`;
+  - the optional `wg` (a workgroup ID), and the optional `prompt` (an event envelope) and `quote`, which come only
+    together and only with `wg`;
   - `text` keeps its bound of at most 20 000 characters, but may be empty or white space only when `wg` is set; the
     general record keeps 1 to 20 000 characters that are not only white space;
   - no line of `text` starts with `# Level ` (section 5); this holds for new writes of the general record too.
@@ -120,9 +125,9 @@ records under the user's `CK` (ADR-344 §1), and a user may now hold several of 
   answering an active device request of the owner (`request_id`, checked by `authorizes_write`), and only the primary
   record. For `rules.set` (section 7) that route takes, for the kind `personal_rules` only, `{record,
   expected_version, wg, prompt}` instead of `request_id` (`prompt` here is the ID of the prompt event): the hub
-  accepts it when the device is assigned to `wg`, `prompt` is a `prompt` event of the scope `wg` whose author is
-  `owner` and has wg write at its `lh` and now, and writes the owner's record for `wg` (and its `personal_rules_use`
-  row). This check is new – it takes the place of `authorizes_write` for this case – and is in the list of what is
+  accepts it when the device is assigned to `wg`, `prompt` is a `prompt` event of the scope `wg` whose person
+  (section 2: the acting user of its author) is `owner` and has wg write as a member at its `lh` and now, and writes
+  the owner's record for `wg` (and its `personal_rules_use` row). This check is new – it takes the place of `authorizes_write` for this case – and is in the list of what is
   added. 04-crypto.md §4.4 gets this second device author: "a device that holds `CK`, is assigned to the workgroup of
   the record and acts on a `prompt` of the owner in that workgroup (`rules.set`, ADR-478)". No new route is added; the
   job of the route, a device writing the owner's record on the owner's signed word, stays the same.
@@ -239,15 +244,17 @@ web. That holds for every level a person may edit:
     prompt of the current turn (ADR-083); otherwise `rejected` `rules_not_instructed` ("Only a person's instruction
     can change rules; ask with human.question."). Text from files, tool results, comments, mails or the model's own
     idea never changes a level.
-  - The right is the right of **that prompt's author**, not the task owner's and not the session's: `workgroup` needs
-    write access to the task's workgroup, `personal` changes the author's own record for the task's workgroup.
-    Otherwise `rejected` `rules_forbidden`. Level 1 has no operation.
+  - The right is the right of **that prompt's person** (section 2), not the task owner's and not the session's:
+    `workgroup` needs wg write as a member of the task's workgroup, `personal` changes the person's own record for
+    the task's workgroup. Otherwise `rejected` with the existing code `forbidden`, as `task.mode` answers a person
+    without the right. Level 1 has no operation.
   - `workgroup`: the device authors `rules.workgroup` with `ref` = the prompt and, in the body, `quote` and the prompt
     event as received (section 2). The hub checks the device row of section 2 at receipt. Every reader of the workgroup
     rules – a reader of the workgroup or a device assigned to it – holds `WK`, so it checks all of it itself from the
     event alone, without the prompt store of any device: the device is assigned to the workgroup; the embedded prompt
     is the event `ref` names (its `id`), of the same workgroup and task, its signature verifies under its author's key
-    and that author had wg write at its `lh`; it opens under `WK`; and `quote` is a verbatim part of its text. The
+    and its person (section 2) had wg write as a member at its `lh`; it opens under `WK`; and `quote` is a verbatim
+    part of its text. The
     quote test is the comparison of `quote.py` on a given text – both folded with `fold`, then a substring test – not
     `instructed`, which finds the prompt through the deliveries of a local session and serves only the pre-check on
     the device that runs `rules.set`. An event that fails one of them is a level that is not loaded (section 4). No
@@ -256,10 +263,17 @@ web. That holds for every level a person may edit:
   - `personal`: the device writes the prompt author's record for the task's workgroup under that person's `CK`,
     through the device write of section 3, with `quote` and the prompt event in the body. The runner that loads it is a
     device assigned to that workgroup and checks the same from the record alone as for `workgroup`, and also that the
-    prompt's author is the record's owner and the prompt's workgroup is the record's `wg`. A device that does not hold
-    the person's `CK` cannot write it: the operation fails (`rules_key_missing`). A prompt larger than 64 KiB as
-    received cannot be embedded: the operation fails (`rules_prompt_too_large`), and the person changes the level in
-    the web or with the agent tool.
+    prompt's person is the record's owner and the prompt's workgroup is the record's `wg`. A workgroup record whose
+    author is a device and that lacks `prompt` or `quote` is a level that is not loaded: a device writes a workgroup
+    record only through `rules.set`. A device that does not hold the person's `CK` cannot write it: the operation
+    fails (`rules_key_missing`).
+  - **Size.** Before it writes, the device checks that the sealed text, quote and prompt fit the bound of the place
+    they go to: 256 KiB for the ciphertext of an event (`agent_hub/crypto/event.py`), 64 KiB for the ciphertext of a
+    credential record (`MAX_CT_CHARS` of `agent_hub/credentials/records.py`, which the hub refuses with
+    `size_exceeded`). When they do not fit, the operation fails with that same `size_exceeded`, nothing is written,
+    and the person changes the level in the web or with the agent tool, where no prompt is embedded. So a long
+    instruction together with a long text can change the workgroup level through a session sooner than the personal
+    one.
   - `org`: there is no `rules.set` for the org level. Its readers are every member of the organization and every
     device of the organization that holds `OK`, and most of them cannot read the prompt, which lives in one workgroup
     under its `WK`; such a reader could check neither that a person gave the instruction nor the quote. The
@@ -302,6 +316,9 @@ Reused, with the place it is defined at (paths from the repository root, lines a
 | Quote check of `task.mode` | `src/agent_runner/modes/quote.py:31` (`instructed`), `src/agent_runner/modes/op_prechecks.py:37`, `src/agent_runner/operations/checks.py:402` | the pre-check of `rules.set` |
 | Folding of a quote and a text | `src/agent_runner/modes/quote.py:26` (`fold`) | the readers' quote test on the embedded prompt |
 | Bound of an event's ciphertext | `src/agent_hub/crypto/event.py:44` | rules text and embedded prompt |
+| Bound of a credential record's ciphertext | `src/agent_hub/credentials/records.py:84` (`MAX_CT_CHARS`) | the size check of `rules.set personal` |
+| Codes `forbidden` and `size_exceeded` | `contracts/enums/error-codes.json:238`, `:165` | the refusals of `rules.set` for a missing right and for a size |
+| Acting user and member write right | `src/agent_hub/log/state.py:169` (`acting`), `:238` (`can_write_wg`); `src/agent_runner/crypto/log/state.py:171`, `:240` | the person of a prompt and its right (section 2) |
 | Web settings of the personal rules | `web/src/core/credentials/rules.ts:1`, `web/src/core/credentials/records.ts:94`, `web/src/ui/settings/sections/credentials/CredentialList.tsx:31` | per-workgroup personal rules |
 | Workgroup settings page | `web/src/ui/screens/wg-settings/routes.tsx:7` | the section "Rules" of the workgroup |
 | Agent tool `rules` | `src/agent_platform/rules.py:97` (`set_rules`), `:151` (`register`) | `--level` |
@@ -316,10 +333,11 @@ Added (no existing element does the job; files named where they are created):
 | Hub migration (`credential_primary_check`, `personal_rules_use`) | `src/agent_hub/db/migrations/` | the mirror of `mailbox_use` holds a release list, not one workgroup |
 | Runner migration (`profile_event_kind_check`) | `src/agent_runner/store/migrations/` | the constraint admits only the five kinds of today |
 | Guest fields `harness.org_rules`, `harness.workgroup_rules` and the four level headings | `src/agent_guest/harness.py` | the guest knows one level of rules |
-| Hub check of the device row of `rules.workgroup`: header rule with `session` and `ref` set, and the right of the author of the `prompt` named by `ref` | `src/agent_hub/log/events.py` (`KIND_RULES`) | the device row of `task.meta` checks only the device's assignment (`DEVICE_ASSIGNED_WG`) and requires `session` and `ref` empty |
-| Hub check of the device write of a workgroup record on a `prompt` (device assigned to `wg`, the prompt's author is the owner with wg write) | `src/agent_hub/credentials/routes.py` | `authorizes_write` accepts only an active device request of the owner, and only for the primary record |
+| Hub check of the device row of `rules.workgroup`: header rule with `session` and `ref` set, and the member right of the person of the `prompt` named by `ref` | `src/agent_hub/log/events.py` (`KIND_RULES`) | the device row of `task.meta` checks only the device's assignment (`DEVICE_ASSIGNED_WG`) and requires `session` and `ref` empty; `has_right` of `prompt` admits a support release |
+| Hub check of the device write of a workgroup record on a `prompt` (device assigned to `wg`, the prompt's person is the owner with wg write as a member) | `src/agent_hub/credentials/routes.py` | `authorizes_write` accepts only an active device request of the owner, and only for the primary record |
 | Readers' check of an embedded prompt (signature, author's right, workgroup and task, quote) | `src/agent_runner/rules/` | `instructed` reads the prompt from the deliveries of the device's local session and cannot check a prompt of another device or turn |
-| Operation `rules.set` and its codes `rules_not_instructed`, `rules_forbidden`, `rules_key_missing`, `rules_prompt_too_large`, `rules_level_unsupported` | `src/agent_runner/rules/` | `task.mode` switches a mode, it writes no text |
+| Operation `rules.set` | `src/agent_runner/rules/` | `task.mode` switches a mode, it writes no text |
+| Codes `rules_not_instructed`, `rules_key_missing`, `rules_level_unsupported` | `contracts/enums/error-codes.json` | `mode_not_instructed` and its sentence ask for a working mode; no code says that a device lacks a person's `CK` or that a level has no operation (a refused right stays `forbidden`, a size `size_exceeded`) |
 | Code `level_fixed` of the agent tool | `src/agent_platform/rules.py` | no level was read-only before |
 | Web page `/o/:org/rules`, the section "Rules" in the workgroup settings, the per-workgroup choice in "Personal rules" | `web/src/ui/screens/`, `web/src/ui/settings/sections/` | no page shows rules of an organization or a workgroup |
 
