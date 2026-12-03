@@ -34,11 +34,14 @@
           },
           "minItems": 1,
           "maxItems": 32
+        },
+        "cause": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "description": "why the request failed, as a code (a context export answered unavailable: transcript_changed, owner_unknown, stage_root_invalid, out_of_memory or the error number of a file operation such as enospc); an older guest sends none"
         }
       },
-      "required": [
-        "pointers"
-      ],
+      "minProperties": 1,
       "additionalProperties": false
     }
   },

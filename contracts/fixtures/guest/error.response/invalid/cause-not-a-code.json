@@ -1,0 +1,6 @@
+{
+  "error": "unavailable",
+  "detail": {
+    "cause": "No space left on device"
+  }
+}

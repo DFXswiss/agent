@@ -215,7 +215,8 @@ class GuestClient:
             raise GuestRefused(operation, response.status_code, None)
         detail = body.get("detail")
         pointers = detail.get("pointers") if isinstance(detail, dict) else None
-        raise GuestRefused(operation, response.status_code, body.get("error"), pointers)
+        cause = detail.get("cause") if isinstance(detail, dict) else None
+        raise GuestRefused(operation, response.status_code, body.get("error"), pointers, cause)
 
     async def _request(self, operation: str, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:

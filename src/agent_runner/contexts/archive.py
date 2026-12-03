@@ -18,7 +18,10 @@ the host):
   (`transcript/projects/<key of cwd>/<claude_session_id>.jsonl`) must hold a complete turn - a `user` and an
   `assistant` record -, otherwise the archive is `context_incomplete`: a checkpoint taken before Claude Code wrote
   its first turn is never sealed, and restoring one could only fail the agent's start (`agent_start_failed`), so a
-  restore takes the reported emergency path (`context_invalid`) instead. `Context.content_sha256` is the
+  restore takes the reported emergency path (`context_invalid`) instead. `Context.turn_ended` tells whether the last
+  record of that file (`user` or `assistant`, side chains left out) is a final answer of the agent - an `assistant`
+  record without a `tool_use` block: the agent waits for input (`checkpoint`, a missed end of a turn).
+  `Context.content_sha256` is the
   SHA-256 over the transcript and workspace members only (path, kind, executable bit, link target, content) - not
   over `context.json`, whose `created_at` differs in every export - so an unchanged conversation is recognised
   (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or `context_invalid`.
@@ -118,6 +121,8 @@ class Context:
     """SHA-256 of the transcript and workspace members (`inspect`, see the module docstring)."""
     git: bool = False
     """The archive leaves out what git holds and names it in `git.json` (`agent_runner.contexts.gitpart`)."""
+    turn_ended: bool = False
+    """The last record of the conversation file is a final answer of the agent (`inspect`): it waits for input."""
 
     @property
     def workspace_state(self) -> str:
@@ -208,17 +213,28 @@ def cwd_key(path: str) -> str:
     return _KEY_RE.sub("-", path)
 
 
-def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None]:
-    """The `version` and the record `type` of one transcript line; `(None, None)` for a line that does not parse
-    (see the module docstring)."""
+def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None, bool | None]:
+    """The `version`, the record `type` of one transcript line and, for a record of the conversation itself (`user`
+    or `assistant`, side chains left out), whether it ends a turn: an `assistant` record without a `tool_use` block
+    (the rule of `agent_guest.contexts.turn_ended`); `(None, None, None)` for a line that does not parse (see the
+    module docstring)."""
     try:
         value: Any = json.loads(line)
     except (ValueError, RecursionError):
-        return None, None
+        return None, None, None
     if not isinstance(value, dict):
-        return None, None
+        return None, None, None
     kind = value.get("type")
-    return version_key(value.get("version")), kind if isinstance(kind, str) else None
+    if not isinstance(kind, str):
+        kind = None
+    ended: bool | None = None
+    if kind in TURN_KINDS and value.get("isSidechain") is not True:
+        message = value.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        blocks = content if isinstance(content, list) else []
+        calls = any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks)
+        ended = kind == "assistant" and not calls
+    return version_key(value.get("version")), kind, ended
 
 
 class _Lines:
@@ -245,19 +261,22 @@ class _Lines:
 
 
 def transcript_version(
-    reader: IO[bytes] | None, size: int, digest: Any, kinds: set[str] | None = None
+    reader: IO[bytes] | None, size: int, digest: Any, kinds: set[str] | None = None, ended: list[bool] | None = None
 ) -> tuple[int, ...] | None:
     """The highest version the lines of one transcript file name (see the module docstring); the content goes into
-    `digest` as well, and the turn record types found (`TURN_KINDS`) into `kinds`."""
+    `digest` as well, the turn record types found (`TURN_KINDS`) into `kinds`, and whether the last record of the
+    conversation ends a turn into `ended` (its one item)."""
     highest: tuple[int, ...] | None = None
 
     def take(line: bytes) -> None:
         nonlocal highest
-        found, kind = _line_facts(line)
+        found, kind, last = _line_facts(line)
         if found is not None and (highest is None or found > highest):
             highest = found
         if kinds is not None and kind in TURN_KINDS:
             kinds.add(kind)
+        if ended is not None and last is not None:
+            ended[:] = [last]
 
     lines = _Lines(take)
 
@@ -316,6 +335,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     digest = hashlib.sha256()
     conversation = ""
     kinds: set[str] = set()
+    ended: list[bool] = []
     git = False
     try:
         for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
@@ -334,8 +354,10 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
             if entry.kind != "file":
                 continue
             if top == TRANSCRIPT and entry.path.endswith(".jsonl"):
-                turn = kinds if entry.path == conversation else None
-                version = transcript_version(entry.reader, entry.size, digest, turn)
+                own = entry.path == conversation
+                version = transcript_version(
+                    entry.reader, entry.size, digest, kinds if own else None, ended if own else None
+                )
                 if version is not None and (highest is None or version > highest):
                     highest = version
             else:
@@ -345,7 +367,8 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         raise ArchiveInvalid(refused.code) from None
     if found is None or kinds != TURN_KINDS:
         raise ArchiveInvalid("context_invalid" if found is None else "context_incomplete")
-    return replace(found, max_version=highest, content_sha256=digest.hexdigest(), git=git)
+    turn_ended = bool(ended and ended[0])
+    return replace(found, max_version=highest, content_sha256=digest.hexdigest(), git=git, turn_ended=turn_ended)
 
 
 def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int:

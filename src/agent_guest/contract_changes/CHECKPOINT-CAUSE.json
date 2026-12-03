@@ -1,0 +1,6 @@
+{
+  "summary": "An error answer may name its cause (detail.cause); a context export that fails answers unavailable with the cause (transcript_changed, owner_unknown, stage_root_invalid, out_of_memory or the error number of a file operation).",
+  "parts": [
+    "contracts/guest/error.response.json"
+  ]
+}

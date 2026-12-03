@@ -148,7 +148,7 @@ class _Reader:
         size = self._left if size < 0 else min(size, self._left)
         data = os.read(self._fd, size) if size else b""
         if len(data) != size:
-            raise FilesError("unavailable")
+            raise FilesError("unavailable", cause="transcript_changed")
         self._left -= size
         return data
 
@@ -535,7 +535,7 @@ def _ensure_root(sessions_root: str) -> str:
     with contextlib.suppress(FileExistsError):
         os.mkdir(root, 0o700)
     if not stat.S_ISDIR(os.lstat(root).st_mode):
-        raise FilesError("unavailable")
+        raise FilesError("unavailable", cause="stage_root_invalid")
     os.chmod(root, 0o700)
     return root
 

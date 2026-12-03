@@ -8,6 +8,7 @@ resume run in the Linux suite (``guest_linux/test_contexts_linux.py``).
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -415,6 +416,35 @@ def test_export_refusals(
     assert export(control_client).json() == {"error": "not_found"}
 
 
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        (FilesError("unavailable", cause="transcript_changed"), "transcript_changed"),
+        (OSError(errno.ENOSPC, "No space left on device"), "enospc"),
+        (OSError("no number"), "oserror"),
+        (MemoryError(), "out_of_memory"),
+    ],
+)
+def test_a_failed_export_names_its_cause(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: BaseException,
+    cause: str,
+) -> None:
+    """2026-12-03: eight exports answered a bare `unavailable` and nothing told why (`detail.cause`)."""
+    build_session(manager, context)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(contexts, "export_context", broken)
+    reply = export(control_client)
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": cause}})
+
+
 @pytest.mark.parametrize("damage", ["no-claude", "no-project", "no-file", "a-directory", "foreign"])
 def test_a_session_without_its_conversation_is_a_state_conflict(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, damage: str
@@ -461,7 +491,7 @@ def test_a_file_that_shrinks_while_it_is_read_is_unavailable(tmp_path: Path) -> 
         assert reader.read(2) == b"ab"
         with pytest.raises(FilesError) as error:
             reader.read()
-        assert error.value.code == "unavailable"
+        assert (error.value.code, error.value.cause) == ("unavailable", "transcript_changed")
         assert contexts._Reader(fd, 0).read(3) == b""
     finally:
         os.close(fd)

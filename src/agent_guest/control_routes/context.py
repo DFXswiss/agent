@@ -8,7 +8,11 @@
   ``transcript_max_bytes`` ``413 size_exceeded``; a workspace over ``workspace_max_bytes`` is left out
   (``context.json`` ``workspace: "omitted_too_large"``). The export first waits, bounded, for a quiet transcript -
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
-  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E).
+  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
+  export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``transcript_changed`` (a transcript file
+  became shorter while it was read), ``owner_unknown``, ``stage_root_invalid``, the error number of a failed file
+  operation (``enospc``, ``emfile``, ``eio``, ...) or ``out_of_memory``; any other error stays a bare
+  ``unavailable`` of the router, with its traceback in the control process's log.
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
@@ -21,6 +25,7 @@
 
 from __future__ import annotations
 
+import errno
 import time
 
 from agent_guest import contexts, sessions
@@ -48,8 +53,20 @@ def export_context(context: ControlContext, request: Request) -> Response:
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
         )
     except FilesError as error:
-        raise HttpError(error.code) from None
+        raise HttpError(error.code, cause=error.cause) from None
+    except OSError as error:
+        # the stage could not be written or a file not read (a full disk, too many open files, an I/O error): named
+        # by its error number, so the runner's log tells why the checkpoint failed (before: a bare `unavailable`)
+        raise HttpError("unavailable", cause=os_cause(error)) from None
+    except MemoryError:
+        raise HttpError("unavailable", cause="out_of_memory") from None
     return Response(body=stream, content_type="application/x-tar")
+
+
+def os_cause(error: OSError) -> str:
+    """`enospc`, `emfile`, `eio`, ... of an `OSError`; `oserror` without a known error number."""
+    name = errno.errorcode.get(error.errno or 0)
+    return name.lower() if name is not None else "oserror"
 
 
 def _state(context: ControlContext, session_id: str) -> str | None:

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import store, vm_retire
-from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, Checkpointer, current_key, retry_delay
+from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, REDUCED_FROM, Checkpointer, current_key, retry_delay
 from agent_runner.contexts.session_state import OBSERVERS
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
@@ -25,7 +25,7 @@ from agent_runner.sync.http import HubRefusal
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import TASK, WG, session_id
-from .kit import CKit, accept, archive, ckit, transport_error
+from .kit import TURN, CKit, accept, archive, ckit, transport_error
 
 AT = "2026-11-21T12:00:02.000Z"
 
@@ -156,7 +156,7 @@ def test_export_failures_drop_or_postpone_the_request(rig: Rig) -> None:
         for error, outcome in outcomes.items():
             ck.guest.fail["export_context"] = GuestRefused("context_export", 409, error)
             assert await worker.take(await due_now(ck, sid)) == "dropped"
-            assert any(f"export_refused error={error} outcome={outcome[0]}" in line for line in ck.lines)
+            assert any(f"export_refused error={error} cause=unknown outcome={outcome[0]}" in line for line in ck.lines)
             async with env.pool.connection() as conn:
                 cur = await conn.execute(
                     "SELECT checkpoint_state, impossible_reason FROM runner.context_session WHERE session_id = %s",
@@ -181,6 +181,126 @@ def test_export_failures_drop_or_postpone_the_request(rig: Rig) -> None:
             assert await cur.fetchone() == ("dropped",)
         assert retry_delay(0) == 5.0
         assert retry_delay(50) == 3600.0
+
+    run(rig, body)
+
+
+def test_a_refusal_names_its_cause_and_the_last_attempt_keeps_the_conversation(rig: Rig) -> None:
+    """2026-12-03: eight exports answered `unavailable` and the request was dropped without a cause. The guest's cause
+    is logged, and the last attempt asks for the transcript only (the workspace is what may fail)."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 503, "unavailable", cause="enospc")
+        assert await worker.take(await due_now(ck, sid)) == "postponed"
+        assert any(f"checkpoint_postponed session_id={sid} export_refused error=unavailable cause=enospc" in line
+                   for line in ck.lines)  # fmt: skip
+        del ck.guest.fail["export_context"]
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET next_at = NULL, attempts = %s", (REDUCED_FROM,))
+        [due] = await due_rows(ck)
+        assert await worker.take(due) == "taken"
+        export = [value for name, value in ck.guest.calls if name == "export_context"][-1]
+        assert export == (sid, 0, ck.contexts.transcript_bytes)  # the transcript only
+        assert f"runner.contexts checkpoint_reduced session_id={sid} attempts={REDUCED_FROM}" in ck.lines
+
+    run(rig, body)
+
+
+def test_a_vm_to_be_replaced_keeps_the_checkpoint_of_its_session_due(rig: Rig) -> None:
+    """A session on a VM closed for new sessions (`vm cordon`, a requested `vm replace`) is never left without its
+    checkpoint: when the attempts are used up the request is held, so the VM waits for it (`vm_pending`)."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        row = await ck.pk.vm()
+        await due_now(ck, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("INSERT INTO runner.vm_cordon (vm_id, cordoned_at) VALUES (%s, now())", (row.id,))
+            await conn.execute("UPDATE runner.context_session SET next_at = NULL, attempts = %s", (MAX_ATTEMPTS - 1,))
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 503, "unavailable")
+        [due] = await due_rows(ck)
+        assert await worker.take(due) == "postponed"
+        assert any(f"checkpoint_held session_id={sid}" in line and f"vm_id={row.id}" in line for line in ck.lines)
+        assert [item.attempts for item in await objects_due(ck, row.id)] == [MAX_ATTEMPTS]
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)  # still due: a session that worked holds its VM (`vm_pending`)
+        # an open VM drops it as before; a session without a VM has no VM to hold
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.vm_cordon")
+            await conn.execute("UPDATE runner.context_session SET next_at = NULL")
+        [due] = await due_rows(ck)
+        assert await worker.take(due) == "dropped"
+        assert await worker._closed_vm(session_id(9)) is None
+
+    run(rig, body)
+
+
+def test_a_working_session_whose_turn_ended_unseen_becomes_idle(rig: Rig) -> None:
+    """2026-12-03: resumed sessions stood `working` for hours while their agents waited at the input and their
+    instructions waited too. A working session whose conversation ends with a final answer and did not change since
+    the last checkpoint gets the guest's `interrupt` and becomes `idle`."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        assert not any("turn_end_missed" in line for line in ck.lines)  # changed since the last one: nothing missed
+        # the guest cannot be reached: tried again with the next checkpoint
+        ck.guest.fail["control"] = GuestUnreachable("control")
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        assert f"runner.contexts turn_end_missed_failed session_id={sid} code=guest_unreachable" in ck.lines
+        del ck.guest.fail["control"]
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        assert ("control", (sid, "interrupt")) in ck.guest.calls
+        assert f"runner.contexts turn_end_missed session_id={sid}" in ck.lines
+        async with env.pool.connection() as conn:
+            cur = await conn.execute("SELECT state FROM runner.session WHERE id = %s", (sid,))
+            assert await cur.fetchone() == ("idle",)
+        # the guest's own `idle` came first: nothing to change here
+        await ck.pk.set_state(sid, "working")
+        before = len([call for call in ck.guest.calls if call[0] == "control"])
+
+        control = ck.guest.control
+
+        async def guest_idles(session: str, action: str) -> None:
+            await control(session, action)
+            await ck.pk.set_state(session, "idle")  # the guest's report arrived while the interrupt went out
+
+        ck.guest.control = guest_idles  # type: ignore[method-assign,assignment]
+        transitions = await transition_count(ck, sid)
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        assert len([call for call in ck.guest.calls if call[0] == "control"]) == before + 1
+        assert await transition_count(ck, sid) == transitions  # no second `idle` of its own
+
+    run(rig, body)
+
+
+async def transition_count(ck: CKit, sid: str) -> int:
+    """The `session_transition` items of the session in the outbox."""
+    async with ck.pk.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM runner.outbox WHERE item_kind = 'session_transition'")
+        row = await cur.fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def test_a_working_session_in_a_tool_call_is_left_alone(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        calling = (
+            TURN + b'{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1",'
+            b'"name":"Bash","input":{}}]}}\n'
+        )
+        ck, sid = await prepared(env, data=archive(transcript=calling))
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        await ck.pk.set_state(sid, "idle")
+        ck.guest.archives[sid] = archive()
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        assert await worker.take(await due_now(ck, sid)) == "identical"  # idle: its turn ended as it should
+        assert not any(call[0] == "control" for call in ck.guest.calls)
 
     run(rig, body)
 
