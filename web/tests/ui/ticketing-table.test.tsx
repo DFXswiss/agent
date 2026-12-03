@@ -215,6 +215,7 @@ interface Seen {
   config: TableConfig;
   tickets: TicketFilterValues;
   labels: readonly string[];
+  search: string;
 }
 
 function mount(
@@ -235,11 +236,14 @@ function mount(
     config: options.config ?? ALL,
     tickets: options.tickets ?? NO_FILTERS,
     labels: options.labelFilter ?? [],
+    search: '',
   };
   function Harness() {
     const [config, setConfig] = useState<TableConfig>(seen.config);
     const [tickets, setTickets] = useState<TicketFilterValues>(seen.tickets);
     const [labels, setLabels] = useState<readonly string[]>(seen.labels);
+    const [search, setSearch] = useState(seen.search);
+    seen.search = search;
     seen.config = config;
     seen.tickets = tickets;
     seen.labels = labels;
@@ -254,9 +258,10 @@ function mount(
             : (options.listKey ?? null)
         }
         mine={null}
-        search=""
-        githubOrg=""
-        githubRepo=""
+        search={search}
+        onSearch={setSearch}
+        githubOrg={tickets.githubOrg}
+        githubRepo={tickets.githubRepo}
         labelFilter={labels}
         onLabelFilter={setLabels}
         config={config}

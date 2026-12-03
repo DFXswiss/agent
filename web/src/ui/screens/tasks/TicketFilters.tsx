@@ -55,7 +55,7 @@ const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-30
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 
 /** The ticket filters another control of the screen shows already (the header of a shown table column). */
-export type HiddenFilter = 'status' | 'urgency' | 'assignee' | 'topic';
+export type HiddenFilter = 'status' | 'urgency' | 'assignee' | 'topic' | 'githubOrg' | 'githubRepo';
 
 const NOTHING_HIDDEN: ReadonlySet<HiddenFilter> = new Set();
 
@@ -82,7 +82,7 @@ export function TicketFilters({
   const topics = useMemo(() => [...topicsBy.values()].flat(), [topicsBy]);
   const set = (patch: Partial<TicketFilterValues>) => onChange({ ...values, ...patch });
   const select = (
-    name: 'overview' | HiddenFilter,
+    name: 'overview' | 'status' | 'urgency' | 'assignee' | 'topic',
     label: string,
     options: readonly { readonly value: string; readonly label: string }[],
   ) =>
@@ -107,25 +107,26 @@ export function TicketFilters({
         </select>
       </div>
     );
-  const text = (name: 'githubOrg' | 'githubRepo', label: string, placeholder: string, testId: string) => (
-    <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
-      <label htmlFor={`${id}-${name}`} className="text-sm">
-        {label}
-      </label>
-      <input
-        id={`${id}-${name}`}
-        type="search"
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={values[name]}
-        placeholder={placeholder}
-        autoCapitalize="off"
-        autoCorrect="off"
-        spellCheck={false}
-        onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
-        data-testid={testId}
-      />
-    </div>
-  );
+  const text = (name: 'githubOrg' | 'githubRepo', label: string, placeholder: string, testId: string) =>
+    hidden.has(name) ? null : (
+      <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
+        <label htmlFor={`${id}-${name}`} className="text-sm">
+          {label}
+        </label>
+        <input
+          id={`${id}-${name}`}
+          type="search"
+          className="min-h-11 rounded border border-gray-300 px-2"
+          value={values[name]}
+          placeholder={placeholder}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
+          data-testid={testId}
+        />
+      </div>
+    );
   return (
     <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tickets.filters">
       {select(

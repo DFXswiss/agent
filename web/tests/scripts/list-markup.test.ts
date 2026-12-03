@@ -345,11 +345,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 6,
+    count: 7,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups, the three orders and the labels of the organizations (ADR-455), and the two modes of ' +
-      'the view switch',
+      'the readable workgroups, the orders (closed list) and the labels of the organizations (ADR-455), the two modes ' +
+      'of the view switch, and the active filters of the table in the list (at most one per column: the twelve ' +
+      'built-ins and the fields of one topic, at most 50)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,

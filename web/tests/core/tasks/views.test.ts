@@ -11,6 +11,7 @@ import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setLog } from '../../../src/core/store/slices/orgs';
+import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { COLLAPSED_MAX } from '../../../src/core/tasks/grouping';
 import { sendErrorCode } from '../../../src/core/tasks/send';
@@ -27,6 +28,7 @@ import {
   NO_VIEW_FILTERS,
   parseFilters,
   parseView,
+  patchView,
   saveView,
   SEARCH_MAX,
   selectViews,
@@ -566,6 +568,42 @@ describe('loading, saving and deleting', () => {
       'request_invalid',
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it('reads every event of the view to the start before deciding its owner, and keeps keys it does not know', async () => {
+    const t = await taskWorld({ member: true });
+    const me = t.me.id;
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 60 }] }));
+    const key = t.world.held.get(me)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    const sent = async (index: number) => {
+      const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
+      return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
+    };
+    // the store holds only a newer event of another member; the first event of the view (mine) is on an older page
+    putEvents(t.store, t.org, [entry(t, 9, V1, OTHER_USER, { ...WRITTEN, name: 'Taken' })]);
+    const targets: string[] = [];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      targets.push(target);
+      if (targets.length === 1) return { events: [], next_before: 5 };
+      putEvents(t.store, t.org, [entry(t, 2, V1, me, { ...WRITTEN, name: 'Mine', future: { kept: true } })]);
+      return { events: [], next_before: null };
+    });
+    await patchView(t.context, t.org, V1, { name: ' Renamed ' });
+    // every page of the view's own events (`ref=`), to the start
+    expect(targets).toEqual([
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: V1 }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: V1 }, { before: 5 }, PAGE_MAX),
+    ]);
+    // the stored body with only the name changed: an unknown key stays, the other member's event counts for nothing
+    expect(await sent(0)).toEqual({ ...WRITTEN, name: 'Renamed', future: { kept: true } });
+    await patchView(t.context, t.org, V1, { shared: true });
+    expect(await sent(1)).toEqual({ ...WRITTEN, name: 'Mine', shared: true, future: { kept: true } });
+    // a whole new version keeps the unknown key as well; an order that is no column becomes the default order
+    await changeView(t.context, t.org, V1, (view) => ({ ...view, sort: { column: 'tokens', direction: 'desc' } }));
+    expect(await sent(2)).toEqual({ ...WRITTEN, name: 'Mine', sort: DEFAULT_SORT, future: { kept: true } });
+    await deleteView(t.context, t.org, { ...BODY, id: V1, author: me });
+    expect(await sent(3)).toEqual({ ...WRITTEN, name: 'Mine', future: { kept: true }, deleted: true });
+    expect(await rejects(() => patchView(t.context, t.org, V1, { name: '' }))).toBe('request_invalid');
   });
 
   it('refuses a change while the newest version is unknown: the read failed, or it is locked', async () => {

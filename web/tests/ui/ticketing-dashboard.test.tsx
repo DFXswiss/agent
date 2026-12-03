@@ -111,9 +111,9 @@ async function opened(t: TaskWorld, sealed: unknown): Promise<Record<string, unk
   return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
 }
 
-function mount(t: TaskWorld) {
+function mount(t: TaskWorld, search = '') {
   const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
-    initialEntries: [`/o/${t.org}/tasks`],
+    initialEntries: [`/o/${t.org}/tasks${search}`],
   });
   const app = { store: t.store, tasks: t.context } as never;
   render(
@@ -123,6 +123,7 @@ function mount(t: TaskWorld) {
       </I18nProvider>
     </AppEnvProvider>,
   );
+  return router;
 }
 
 /** The bodies of the sealed `view.profile` events the screen wrote, in order. */
@@ -215,20 +216,57 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name▲', 'Key']),
     );
+    // an older view's `title` is the title search, shown in the title column (the upper search is left out meanwhile)
     expect(screen.getByTestId('table.filter.title')).toHaveValue('Rot');
+    expect(screen.queryByTestId('tasks.search')).toBeNull();
     // "Rotate keys" is the only task of the topic with its key: not "not unique" as the tool counts it, so no row
     await waitFor(() => expect(screen.getByTestId('table.empty')).toBeInTheDocument());
     expect(screen.queryAllByTestId('table.row')).toHaveLength(0);
-    // saved as a copy: every one of them is kept
+    // saved as a copy: every one of them is kept, the title filter as the view's search
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(async () => expect(await written(t)).toHaveLength(1));
     const [copy] = await written(t);
     expect(copy).toMatchObject({
-      filters: { topic: TOPIC, title: 'Rot', not_unique: true },
+      filters: { topic: TOPIC, search: 'Rot', not_unique: true },
       titles: { title: 'Name', [fieldColumn(FIELD)]: 'Key' },
     });
+    expect((copy!.filters as Record<string, unknown>).title).toBeUndefined();
+  });
+
+  it('keeps one control per job in the table: the title, organisation and repository columns are the search', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'rot' } });
+    fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'acme' } });
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = (column: string) =>
+      screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
+    fireEvent.click(within(item('github_org')).getByTestId('table.columns.toggle'));
+    fireEvent.click(within(item('github_repo')).getByTestId('table.columns.toggle'));
+    // the title column is a default column: the upper search is left out, its value is the column's filter
+    expect(screen.queryByTestId('tasks.search')).toBeNull();
+    expect(screen.queryByTestId('tickets.filter.github-org')).toBeNull();
+    expect(screen.queryByTestId('tickets.filter.github-repo')).toBeNull();
+    expect(screen.getByTestId('table.filter.title')).toHaveValue('rot');
+    expect(screen.getByTestId('table.filter.github_org')).toHaveValue('acme');
+    fireEvent.change(screen.getByTestId('table.filter.github_org'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('table.filter.github_repo'), { target: { value: 'acme/vault' } });
+    fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'audit' } });
+    // saved: the view's search and GitHub filters
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'One' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    const [view] = await written(t);
+    expect(view!.filters).toEqual({ search: 'audit', github_repo: 'acme/vault' });
+    // back in the list: the same values in the upper controls
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(screen.getByTestId('tasks.search')).toHaveValue('audit');
+    expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('acme/vault');
   });
 
   it('applies the field filters of a view in the list too and keeps a grouping that does not apply yet', async () => {
@@ -389,7 +427,10 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
     // a view of someone else: applied, not changed
     chooseView(SHARED);
-    expect(screen.getByTestId('views.option')).toHaveAttribute('aria-pressed', 'true');
+    // named once: by the line above the picker, which no longer offers it
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: Team table (shared with you)');
+    expect(screen.queryAllByTestId('views.option')).toHaveLength(0);
+    expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
     await waitFor(() =>
@@ -412,7 +453,8 @@ describe('the dashboard of ADR-455', () => {
       columns: ['title', fieldColumn(FIELD)],
     });
     expect((bodies[0]!.filters as Record<string, unknown>).topic).toBe(TOPIC);
-    await waitFor(() => expect(viewChoices()).toEqual(['No saved view', 'My table', 'Team table (shared with you)']));
+    await waitFor(() => expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: My table'));
+    expect(viewChoices()).toEqual(['No saved view', 'Team table (shared with you)']);
     expect(appliedView()).not.toBe('');
     // the own view: save, rename, share, make private, delete
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
@@ -429,7 +471,7 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'false'));
     fireEvent.click(screen.getByTestId('views.share'));
     await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'true'));
-    expect(viewChoices()[1]).toBe('Our table (shared)');
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: Our table (shared)');
     fireEvent.click(screen.getByTestId('views.share'));
     await waitFor(() => expect(screen.getByTestId('views.share')).toHaveAttribute('data-shared', 'false'));
     bodies = await written(t);
@@ -702,7 +744,8 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.queryByTestId('views.picker.more')).toBeNull();
     chooseView(id(24));
     expect(appliedView()).toBe(id(24));
-    expect(screen.getByTestId('views.option')).toHaveAttribute('aria-pressed', 'true');
+    // the applied view is named once, by the line; the picker offers only the others
+    expect(screen.queryAllByTestId('views.option')).toHaveLength(0);
     expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: View 24');
     // a search that leaves the applied view out keeps it applied, and the line still names it
     fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: 'view 01' } });
@@ -719,5 +762,120 @@ describe('the dashboard of ADR-455', () => {
     // "No saved view": the line is gone
     chooseView('');
     expect(screen.queryByTestId('views.applied')).toBeNull();
+  });
+
+  it('saves a list ordered by consumption with the default order and says so', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(screen.queryByTestId('views.order-not-kept')).toBeNull();
+    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'tokens' } });
+    expect(screen.getByTestId('views.order-not-kept').textContent).toBe(
+      'A view keeps no order by consumption: it is saved with the latest activity first.',
+    );
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'By tokens' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    expect((await written(t))[0]!.sort).toEqual({ column: 'activity', direction: 'desc' });
+    // an order the hub has is kept as before
+    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'urgency' } });
+    expect(screen.queryByTestId('views.order-not-kept')).toBeNull();
+  });
+
+  it('applies every browser filter of a view in the list and shows each with a button to clear it', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000db';
+    const FLAG = '0190f000-0000-7000-8000-0000000000f2';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        {
+          fields: [
+            { id: FIELD, name: 'ID', type: 'text' },
+            { id: FLAG, name: 'Flag', type: 'bool' },
+          ],
+        },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN },
+        {
+          name: 'Ranges',
+          shared: false,
+          mode: 'list',
+          filters: {
+            topic: TOPIC,
+            number: { min: 2 },
+            created: { from: '2026-11-01' },
+            activity: { to: '2999-12-31' },
+            fields: { [FIELD]: { text: 'sec' }, [FLAG]: { bool: 'empty' } },
+          },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    // the list holds both tasks of the topic here; the number range leaves only B
+    const rowA = taskRow(t, { task_id: A, number: 1, topic_id: TOPIC, status: 'todo', main_session_id: null });
+    const rowB = taskRow(t, { task_id: B, number: 2, topic_id: TOPIC, status: 'todo', main_session_id: null });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [rowA, rowB], next_before: null }));
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, { kind: 'task.fields', task: B }, { values: { [FIELD]: 'SEC-002' }, labels: [] }),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(OWN);
+    await waitFor(() => expect(titles()).toEqual(['Audit logs']));
+    const item = (column: string) =>
+      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.column === column)!;
+    const items = () =>
+      screen.getAllByTestId('tasks.active-filters.item').map((node) => node.firstElementChild!.textContent);
+    expect(items()).toHaveLength(5);
+    expect(item(fieldColumn(FIELD)).firstElementChild).toHaveTextContent('ID: “sec”');
+    expect(item(fieldColumn(FLAG)).firstElementChild).toHaveTextContent(/^Flag: \S/);
+    expect(item('number').firstElementChild).toHaveTextContent('#: 2 – …');
+    expect(item('created').firstElementChild).toHaveTextContent('Created: 2026-11-01 – …');
+    expect(item('activity').firstElementChild).toHaveTextContent('… – 2999-12-31');
+    // cleared one by one: the number range, then the text of the field
+    const clear = (column: string) => fireEvent.click(within(item(column)).getByTestId('tasks.active-filters.clear'));
+    expect(within(item('number')).getByTestId('tasks.active-filters.clear')).toHaveAccessibleName('Clear the filter #');
+    clear('number');
+    expect(items()).toHaveLength(4);
+    expect(screen.queryAllByTestId('tasks.active-filters.item').some((node) => node.dataset.column === 'number')).toBe(
+      false,
+    );
+    // both keys hold "sec", neither has a flag and both tasks were created after the first of November
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    clear(fieldColumn(FIELD));
+    clear(fieldColumn(FLAG));
+    clear('created');
+    clear('activity');
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+  });
+
+  it('keeps the applied view in the address: a reload and going back apply it again', async () => {
+    const { t } = await world();
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(SHARED);
+    await waitFor(() => expect(router.state.location.search).toBe(`?view=${SHARED}`));
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+    // "No saved view" leaves the address without a view; going back applies it again
+    chooseView('');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    await act(async () => router.navigate(-1));
+    await waitFor(() => expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table'));
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: Team table (shared with you)');
+    // a reload: the address alone applies the view once the views are read
+    cleanup();
+    mount(t, `?view=${SHARED}`);
+    await waitFor(() => expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table'));
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
+    expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: Team table (shared with you)');
   });
 });

@@ -10,7 +10,14 @@ import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
-import { newestByRef, readRefs, refEntries, refLocked, writeOrgEvent } from '../../../src/core/tasks/org-events';
+import {
+  newestByRef,
+  readRefs,
+  readRefToStart,
+  refEntries,
+  refLocked,
+  writeOrgEvent,
+} from '../../../src/core/tasks/org-events';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import { type TaskWorld, taskWorld } from './world';
 
@@ -119,14 +126,19 @@ describe('writeOrgEvent', () => {
     // a page that leads no further back is no answer either (never read in a loop)
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: 50 }));
     expect(await rejects(readRefs(t.context, t.org, 'label.profile', [REF]))).toBe('unavailable');
-    expect(
+    const lastTwo = () =>
       t.client
         .of(`GET /v1/scopes/${t.org}/events`)
         .slice(-2)
-        .map((call) => call.target),
-    ).toEqual([
+        .map((call) => call.target);
+    expect(lastTwo()).toEqual([
       eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
       eventsTarget(t.org, { kinds: ['label.profile'] }, { before: 50 }, PAGE_MAX),
+    ]);
+    expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('unavailable');
+    expect(lastTwo()).toEqual([
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: REF }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: REF }, { before: 50 }, PAGE_MAX),
     ]);
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });

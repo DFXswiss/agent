@@ -83,6 +83,21 @@ export async function readRefs(
   }
 }
 
+/**
+ * Reads every event of `kind` with `ref` from the hub into the store, newest first to the start
+ * (`GET /v1/scopes/{org}/events?kinds=<kind>&ref=<ref>`): what is decided by the first event of a `ref` (the owner of a
+ * view) is never decided on the bounded pull. Failures are passed on; a page that leads no further back is
+ * `unavailable`.
+ */
+export async function readRefToStart(context: TasksContext, org: string, kind: string, ref: string): Promise<void> {
+  for (let before: number | null = NEWEST; before !== null;) {
+    const read = await eventsBefore(context.client, org, { kinds: [kind], ref }, before, PAGE_MAX);
+    await context.ingest(org, org, read.events);
+    if (read.nextBefore !== null && read.nextBefore >= before) throw new HubError('unavailable', 200);
+    before = read.nextBefore;
+  }
+}
+
 /** The code that refuses a change of a `ref` whose newest event is locked, by kind (the agent tool's codes). */
 const LOCKED_CODE: Readonly<Record<string, string>> = {
   'topic.fields': 'definitions_locked',
@@ -131,9 +146,11 @@ export async function changeOrgEvent(
   kind: string,
   ref: string,
   change: (state: StoreState) => unknown,
+  read: 'newest' | 'all' = 'newest',
 ): Promise<string> {
   writable(context, org);
-  await readRefs(context, org, kind, [ref]);
+  if (read === 'all') await readRefToStart(context, org, kind, ref);
+  else await readRefs(context, org, kind, [ref]);
   const state = context.store.getState();
   if (refLocked(state.events[org], kind, ref)) fail(LOCKED_CODE[kind] ?? 'locked');
   return sendOrgEvent(context, org, kind, change(state), ref);

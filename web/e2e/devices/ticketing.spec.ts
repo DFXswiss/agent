@@ -61,7 +61,7 @@ async function capture(
 const view = (page: Page, text: string) =>
   page.getByTestId('views.option').filter({ hasText: new RegExp(`^${text.replace(/[()]/g, '\\$&')}$`) });
 /** The applied saved view. */
-const applied = (page: Page) => page.locator('[data-testid="views.option"][aria-pressed="true"]');
+const applied = (page: Page) => page.getByTestId('views.applied');
 
 /** The custom field `name` of the task page's panel. */
 const field = (page: Page, name: string) => page.getByTestId('task.custom.field').filter({ hasText: name });
@@ -259,8 +259,9 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.getByTestId('views.name').fill('Security list');
   await page.getByTestId('views.shared').check();
   await page.getByTestId('views.submit').click();
-  await expect(applied(page)).toHaveText('Security list (shared)');
-  await page.reload();
+  await expect(applied(page)).toHaveText('Applied view: Security list (shared)');
+  // opened anew without the view in the address: chosen from the views kept on the hub
+  await page.goto(new URL(page.url()).pathname);
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
@@ -439,15 +440,15 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await page.getByTestId('views.name').fill('Mine');
   await expect(page.getByTestId('views.shared')).not.toBeChecked();
   await page.getByTestId('views.submit').click();
-  await expect(chosen).toHaveText('Mine');
+  await expect(chosen).toHaveText('Applied view: Mine');
   await page.getByTestId('views.rename').click();
   await page.getByTestId('views.name').fill('Ops board');
   await page.getByTestId('views.submit').click();
-  await expect(chosen).toHaveText('Ops board');
+  await expect(chosen).toHaveText('Applied view: Ops board');
+  // a reload keeps the view in the address (`?view=`) and applies it again
   await page.reload();
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
-  await view(page, 'Ops board').click();
+  await expect(chosen).toHaveText('Applied view: Ops board');
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
   await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
   await expect(table).toHaveCount(2);

@@ -291,6 +291,14 @@ const listed = new WeakMap<
   Map<string, { readonly log: OrgState | null; readonly views: readonly SavedView[] }>
 >();
 
+/** The person an event's author writes for (an agent writes for its person; the author itself without a log). */
+const personOf =
+  (log: OrgState | null) =>
+  (entry: EventEntry): string => {
+    const author = entry.header!.author as string;
+    return log === null ? author : log.acting(author);
+  };
+
 /**
  * The views `user` sees in `org` (own ones and shared ones), by name; the same array while unchanged. The owner of a
  * view is the person of the author of its first event (an agent of a person writes for that person, as in the agent
@@ -307,10 +315,7 @@ export const selectViews =
     listed.set(byRef, byUser);
     const known = byUser.get(user);
     if (known !== undefined && known.log === log) return known.views;
-    const person = (entry: EventEntry) => {
-      const author = entry.header!.author as string;
-      return log === null ? author : log.acting(author);
-    };
+    const person = personOf(log);
     const views = [...byRef]
       .flatMap(([id, entries]): SavedView[] => {
         const owner = person(entries[0]!);
@@ -348,25 +353,92 @@ export function saveView(context: TasksContext, org: string, view: ViewBody): Pr
     .then((body) => writeOrgEvent(context, org, VIEW_KIND, body));
 }
 
+/** The keys of `body_view_profile` this client writes; any other key of a stored body is kept as it is. */
+const BODY_KEYS = new Set([
+  'name',
+  'shared',
+  'mode',
+  'filters',
+  'columns',
+  'sort',
+  'widths',
+  'titles',
+  'group_by',
+  'collapsed',
+  'deleted',
+]);
+
 /**
- * Changes the own view `id`: its newest event is read from the hub first (`changeOrgEvent`, refused while unknown or
- * locked), then `change` turns the newest version into the one written – never the version the store held before.
- * A view the user does not see, or one of someone else, is `not_found` / `forbidden`. `deleted` deletes it.
+ * Writes a newer version of the own view `id`: every event of the view is read from the hub to the start first
+ * (`changeOrgEvent` with `all`: the owner is the person of the author of its first event, never decided on the bounded
+ * pull; refused while unknown or locked), then `build` turns the newest version – parsed and as stored – into the body
+ * written. A view the user does not see, or one of someone else, is `not_found` / `forbidden`.
  */
-export async function changeView(
+async function writeOwnView(
+  context: TasksContext,
+  org: string,
+  id: string,
+  build: (view: SavedView, raw: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+): Promise<void> {
+  await changeOrgEvent(
+    context,
+    org,
+    VIEW_KIND,
+    id,
+    (state) => {
+      const user = state.me.userId;
+      const view = selectViews(org, user)(state).find((item) => item.id === id);
+      if (view === undefined) throw new SendError('not_found');
+      if (view.author !== user) throw new SendError('forbidden');
+      return build(view, newestOwnBody(state, org, id));
+    },
+    'all',
+  );
+}
+
+/** The newest body of `id` written by its owner's person (`selectViews`), as stored. */
+function newestOwnBody(state: StoreState, org: string, id: string): Readonly<Record<string, unknown>> {
+  const entries = refEntries(state.events[org]!, VIEW_KIND).get(id)!;
+  // a writer has a usable log of the org (`changeOrgEvent` checked it)
+  const person = personOf(orgEntry(state.orgs, org).log!.state);
+  const owner = person(entries[0]!);
+  return entries.filter((entry) => person(entry) === owner).at(-1)!.body as Record<string, unknown>;
+}
+
+/**
+ * Changes the own view `id` (`writeOwnView`): `change` turns its newest version into the one written; keys of the stored
+ * body this client does not know are kept.
+ */
+export function changeView(
   context: TasksContext,
   org: string,
   id: string,
   change: (view: ViewBody) => ViewBody,
-  deleted = false,
 ): Promise<void> {
-  await changeOrgEvent(context, org, VIEW_KIND, id, (state) => {
-    const user = state.me.userId;
-    const view = selectViews(org, user)(state).find((item) => item.id === id);
-    if (view === undefined) throw new SendError('not_found');
-    if (view.author !== user) throw new SendError('forbidden');
-    const body = namedBody(change(view));
-    return deleted ? { ...body, deleted: true } : body;
+  return writeOwnView(context, org, id, (view, raw) => ({
+    ...Object.fromEntries(Object.entries(raw).filter(([key]) => !BODY_KEYS.has(key))),
+    ...namedBody(change(view)),
+  }));
+}
+
+/**
+ * Renames the own view `id` or shares it / makes it private (`writeOwnView`): the stored newest body with only the name
+ * or the sharing changed – every other key as it is stored, also one this client does not know.
+ */
+export function patchView(
+  context: TasksContext,
+  org: string,
+  id: string,
+  patch: { readonly name?: string; readonly shared?: boolean },
+): Promise<void> {
+  return writeOwnView(context, org, id, (_view, raw) => {
+    const name = patch.name === undefined ? undefined : viewName(patch.name);
+    if (name === null) throw new SendError('request_invalid');
+    return {
+      ...raw,
+      ...(name !== undefined && { name }),
+      ...(patch.shared !== undefined && { shared: patch.shared }),
+    };
   });
 }
 
@@ -383,7 +455,8 @@ function viewBody(view: ViewBody) {
     mode: view.mode,
     filters: filtersBody(view.filters),
     columns: view.columns,
-    sort: view.sort ?? DEFAULT_SORT,
+    // only a column of the contract (`view_column`) is an order; any other (a list order by consumption) is the default
+    sort: view.sort !== null && isColumn(view.sort.column) ? view.sort : DEFAULT_SORT,
     widths: view.widths,
     ...(Object.keys(titles).length > 0 && { titles }),
     ...(grouped && { group_by: view.groupBy }),
@@ -391,7 +464,7 @@ function viewBody(view: ViewBody) {
   };
 }
 
-/** Deletes the own view (a newer version of its newest one with `deleted: true`). */
+/** Deletes the own view (its newest body as stored with `deleted: true`). */
 export function deleteView(context: TasksContext, org: string, view: SavedView): Promise<void> {
-  return changeView(context, org, view.id, (newest) => newest, true);
+  return writeOwnView(context, org, view.id, (_view, raw) => ({ ...raw, deleted: true }));
 }

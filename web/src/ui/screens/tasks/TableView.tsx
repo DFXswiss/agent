@@ -6,14 +6,17 @@
 // - Sort by every column, ascending or descending (a click on the header: ascending, descending, none). Activity,
 //   creation and urgency descending are the hub's orders (the parent puts them into the list key, `hubOrder`); every
 //   other order sorts the loaded rows, with "Load all" (the bounded scan of ADR-086, with the count of loaded tasks).
-// - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); title,
-//   organisation, repository, labels and custom fields filter the opened values in the browser (`core/tasks/table.ts`,
-//   applied by the overview with the bounded scan): a text, options, a range or yes / no / empty.
-// - Inline edit of a cell where the user may write the task: status, urgency, person, topic (`PUT …/fields`), title and
-//   repository (a new `task.meta`), labels and custom fields (a new `task.fields`, a unique text checked first); every
-//   other cell, and every cell of a reader, is read-only.
-// - Column widths (drag the edge, or the arrow keys on it) and order are part of the settings (`TableConfig`) the
-//   parent keeps and a saved view stores. On a phone the table scrolls sideways inside its frame, never the page.
+// - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); the title,
+//   GitHub organisation and repository are the dashboard's title search and GitHub filters (one control each, the
+//   dashboard hides its own while the column is shown); labels and custom fields filter the opened values in the
+//   browser (`core/tasks/table.ts`, applied by the overview with the bounded scan): a text, options, a range or
+//   yes / no / empty.
+// - Inline edit of a cell where the user may write the task: status, urgency, person (a member of the row's
+//   organization), topic (`PUT …/fields`), title and repository (a new `task.meta`), labels and custom fields (a new
+//   `task.fields`, a unique text checked first); every other cell, and every cell of a reader, is read-only.
+// - Column widths (drag the edge with a pointer, or "Narrower" / "Wider" in "Columns" with the keyboard or a touch) and
+//   order are part of the settings (`TableConfig`) the parent keeps and a saved view stores. On a phone the table
+//   scrolls sideways inside its frame, never the page.
 // - Grouped (ADR-455 section 5a, `Grouping.tsx`): one `<tbody>` per group with its header (name, count; a click
 //   collapses or expands it); the rows keep the table's order inside their group.
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -65,7 +68,15 @@ import {
   WIDTH_DEFAULT,
   withFilter,
 } from '../../../core/tasks/table';
-import { editMeta, putFields, STATUSES, type TaskStatus, type Urgency, URGENCIES } from '../../../core/tasks/tickets';
+import {
+  assignablePeople,
+  editMeta,
+  putFields,
+  STATUSES,
+  type TaskStatus,
+  type Urgency,
+  URGENCIES,
+} from '../../../core/tasks/tickets';
 import { NONE } from '../../../core/tasks/filters';
 import { COLUMN_TITLE_MAX, columnTitle } from '../../../core/tasks/views';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -111,6 +122,8 @@ export interface TableViewProps {
   readonly listKey: string | null;
   readonly mine: string | null;
   readonly search: string;
+  /** Sets the title search (the header filter of the title column). */
+  readonly onSearch: (text: string) => void;
   readonly githubOrg: string;
   readonly githubRepo: string;
   /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
@@ -402,6 +415,8 @@ function ColumnFilterInput({
   onConfig,
   tickets,
   onTickets,
+  search,
+  onSearch,
   names,
   people,
   topics,
@@ -415,6 +430,9 @@ function ColumnFilterInput({
   readonly onConfig: (config: TableConfig) => void;
   readonly tickets: TicketFilterValues;
   readonly onTickets: (values: TicketFilterValues) => void;
+  /** The dashboard's title search (the filter of the title column). */
+  readonly search: string;
+  readonly onSearch: (text: string) => void;
   readonly names: Names;
   readonly people: readonly Person[];
   readonly topics: readonly { readonly id: string; readonly name: string }[];
@@ -429,6 +447,24 @@ function ColumnFilterInput({
   const testId = `table.filter.${column}`;
   const current = config.filters.find((filter) => filter.column === column);
   const set = (filter: ColumnFilter) => onConfig({ ...config, filters: withFilter(config.filters, filter) });
+  // the title, GitHub organisation and repository are the dashboard's own search and GitHub filters (one control per
+  // job; the dashboard leaves its controls out while these columns are shown, and a view keeps them as `search`,
+  // `github_org`, `github_repo`)
+  if (column === 'title' || column === 'github_org' || column === 'github_repo') {
+    const key = column === 'github_org' ? 'githubOrg' : 'githubRepo';
+    return (
+      <input
+        type="search"
+        className={INPUT}
+        aria-label={t('ticketing.table.filter-named', { name })}
+        value={column === 'title' ? search : tickets[key]}
+        onChange={(event) =>
+          column === 'title' ? onSearch(event.target.value) : onTickets({ ...tickets, [key]: event.target.value })
+        }
+        data-testid={testId}
+      />
+    );
+  }
   if (HUB_COLUMNS.has(column)) {
     const key = TICKET_OF[column]!;
     const options =
@@ -538,7 +574,7 @@ function ColumnFilterInput({
       </select>
     );
   }
-  // every other column holds a text: title, GitHub organisation, repository and text fields (`TEXT_COLUMNS`)
+  // every other column is a text field: a part of its text, any case
   return (
     <input
       type="search"
@@ -892,6 +928,13 @@ export function TableView(props: TableViewProps) {
       t('tasks.wg.unnamed'),
   }));
   const available = [...BUILTIN_COLUMNS, ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id))];
+  // the people a row's task may name: the members and agent accounts of its own organization (only asked for a row the
+  // user writes: its log is known)
+  const peopleOf = (row: TaskRow): Person[] =>
+    assignablePeople(logs.get(row.org_id)!).map((id) => ({
+      id,
+      name: personName(t, directories.get(row.org_id)!, id),
+    }));
   const canWrite = (row: TaskRow) => {
     const log: OrgState | undefined = logs.get(row.org_id);
     return userId !== null && log !== undefined && log.canWriteWg(userId, row.wg_id);
@@ -947,7 +990,7 @@ export function TableView(props: TableViewProps) {
                   column={column}
                   field={field}
                   value={value}
-                  people={people}
+                  people={peopleOf(row)}
                   topics={topicsBy.get(row.org_id)!}
                   labels={props.labels.get(row.org_id) ?? []}
                   wgs={readable(row)}
@@ -1064,6 +1107,8 @@ export function TableView(props: TableViewProps) {
                     onConfig={onConfig}
                     tickets={props.tickets}
                     onTickets={props.onTickets}
+                    search={search}
+                    onSearch={props.onSearch}
                     names={names}
                     people={people}
                     topics={[...topicsBy.values()].flat()}

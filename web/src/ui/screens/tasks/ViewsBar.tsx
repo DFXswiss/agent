@@ -8,6 +8,7 @@ import {
   changeView,
   deleteView,
   loadViews,
+  patchView,
   saveView,
   type SavedView,
   selectViews,
@@ -32,8 +33,6 @@ const CHOICE =
 interface Choice {
   readonly view: SavedView;
   readonly text: string;
-  /** The applied view. */
-  readonly pressed: boolean;
   readonly disabled: boolean;
   readonly pick: () => void;
 }
@@ -43,7 +42,6 @@ function ViewChoice({ item }: RowProps<Choice>) {
     <button
       type="button"
       className={CHOICE}
-      aria-pressed={item.pressed}
       disabled={item.disabled}
       onClick={item.pick}
       data-testid="views.option"
@@ -73,6 +71,7 @@ export function ViewsBar({
   active,
   onApply,
   onActive,
+  orderKept = true,
 }: {
   readonly org: string;
   readonly userId: string;
@@ -82,6 +81,8 @@ export function ViewsBar({
   readonly active: string | null;
   readonly onApply: (view: SavedView) => void;
   readonly onActive: (id: string | null) => void;
+  /** The dashboard's order is one a view keeps (false: a list order by consumption, saved as the default order). */
+  readonly orderKept?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -98,18 +99,16 @@ export function ViewsBar({
     if (view === null) onActive(null);
     else onApply(view);
   };
-  const choices = views.map((view): Choice => ({
-    view,
-    text:
-      view.author === userId
-        ? view.shared
-          ? t('ticketing.views.own-shared', { name: view.name })
-          : view.name
-        : t('ticketing.views.shared', { name: view.name }),
-    pressed: view.id === active,
-    disabled: busy,
-    pick: () => pick(view),
-  }));
+  const textOf = (view: SavedView): string =>
+    view.author === userId
+      ? view.shared
+        ? t('ticketing.views.own-shared', { name: view.name })
+        : view.name
+      : t('ticketing.views.shared', { name: view.name });
+  // the applied view is named once, by the line above the picker: the picker offers the others
+  const choices = views
+    .filter((view) => view !== chosen)
+    .map((view): Choice => ({ view, text: textOf(view), disabled: busy, pick: () => pick(view) }));
   const [code, setCode] = useState<string | null>(null);
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -131,7 +130,7 @@ export function ViewsBar({
   const submitName = async (form: Naming) => {
     const done = await run(async () => {
       if (form.kind === 'rename') {
-        await changeView(app.tasks, org, chosen!.id, (view) => ({ ...view, name: form.name }));
+        await patchView(app.tasks, org, chosen!.id, { name: form.name });
       } else {
         onActive(await saveView(app.tasks, org, { ...current, name: form.name, shared: form.shared }));
       }
@@ -145,11 +144,17 @@ export function ViewsBar({
           <span id={`${id}-view`} className="text-sm">
             {t('ticketing.views.label')}
           </span>
-          {/* the applied view named outside the Picker: it may not be listed there (beyond the first PICKER_LIMIT, or
-              left out by a search), and Save, Rename, Share and Delete act on it */}
+          {/* the applied view, named once and outside the Picker (which offers the other views): Save, Rename, Share
+              and Delete act on it */}
           {chosen !== null && (
-            <p className="text-sm font-medium" data-testid="views.applied">
-              {t('ticketing.views.applied', { name: chosen.name })}
+            <p className="text-sm font-medium" aria-current="true" data-testid="views.applied" data-view={chosen.id}>
+              {t('ticketing.views.applied', { name: textOf(chosen) })}
+            </p>
+          )}
+          {/* a list order a view cannot keep (by consumption): saved with the default order, said once */}
+          {!orderKept && (
+            <p className="text-xs text-gray-700" data-testid="views.order-not-kept">
+              {t('ticketing.views.order-not-kept')}
             </p>
           )}
           {/* the saved views as the shared searchable Picker (at most PICKER_LIMIT at a time, ADR-086 section 1) */}
@@ -223,7 +228,7 @@ export function ViewsBar({
               disabled={blocked}
               onClick={() => {
                 const shared = !chosen.shared;
-                void run(() => changeView(app.tasks, org, chosen.id, (view) => ({ ...view, shared })));
+                void run(() => patchView(app.tasks, org, chosen.id, { shared }));
               }}
               data-testid="views.share"
               data-shared={chosen.shared}

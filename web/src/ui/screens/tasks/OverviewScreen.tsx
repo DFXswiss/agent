@@ -21,7 +21,15 @@ import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
-import { DEFAULT_CONFIG, fieldOf, HUB_COLUMNS, hubOrder, type TableConfig } from '../../../core/tasks/table';
+import {
+  type ColumnFilter,
+  DEFAULT_CONFIG,
+  fieldOf,
+  HUB_COLUMNS,
+  hubOrder,
+  isColumn,
+  type TableConfig,
+} from '../../../core/tasks/table';
 import { RANGE_COLUMNS, type SavedView, type ViewBody, VIEW_MODES, type ViewMode } from '../../../core/tasks/views';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -45,7 +53,7 @@ import { useFieldDefs, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
 import { LabelsDialog } from './LabelsDialog';
 import { labelFilters, TableView } from './TableView';
-import { ViewsBar } from './ViewsBar';
+import { useViews, ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
@@ -92,6 +100,61 @@ function SituationFilter({
   );
 }
 
+/** The browser filters of the table the list applies as well (list mode), each named, with a button to clear it. */
+function ActiveFilters({
+  filters,
+  name,
+  onClear,
+}: {
+  readonly filters: readonly ColumnFilter[];
+  readonly name: (column: string) => string;
+  readonly onClear: (filter: ColumnFilter) => void;
+}) {
+  const { t } = useI18n();
+  if (filters.length === 0) return null;
+  const value = (filter: ColumnFilter): string => {
+    switch (filter.kind) {
+      case 'text':
+        return `“${filter.text.trim()}”`;
+      case 'options':
+        return t('ticketing.table.chosen', { count: filter.values.length });
+      case 'range':
+        return t('ticketing.filters.range', { min: filter.min.trim() || '…', max: filter.max.trim() || '…' });
+      default:
+        return t(filter.value === 'empty' ? 'ticketing.value.empty' : `ticketing.bool.${filter.value}`);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="tasks.active-filters">
+      <span className="text-gray-700">{t('ticketing.filters.active')}</span>
+      {/* at most one filter per column of the table: the built-ins and the fields of one topic (at most 50) */}
+      <ul className="flex flex-wrap gap-2">
+        {filters.map((filter) => (
+          <li
+            key={filter.column}
+            className="flex items-center gap-1 rounded border border-gray-300 pl-2"
+            data-testid="tasks.active-filters.item"
+            data-column={filter.column}
+          >
+            <span>
+              {name(filter.column)}: {value(filter)}
+            </span>
+            <button
+              type="button"
+              className="min-h-11 min-w-11 underline"
+              aria-label={t('ticketing.filters.clear-named', { name: name(filter.column) })}
+              onClick={() => onClear(filter)}
+              data-testid="tasks.active-filters.clear"
+            >
+              {t('ticketing.filters.clear')}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function OverviewScreen() {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
@@ -125,7 +188,18 @@ export function OverviewScreen() {
   const [labels, setLabels] = useState<readonly string[]>([]);
   const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
   const [grouping, setGrouping] = useState<Grouping>(NO_GROUPING);
-  const [activeView, setActiveView] = useState<string | null>(null);
+  // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
+  const activeView = params.get('view');
+  const setActiveView = (id: string | null) => {
+    // "No saved view": the next view in the address (also the same one, going back) is applied anew
+    if (id === null) setAppliedId(null);
+    if (id === activeView) return;
+    const changed = new URLSearchParams(params);
+    if (id === null) changed.delete('view');
+    else changed.set('view', id);
+    setParams(changed);
+  };
+  const [appliedId, setAppliedId] = useState<string | null>(null);
   const [dialog, setDialog] = useState(false);
   const labelsBy = useLabelsOf(all);
   const topicsBy = useTopicsOf(all);
@@ -151,13 +225,11 @@ export function OverviewScreen() {
   // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   const key = hubKey(filter, tickets, listOrder);
-  // the list applies the labels, the filters of custom fields and the title filter as well (a view's `fields` and
-  // `title`, ADR-455 section 6)
+  // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
+  // ranges of number, creation and last activity, the workgroup), as a view keeps them (ADR-455 section 6); the list
+  // shows them with a button to clear each (`ActiveFilters`)
   const listFilters = useMemo(
-    () => [
-      ...labelFilters(labels),
-      ...table.filters.filter((item) => fieldOf(item.column) !== null || item.column === 'title'),
-    ],
+    () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
     [labels, table.filters],
   );
   const loaded = useTaskCounts(listOrgs, key, picked, wgs);
@@ -175,6 +247,49 @@ export function OverviewScreen() {
           name: groupName,
           onToggle: (item) => setGrouping({ ...grouping, collapsed: toggleCollapsed(grouping.collapsed, item) }),
         };
+  // a saved view's settings applied: its filters, mode, columns, order and grouping (ADR-455 section 6)
+  const applySettings = (view: SavedView) => {
+    const chosenFilters = view.filters;
+    setAppliedId(view.id);
+    setMode(view.mode);
+    // every organization and workgroup of the view (a view may name several)
+    setChosenOrgs(chosenFilters.orgs);
+    setChosen(chosenFilters.workgroups);
+    setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
+    setTickets({
+      overview: chosenFilters.overview,
+      status: chosenFilters.status,
+      urgency: chosenFilters.urgency,
+      assignee: chosenFilters.assignee,
+      topic: chosenFilters.topic,
+      githubOrg: chosenFilters.github_org,
+      githubRepo: chosenFilters.github_repo,
+    });
+    setLabels(chosenFilters.labels);
+    setMine(chosenFilters.mine);
+    setSearch(chosenFilters.search !== '' ? chosenFilters.search : chosenFilters.title);
+    // the list's order: the view's order where the hub has it, else the latest activity
+    setOrder((hubOrder(view.sort) as Order | null) ?? 'activity');
+    setTable({
+      columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
+      sort: view.sort,
+      widths: view.widths,
+      filters: [...chosenFilters.fields, ...chosenFilters.ranges],
+      titles: view.titles,
+      notUnique: chosenFilters.notUnique,
+    });
+    setGrouping({ by: view.groupBy, collapsed: view.collapsed });
+  };
+  /** A view chosen in the views bar: its settings, and its ID in the address. */
+  const apply = (view: SavedView) => {
+    applySettings(view);
+    setActiveView(view.id);
+  };
+  // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
+  // views are read (state derived during render: the address names a view whose settings are not applied yet)
+  const views = useViews(org, userId);
+  const pending = activeView === null || activeView === appliedId ? null : views.find((item) => item.id === activeView);
+  if (pending !== null && pending !== undefined) applySettings(pending);
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
   const choose = (next: Situation | null) => {
@@ -217,8 +332,6 @@ export function OverviewScreen() {
     setLabels([]);
     setTable({ ...table, filters: [], notUnique: false });
   };
-  // the table's text filter of the title column (a view's `title`)
-  const titleFilter = table.filters.find((item) => item.column === 'title' && item.kind === 'text');
   // the table's filter of the workgroup column is the view's `workgroups` (within the chosen ones, when some are)
   const wgFilter = table.filters.find((item) => item.column === 'workgroup' && item.kind === 'options');
   const viewWgs =
@@ -244,60 +357,37 @@ export function OverviewScreen() {
       fields: table.filters.filter((item) => fieldOf(item.column) !== null),
       ranges: table.filters.filter((item) => RANGE_COLUMNS.has(item.column)),
       mine,
+      // the title search is also the filter of the table's title column (an older view's `title` is read into it)
       search,
-      title: titleFilter?.kind === 'text' ? titleFilter.text : '',
+      title: '',
       notUnique: table.notUnique,
     },
     columns: table.columns,
-    sort: mode === 'table' ? table.sort : { column: order, direction: 'desc' },
+    // a list order that is no column of the contract (`view_column`: an order by consumption) is not kept: the view
+    // takes the default order, and the views bar says so (`orderKept`)
+    sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
     widths: table.widths,
     titles: table.titles,
     // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`
     groupBy: grouping.by,
     collapsed: grouping.collapsed,
   };
-  const apply = (view: SavedView) => {
-    const chosenFilters = view.filters;
-    setActiveView(view.id);
-    setMode(view.mode);
-    // every organization and workgroup of the view (a view may name several)
-    setChosenOrgs(chosenFilters.orgs);
-    setChosen(chosenFilters.workgroups);
-    setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
-    setTickets({
-      overview: chosenFilters.overview,
-      status: chosenFilters.status,
-      urgency: chosenFilters.urgency,
-      assignee: chosenFilters.assignee,
-      topic: chosenFilters.topic,
-      githubOrg: chosenFilters.github_org,
-      githubRepo: chosenFilters.github_repo,
-    });
-    setLabels(chosenFilters.labels);
-    setMine(chosenFilters.mine);
-    setSearch(chosenFilters.search);
-    // the list's order: the view's order where the hub has it, else the latest activity
-    setOrder((hubOrder(view.sort) as Order | null) ?? 'activity');
-    setTable({
-      columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
-      sort: view.sort,
-      widths: view.widths,
-      filters: [
-        ...chosenFilters.fields,
-        ...chosenFilters.ranges,
-        ...(chosenFilters.title === '' ? [] : [{ column: 'title', kind: 'text' as const, text: chosenFilters.title }]),
-      ],
-      titles: view.titles,
-      notUnique: chosenFilters.notUnique,
-    });
-    setGrouping({ by: view.groupBy, collapsed: view.collapsed });
-  };
   const labelOptions = [...labelsBy.values()].flat().filter((item) => !item.archived);
   // the table shows the filters of status, urgency, person, topic and labels in the header of their shown column: the
   // same filter is not offered twice above it
   const inHeader: ReadonlySet<string> =
     mode === 'table'
-      ? new Set(table.columns.filter((column) => HUB_COLUMNS.has(column) || column === 'labels'))
+      ? new Set(
+          table.columns.flatMap((column) =>
+            HUB_COLUMNS.has(column) || column === 'labels' || column === 'title'
+              ? [column]
+              : column === 'github_org'
+                ? ['githubOrg']
+                : column === 'github_repo'
+                  ? ['githubRepo']
+                  : [],
+          ),
+        )
       : NO_COLUMNS;
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
@@ -370,20 +460,23 @@ export function OverviewScreen() {
       <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
         <SituationFilter value={null} onChange={choose} />
-        <div className="flex w-full flex-col gap-1 sm:w-auto">
-          <label htmlFor={searchId} className="text-sm">
-            {t('tasks.search.label')}
-          </label>
-          <input
-            id={searchId}
-            type="search"
-            className="min-h-11 rounded border border-gray-300 px-2"
-            value={search}
-            placeholder={t('tasks.search.placeholder')}
-            onChange={(event) => setSearch(event.target.value)}
-            data-testid="tasks.search"
-          />
-        </div>
+        {/* the table's title column filters the titles itself: one control per job */}
+        {!inHeader.has('title') && (
+          <div className="flex w-full flex-col gap-1 sm:w-auto">
+            <label htmlFor={searchId} className="text-sm">
+              {t('tasks.search.label')}
+            </label>
+            <input
+              id={searchId}
+              type="search"
+              className="min-h-11 rounded border border-gray-300 px-2"
+              value={search}
+              placeholder={t('tasks.search.placeholder')}
+              onChange={(event) => setSearch(event.target.value)}
+              data-testid="tasks.search"
+            />
+          </div>
+        )}
         <StateFilter value={filter} onChange={setFilter} />
         {several && (
           <div className={FIELD}>
@@ -505,6 +598,7 @@ export function OverviewScreen() {
           active={activeView}
           onApply={apply}
           onActive={setActiveView}
+          orderKept={mode === 'table' || isColumn(order)}
         />
         {!dialog && (
           <button
@@ -518,6 +612,17 @@ export function OverviewScreen() {
         )}
       </div>
       {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
+      {mode === 'list' && (
+        <ActiveFilters
+          filters={table.filters.filter((item) => !HUB_COLUMNS.has(item.column))}
+          name={(column) => {
+            const field = fieldOf(column);
+            if (field === null) return t(`ticketing.column.${column}`);
+            return fields.find((def) => def.id === field)?.name ?? t('ticketing.field.unknown');
+          }}
+          onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
+        />
+      )}
       {mode === 'list' ? (
         <TaskTable
           org={org}
@@ -543,6 +648,7 @@ export function OverviewScreen() {
           listKey={key}
           mine={mine ? userId : null}
           search={search}
+          onSearch={setSearch}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
           labelFilter={labels}

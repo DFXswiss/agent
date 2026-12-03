@@ -769,23 +769,32 @@ the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" 
 and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
 someone else). A view of another member is never changed: an event of another author on its `ref` is ignored (an
 agent of the owner writes for the owner). The views are the shared searchable picker (`views.option`, "No saved view" first; at
-most 20 at a time, a search narrows them, ADR-086); the applied one is marked (`aria-pressed`). Whenever a view is applied, a line above the picker names it ("Applied view:"
-and its name, `views.applied`), also when the picker does not list it (beyond the first 20, or left out by a search), so it
-is always clear which view "Save view", "Rename", "Share" and "Delete" act on. While an own view is applied, its newest `view.profile` is read from the hub
+most 20 at a time, a search narrows them, ADR-086). Whenever a view is applied, one line above the picker names it
+("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
+its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on. The
+applied view stands in the address (`?view=<id>`): going back, forward or reloading applies it again once the views
+are read. While an own view is applied, its newest `view.profile` is read from the hub
 (`GET /v1/scopes/{org}/events?kinds=view.profile`, newest first until its `ref` is met or the start is reached; "Reading
 the newest version …", `views.loading`), and every change reads it again and is built on that newest version – never
 on the bounded pull; nothing is written while it is unknown (a failed read says "The newest version could not be
-read: …", `views.load-error`). The body is `body_view_profile` of
+read: …", `views.load-error`). Its owner is the author of the first event of its `ref`, so a change first reads every
+event of that `ref` to the start (`&ref=<id>`); "Rename" and "Share" change only the name or the flag of the stored
+body and a new version starts from the stored body as well, so keys a newer client wrote stay. An order by consumption
+(tokens, value, core time, memory, runtime, equivalent) is no column of the hub: a view keeps no such order – it is
+saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
 workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
-and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search, the table's
-title filter `title`, its ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
+and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search `search` (also the
+table's title filter; an older view's `title` is read as it), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
 unique" `not_unique: true`), the column keys of `view_column`, their display names
 (`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
 when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;
 `collapsed`: at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others
-left out); the table's text filters of organisation and repository are no part of a view. The list applies a view's
-filters of custom fields as the table does. A view's grouping is saved again as it is stored, also while it does not
+left out). The list applies every
+browser filter of a view as the table does (custom fields, number, created and activity) and names each active one
+above the rows with a button to clear it (`tasks.active-filters`). In the table the title, GitHub organisation and
+repository filters stand in their column headers and are the view's `search`, `github_org` and `github_repo`; the
+inputs above the table are hidden while those columns are shown, so each filter has one control. A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
