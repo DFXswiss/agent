@@ -39,12 +39,13 @@ several strings) or the shape of a statement in any case anywhere in it (`select
 <name> set`, `delete from`, `returning`, `copy ... from stdin`, `table <name>`); prose is no SQL."""
 INSERT_RE = re.compile(
     rf"\bINSERT\s+INTO\s+{NAME}(?:\s+AS\s+\w+(?!\w))?\s*"
-    r"(?=(?:VALUES|SELECT|WITH|TABLE|OVERRIDING)\b|\(\s*(?:SELECT|WITH|VALUES|TABLE)\b)",
+    rf"(?=(?:VALUES|SELECT|WITH|OVERRIDING)\b|TABLE\s+{NAME}\s*(?:$|[;)])|\(\s*(?:SELECT|WITH|VALUES|TABLE)\b|$)",
     re.IGNORECASE,
 )
 """An `INSERT INTO <table> [AS <alias>]` whose values follow the table directly (`VALUES`, a query, also in
-parentheses, `OVERRIDING`) instead of a column list; `DEFAULT VALUES` names no column, and prose ("insert into the
-list") has no values after the name."""
+parentheses, `OVERRIDING`, the statement `TABLE <name>`) or come in another string (the string ends after the table)
+instead of a column list; `DEFAULT VALUES` names no column, and prose ("insert into the list", "insert into the table
+are signed") has no values after the name."""
 LIST_RE = re.compile(r"\b(?:SELECT(?:\s+DISTINCT(?:\s+ON\s*\([^)]*\))?)?|RETURNING)\s+", re.IGNORECASE)
 """Where a list of columns starts."""
 STAR_RE = re.compile(r"(?:(?:\w+|\"[^\"]+\")\.)?\*")
@@ -192,6 +193,9 @@ def test_every_allowed_select_star_is_still_there_and_examined() -> None:
         ("we copy the table and add it to the list", False),  # prose: no SQL
         ("we copy the table and insert into the list", False),  # prose with the shape of an INSERT, no values
         ("could not insert into the outbox", False),
+        ("rows we insert into the table are signed", False),
+        ("INSERT INTO hub.t", True),  # its values come in another string
+        ("INSERT INTO hub.t AS o ", True),
         ("INSERT INTO hub.t OVERRIDING SYSTEM VALUE VALUES (1)", True),
         ("INSERT INTO hub.t TABLE hub.s", True),
         ("Table rules: the rows a report selects from the table", False),
