@@ -78,6 +78,9 @@ runner's ``restore.note`` (or ``CONTINUED_SENTENCE``) and every current fact lin
 conversation keeps what it knows and gets ``RESUMED_SENTENCE`` with the changed lines only when a fact changed. The
 organization's skills (ADR-433 section 4) are told the same way: the meta file keeps the digest of the skills block
 the conversation knows (``skills``), and a start whose block differs puts it into the notice (``notice.skills``).
+Claude Code adds at most 10 000 characters of a hook's context to the conversation, so the notice only announces the
+block and ``take_notice`` hands it over in pieces on the following decorated answers (``skills_parts``, cleared by
+every new start); the block becomes known with its last piece.
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
 decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
 atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
@@ -883,12 +886,14 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str) -> str | None:
-        """The pending session notice (see the module docstring), handed out once; its facts become known."""
+        """The pending session notice (see the module docstring), handed out once; its facts become known. A changed
+        skills block follows in pieces, one per later call (``skills_parts``, ``harness.skills_part``); it becomes
+        known with its last piece."""
         with self._lock:
             meta = self._meta(session_id)
             pending = meta.get("notice")
             if not isinstance(pending, dict):
-                return None
+                return self._next_skills_part(session_id, meta)
             current = _lines(pending.get("facts")) or []
             told = pending.get("skills")
             told = told if isinstance(told, str) else None
@@ -896,9 +901,34 @@ class SessionManager:
             del meta["notice"]
             meta["facts"] = current
             if told is not None:
-                meta["skills"] = _digest(told)
+                meta.pop("skills_parts", None)
+                parts = harness.skills_parts(told) if told else []
+                if parts:
+                    meta["skills_parts"] = {"parts": parts, "total": len(parts), "digest": _digest(told)}
+                else:
+                    meta["skills"] = _digest(told)
             self._write_meta(session_id, meta)
             return text
+
+    def _next_skills_part(self, session_id: str, meta: dict[str, Any]) -> str | None:
+        """The next piece of a skills block being handed over (``take_notice``); None when there is none."""
+        queue = meta.get("skills_parts")
+        parts = _lines(queue.get("parts")) if isinstance(queue, dict) else None
+        total, digest = (queue.get("total"), queue.get("digest")) if isinstance(queue, dict) else (None, None)
+        if not parts or not isinstance(total, int) or not isinstance(digest, str):
+            if queue is not None:
+                del meta["skills_parts"]
+                self._write_meta(session_id, meta)
+            return None
+        part = parts.pop(0)
+        text = harness.skills_part(part, total - len(parts), total)
+        if parts:
+            meta["skills_parts"] = {"parts": parts, "total": total, "digest": digest}
+        else:
+            del meta["skills_parts"]
+            meta["skills"] = digest
+        self._write_meta(session_id, meta)
+        return text
 
     # -- end of the agent ---------------------------------------------------------------------------------
 

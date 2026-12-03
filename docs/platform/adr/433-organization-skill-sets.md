@@ -90,11 +90,16 @@ organization the team's skills, the same for everybody, pinned and visible.
      starts a block of the platform. Claude Code keeps the system prompt of a conversation on `--resume`, so a resumed
      or restored conversation would keep the skills of its first start; the guest therefore records which block the
      conversation knows (a digest in the session's meta file) and, when the block of this start differs, or what a
-     restored conversation knows is unknown, hands the block over in the session notice of the resume
-     (`sessions.notice_keys`, `harness.notice`; or a sentence that no skills apply any more). The chat and the audit
-     row of a start therefore name the set the model works with, and a skill an admin removed or changed never stays
-     active in a resumed conversation. The 56 Ki characters of the block leave room for it in the notice
-     (131 072 characters) next to the largest facts and restore note. Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
+     restored conversation knows is unknown, announces it in the session notice of the resume and hands it over
+     in pieces of at most 9 000 characters on the following hook answers, since Claude Code (2.1.89 and later) adds
+     at most 10 000 characters of a hook's context to the conversation (`sessions.notice_keys`, `take_notice`,
+     `harness.skills_parts`; for no skills a sentence that none apply any more). The block counts as known only after
+     its last piece. The chat and the audit row of a start therefore name the set the model works with, and a skill
+     an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
+     handed over in notices replaces the one of the instructions. The 56 Ki characters of the block bound what every
+     conversation carries in its system prompt (at most 7 pieces on a resume). After an automatic compaction of a
+     resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
+     earlier block - a remaining limit of the harness text until follow-up 7 (below). Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
      ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
      model needs in `SKILL.md`. Options weighed: opening the `Skill` tool and a read rule for the skills directory
      (more of the original skill semantics, but a change of the sandbox of every session and of ATK-07), or the
@@ -194,7 +199,7 @@ block can shrink to the names and descriptions.
   installed as directories, so a later change can switch to Claude Code's own loading without a new delivery.
 - **Opening the `Skill` tool and a read rule for `$CLAUDE_CONFIG_DIR/skills/`.** Deferred, not chosen: it changes the
   execution ban of every session (managed settings, `--disallowedTools`, ATK-07) and needs its own security review;
-  it is follow-up 7 below.
+  it is follow-up 7 above.
 - **A fetch by the guest or the session itself.** Rejected: the session would need a GitHub token in the VM and could
   change what it reads; the runner reads with the owner's connection outside the sandbox.
 - **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-52: the team's

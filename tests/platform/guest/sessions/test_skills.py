@@ -94,13 +94,33 @@ def test_a_resumed_conversation_is_told_changed_and_removed_skills(manager: sess
         return manager.take_notice(SESSION)
 
     assert resume([skill()]) is None
-    other = [skill(files={"SKILL.md": b"---\nname: review-rules\ndescription: New.\n---\n"})]
+    # a changed set: announced, then handed over in pieces on the next answers, known after the last one
+    big = b"---\nname: review-rules\ndescription: New.\n---\n" + b"\n".join([b"r" * 99] * 120)
+    other = [skill(files={"SKILL.md": big})]
+    block = skills.block(skills.check(other))
+    parts = harness.skills_parts(block)
+    assert len(parts) == 2
     told = resume(other)
-    assert told is not None
-    assert told.endswith(harness.SKILLS_CHANGED_SENTENCE + "\n\n" + skills.block(skills.check(other)))
-    assert told.startswith(harness.NOTICE_PREFIX + sessions.RESUMED_SENTENCE)
+    assert told == (
+        f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.SKILLS_CHANGED_SENTENCE.format(parts=2)}"
+    )
+    assert manager.take_notice(SESSION) == harness.skills_part(parts[0], 1, 2)
+    assert manager._meta(SESSION)["skills"] != sessions._digest(block)  # not known before the last piece
+    assert manager.take_notice(SESSION) == harness.skills_part(parts[1], 2, 2)
+    assert manager._meta(SESSION)["skills"] == sessions._digest(block)
+    assert manager.take_notice(SESSION) is None
     assert resume(other) is None
+    # a resume while pieces are still pending starts the hand-over again
+    told = resume([skill()])
+    assert told is not None
+    assert "skills_parts" in manager._meta(SESSION)
+    assert resume([skill()]) == told
     assert resume(None) == f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.NO_SKILLS_SENTENCE}"
+    # a damaged queue of pieces is dropped
+    meta = manager._meta(SESSION)
+    manager._write_meta(SESSION, {**meta, "skills_parts": {"parts": ["x"], "total": "1", "digest": None}})
+    assert manager.take_notice(SESSION) is None
+    assert "skills_parts" not in manager._meta(SESSION)
 
 
 def test_the_largest_request_with_the_largest_skill_set_fits_the_create_route() -> None:

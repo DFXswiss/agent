@@ -57,8 +57,11 @@ Interface:
   left out)
 * ``notice(sentences, current, known, skills=None) -> str`` - the session notice: ``NOTICE_PREFIX``, the sentences,
   the lines of ``current`` that are not in ``known`` (all of them when ``known`` is None: the conversation's facts
-  are unknown) and, with ``skills``, the organization's skills that replace those the conversation knows
+  are unknown) and, with ``skills``, the announcement of the organization's skills that replace those the
+  conversation knows
 * ``skills_block(skills) -> list[str]`` - block 6a as lines
+* ``skills_parts(block) -> list[str]``, ``skills_part(part, number, total) -> str`` - a skills block in notice-sized
+  pieces, and the notice of one piece
 """
 
 from __future__ import annotations
@@ -85,12 +88,16 @@ SKILLS_HEADING = "# Organization skills"
 """The heading of block 6a (ADR-433 section 4); the section "Organization skills" of ``RULES.md`` says how the session
 treats it."""
 SKILLS_CHANGED_SENTENCE = (
-    "The organization's skills of this session differ from those in your instructions: the block"
-    f" `{SKILLS_HEADING}` below replaces the earlier one."
+    "The organization's skills of this session differ from those in your instructions: the next {parts} session"
+    f" notice(s) hand over the `{SKILLS_HEADING}` block that replaces the earlier one."
 )
 NO_SKILLS_SENTENCE = (
     f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
 )
+SKILLS_PART_SENTENCE = "Organization skills, part {number} of {total} of the block that replaces the earlier one:"
+SKILLS_PART_CHARS = 9000
+"""A piece of a skills block in one session notice: Claude Code (2.1.89 and later) adds at most 10 000 characters of a
+hook's ``additionalContext`` to the conversation, so the block goes in pieces (ADR-433 section 4, review 2 of #433)."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
@@ -341,14 +348,44 @@ def notice(
 ) -> str:
     """The session notice (see the module docstring); every line of ``current`` when ``known`` is None. ``skills``
     (ADR-433 section 4): the organization's skills of this start when they differ from those the conversation knows -
-    the block (``skills_block``) that replaces the earlier one, or ``""`` for none."""
+    the block (``skills_block``) that replaces the earlier one, or ``""`` for none. The notice only announces the
+    block; its pieces (``skills_parts``) follow in the next notices (``skills_part``), each within Claude Code's limit
+    of a hook's context."""
     changed = [line for line in current if known is None or line not in known]
     text = NOTICE_PREFIX + " ".join(sentences or [CHANGED_SENTENCE])
     if changed:
         text += "\n\n" + "\n".join([FACTS_HEADING, *changed])
     if skills is not None:
-        text += "\n\n" + (SKILLS_CHANGED_SENTENCE + "\n\n" + skills if skills else NO_SKILLS_SENTENCE)
+        announced = SKILLS_CHANGED_SENTENCE.format(parts=len(skills_parts(skills))) if skills else NO_SKILLS_SENTENCE
+        text += "\n\n" + announced
     return text
+
+
+def skills_parts(block: str) -> list[str]:
+    """``block`` in pieces of at most ``SKILLS_PART_CHARS`` characters, cut at line ends (a longer line is cut
+    within); the pieces joined by line ends are the block again when no line is longer."""
+    parts: list[str] = []
+    current: str | None = None
+    for line in block.split("\n"):
+        while len(line) > SKILLS_PART_CHARS:
+            if current is not None:
+                parts.append(current)
+                current = None
+            parts.append(line[:SKILLS_PART_CHARS])
+            line = line[SKILLS_PART_CHARS:]
+        joined = line if current is None else current + "\n" + line
+        if current is not None and len(joined) > SKILLS_PART_CHARS:
+            parts.append(current)
+            joined = line
+        current = joined
+    if current is not None:
+        parts.append(current)
+    return parts
+
+
+def skills_part(part: str, number: int, total: int) -> str:
+    """The session notice that hands over piece ``number`` of ``total`` of a skills block (``notice``)."""
+    return f"{NOTICE_PREFIX}{SKILLS_PART_SENTENCE.format(number=number, total=total)}\n\n{part}"
 
 
 def context_markdown(

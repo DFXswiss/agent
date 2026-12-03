@@ -124,14 +124,29 @@ describe('the section', () => {
         rows: [
           row({ outcome: 'loaded', sha: 'c'.repeat(40), skills: 2 }),
           row({ outcome: 'failed', error: 'symlink' }),
+          row({ outcome: 'loaded' }),
+          row({}),
         ],
       }),
     });
     page(t);
     const shown = await screen.findAllByTestId('skills.recent.row');
-    expect(shown.map((item) => item.getAttribute('data-outcome'))).toEqual(['loaded', 'failed']);
+    expect(shown.map((item) => item.getAttribute('data-outcome'))).toEqual(['loaded', 'failed', 'loaded', '']);
     expect(shown[0]).toHaveTextContent(`2 skills of commit ${'c'.repeat(12)}`);
     expect(shown[1]).toHaveTextContent('failed (symlink)');
+    // a row without commit, count, outcome or error still says what it can
+    expect(shown[2]).toHaveTextContent('0 skills of commit');
+    expect(shown[3]).toHaveTextContent('failed ()');
+  });
+
+  it('still shows the section when the sources cannot be read', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    page(t);
+    expect(await screen.findByTestId('skills.org-source')).toHaveTextContent('No source');
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.org}/events`).length).toBeGreaterThan(0));
   });
 
   it('names a failed read of the starts and an empty list', async () => {

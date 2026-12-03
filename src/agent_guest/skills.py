@@ -25,8 +25,8 @@ would refuse fails the start `skills_unavailable` with the admins told, never `s
 `texts` gives the `SKILL.md` of every skill for the harness (block "Organization skills" of `harness.py`): the
 sandbox denies the `Skill` tool and every read below the session's home (ADR-008), so the installed files are for
 Claude Code's own skill loading and the harness text is what the model reads. A resumed or restored conversation gets
-the block of its start through the session notice when it differs from the one it knows (`sessions.notice_keys`);
-`MAX_BLOCK_CHARS` leaves room for it there next to the largest facts and sentences (`NOTICE_ROOM`).
+the block of its start through session notices when it differs from the one it knows (`sessions.notice_keys`,
+`take_notice`: announced, then handed over in pieces within Claude Code's limit of a hook's context).
 """
 
 from __future__ import annotations
@@ -45,9 +45,8 @@ from agent_guest import harness, policy
 MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
 MAX_BLOCK_CHARS = 56 * 1024
-"""The harness block of a set: it fits the session notice (131072 characters) next to a restore note (4096), the fact
-lines of the largest context (65536 and the session block) and the sentences (`NOTICE_ROOM`)."""
-NOTICE_ROOM = 131072 - MAX_BLOCK_CHARS
+"""The harness block of a set: it is in the system prompt of every conversation of the organization (about 14 000
+tokens at most), and a resumed conversation gets it in at most 7 notice pieces (`harness.SKILLS_PART_CHARS`)."""
 SKILL_FILE = "SKILL.md"
 DIRECTORY = "skills"
 DIR_MODE = 0o755

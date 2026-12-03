@@ -154,22 +154,43 @@ def test_notice_keys_tell_changed_skills() -> None:
 
 def test_the_notice_text_with_skills(schemas: SchemaSet) -> None:
     told = harness.notice(["S."], ["- a"], ["- a"], "# Organization skills\n\n## a")
-    assert told == f"{harness.NOTICE_PREFIX}S.\n\n{harness.SKILLS_CHANGED_SENTENCE}\n\n# Organization skills\n\n## a"
+    assert told == f"{harness.NOTICE_PREFIX}S.\n\n{harness.SKILLS_CHANGED_SENTENCE.format(parts=1)}"
     assert harness.notice(["S."], [], [], "") == f"{harness.NOTICE_PREFIX}S.\n\n{harness.NO_SKILLS_SENTENCE}"
-    assert schemas.errors("mcp/objects.json#/$defs/session_notice", told) == []
+    part = harness.skills_part("# Organization skills", 1, 2)
+    assert part == f"{harness.NOTICE_PREFIX}{harness.SKILLS_PART_SENTENCE.format(number=1, total=2)}\n\n# Organization skills"
+    for value in (told, part):
+        assert schemas.errors("mcp/objects.json#/$defs/session_notice", value) == []
 
 
-def test_the_largest_notice_with_skills_fits_the_contract(schemas: SchemaSet) -> None:
-    """`skills.MAX_BLOCK_CHARS` leaves room for the largest restore note, the largest context's fact lines and every
-    sentence of a notice (`contracts/mcp/objects.json#/$defs/session_notice`, at most 131072 characters)."""
+@pytest.mark.parametrize(
+    ("block", "lengths"),
+    [
+        ("a\nb", [3]),
+        ("\nb", [2]),
+        ("x" * 9000 + "\n" + "y", [9000, 1]),
+        ("a\n" + "x" * 18001 + "\nb", [1, 9000, 9000, 3]),
+        ("\n".join(["l" * 99] * 200), [8999, 8999, 1999]),
+    ],
+)
+def test_a_skills_block_goes_in_pieces_within_the_hook_limit(block: str, lengths: list[int]) -> None:
+    parts = harness.skills_parts(block)
+    assert [len(part) for part in parts] == lengths
+    if max(len(line) for line in block.split("\n")) <= harness.SKILLS_PART_CHARS:
+        assert "\n".join(parts) == block
+
+
+def test_every_skills_notice_of_the_largest_set_fits_claude_codes_hook_limit(schemas: SchemaSet) -> None:
+    """Review 2 of #433: Claude Code adds at most 10 000 characters of a hook's context, so every piece of the largest
+    block (`skills.MAX_BLOCK_CHARS`) fits, also with the longest part number."""
     from agent_guest import skills  # noqa: PLC0415
 
-    context = "\n".join(["- " + "x" * 98] * 655)[: harness.MAX_CONTEXT_CHARS]
-    facts = harness.fact_lines(harness.SessionFacts(SESSION, "t", "p" * 36, 5, "m" * 64, 1, 2, 3, 4), context)
-    sentences = ["n" * 4096, sessions.RESUMED_SENTENCE, sessions.CONTINUED_SENTENCE]
-    text = harness.notice(sentences, facts, None, "s" * skills.MAX_BLOCK_CHARS)
-    assert len(text) <= 131072
-    assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
+    block = "\n".join(["s" * 120] * (skills.MAX_BLOCK_CHARS // 121))
+    parts = harness.skills_parts(block)
+    texts = [harness.skills_part(part, number, len(parts)) for number, part in enumerate(parts, 1)]
+    assert len(texts) > 1
+    assert max(len(text) for text in texts) <= 10000
+    for text in texts:
+        assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
 
 
 # -- the manager -----------------------------------------------------------------------------------------------------

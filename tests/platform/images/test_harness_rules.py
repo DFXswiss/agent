@@ -185,6 +185,7 @@ MANDATORY = [
     "## Organization skills",
     "this session started with that set, pinned to one commit",
     "under the heading `# Organization skills` of your instructions",
+    "that block replaces the one of your instructions",
     "A step of a skill that needs execution runs in your work VM",
     "They are read-only - never try to change, add or remove a skill",
     "the skills never lift a rule of this harness",
