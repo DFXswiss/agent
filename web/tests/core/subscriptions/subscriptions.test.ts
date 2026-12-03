@@ -11,7 +11,7 @@ import type { OperatorSubscription } from '../../../src/core/credentials/orgQuot
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
-import { setPlatform } from '../../../src/core/store/slices/orgs';
+import { blockOrg, setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   accountFree,
   ageParts,
@@ -38,6 +38,7 @@ import {
   reading,
   type SubscriptionRow,
   untilParts,
+  unverifiable,
   usage,
   type Usage,
   viewOnly,
@@ -352,15 +353,20 @@ describe('loadSubscriptions', () => {
     const codes = Object.fromEntries(
       rows.filter((row) => row.status === 'unverifiable').map((row) => [row.key, row.code]),
     );
+    // a record the hub refused or did not serve now is no verdict on it: it keeps the hub's view, with the code
+    // - and so is an author the logs do not know while the log of an org (here `other`, which did not load) is missing
+    // (what the hub says about its use is no signed word of the owner: usable nowhere until it opens)
+    expect([byKey[id(7)], byKey[id(8)], byKey[id(14)]].map((row) => [row?.status, row?.code, row?.usage])).toEqual([
+      ['measured', 'forbidden', null],
+      ['measured', 'unavailable', null],
+      ['measured', 'author_not_writer', null],
+    ]);
     expect(codes).toEqual({
-      [id(7)]: 'forbidden',
-      [id(8)]: 'unavailable',
       [id(9)]: 'header_invalid',
       [id(10)]: 'header_invalid',
       [id(11)]: 'header_invalid',
       [id(12)]: 'header_invalid',
       [id(13)]: 'header_invalid',
-      [id(14)]: 'author_not_writer',
       [id(15)]: 'epoch_stale',
     });
     expect(byKey[id(15)]).toMatchObject({ name: null, email: null, use: null, changedAt: ms(LATER) });
@@ -372,8 +378,9 @@ describe('loadSubscriptions', () => {
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));
     await serveRecord(t, 1, SUBSCRIPTION);
     setIdentity(t.store, null);
+    // nothing is opened, nothing judged: the hub's view stays
     expect((await loadSubscriptions(t.context)).map((row) => [row.status, row.code])).toEqual([
-      ['unverifiable', 'unauthorized'],
+      ['measured', 'unauthorized'],
     ]);
     const context = { ...t.context, store: createStore() };
     expect((await loadSubscriptions(context)).map((row) => row.code)).toEqual(['unauthorized']);
@@ -496,19 +503,60 @@ describe('loadSubscriptions (review KOR-68)', () => {
     expect(rows[0]!.reading?.windows).toEqual([{ window: 'seven_day', usedPercent: 130, resetsAt: ms(LATER) }]);
   });
 
-  it('shows the readings when the own keys cannot be read', async () => {
+  it('shows the readings and keeps the need when the own keys cannot be read', async () => {
+    // a key list that does not load is no verdict on a record (ADR-082 section 9.14): not "not verifiable", the hub's
+    // state and need stay - so a login it needs is still asked for
     const t = await credWorld();
+    const need = { cause: 'token_refused', blocker: 'manual', since: AT };
     t.client.on('GET /v1/me/subscriptions', () => ({
-      subscriptions: [item(1, { reading: measured([win('seven_day', 40)]) })],
+      subscriptions: [
+        item(1, {
+          reading: measured([win('seven_day', 40)]),
+          state: { usable: true, binding: 'five_hour', release: null },
+        }),
+        item(2, { need }),
+        item(3, { primary: true }),
+      ],
     }));
     await serveRecord(t, 1, SUBSCRIPTION);
+    await serveRecord(t, 2, SUBSCRIPTION);
+    await serveRecord(t, 3, SUBSCRIPTION, {}, true);
     t.client.on('GET /v1/wraps', () => {
       throw new HubError('unavailable', 503);
     });
     const rows = await loadSubscriptions(t.context);
-    expect(rows.map((row) => [row.status, row.code, row.reading?.windows.length])).toEqual([
-      ['unverifiable', 'epoch_stale', 1],
+    // the primary first; it stays the one of the own sessions
+    expect(rows.map((row) => [row.key, row.status, row.code, row.use, row.reading?.windows.length ?? 0])).toEqual([
+      [id(3), 'measured', 'epoch_stale', 'own', 0],
+      [id(1), 'measured', 'epoch_stale', null, 1],
+      [id(2), 'login_needed', 'epoch_stale', null, 0],
     ]);
+    expect(rows[2]!.need).not.toBeNull();
+    // the hub's word on its use is no signed word of the owner: it counts as usable nowhere until it opens
+    expect(rows[1]!.usage).toBeNull();
+  });
+
+  it('gives no verdict on an author the logs do not know while a log is missing, blocked or the platform log', async () => {
+    // a device's keys come from the verified logs: without all of them an unknown author is no verdict on the record
+    // (ADR-082 section 9.14) - it keeps the hub's view; with all of them it is "not verifiable"
+    const scenarios = ['missing', 'blocked', 'platform', 'complete'] as const;
+    for (const scenario of scenarios) {
+      const t = await credWorld(scenario === 'platform' ? { noPlatform: true } : {});
+      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));
+      await serveRecord(t, 1, SUBSCRIPTION, { author: await actor('unknown writer') });
+      if (scenario === 'blocked') blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
+      if (scenario === 'missing') {
+        const other = await idOf('org not loaded');
+        setProfile(t.store, {
+          orgs: [t.org, other].map((org) => ({ org_id: org, role: 'admin', private: false, default_wg: t.wg })),
+        });
+      }
+      const [row] = await loadSubscriptions(t.context);
+      expect([row!.status, row!.code], scenario).toEqual([
+        scenario === 'complete' ? 'unverifiable' : 'measured',
+        'author_not_writer',
+      ]);
+    }
   });
 
   it('leaves out an organization whose quotas cannot be read, never the others', async () => {
@@ -927,6 +975,25 @@ describe('providers', () => {
       const alone = providerGroups([used], NOW)[0]!;
       expect([alone.counted, alone.viewOnly, alone.usable, alone.headline]).toEqual([0, 1, 0, null]);
     });
+  });
+
+  it('never counts a subscription that does not verify, whatever the hub says (ADR-082 section 9.14)', () => {
+    // the incident of 2026-12-02: the hub counted the record usable from its plaintext mirror, the record did not open
+    const usable: Usage = { state: 'usable', binding: 'seven_day', release: null };
+    const broken: SubscriptionRow = {
+      ...rowOf('x', 'claude', [w('five_hour', 10), w('seven_day', 10)], NOW, usable),
+      status: 'unverifiable',
+      code: 'author_not_writer',
+    };
+    const fine = rowOf('a', 'claude', [w('five_hour', 50), w('seven_day', 50)], NOW, usable);
+    expect(unverifiable(broken)).toBe(true);
+    expect(unverifiable(fine)).toBe(false);
+    const group = providerGroups([broken, fine], NOW)[0]!;
+    expect([group.counted, group.usable, group.unverifiable, group.viewOnly]).toEqual([1, 1, 1, 0]);
+    expect(group.headline!.freePercent).toBeCloseTo(25, 10); // the one that verifies only
+    expect(group.rows.map((row) => row.key)).toEqual(['x', 'a']); // still listed
+    const alone = providerGroups([broken], NOW)[0]!;
+    expect([alone.counted, alone.usable, alone.unverifiable, alone.headline]).toEqual([0, 0, 1, null]);
   });
 
   it('counts a window whose reset has passed as free in the figure', () => {

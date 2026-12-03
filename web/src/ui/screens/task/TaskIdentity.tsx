@@ -3,11 +3,12 @@
 // workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
 // person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
-// that person's own account. Writers of the workgroup may "Change" it – the identities the task may use or
+// that person's own account; a company account whose newest version a replaced or disconnected agent wrote with the
+// line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
 // `403 identity_forbidden` is refused by the hub).
 import { useState } from 'react';
-import { automaticIdentity, setTaskIdentity } from '../../../core/github/identities';
+import { automaticIdentity, setTaskIdentity, type GithubIdentity } from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { AUTOMATIC, IdentityChoice } from '../../composer/IdentityChoice';
 import { useStore } from '../../hooks/useStore';
@@ -43,6 +44,8 @@ export function TaskIdentity({
   });
   const acting = chosen ?? automatic;
   const company = acting !== null && isCompany(identities.identities, acting);
+  // a replaced or disconnected agent wrote it: the devices refuse it, so the task page says so (ADR-082 section 9.14)
+  const refused = acting !== null && isRevokedCompany(identities.identities, acting);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(chosen ?? AUTOMATIC);
   const [busy, setBusy] = useState(false);
@@ -94,6 +97,11 @@ export function TaskIdentity({
           {t('identities.task.company')}
         </p>
       )}
+      {refused && (
+        <p className="text-sm font-semibold text-red-800" role="alert" data-testid="task.identity.unverifiable">
+          {t('identities.company.unverifiable')}
+        </p>
+      )}
       {editing && (
         <div className="flex flex-wrap items-end gap-2">
           <IdentityChoice
@@ -133,4 +141,9 @@ export function TaskIdentity({
 /** The identity is a company record the browser knows. */
 function isCompany(identities: readonly { readonly id: string; readonly status: string }[], id: string): boolean {
   return identities.some((item) => item.id === id && item.status === 'company');
+}
+
+/** The identity is a company record whose newest version a replaced or disconnected agent wrote. */
+function isRevokedCompany(identities: readonly GithubIdentity[], id: string): boolean {
+  return identities.some((item) => item.id === id && item.status === 'company' && item.revokedAuthor === true);
 }

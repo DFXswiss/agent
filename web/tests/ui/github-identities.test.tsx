@@ -20,7 +20,9 @@ import { nav } from '../../src/ui/screens/github-accounts/nav';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { routes as wgRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { GithubSection } from '../../src/ui/settings/sections/github';
-import { TS } from '../core/log/world';
+import { signCert } from '../../src/core/crypto/agent';
+import type { LogFields } from '../../src/core/log/entries';
+import { actor, type Actor, TS } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import type { CredWorld } from '../core/credentials/world';
 import { BODY, company, COMPANY, type IdentityHub, own, OWN, SECOND, sealed, world } from '../core/github/identity-hub';
@@ -37,6 +39,22 @@ async function setup(options: { member?: boolean; private?: boolean } = {}): Pro
   }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   return w;
+}
+
+/** Company record `id` written by an agent a new pairing of the user then replaced, `fine` by its successor (§9.14). */
+async function replacedAuthor(t: CredWorld, hub: IdentityHub, id: string, fine?: string): Promise<void> {
+  const [bot, newer] = [await actor(`company bot ${id}`), await actor(`company bot 2 ${id}`)];
+  const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+    const pub = agent.identity.public();
+    const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+  };
+  t.world.add(bot, newer);
+  await t.world.batch(t.me, [await add(bot, 1)]);
+  await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+  act(() => setLog(t.store, t.org, t.world.log!));
+  company(hub, id, { record: { header: { author: bot.id } } });
+  if (fine !== undefined) company(hub, fine, { record: { header: { author: newer.id } } });
 }
 
 /** Serves the request the flow posts, with responses sealed by the device. */
@@ -158,6 +176,14 @@ describe('own accounts in the settings', () => {
     settings(t);
     const items = await screen.findAllByTestId('github.accounts.item');
     expect(items[1]).toHaveAttribute('data-status', 'unverifiable');
+    // not verifiable, with the error catalog's text of its code (ADR-082 section 9.14)
+    expect(within(items[1]!).getByTestId('github.accounts.login')).toHaveTextContent('An account – not verifiable (');
+    const why = within(items[1]!).getByTestId('github.accounts.unverifiable');
+    const code = why.getAttribute('data-code')!;
+    expect(code).not.toBe('');
+    expect(within(items[1]!).getByTestId('github.accounts.login')).toHaveTextContent(`(${code})`);
+    expect(why.textContent!.length).toBeGreaterThan(0);
+    expect(within(items[0]!).queryByTestId('github.accounts.unverifiable')).toBeNull();
     expect(within(items[1]!).queryByTestId('github.accounts.make-primary')).toBeNull();
     fireEvent.click(within(items[0]!).getByTestId('github.accounts.make-primary'));
     expect(await screen.findByTestId('github.accounts.failed')).toBeVisible();
@@ -242,6 +268,31 @@ describe('company accounts', () => {
     expect(within(item).getByTestId('company-github.default')).toBeVisible();
     expect(screen.queryByTestId('company-github.add')).toBeNull();
     expect(within(item).queryByTestId('company-github.remove')).toBeNull();
+  });
+
+  it('says "not verifiable" for an account a revoked agent wrote and keeps its reconnect (ADR-082 §9.14)', async () => {
+    const { t, hub } = await setup();
+    await replacedAuthor(t, hub, COMPANY, SECOND);
+    companyPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
+    const [refused, fine] = screen.getAllByTestId('company-github.item');
+    expect(within(refused!).getByTestId('company-github.unverifiable')).toHaveTextContent(
+      'Not verifiable (author_not_writer)',
+    );
+    expect(within(refused!).getByTestId('company-github.reconnect')).toBeVisible();
+    expect(within(refused!).queryByTestId('company-github.make-default')).toBeNull(); // never made the default
+    expect(within(fine!).queryByTestId('company-github.unverifiable')).toBeNull();
+    expect(within(fine!).getByTestId('company-github.make-default')).toBeVisible();
+  });
+
+  it('lets an admin clear a default that is not verifiable', async () => {
+    const { t, hub } = await setup();
+    await replacedAuthor(t, hub, COMPANY);
+    hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    await waitFor(() => expect(within(item).getByTestId('company-github.clear-default')).toBeVisible());
+    expect(within(item).getByTestId('company-github.unverifiable')).toBeVisible();
   });
 
   it('connects a company account: the device answers the body, the browser seals it for the devices', async () => {
@@ -530,6 +581,29 @@ describe('workgroup default', () => {
     );
   });
 
+  it('offers no account that is not verifiable and says so for the current default (ADR-082 §9.14)', async () => {
+    const { t, hub } = await setup();
+    await replacedAuthor(t, hub, COMPANY, SECOND);
+    hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
+    t.client.on(`PUT /v1/github-defaults/wg/${t.wg}`, () => {
+      hub.defaults = [];
+      return {};
+    });
+    mount(t, wgRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
+    const select = await screen.findByTestId('wg-settings.github.select');
+    await waitFor(() => expect(select).toHaveValue(COMPANY)); // the current default stays shown
+    expect(screen.getByTestId('wg-settings.github.unverifiable')).toHaveTextContent('Not verifiable');
+    const values = () =>
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.getAttribute('value'));
+    expect(values()).toEqual(['', COMPANY, SECOND]);
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(values()).toEqual(['', SECOND])); // once cleared, it is not offered again
+    expect(screen.queryByTestId('wg-settings.github.unverifiable')).toBeNull();
+  });
+
   it.each([
     [true, 'Company account of'],
     [false, 'No default'],
@@ -622,6 +696,18 @@ describe('the identity of a task', () => {
     fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
     expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
+  });
+
+  it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
+    const { t, hub } = await taskPage({ github_identity: null });
+    expect(await screen.findByTestId('task.identity.own')).toBeVisible();
+    await replacedAuthor(t, hub, COMPANY);
+    hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
+    expect(await screen.findByTestId('task.identity.unverifiable')).toHaveTextContent(
+      'Not verifiable (author_not_writer)',
+    );
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true');
   });
 
   it('names company accounts and accounts the browser cannot name', async () => {

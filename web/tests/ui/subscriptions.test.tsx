@@ -27,7 +27,7 @@ import { receive } from '../../src/core/store/slices/notifications';
 import { notificationTarget } from '../../src/core/notifications/text';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { seed, T0 } from '../core/log/world';
+import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
@@ -170,9 +170,8 @@ async function fullWorld(): Promise<CredWorld> {
   await serveRecord(t, 4, { ...SUBSCRIPTION, email: null, name: 'Beta', use: { pool: true, orgs: [] } });
   await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: false, orgs: [t.org] } });
   await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Delta' });
-  t.client.on(`GET /v1/subscriptions/${id(7)}`, () => {
-    throw new HubError('forbidden', 403);
-  });
+  // a record that does not verify (an author that is no writer, ADR-082 section 9.14) - not one the hub merely refused
+  await serveRecord(t, 7, { ...SUBSCRIPTION, name: 'Ghost' }, { author: await actor('no writer') });
   await operator(t, [operatorSub('team-a', 40, FRESH), operatorSub('team-b', null, null, 'later')]);
   return t;
 }
@@ -246,9 +245,11 @@ describe('the card of the home page', () => {
     // level 1: seven records and two token files – the line stands for all of them
     expect(within(provider).getByTestId('subscriptions.provider.total')).toHaveTextContent('9 subscriptions');
     // the hub's states: Team, own sessions, Beta (not readable), Gamma and team-a are usable; the others have no state;
-    // Spare and Delta are only to look at ("measure only"): neither usable nor one of N, counted apart
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 7');
+    // Spare and Delta are only to look at ("measure only"), the record that does not open is not verifiable (ADR-082
+    // section 9.14): neither usable nor one of N, counted apart
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 6');
     expect(within(provider).getByTestId('subscriptions.provider.view-only')).toHaveTextContent('2 view only');
+    expect(within(provider).getByTestId('subscriptions.provider.unverifiable')).toHaveTextContent('1 not verifiable');
     // no account waits for a release
     expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
     // the mean of the products 5 hours × week of the measured subscriptions: Team 5 (week only), own 80 × 50 = 40,
@@ -869,6 +870,49 @@ describe('the refresh', () => {
   });
 });
 
+describe('a subscription that does not verify (ADR-082 section 9.14, the incident of 2026-12-02)', () => {
+  it('is "not verifiable" with the step that re-signs it, never a nameless usable one, and in no count', async () => {
+    const t = await world();
+    const windows = [win('five_hour', 10, NOW + 3600_000), win('seven_day', 10, NOW + 86_400_000)];
+    // the hub counts both usable from its plaintext; the first was written last by an agent that was replaced since
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { reading: measured(windows), state: state(true, 'seven_day') }),
+        item(2, { reading: measured(windows), state: state(true, 'seven_day') }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL }, { author: await actor('replaced agent') });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Spare', use: POOL });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    // it has no use, so it stands in "DFX Workspace" - counted in none of its figures, named apart
+    await screen.findByTestId('subscriptions.section');
+    const workspace = category('workspace');
+    expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 1');
+    expect(within(workspace).getByTestId('subscriptions.section.unverifiable')).toHaveTextContent('1 nicht prüfbar');
+    toggle(workspace, true);
+    const broken = account(id(1));
+    expect(broken).toHaveAttribute('data-usable', 'unverifiable');
+    expect(broken).toHaveTextContent('Abo (nicht prüfbar)');
+    expect(broken).not.toHaveTextContent('Team');
+    expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
+    expect(within(broken).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
+    expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
+      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Der Eintrag stammt von jemandem ohne (oder nicht ' +
+        'mehr mit) Schreibrecht und wird weder angezeigt noch verwendet. Hat ihn ein früherer, inzwischen ersetzter ' +
+        'Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu.',
+    );
+    expect(account(id(2))).toHaveAttribute('data-usable', 'yes');
+    // in place of a figure it says so, and only there: one presentation per row
+    expect(within(broken).getByTestId('subscriptions.account.none')).toHaveTextContent(
+      'nicht prüfbar (author_not_writer)',
+    );
+    expect(broken.textContent?.split('nicht prüfbar (author_not_writer)')).toHaveLength(2);
+    // the (i) of the category's figure names it among the ones left out
+    fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
+    expect(document.body).toHaveTextContent('Abo (nicht prüfbar) – nicht prüfbar: nie nutzbar');
+  });
+});
+
 describe('the page', () => {
   it('is reached through its route', async () => {
     const t = await world();
@@ -953,7 +997,9 @@ describe('the page', () => {
     // DFX Workspace: everything sessions may use – the measure-only Spare and Delta are not in it
     const work = within(category('workspace'));
     expect(work.getByTestId('subscriptions.section.total')).toHaveTextContent('7 subscriptions');
-    expect(work.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 5 of 7');
+    // the one that does not verify is listed but counted nowhere (ADR-082 section 9.14), named apart
+    expect(work.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 5 of 6');
+    expect(work.getByTestId('subscriptions.section.unverifiable')).toHaveTextContent('1 not verifiable');
     // Team 5, own 40, Gamma 90, team-a 60 – 195 / 4; Beta asks for a login, no reading for the others
     expect(work.getByTestId('subscriptions.section.free')).toHaveTextContent('net 48.8% free');
     expect(work.getByTestId('subscriptions.section.asking')).toHaveTextContent('action needed: 1');
@@ -977,7 +1023,8 @@ describe('the page', () => {
         .getAllByTestId('subscriptions.why.left')
         .map((line) => line.textContent),
     ).toEqual([
-      'subscription – not measured yet',
+      // the one that does not verify, by its code (ADR-082 section 9.14)
+      'Subscription (not verifiable) – not verifiable: never usable',
       'team-b – not measured yet',
       // never "not readable": what it needs
       'Beta – Login needed, no measurement to count yet',
@@ -1051,10 +1098,22 @@ describe('the page', () => {
     expect(within(account(id(3))).queryByTestId('subscriptions.account.age')).toBeNull();
     expect(account(id(3))).not.toHaveTextContent('@');
     expect(within(account(id(6))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
+    // not verifiable: so named, with its code and why, never usable (ADR-082 section 9.14)
     expect(within(account(id(7))).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'cannot be opened (forbidden)',
+      'not verifiable (author_not_writer)',
     );
-    expect(account(id(7))).toHaveTextContent('subscription');
+    expect(account(id(7))).toHaveTextContent('Subscription (not verifiable)');
+    expect(account(id(7))).not.toHaveTextContent('Ghost');
+    expect(account(id(7))).toHaveAttribute('data-usable', 'unverifiable');
+    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable')).toHaveAttribute(
+      'data-code',
+      'author_not_writer',
+    );
+    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
+      // the reason is the error catalog's text of the code
+      'Not verifiable: never counts as usable and is offered to no session. The entry was written by someone ' +
+        'without write access (or no longer with it) and is neither shown nor used.',
+    );
     expect(within(account('operator:team-a')).getByTestId('subscriptions.account.free')).toHaveTextContent(
       'net 60% free',
     );
@@ -1364,9 +1423,13 @@ describe('the page', () => {
       ['changed', '5 min ago'],
     ]);
     expect(facts(id(5))[2]).toEqual(['use', '1 org(s)']);
-    // one that cannot be opened says so in place of a figure: not again in its facts
+    // one that does not verify says so in place of a figure, with why (ADR-082 section 9.14): not again in its facts
     expect(within(account(id(7))).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'cannot be opened (forbidden)',
+      'not verifiable (author_not_writer)',
+    );
+    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
+      'Not verifiable: never counts as usable and is offered to no session. The entry was written by someone ' +
+        'without write access (or no longer with it) and is neither shown nor used.',
     );
     expect(facts(id(7))).toEqual([
       ['note', '—'],

@@ -54,6 +54,20 @@ export function orgEntry(orgs: OrgsState, org: string): OrgEntry {
   return orgs.byId[org] ?? empty(org);
 }
 
+/**
+ * Whether the log of one of the orgs `ids` is missing or blocked, or the platform log is: the keys of the devices that
+ * write the user's records come from them, so an author they do not name is no verdict then (ADR-082 section 9.14).
+ */
+export function logsIncomplete(orgs: OrgsState, ids: readonly string[]): boolean {
+  return (
+    orgs.platform === null ||
+    ids.some((id) => {
+      const entry = orgEntry(orgs, id);
+      return entry.log === null || entry.blocked !== null;
+    })
+  );
+}
+
 /** Makes the org known to the store (e.g. from `GET /v1/me`). */
 export function ensureOrg(store: Store, org: string): void {
   if (store.getState().orgs.byId[org] !== undefined) return;

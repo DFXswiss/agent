@@ -41,8 +41,8 @@
   },
   "author_not_writer": {
     "title": "Author without write access",
-    "body": "The entry was written by someone without write access and was not shown.",
-    "action": "No action needed."
+    "body": "The entry was written by someone without write access (or no longer with it) and is neither shown nor used.",
+    "action": "If an earlier agent of yours that was replaced since wrote it, agent-platform credentials rotate --force re-signs it. Otherwise no action is needed."
   },
   "branch_exists": {
     "title": "Branch exists",

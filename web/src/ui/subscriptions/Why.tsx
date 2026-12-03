@@ -220,7 +220,7 @@ export function WhyWindow({
   );
 }
 
-const LEFT: readonly LeftOut[] = ['category', 'unmeasured', 'unreadable', 'no-figure'];
+const LEFT: readonly LeftOut[] = ['category', 'unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
 
 /**
  * Measured by a token file – the file itself or a record of its name (it brings the file's windows for Fable,

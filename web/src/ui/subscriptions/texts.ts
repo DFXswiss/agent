@@ -6,6 +6,7 @@ import {
   ageParts,
   FULLEST,
   type SubscriptionRow,
+  unverifiable,
   untilParts,
 } from '../../core/subscriptions/subscriptions';
 import { useI18n } from '../i18n';
@@ -40,8 +41,11 @@ export function useTexts() {
       : window.startsWith('weekly:')
         ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
         : t(`subscriptions.window.${window}`);
+  // one that does not verify is never named by what it claims (ADR-082 section 9.14)
   const rowName = (row: SubscriptionRow): string =>
-    row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed')));
+    unverifiable(row)
+      ? t('subscriptions.unverifiable.name')
+      : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */

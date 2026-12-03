@@ -11,7 +11,9 @@
 // 2. A click opens the list of its subscriptions: per subscription ONE line – its name, "usable" or "not usable", when
 //    it is usable again (not usable) or its tightest window resets (usable) as time of day and time to it, a bar and
 //    "net x% free" (0 % while it cannot be used). One only to look at ("measure only", `viewOnly`) carries the mark
-//    "view only" on the card in place of "usable", with what is left and when it resets; it is never red.
+//    "view only" on the card in place of "usable", with what is left and when it resets; it is never red. One that does
+//    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a nameless
+//    usable subscription – and is in no total of the first level (counted apart as "n not verifiable").
 // 3. A click on a subscription opens its details: the counted windows one by one (5 hours, week; a token file its
 //    binding one), each with what is left, a bar and its reset as time of day and time to it, and the source and age of
 //    its measurement; on the page also what the table showed before it was removed (2026-12-02: every piece of
@@ -34,8 +36,10 @@ import {
   type Section,
   type SubscriptionRow,
   type Totals,
+  unverifiable,
   viewOnly,
 } from '../../core/subscriptions/subscriptions';
+import { useI18n } from '../i18n';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 
@@ -175,6 +179,26 @@ export function Bar({
   );
 }
 
+/**
+ * Why a subscription is "not verifiable" (ADR-082 section 9.14): that it is never usable and offered to no session,
+ * and what the error catalog (06-web.md section 2.5) says about its code – for `author_not_writer` the one step that
+ * re-signs a record a replaced agent of the user wrote last. The status with the code stands once, in place of the
+ * figure (`subscriptions.account.none`). Nothing for any other subscription.
+ */
+export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
+  const { t, error } = useI18n();
+  if (!unverifiable(row)) return null;
+  const code = row.code ?? '';
+  const reason = error(code);
+  return (
+    <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
+      <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
+        {t('subscriptions.unverifiable.hint')} {reason.body} {reason.action}
+      </span>
+    </span>
+  );
+}
+
 /** The mark of a subscription only to look at ("measure only", `viewOnly`): shown, never used, never counted. */
 export function ViewOnlyMark({ testId }: { readonly testId: string }) {
   const { t } = useTexts();
@@ -280,11 +304,13 @@ function Account({
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; on the page its
   // category says so, the card marks it
   const only = viewOnly(row);
+  // one that does not verify is never usable either: it says so, with why (ADR-082 section 9.14)
+  const notVerifiable = unverifiable(row);
   // what stands in place of bar and share: the status itself only when there is nothing else to say
   const none =
     figure !== null
       ? null
-      : windows.length > 0 || row.need !== null
+      : !notVerifiable && (windows.length > 0 || row.need !== null)
         ? 'no-data'
         : row.status === 'logged_in' || row.status === 'measured'
           ? 'not-measured'
@@ -294,7 +320,9 @@ function Account({
       data-testid="subscriptions.account"
       data-key={row.key}
       data-status={row.status}
-      data-usable={only ? 'view-only' : figure === null ? 'unknown' : figure.usable ? 'yes' : 'no'}
+      data-usable={
+        only ? 'view-only' : notVerifiable ? 'unverifiable' : figure === null ? 'unknown' : figure.usable ? 'yes' : 'no'
+      }
       data-exhausted={row.usage?.state === 'exhausted' ? 'yes' : 'no'}
       data-view-only={only ? 'yes' : 'no'}
     >
@@ -344,6 +372,7 @@ function Account({
                 </span>
               )}
               <NeedLine row={row} now={now} {...(onLogin !== undefined && { onLogin })} />
+              <UnverifiableLine row={row} />
               {/* a further subscription without a token logs in again (on the page), also one that keeps its last
                   measurement */}
               {onLogin !== undefined && row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
@@ -532,6 +561,12 @@ function TotalLine({
           {totals.viewOnly > 0 && !full && (
             <span className="shrink-0 text-xs text-gray-700" data-testid={`${prefix}.view-only`}>
               {t('subscriptions.view-only.count', { n: totals.viewOnly })}
+            </span>
+          )}
+          {/* subscriptions that do not verify are never "usable" and in no count: named apart (ADR-082 §9.14) */}
+          {totals.unverifiable > 0 && (
+            <span className="shrink-0 text-xs font-semibold text-red-800" data-testid={`${prefix}.unverifiable`}>
+              {t('subscriptions.unverifiable.count', { n: totals.unverifiable })}
             </span>
           )}
           {totals.asking > 0 && (

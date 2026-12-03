@@ -6,7 +6,9 @@
 //   user and the kind; the author is the user or a device the verified logs entitle to the user's `CK`; signature, the
 //   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json` (`isSubscriptionRecord`).
 //   Only label, note, address, status, use and the reading leave this module – never the token. The primary record is
-//   `own sessions`; a record that does not open is `unverifiable` with its code. Most room first, unknown last.
+//   `own sessions`; a record that does not open is `unverifiable` with its code - or `unchecked` when only its author
+//   is unknown while a log of the user's orgs or the platform log is missing (no verdict yet, ADR-082 section 9.14).
+//   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) that announced `subscriptions`; the online one first.
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
@@ -45,7 +47,9 @@ import {
   type RequestsContext,
   submitRequest,
 } from '../requests/client';
+import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
+import { meOrgs } from '../account/session';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
@@ -99,8 +103,9 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-/** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). */
-export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable';
+/** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). `unchecked`: an author the
+ *  logs do not name while a log of the user's orgs or the platform log is missing - no verdict yet. */
+export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
   readonly measuredAt: string;
@@ -262,7 +267,12 @@ export async function openSubscription(
 const errorCode = (error: unknown): string =>
   error instanceof RequestError || error instanceof HubError ? error.code : 'unverifiable';
 
-async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnKey[]): Promise<Subscription | null> {
+async function entryOf(
+  context: RequestsContext,
+  meta: Meta,
+  keys: readonly OwnKey[],
+  incomplete: boolean,
+): Promise<Subscription | null> {
   const answer = await fetchSubscription(context, meta.id);
   if (answer === null) return null;
   const reading = readingOf(meta.reading);
@@ -272,7 +282,10 @@ async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnK
     opened = await openSubscription(context, meta.id, answer, keys);
   } catch (error) {
     const blank = { name: null, note: null, email: null, use: null, mailbox: null };
-    return { ...base, ...blank, status: 'unverifiable', code: errorCode(error) };
+    const code = errorCode(error);
+    // an author the logs do not name is no verdict while a log is missing (`unchecked`, ADR-082 section 9.14)
+    const status = code === 'author_not_writer' && incomplete ? 'unchecked' : 'unverifiable';
+    return { ...base, ...blank, status, code };
   }
   const { body } = opened;
   let status: SubscriptionStatus = 'logged_in';
@@ -297,9 +310,14 @@ export async function loadSubscriptions(context: RequestsContext): Promise<Subsc
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const keys = listed.length === 0 ? [] : await ownKeys(context, userId, identity);
+  const { me, orgs } = context.store.getState();
+  const incomplete = logsIncomplete(
+    orgs,
+    meOrgs(me.profile).map((item) => item.org_id),
+  );
   const found: Subscription[] = [];
   for (const meta of listed) {
-    const entry = await entryOf(context, meta, keys);
+    const entry = await entryOf(context, meta, keys, incomplete);
     if (entry !== null) found.push(entry);
   }
   const room = (item: Subscription) => item.reading?.weekPercent ?? Number.POSITIVE_INFINITY;

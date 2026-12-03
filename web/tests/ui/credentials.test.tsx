@@ -32,6 +32,7 @@ import {
   seed,
   SUBSCRIPTION,
 } from '../core/credentials/world';
+import { actor } from '../core/log/world';
 import { mount } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
@@ -226,6 +227,17 @@ describe('credentials list', () => {
     expect(screen.getByTestId('credentials.item.mailbox')).toHaveAttribute('data-status', 'unverifiable');
     expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('header_invalid');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Save mailbox');
+  });
+
+  it('names the repair for a record whose author is no writer any more', async () => {
+    // ADR-082 §9.14: the catalog's text, not "delete it and store it again", which would lose the record
+    const t = await world();
+    await seed(t, 'mailbox', MAILBOX, { author: await actor('replaced agent') });
+    credentialsPage(t);
+    const code = await screen.findByTestId('credentials.item.mailbox.code');
+    expect(code).toHaveTextContent('Not verifiable (author_not_writer):');
+    expect(code).toHaveTextContent('credentials rotate --force');
+    expect(code).not.toHaveTextContent('Delete it and store it again');
   });
 
   it('deletes after confirmation and reports a failure in the dialog', async () => {

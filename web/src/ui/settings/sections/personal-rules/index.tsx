@@ -25,8 +25,14 @@ type Status =
 
 export function PersonalRulesSection() {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const reason = useReason();
+  // "nicht prüfbar" with the code; for rules whose author is no writer any more the error catalog's text, which names
+  // the repair (ADR-082 §9.14) - removing them would lose what `credentials rotate --force` re-signs
+  const unverifiable = (code: string): string =>
+    code === 'author_not_writer'
+      ? t('settings.rules.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+      : t('settings.rules.unverifiable', { code });
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
   const [text, setText] = useState('');
   const [status, setStatus] = useState<Status>('idle');
@@ -91,7 +97,7 @@ export function PersonalRulesSection() {
       <p className="text-sm text-gray-600">{t('settings.rules.intro')}</p>
       {loaded.status === 'unverifiable' && (
         <p role="alert" className="text-sm text-red-800" data-testid="rules.unverifiable" data-code={loaded.code}>
-          {t('settings.rules.unverifiable', { code: loaded.code })}
+          {unverifiable(loaded.code)}
         </p>
       )}
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>

@@ -11,6 +11,8 @@ import { noteResponse } from '../../src/core/store/slices/requests';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { setPhase } from '../../src/core/store/slices/session';
+import { blockOrg } from '../../src/core/store/slices/orgs';
+import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
@@ -74,9 +76,9 @@ function device(t: CredWorld) {
   return { sent, respond, refuse: (error: HubError | null) => (refuse = error) };
 }
 
-async function page(options: { features?: string[]; seed?: (hub: SubHub) => Promise<void> } = {}) {
+async function page(options: { features?: string[]; seed?: (hub: SubHub, t: CredWorld) => Promise<void> } = {}) {
   const { t, hub } = await world();
-  await options.seed?.(hub);
+  await options.seed?.(hub, t);
   t.client.on('GET /v1/me/devices', () => ({
     devices: [
       {
@@ -259,9 +261,30 @@ describe('SubscriptionCard', () => {
     const broken = screen.getByTestId(`subcard.${other}`);
     expect(broken).toHaveTextContent('Subscription');
     expect(within(broken).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unverifiable');
+    const why = within(broken).getByTestId('subcard.unverifiable'); // its code and the catalog's text of it
+    expect(why.getAttribute('data-code')).toBeTruthy();
+    expect(why).toHaveTextContent(`(${String(why.getAttribute('data-code'))}):`);
     fireEvent.click(within(broken).getByTestId('subcard.remove')); // a record that does not open can still go
     fireEvent.click(within(broken).getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());
+  });
+
+  it('offers nothing for a subscription not checked yet', async () => {
+    // ADR-091 section 1: an author the logs do not name while a log is missing gets no verdict, no change, no removal
+    const ghost = '0190f000-0000-7000-8000-0000000000c8';
+    await page({
+      seed: async (hub, t) => {
+        await hub.add(ghost, body(), { author: await actor('stranger') });
+        blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
+      },
+    });
+    const card = await screen.findByTestId(`subcard.${ghost}`);
+    expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unchecked');
+    expect(card).toHaveTextContent('Not checked yet');
+    expect(within(card).queryByTestId('subcard.unverifiable')).toBeNull();
+    for (const action of ['login', 'edit', 'use', 'logout', 'remove']) {
+      expect(within(card).queryByTestId(`subcard.${action}`)).toBeNull();
+    }
   });
 });
 
