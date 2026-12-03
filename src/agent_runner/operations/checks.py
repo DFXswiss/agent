@@ -206,8 +206,9 @@ _DEPLOYMENT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 
 
 def _vm_dir(value: object) -> bool:
-    """A path below `/workspace` of the work VM, relative (ADR-524: `dir`, `functions`, `smoke_path`): no empty, `.`
-    or `..` segment, no control character or backslash, no `.git` segment, at most 1024 characters."""
+    """A relative path (ADR-524: `dir` and `functions` below `/workspace` of the work VM, `smoke_path` a file of `dir`,
+    relative to it): no empty, `.` or `..` segment, no control character or backslash, no `.git` segment, at most
+    1024 characters."""
     return isinstance(value, str) and len(value) <= 1024 and sync.valid_path(value) and not sync.is_git(value)
 
 

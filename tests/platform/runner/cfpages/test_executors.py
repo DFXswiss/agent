@@ -6,7 +6,8 @@ against a double of the Cloudflare API and of the real address.
   compiled Functions, the previous production deployment is remembered and the smoke test finds the new build live;
 - a task without a release, another person's instruction, an unlisted project or a token that does not open is refused
   before anything leaves the VM or reaches Cloudflare;
-- Cloudflare's refusals reach the session in plain words, retryable only before the deployment exists;
+- Cloudflare's refusals reach the session in plain words, retryable only before the create request left the device
+  (a `429` and a connection never made always);
 - the rollback lets production serve an earlier deployment again;
 - the audit row `cloudflare.pages` names who, project, commit and deployments, never the token or the account;
 - the token, the account ID and the upload JWT appear in no answer, audit row or log line.
