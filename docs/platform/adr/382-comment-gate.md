@@ -1,6 +1,6 @@
 # ADR-382: The platform refuses comments and pull request texts that break the comment rules
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by [ADR-529](529-pull-request-text-sections.md) (2026-12-03): after its summary a pull request text may show the sections `Production impact` and `Depends on`, each at most six sentences or lines (refusals `section_unknown`, `section_repeated`, `section_too_long`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
 - Deviates from DESIGN.md: no
@@ -115,6 +115,9 @@ sentence names the rule, where it is written, and the fix. Printable ASCII, at m
 | `summary_missing` | something outside `<details>` summarises the text; a `DE:` label has text | a one-sentence English summary |
 | `summary_labels` | `EN:` first, `DE:` optional, each alone on its own line and once, nothing before `EN:` | place the labels |
 | `summary_too_long` | at most the rule's number of English (and German) sentences or lines visible | keep the summary, move the rest into `<details>` |
+| `section_unknown` | (ADR-529) after a section of a pull request text no other heading is visible | move the heading and its text into `<details>` |
+| `section_repeated` | (ADR-529) each section of a pull request text once | merge them into one |
+| `section_too_long` | (ADR-529) at most six sentences or lines per section | keep it short, move the rest into `<details>` |
 | `review_mixed` | the guard: `local CI report and review record must be separate comments` | post them apart |
 | `review_unmarked` | the guard: `review markers missing or duplicated` (and `review runs must be separate comments` for both runs) | post each run as its own comment as docs/a38.md defines it, with `a38_review: true` |
 | `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`) | post the generated report unchanged |
