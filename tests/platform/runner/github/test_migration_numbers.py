@@ -358,6 +358,11 @@ def test_in_a_series_with_ids_numbers_and_bad_names_are_name_findings_with_sugge
         f"not mergeable: runner 0049_numbered.sql has no ID, run scripts/new_migration.py --convert, use {ID + 201}"
         " (+1 more)",
     )
+    # a name that is neither a number nor an ID gets no advice to convert
+    short = assess(SERIES, ID_BASE, [added(RUNNER, "2026120310153_short.sql")], ids=IDS)
+    assert describe(short, (), "develop")[1] == (
+        f"not mergeable: runner 2026120310153_short.sql is not <id>_<name>.sql, use {ID + 101}"
+    )
     # a series the declaration of IDs does not name keeps the numbers
     mixed = assess(SERIES, ID_BASE, [added(RUNNER, "0049_numbered.sql"), added(HUB, "0053_x.sql")], ids={"runner"})
     assert mixed.findings == (Finding("runner", "name", "0049_numbered.sql", ID + 1),)
@@ -428,7 +433,7 @@ def test_requirements_of_a_new_migration(text: bytes, holds: bool) -> None:
     if not holds:
         assert body_of(found, ())["findings"][0]["free"] is None
         assert describe(found, (), "develop")[1] == (
-            f"not mergeable: hub {ID + 200}_self.sql requires a migration that is missing or not older"
+            f"not mergeable: hub a requirement of {ID + 200}_self.sql does not hold"
         )
     # a text the caller did not read is not judged
     assert not assess(SERIES, ID_BASE, changes, ids=IDS).blocked
@@ -522,9 +527,18 @@ def test_a_blob_read() -> None:
     assert _run(double, blob) == b"-- requires: 0099_missing\n"
     double.faults["blobs"] = [(200, {"size": mn.MAX_BLOB_BYTES + 1, "encoding": "base64", "content": ""})]
     assert _run(double, blob) == mn.TOO_LARGE
-    double.faults["blobs"] = [(200, {"encoding": "utf-8"})]
-    with pytest.raises(GitHubError):
-        _run(double, blob)
+    double.faults["blobs"] = [(200, {"encoding": "utf-8"}), (200, "not json")]
+    for _ in range(2):
+        with pytest.raises(GitHubError):
+            _run(double, blob)
+    # a migration far above the limit is never read in full: no read fails on every poll
+    huge = "c" * 40
+    double.blobs[(REPO, huge)] = b"x" * (mn.MAX_BLOB_ANSWER_BYTES * 3)
+
+    async def large(client: GitHubClient) -> bytes:
+        return await mn.read_blob(client, REPO, huge)
+
+    assert _run(double, large) == mn.TOO_LARGE
 
     async def unknown(client: GitHubClient) -> bytes:
         return await mn.read_blob(client, REPO, "b" * 40)

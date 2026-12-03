@@ -65,7 +65,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import MAX_BODY_BYTES, GitHubClient, GitHubError
 from agent_runner.store.migration_files import FILE_RE as MIGRATION_RE
 from agent_runner.store.migration_files import FIRST_ID, requirements, version_text
 
@@ -80,7 +80,9 @@ MAX_LISTED = 20
 MAX_FILE_PAGES = 30
 """Pages of 100 files: GitHub lists at most 3000 files of a pull request."""
 MAX_BLOB_BYTES = 1024 * 1024
-"""A new migration larger than this is not read; its requirements count as malformed (`requires`)."""
+"""A new migration larger than this is not read; its requirements count as not holding (`requires`)."""
+MAX_BLOB_ANSWER_BYTES = 2 * MAX_BLOB_BYTES
+"""The answer of a blob read is read up to this size: the base64 content of `MAX_BLOB_BYTES` and its JSON fit."""
 TOO_LARGE = b"\xff"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 FILE_RE = re.compile(r"(?P<version>[0-9]{4})_(?P<name>[a-z0-9_]{1,64})\.sql")
@@ -456,14 +458,16 @@ def _clip(text: str) -> str:
 def _reason(assessment: Assessment, first: Finding, base_ref: str) -> str:
     version = first.file.split("_", 1)[0]
     if first.code == "name" and first.series in assessment.ids:
-        return f"{first.file} has no ID, run scripts/new_migration.py --convert"
+        if FILE_RE.fullmatch(first.file):
+            return f"{first.file} has no ID, run scripts/new_migration.py --convert"
+        return f"{first.file} is not <id>_<name>.sql"
     return {
         "changed": f"changes {first.file}, already on {base_ref}",
         "name": f"{first.file} is not NNNN_<name>.sql",
         "taken": f"{version} is taken on {base_ref}",
         "duplicate": f"{version} is used twice",
         "gap": f"{version} leaves a gap",
-        "requires": f"{first.file} requires a migration that is missing or not older",
+        "requires": f"a requirement of {first.file} does not hold",
     }[first.code]
 
 
@@ -579,11 +583,30 @@ async def read_changes(client: GitHubClient, repo: str, number: int) -> tuple[Ch
     return tuple(change for change in (_change(item) for item in items) if change is not None)
 
 
+class _TooLarge(Exception):
+    """The answer of a blob read passed `MAX_BLOB_ANSWER_BYTES`."""
+
+
 async def read_blob(client: GitHubClient, repo: str, sha: str) -> bytes:
-    """The content of the blob `sha` (`GET /git/blobs/{sha}`). A blob above `MAX_BLOB_BYTES` is not decoded: its
-    stand-in `TOO_LARGE` is no UTF-8, so its requirements count as malformed (`requires`)."""
-    answer = await client.request("GET", f"/repos/{repo}/git/blobs/{sha}")
-    data = answer.data
+    """The content of the blob `sha` (`GET /git/blobs/{sha}`, streamed: the answer is read only up to
+    `MAX_BLOB_ANSWER_BYTES`, so a migration of any size gives an answer, never a read that fails on every poll). A blob
+    above `MAX_BLOB_BYTES` is not decoded: its stand-in `TOO_LARGE` is no UTF-8, so its requirements count as not
+    holding (`requires`)."""
+    chunks = bytearray()
+
+    def write(chunk: bytes) -> None:
+        chunks.extend(chunk)
+        if len(chunks) > MAX_BLOB_ANSWER_BYTES:
+            raise _TooLarge
+
+    try:
+        await client.download(f"/repos/{repo}/git/blobs/{sha}", write, max_bytes=MAX_BODY_BYTES)
+    except _TooLarge:
+        return TOO_LARGE
+    try:
+        data: Any = json.loads(bytes(chunks))
+    except ValueError:
+        raise GitHubError("invalid_response") from None
     if isinstance(data, dict) and isinstance(data.get("size"), int) and data["size"] > MAX_BLOB_BYTES:
         return TOO_LARGE
     return _contents(data)

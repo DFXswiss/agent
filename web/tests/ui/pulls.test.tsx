@@ -393,13 +393,13 @@ describe('row variants', () => {
     ]);
     const findings = within(item(refs[0]!)).getAllByTestId('pulls.migrations.finding');
     expect(findings[0]).toHaveTextContent(
-      `runner: 0049_quota.sql has no ID; convert it with scripts/new_migration.py --convert, for example to ${id + 1}.`,
+      `runner: 0049_quota.sql is not named <id>_<name>.sql; a numbered migration is converted with scripts/new_migration.py --convert, for example to ${id + 1}.`,
     );
     expect(findings[1]).toHaveTextContent(
       `runner: the ID of ${id}_twice.sql is used twice; restamp it with scripts/new_migration.py --restamp, for example to ${id + 2}.`,
     );
     expect(findings[2]).toHaveTextContent(
-      `hub: a requirement of ${id + 5}_x.sql is malformed, missing in the series or not older`,
+      `hub: a requirement of ${id + 5}_x.sql does not hold: a -- requires: line is malformed or names no older migration of the series, or the file is no UTF-8 text of at most 1 MiB.`,
     );
     expect(within(item(refs[0]!)).queryByTestId('pulls.migrations.late')).toBeNull();
     const second = within(item(refs[1]!)).getByTestId('pulls.migrations');

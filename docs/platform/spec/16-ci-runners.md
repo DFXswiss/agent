@@ -1376,12 +1376,17 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    until then the owner's rule applies: one review is enough, green checks are not required.
 8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)
    §2): every open pull request of a base that declares `.agent/migrations.json` - also one refused in step 2, since
-   this reads names and runs nothing - gets the status `agent/migrations` on its head: `failure` "not mergeable: …"
-   with the number to take when a migration number is taken on the base, doubled, leaves a gap or when a migration of
-   the base is changed; else `success` with the numbers and the other open pull requests that take the same number, or
-   "no migration". The base's declaration and directories are read on every poll (conditional requests), a pull
-   request's files once per head; a status is posted only when it changes. A read that fails is
-   `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll.
+   this reads names and texts and runs nothing - gets the status `agent/migrations` on its head: `failure` "not
+   mergeable: …" with the number to take when a migration number is taken on the base, doubled, leaves a gap or when a
+   migration of the base is changed; else `success` with the numbers and the other open pull requests that take the
+   same number, or "no migration". In a series the base names in `.agent/migration-ids.json` the rules of
+   [ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6 hold instead of numbers: a new numbered file, an ID the
+   base, the pull request or an open pull request with a lower number already has, or a `-- requires:` header that
+   does not hold is `failure` with a suggested ID; a late ID is named in the `success`. The base's declarations and
+   directories are read on every poll (conditional requests), a pull request's files and the texts of its new
+   migrations with IDs once per head; a status is posted only when it changes. A read that fails is
+   `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll; on a base with IDs it holds
+   back every status of that base for that poll, since the tie-break needs all of its pull requests.
 
 Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
 `:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result

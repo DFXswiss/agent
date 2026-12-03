@@ -2140,11 +2140,17 @@ base moved `null`) and offers `POST /_double/commits` to move a base in tests.
 **Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
 request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
 (`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
-migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number
-to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
-that take one of its numbers. Reads: the declaration and each directory once per repository and base
-(`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
-response cache. A read that fails leaves `migrations` out for that pull request.
+migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`, `requires`;
+`free` the number to take, or null); `added` the pull request's new migrations; `overlaps` the other pull requests of
+the request on the same base that take one of its numbers. In a series the base names in `.agent/migration-ids.json`
+the rules of [ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6 hold: `name` for a new file that is not
+`<id>_<name>.sql`, `duplicate` for an ID the base, the pull request or a pull request of the request with a lower
+number already has, `requires` for a requirement that does not hold, no `taken` or `gap`; `free` of `name` and
+`duplicate` is a suggested ID; an added ID below the highest ID of its series on the base carries `late: true`.
+Reads: the declarations and each directory once per repository and base (`GET …/contents/<path>?ref=<base>`), the
+files of each pull request (`GET …/pulls/{n}/files`), all through the response cache, and the text of each new
+migration with an ID once per request (`GET …/git/blobs/{sha}`, at most 1 MiB of content). A read that fails leaves
+`migrations` out for that pull request.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
