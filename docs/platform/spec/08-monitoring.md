@@ -258,9 +258,8 @@ line of a task, a pass or a step names it `reason=threads_exhausted`; both `05-r
 grown_bytes=<growth> seconds=<s>` (log line only; the daemon's own peak resident memory grew by 256 MiB or more within
 30 s, read by the thread of `loop-watch` with `getrusage`, without a `fork`, once per episode; `runner.memory settled`
 ends it; the peak only rises, so growth below an earlier peak is not seen; no other figure of the monitoring measures
-the memory of the runner process itself; HOT-63). Except for the self-check lines (above), which the rule
-`agent-runner-self-check-failed` watches through their counters, no alert rule watches these lines; they are read in
-the audit log and the runner log.
+the memory of the runner process itself; HOT-63). Lines whose rule is named above are watched through the metric of that rule; no alert rule watches the
+others, which are read in the audit log and the runner log.
 
 ## 6. Display in agent.dfx.swiss
 
