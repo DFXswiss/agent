@@ -1,4 +1,4 @@
 {
-  "summary": "The guest removes an ended session's directories once the host holds its final state - after an hour, at once under disk pressure, oldest first - instead of after seven days.",
+  "summary": "The guest removes an ended session's directories once the host holds its final state - after an hour, sooner under disk pressure, oldest first - instead of after seven days.",
   "parts": []
 }

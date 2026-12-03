@@ -150,10 +150,12 @@
 # agent-runner-vm-disk-low (critical, 5m). The root file system inside a
 # workgroup VM has had less than VM_DISK_FREE_MIN_MIB free for 5 minutes:
 # agent_runner_vm_disk_low == 1 (ADR-539). The VM takes no new session and no
-# resume meanwhile (placement passes it over as disk); its guest removes ended
-# sessions whose final state the host holds, oldest first, as soon as the disk
-# is short, so a VM that stays low holds only live or unsaved data. The runner
-# log line runner.alert vm_disk_low names the VM and its free and total MiB.
+# resume that may go elsewhere meanwhile (placement passes it over as disk);
+# its guest removes ended sessions whose final state the host holds, oldest
+# first, from 15 minutes after that state reached the host. A VM that stays low
+# holds live or not yet saved data: look at it (runbook vm-disk-full.md). The
+# runner log line runner.alert vm_disk_low names the VM and its free and total
+# MiB.
 #
 # agent-runner-workvm-boundary (critical, 0m). The network boundary of the work
 # VMs does not hold (HOT-57): agent_runner_workvm_boundary_ok is 0 - the watcher
@@ -1249,10 +1251,11 @@ groups:
           description: >-
             agent_runner_vm_disk_low is 1: the root file system inside a
             workgroup VM has less free than VM_DISK_FREE_MIN_MIB (ADR-539). The
-            VM takes no new session and no resume; its guest removes ended
-            sessions whose final state the host holds, oldest first, so what
-            stays is live or not yet saved. The runner log line runner.alert
-            vm_disk_low names the VM; runbook vm-disk-full.md.
+            VM takes no new session and no resume that may go elsewhere; its
+            guest removes ended sessions whose final state the host holds,
+            oldest first, so what stays is live or not yet saved. The runner
+            log line runner.alert vm_disk_low names the VM; runbook
+            vm-disk-full.md.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }

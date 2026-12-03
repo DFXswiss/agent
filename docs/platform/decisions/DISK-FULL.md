@@ -27,18 +27,18 @@ Causes:
 
 Decisions (details and reasons in [ADR-539](../adr/539-runner-vms-never-run-out-of-disk.md)):
 
-1. **Placement** passes a VM whose guest has less than `VM_DISK_FREE_MIN_MIB` (4096) free over as `disk`, for every
-   golden (the runner reads the existing metric).
+1. **Placement** passes a VM whose guest has less than `VM_DISK_FREE_MIN_MIB` (5120) free over as `disk`, for every
+   golden (the runner reads the existing metric); only what exists on that VM alone stays there.
 2. **Alert**: `runner.alert vm_disk_low` when a VM falls below, gauges `agent_runner_vm_guest_disk_free_bytes`,
    `agent_runner_vm_guest_disk_min_free_bytes`, `agent_runner_vm_disk_low`, Grafana rule `agent-runner-vm-disk-low`
    (critical, 5 min).
 3. **Guest retention** by what the host holds: an ended session leaves an hour after its final export (a subagent at
-   its end), under disk pressure five minutes after it, oldest first; never live or unsaved data; 7 days stay as the
-   backstop.
+   its end), under disk pressure 15 minutes after it (the runner's whole checkpoint retry window), oldest first; never
+   live or unsaved data; 7 days stay as the backstop.
 4. **Recovery** needs no step: the room is measured before every placement.
-5. **Size**: `VM_DISK_GIB` 40 (sparse disk file).
+5. **Size**: `VM_DISK_GIB` stays 20 - the retention filled the disk, not its size.
 
-Rollout: the runner update applies decisions 1 and 2 to every VM at once; decisions 3 and 5 come with the new golden
-the update builds. The VMs of the incident run the older guest: they take no new session (decision 1, and as VMs of an
-older golden), and the one manual step to free them is in [runbooks/vm-disk-full.md](../runbooks/vm-disk-full.md)
-section 2.
+Rollout: the runner update applies decisions 1 and 2 to every VM at once; decision 3 comes with the new golden the
+update builds. The VMs of the incident run the older guest: they take no session that may go elsewhere (decision 1,
+and as VMs of an older golden take no new task), and the one manual step to free them is in
+[runbooks/vm-disk-full.md](../runbooks/vm-disk-full.md) section 2.

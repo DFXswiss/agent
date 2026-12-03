@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.metrics.parsers import GuestMetrics, GuestSession
@@ -187,7 +188,7 @@ def test_the_checker_logs_its_judgement_and_an_unmeasured_vm_has_no_room() -> No
         return {}
 
     env = SimpleNamespace(client=client, settings=SimpleNamespace(cpus=16), log=lambda n, f: logs.append((n, f)))
-    check = room.checker(env, load_max=0.85, tasks_of=tasks_of)
+    check = room.checker(env, load_max=0.85, tasks_of=tasks_of, disk_min_mib=VM_DISK_FREE_MIN_MIB_DEFAULT)
     found = asyncio.run(check(ROW))
     assert (found.fits, found.measured) == (True, True)
     assert asyncio.run(check(ROW)) == room.Room(False)  # not measured: no room
@@ -233,7 +234,7 @@ def test_a_vm_whose_disk_is_short_has_no_room_whatever_its_ram_and_load() -> Non
         "disk_free_mib": 0,
         "disk": "low",
     }
-    edge = room.DISK_FREE_MIN_MIB
+    edge = VM_DISK_FREE_MIN_MIB_DEFAULT  # the default of the setting, also `judge`'s when a caller names none
     assert room.judge(measured(1, 0.0, disk_free_mib=edge - 1), cpus=4, load_max=0.85).result == "disk"
     assert room.judge(measured(1, 0.0, disk_free_mib=edge), cpus=4, load_max=0.85).fits is True
     # the minimum is a setting (`VM_DISK_FREE_MIN_MIB`)

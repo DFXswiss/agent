@@ -129,9 +129,9 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             oom_recent=False,
         ),
         guest_services={"control": GuestService(60_000_000 + 1000 * step, 30), "api": GuestService(30_000_000, 6)},
-        # the free disk inside the VM (ADR-539): 12 GiB of 40, or with `capacity_low` below the minimum of 4 GiB and
+        # the free disk inside the VM (ADR-539): 12 GiB of 20, or with `capacity_low` below the minimum of 5 GiB and
         # alarmed (the alert `agent-runner-vm-disk-low`)
-        disk=vmdisk.Judged(free_bytes=(GIB if capacity_low else 12 * GIB), total_bytes=40 * GIB, min_bytes=4 * GIB),
+        disk=vmdisk.Judged(free_bytes=(GIB if capacity_low else 12 * GIB), total_bytes=20 * GIB, min_bytes=5 * GIB),
     )
     pool = replace(
         running,

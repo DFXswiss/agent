@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records, room
 from agent_runner.vm.lifecycle import Bond, VmManager
@@ -25,6 +26,8 @@ from agent_runner.vm.room import Room
 from .guests import NOW, ORG, SETTINGS, WG_A, Harness
 
 MIB = 1024 * 1024
+MIN_FREE = VM_DISK_FREE_MIN_MIB_DEFAULT
+"""`VM_DISK_FREE_MIN_MIB` of a device that does not set it (ADR-539)."""
 LARGER = {"cpus": 8, "memory_mib": 16384}
 """A new size for the tests: it fits the harness budget next to one VM of the old size (8 GiB)."""
 
@@ -246,7 +249,7 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
         vm = await manager.ensure_vm(ORG, WG_A, session_id=running)
         set_state(harness, running, "working")
         manager.env.session_room = room.checker(
-            SimpleNamespace(client=client, log=manager.env.log), load_max=0.85, tasks_of=tasks_of
+            SimpleNamespace(client=client, log=manager.env.log), load_max=0.85, tasks_of=tasks_of, disk_min_mib=MIN_FREE
         )
         # 1.5 GiB available, the largest task 512 MiB, 0.8 GiB stay free for the guest: room for one more task
         one = await manager.ensure_vm(ORG, WG_A, session_id=first)
@@ -307,11 +310,11 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
             SimpleNamespace(client=client, log=manager.env.log),
             load_max=0.85,
             tasks_of=tasks_of,
-            disk_min_mib=room.DISK_FREE_MIN_MIB,
+            disk_min_mib=MIN_FREE,
         )
         elsewhere = await manager.ensure_vm(ORG, WG_A, session_id=first)
         set_state(harness, first, "working")
-        guest.disk_free_mib = room.DISK_FREE_MIN_MIB  # the guest freed space (`agent_guest.sessions.cleanup`)
+        guest.disk_free_mib = MIN_FREE  # the guest freed space (`agent_guest.sessions.cleanup`)
         back = await manager.ensure_vm(ORG, WG_A, session_id=second)
         return vm, elsewhere, back, dict(manager.env.room_checks)
 
@@ -321,7 +324,7 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
     judged = [fields for name, fields in harness.logs if name == "vm.session_room" and fields["vm_id"] == vm.id]
     refused, taken = judged
     assert (refused["fits"], refused["disk"], refused["disk_free_mib"]) == ("no", "low", 0)
-    assert (taken["fits"], "disk" in taken, taken["disk_free_mib"]) == ("yes", False, room.DISK_FREE_MIN_MIB)
+    assert (taken["fits"], "disk" in taken, taken["disk_free_mib"]) == ("yes", False, MIN_FREE)
     assert placements(harness)[1]["passed_over"] == f"{vm.id}:disk"
     assert placements(harness)[2]["reason"] == "room"
     assert placements(harness)[2]["vm_id"] == vm.id

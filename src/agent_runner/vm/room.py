@@ -22,11 +22,12 @@ ever refused for room, `subagents.limits`):
   the load above, so a burst of new tasks of one workgroup does not land in one VM before any of them is measured
   (`pending=` in the log).
 - Disk (ADR-539): the free space of the guest's root file system (`disk_total_bytes - disk_used_bytes`, which every
-  guest reports) is at least `VM_DISK_FREE_MIN_MIB`. On 2026-12-03 a VM whose disk was full kept getting new sessions,
-  and each failed `sandbox_failed` at once (102 in a few hours). A VM below it has no room whatever its RAM and load
-  (`Room.disk_low`; the placement passes it over as `disk`); it takes sessions again once its guest freed space
-  (`agent_guest.sessions` removes ended sessions whose final state the host holds, by disk pressure first), because the
-  room is measured anew before every placement.
+  guest reports; the free blocks including the 5 % ext4 keeps for root) is at least `VM_DISK_FREE_MIN_MIB`. On
+  2026-12-03 a VM whose disk was full kept getting new sessions, and each failed `sandbox_failed` at once (102 in a few
+  hours). A VM below it has no room whatever its RAM and load (`Room.disk_low`; the placement passes it over as
+  `disk`, and a working session of the task ties no new session to it, `lifecycle._stays`); it takes sessions again
+  once its guest freed space (`agent_guest.sessions` removes ended sessions whose final state the host holds, by disk
+  pressure first), because the room is measured anew before every placement.
 
 So the number of tasks a VM takes follows its fixed small size and what its tasks really use. A VM does not grow
 (ADR-075 addendum 3); when no running VM has room, the order of `lifecycle` goes on - a stopped VM of the workgroup,
@@ -47,6 +48,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.metrics import parsers, vmdisk
@@ -63,9 +65,6 @@ PENDING_LOAD = 0.5
 """Load reserved at least for such a session (a starting agent; 11 sessions made a load of 4.3, 2026-11-27)."""
 GUEST_TIMEOUT_S = 2.0
 ENDED = frozenset({"stopped", "failed"})
-DISK_FREE_MIN_MIB = 4096
-"""The default of `VM_DISK_FREE_MIN_MIB` (ADR-539): room for the workspaces a new task and the sessions already there
-write, and for the scratch file of a context export (up to `CONTEXT_WORKSPACE_MIB`, 4096)."""
 
 TasksOf = Callable[[VmRow], Awaitable[Mapping[str, str]]]
 """The task of each session on a VM that has not ended (`records.session_tasks`)."""
@@ -129,7 +128,7 @@ def judge(
     load_max: float,
     tasks: Mapping[str, str] | None = None,
     *,
-    disk_min_mib: int = DISK_FREE_MIN_MIB,
+    disk_min_mib: int = VM_DISK_FREE_MIN_MIB_DEFAULT,
 ) -> Room:
     """Whether one more task as large as the largest task on the VM fits (module docstring); a session without a known
     task counts as a task of its own. A session placed on the VM that its guest does not report yet (`tasks` names
@@ -176,10 +175,11 @@ async def measure(client_for: Callable[[VmRow], Awaitable[Any]], row: VmRow) -> 
 
 
 def checker(
-    env: Any, *, load_max: float, tasks_of: TasksOf, disk_min_mib: int = DISK_FREE_MIN_MIB
+    env: Any, *, load_max: float, tasks_of: TasksOf, disk_min_mib: int
 ) -> Callable[[VmRow], Coroutine[Any, Any, Room]]:
     """`VmEnv.session_room` of the daemon: measure the VM, judge it with its own vCPUs, the tasks of its sessions and
-    the free disk minimum, log the judgement."""
+    the free disk minimum `VM_DISK_FREE_MIN_MIB` (required: the daemon always passes its setting), log the
+    judgement."""
 
     async def session_room(row: VmRow) -> Room:
         metrics = await measure(env.client, row)

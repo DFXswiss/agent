@@ -103,6 +103,7 @@ Interface: ``SessionManager``, ``manager(context)``, ``install(context, manager)
 from __future__ import annotations
 
 import base64
+import contextlib
 import grp
 import hashlib
 import json
@@ -141,13 +142,15 @@ RETENTION_SECONDS = 7 * 24 * 3600
 """The latest an ended session leaves the guest, saved on the host or not (the rule before ADR-539)."""
 SAVED_GRACE_SECONDS = 3600
 """An ended session whose final state the host holds leaves the guest this long after that (ADR-539)."""
-PRESSURE_SETTLE_SECONDS = 300
+PRESSURE_SETTLE_SECONDS = 900
 """... and under disk pressure already this long after it: the runner seals and caches an export it received within
-seconds, and its first retries of a failed one (5 s, doubling) fall within this time."""
-DISK_PRESSURE_FREE_FRACTION = 0.25
-"""Below this share of its size free, the root file system is short of disk: saved ended sessions leave at once,
-oldest first, until it is not short any more - above the runner's `VM_DISK_FREE_MIN_MIB` (4 GiB of 40), so the guest
-frees space before the placement closes the VM."""
+seconds, and a checkpoint that failed after the export is taken again within the runner's whole retry window (8
+attempts, 5 s doubling: the last about 635 s after the first, `agent_runner.contexts.checkpoint`)."""
+DISK_PRESSURE_FREE_FRACTION = 0.3
+"""Below this share of its size free (what a session may still write), the file system of the sessions is short of
+disk: saved ended sessions leave already after `PRESSURE_SETTLE_SECONDS`, oldest first, until it is not short any more.
+6 GiB of 20 writable are about 7 GiB free as the runner measures it (root's 5 % included), above its default
+`VM_DISK_FREE_MIN_MIB` of 5 GiB: the guest frees space before the placement closes the VM."""
 CLEANUP_INTERVAL_SECONDS = 60.0
 START_WINDOW_SECONDS = 10.0
 WATCH_INTERVAL_SECONDS = 0.25
@@ -402,6 +405,9 @@ class SessionManager:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _saved: dict[str, float] = field(default_factory=dict, init=False)
     """When the host got the final state of an ended session (``saved``), also when the meta file could not take it."""
+    _stopped: dict[str, float] = field(default_factory=dict, init=False)
+    """The end of a session whose meta file could not take it (a full disk), or that the cleanup found ended without
+    one: from then on (``end_time``)."""
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _cleanup: threading.Thread | None = field(default=None, init=False)
     _watcher: Ticker | None = field(default=None, init=False)
@@ -1070,10 +1076,23 @@ class SessionManager:
             self.context.journal.insert(db, "session.state", {"state": state, "at": self._at()}, session.id)
 
     def _mark_stopped(self, session_id: str) -> None:
+        """Record the end of the session in its meta file; a full disk that refuses it leaves the end in memory
+        (``end_time``), so the cleanup still finds the session (ADR-539)."""
         meta = self._meta(session_id)
         if meta:
-            meta["stopped_at"] = self.context.journal.clock.now()
-            self._write_meta(session_id, meta)
+            now = self.context.journal.clock.now()
+            meta["stopped_at"] = now
+            try:
+                self._write_meta(session_id, meta)
+            except OSError:
+                self._stopped[session_id] = now
+                sys.stderr.write("agent-guest-control: end of a session not recorded\n")
+
+    def end_time(self, session_id: str, meta: Mapping[str, Any]) -> float | None:
+        """When the session ended: its meta file's ``stopped_at``, else what ``_mark_stopped`` or the cleanup kept in
+        memory, None when unknown."""
+        found = meta.get("stopped_at")
+        return found if isinstance(found, int | float) else self._stopped.get(session_id)
 
     # -- restart of the control process ---------------------------------------------------------------
 
@@ -1171,8 +1190,8 @@ class SessionManager:
         with self._lock:
             session = self.context.state.session(session_id)
             meta = self._meta(session_id)
-            stopped_at = meta.get("stopped_at")
-            if session is None or session.state not in FINAL_STATES or not isinstance(stopped_at, int | float):
+            stopped_at = self.end_time(session_id, meta)
+            if session is None or session.state not in FINAL_STATES or stopped_at is None:
                 return
             if began < stopped_at:
                 return
@@ -1218,7 +1237,10 @@ class SessionManager:
         * ``RETENTION_SECONDS`` after its end in any case.
 
         A session whose final state the host does not hold stays, also when the disk is short: the runner's placement
-        then keeps new sessions away from the VM (``vm.room``) and the alert names it."""
+        then keeps new sessions away from the VM (``vm.room``) and the alert names it. An ended session without a known
+        end (its meta file could not take it, or it has none) whose directory is still there counts as ended now; that
+        end is written to its meta file when the disk takes it. A removed session keeps its row in the journal and has
+        neither directory nor meta file: it is not seen again."""
         contexts.prune(self.paths.sessions_root, time.time())
         now = self.context.journal.clock.now()
         ended: list[tuple[float, str, Session, float | None]] = []
@@ -1226,9 +1248,14 @@ class SessionManager:
             if session.state not in FINAL_STATES:
                 continue
             meta = self._meta(session.id)
-            stopped_at = meta.get("stopped_at")
-            if isinstance(stopped_at, int | float):
-                ended.append((stopped_at, session.id, session, self.released_at(session.id, meta, stopped_at)))
+            stopped_at = self.end_time(session.id, meta)
+            if stopped_at is None:
+                if not os.path.isdir(self.paths.session_dir(session.id)):
+                    continue  # removed before (its row stays in the journal) or never created: nothing to free
+                stopped_at = self._stopped[session.id] = now
+                with contextlib.suppress(OSError):
+                    self._write_meta(session.id, {**meta, "stopped_at": now})
+            ended.append((stopped_at, session.id, session, self.released_at(session.id, meta, stopped_at)))
         short = self.short_of_disk()
         removed, kept = [], 0
         for stopped_at, _, session, released in sorted(ended, key=lambda item: item[:2]):
@@ -1261,6 +1288,7 @@ class SessionManager:
         toolsready.forget(self.context, session.id)
         with self._lock:
             self._saved.pop(session.id, None)
+            self._stopped.pop(session.id, None)
         return True
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:

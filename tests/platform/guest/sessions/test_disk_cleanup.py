@@ -37,7 +37,8 @@ FOREVER = "01a1ee56-5e00-7003-8f1b-340691d99fb8"
 
 
 class Disk:
-    """A file system of 40 GiB whose free space grows by `per_session` with every session directory removed."""
+    """A file system of 20 GiB (short below 6 GiB free) whose free space grows by `per_session` with every session
+    directory removed."""
 
     def __init__(self, root: str, free: int, per_session: int = 0) -> None:
         self.root, self.free, self.per_session = root, free, per_session
@@ -49,7 +50,7 @@ class Disk:
         present = sum(1 for entry in Path(self.root).iterdir() if entry.is_dir()) if Path(self.root).exists() else 0
         if self.dirs is None:
             self.dirs = present
-        return self.free + (self.dirs - present) * self.per_session, 40 * GIB
+        return self.free + (self.dirs - present) * self.per_session, 20 * GIB
 
 
 def ended(manager: sessions.SessionManager, session_id: str, *, depth: int = 0) -> None:
@@ -68,7 +69,7 @@ def exists(manager: sessions.SessionManager, session_id: str) -> bool:
 def test_a_saved_session_leaves_an_hour_after_the_host_got_its_final_state(
     manager: sessions.SessionManager, clock: FakeClock
 ) -> None:
-    manager.disk = Disk(manager.paths.sessions_root, 30 * GIB)
+    manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
     ended(manager, FIRST)
     clock.advance(10)
     manager.saved(FIRST, clock.now())
@@ -95,7 +96,7 @@ def test_a_main_session_without_its_final_export_stays_also_when_the_disk_is_sho
 
 
 def test_an_export_that_began_before_the_end_does_not_count(manager: sessions.SessionManager, clock: FakeClock) -> None:
-    manager.disk = Disk(manager.paths.sessions_root, 30 * GIB)
+    manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
     manager.create(request(session_id=FIRST))
     began = clock.now()
     manager.saved(FIRST, began)  # still running: nothing is recorded
@@ -123,7 +124,7 @@ def test_a_meta_file_the_full_disk_refuses_keeps_the_saved_state_in_memory(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    manager.disk = Disk(manager.paths.sessions_root, 1 * GIB, per_session=20 * GIB)
+    manager.disk = Disk(manager.paths.sessions_root, 1 * GIB, per_session=10 * GIB)
     ended(manager, FIRST)
 
     def full(session_id: str, value: dict[str, Any]) -> None:
@@ -138,8 +139,62 @@ def test_a_meta_file_the_full_disk_refuses_keeps_the_saved_state_in_memory(
     assert manager.cleanup() == [FIRST]
 
 
+def test_an_end_the_full_disk_refused_stays_in_memory(
+    manager: sessions.SessionManager,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Review 1 of ADR-539: a session that ends while the disk is full must still be found by the cleanup - its end is
+    kept in memory when the meta file cannot take it, and the stop itself does not fail."""
+    manager.disk = Disk(manager.paths.sessions_root, 1 * GIB, per_session=10 * GIB)
+    manager.create(request(session_id=FIRST))
+
+    def full(session_id: str, value: dict[str, Any]) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(manager, "_write_meta", full)
+    manager.stop(FIRST)
+    monkeypatch.undo()
+    assert "end of a session not recorded" in capsys.readouterr().err
+    assert manager._meta(FIRST)["stopped_at"] is None  # the meta file of the start
+    assert manager.end_time(FIRST, manager._meta(FIRST)) == clock.now()
+    manager.saved(FIRST, clock.now())
+    clock.advance(sessions.PRESSURE_SETTLE_SECONDS)
+    assert manager.cleanup() == [FIRST]
+    assert FIRST not in manager._stopped
+
+
+def test_an_ended_session_without_a_known_end_counts_from_the_first_cleanup(
+    manager: sessions.SessionManager, context: ControlContext, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ended session whose end was never recorded (no meta file, or a restart lost the memory) ends for the
+    cleanup when it first sees it; the end is written when the disk takes it, so the seven days still end it."""
+    for session_id, state in ((SECOND, "failed"), (THIRD, "stopped"), (FIRST, "stopped")):
+        context.state.save_session(Session(session_id, -1, "0" * 64, state, "/w", None, "2026-11-21T10:00:00.000Z"))
+    for session_id in (SECOND, THIRD):  # FIRST has no directory: removed before, its row stays in the journal
+        Path(manager.paths.session_dir(session_id)).mkdir(parents=True)
+    write = manager._write_meta
+
+    def refuse_third(session_id: str, value: dict[str, Any]) -> None:
+        if session_id == THIRD:
+            raise OSError(28, "full")
+        write(session_id, value)
+
+    monkeypatch.setattr(manager, "_write_meta", refuse_third)
+    assert manager.cleanup() == []
+    assert manager._meta(SECOND) == {"stopped_at": clock.now()}
+    assert manager._meta(THIRD) == {}
+    assert manager.end_time(THIRD, {}) == clock.now()  # kept in memory
+    assert manager._meta(FIRST) == {}  # a removed session is not brought back
+    clock.advance(sessions.RETENTION_SECONDS)
+    assert sorted(manager.cleanup()) == [SECOND, THIRD]
+    assert manager.cleanup() == []
+    assert manager._meta(SECOND) == manager._meta(THIRD) == {}
+
+
 def test_a_subagent_needs_no_export(manager: sessions.SessionManager, clock: FakeClock) -> None:
-    manager.disk = Disk(manager.paths.sessions_root, 30 * GIB)
+    manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
     ended(manager, CHILD, depth=1)
     clock.advance(sessions.SAVED_GRACE_SECONDS - 1)
     assert manager.cleanup() == []
@@ -166,16 +221,16 @@ def test_disk_pressure_removes_oldest_saved_first_and_never_live_suspended_or_un
     clock.advance(10)
     for session_id in (FIRST, SECOND):
         manager.saved(session_id, clock.now())
-    # 9 GiB free of 40 is short (below 10 GiB); each removed session frees 1 GiB, so two removals end the pressure
-    disk = manager.disk = Disk(manager.paths.sessions_root, 9 * GIB, per_session=1 * GIB)
+    # 5 GiB free of 20 is short (below 6 GiB); each removed session frees 1 GiB, so one removal ends the pressure
+    disk = manager.disk = Disk(manager.paths.sessions_root, 5 * GIB, per_session=1 * GIB)
     clock.advance(sessions.PRESSURE_SETTLE_SECONDS - 1)
     assert manager.cleanup() == [THIRD]  # only the subagent is past the settle time of its release (its end)
     assert "disk short after cleanup" not in capsys.readouterr().err
-    disk.free, disk.dirs = 9 * GIB, None  # short again
+    disk.free, disk.dirs = 5 * GIB, None  # short again
     clock.advance(1)
     assert manager.cleanup() == [FIRST]
     assert [exists(manager, item) for item in (SECOND, UNSAVED, LIVE, PAUSED)] == [True] * 4
-    disk.free, disk.dirs = 5 * GIB, None  # far below: everything saved goes, the rest stays
+    disk.free, disk.dirs = 3 * GIB, None  # far below: everything saved goes, the rest stays
     assert manager.cleanup() == [SECOND]
     assert "disk short after cleanup: removed=1 not_saved=1" in capsys.readouterr().err
     assert [exists(manager, item) for item in (UNSAVED, LIVE, PAUSED)] == [True] * 3
@@ -184,8 +239,10 @@ def test_disk_pressure_removes_oldest_saved_first_and_never_live_suspended_or_un
 def test_under_pressure_a_saved_session_still_waits_the_settle_time(
     manager: sessions.SessionManager, clock: FakeClock
 ) -> None:
-    """The runner seals and caches an export within seconds and repeats a failed one first after 5 s, doubling: the
-    directory stays `PRESSURE_SETTLE_SECONDS` after the export, also while the disk is short."""
+    """The runner seals and caches an export within seconds; a checkpoint that failed after its export is taken again
+    within the runner's retry window (8 attempts, 5 s doubling, the last about 635 s after the first): the directory
+    stays `PRESSURE_SETTLE_SECONDS` after the export, also while the disk is short."""
+    assert sum(5 * 2**attempt for attempt in range(7)) <= sessions.PRESSURE_SETTLE_SECONDS  # 635 s
     manager.disk = Disk(manager.paths.sessions_root, 1 * GIB)
     ended(manager, FIRST)
     manager.saved(FIRST, clock.now())
@@ -229,7 +286,7 @@ def test_disk_space_reads_the_file_system(tmp_path: Path) -> None:
 
 
 def test_the_manager_reads_the_disk_of_the_sessions_root(manager: sessions.SessionManager) -> None:
-    disk = manager.disk = Disk(manager.paths.sessions_root, 30 * GIB)
+    disk = manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
     assert not manager.short_of_disk()
     assert disk.calls == [manager.paths.sessions_root]
     assert sessions.SessionManager.__dataclass_fields__["disk"].default is sessions.disk_space

@@ -1,15 +1,18 @@
 # Runbook: a workgroup VM short of disk (ADR-539)
 
-A running workgroup VM whose root file system has less than `VM_DISK_FREE_MIN_MIB` (default 4096) free takes no new
-session and no resume: the placement passes it over as `disk` (`runner.vm.placement … passed_over=<vm>:disk`,
-`runner.vm.session_room … disk=low`) and the runner logs `runner.alert vm_disk_low vm_id= wg_id= disk_free_mib=
-disk_total_mib= min_mib=`. Its guest frees space by itself: an ended session whose final state the host holds leaves
-an hour after that, and while the disk is short already five minutes after it, oldest first (05-runner.md §6.3). The
-VM takes sessions again as soon as its free disk is above the minimum - no step is needed, and no cordon to lift.
+A running workgroup VM whose root file system has less than `VM_DISK_FREE_MIN_MIB` (default 5120, root's 5 % included)
+free takes no new session and no resume that may go elsewhere: the placement passes it over as `disk`
+(`runner.vm.placement … passed_over=<vm>:disk`, `runner.vm.session_room … disk=low`) and the runner logs `runner.alert
+vm_disk_low vm_id= wg_id= disk_free_mib= disk_total_mib= min_mib=`. What exists on that VM alone - a resumed subagent, a
+resume without a complete checkpoint - stays there (`stay=`, `runner.alert vm_placed_full`): moving it would lose its
+work. Its guest frees space by itself: an ended session whose final state the host holds leaves an hour after that,
+and while the disk is short already 15 minutes after it, oldest first (05-runner.md §6.3). The VM takes sessions again
+as soon as its free disk is above the minimum - no step is needed, and no cordon to lift.
 
-The alert `agent-runner-vm-disk-low` fires only when the VM stayed below the minimum for 5 minutes. Then what is left
-on its disk is live (running or suspended sessions) or not saved on the host yet (an ended main session whose final
-checkpoint is still due), or the VM runs a guest from before ADR-539, which keeps ended sessions for seven days.
+The alert `agent-runner-vm-disk-low` fires when the VM stayed below the minimum for 5 minutes. What is left on its
+disk is then live (running or suspended sessions), saved less than 15 minutes ago, or not saved on the host yet (an
+ended main session whose final checkpoint is still due) - or the VM runs a guest from before ADR-539, which keeps
+ended sessions for seven days.
 
 ## 1. Look
 
@@ -29,9 +32,11 @@ sessions (05-runner.md §6.6): a checkpoint that cannot be written because the g
 
 Such a guest keeps every ended session seven days and does not clean up by disk pressure. The runner still keeps new
 sessions away from it (the placement reads the disk of every guest), and the VM moves to the newest golden once its
-sessions are paused with complete checkpoints (ADR-093) - which a full disk can prevent. Free it by hand, with the
-same rule the new guest applies: only ended sessions that ended more than an hour ago and whose final state the host
-holds - subagents (they have no checkpoint) and main sessions whose newest checkpoint is complete and not due.
+sessions are paused with complete checkpoints (ADR-093) - which a full disk can prevent. Free it by hand, with a rule
+stricter than the new guest's: only ended sessions that ended more than an hour ago and whose final state the host
+holds completely - subagents (they have no checkpoint) and main sessions whose newest checkpoint is not due and has the
+state `full`, `empty` or `nothing`. The new guest also releases a session whose final export left part of its
+workspace out (`partial`, `omitted`); by hand those stay for their seven days.
 
 1. List them from the runner store (the runner's own PostgreSQL on the loopback, port in `<runner home>/pg/port`,
    database `agent_runner`), with the VM's ID `<vm_id>`:
@@ -67,5 +72,7 @@ once its sessions may move (ADR-093 rules).
 
 ## 4. Settings
 
-`VM_DISK_FREE_MIN_MIB` (05-runner.md §1.3) is the line no new session crosses; keep it below a quarter of the VM's
-disk, where the guest starts to free space. `VM_DISK_GIB` (40 since ADR-539) applies with the next golden build.
+`VM_DISK_FREE_MIN_MIB` (05-runner.md §1.3) is the line no new session crosses; keep it below 30 % of the VM's disk
+plus root's 5 %, where the guest starts to free space. `VM_DISK_GIB` (20) applies with the next golden build; raise it
+for a device whose VMs run short with live data only (large workspaces) - it also raises the disk the hub's scheduler
+and the billing count for each VM (ADR-539 §5).

@@ -672,7 +672,7 @@ class VmManager:
                     # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
                     room = placement.rooms[found.id] = await self.env.session_room(found)
                     takes = room.fits and not closed
-                    why = None if takes else await self._stays(found, bond)
+                    why = None if takes else await self._stays(found, bond, disk=room.disk_low)
                     if takes or why is not None:
                         placement.room, placement.stay = room, why
                         await self.touch(found.id)
@@ -724,19 +724,21 @@ class VmManager:
             return "golden"
         return None
 
-    async def _stays(self, row: VmRow, bond: Bond | None) -> str | None:
+    async def _stays(self, row: VmRow, bond: Bond | None, *, disk: bool = False) -> str | None:
         """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a new subagent
         may, like a new task (its sandbox is new on any VM, ADR-075 addendum 9); a resumed child keeps its own VM (a
         child has no context checkpoint, ADR-072); another session of its task that works there keeps the task
         together; a resume leaves its own VM only with a complete checkpoint to continue from (the golden switch's
-        rule, ADR-093)."""
+        rule, ADR-093). On a VM short of disk (`disk`, ADR-539) a working session of the task ties nothing: a new
+        sandbox there would fail at once (`sandbox_failed`, 2026-12-03); only what exists on that VM alone - a resumed
+        child, a resume without a complete checkpoint - stays."""
         if bond is None:
             return "unbound"
         if bond.new_child:
             return None
         if bond.depth > 0 and row.id == bond.vm_id:
             return "subagent"
-        if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
+        if not disk and await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
             return "task_active"
         if row.id != bond.vm_id:
             return None

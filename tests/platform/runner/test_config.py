@@ -57,8 +57,9 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.hub_url == "http://127.0.0.1:9"
     assert cfg.platform_root_key == root_key
     # one small size for every session VM; more need means more VMs (HOT-32)
-    # 40 GiB of disk since the full disks of 2026-12-03 (ADR-539); a VM keeps 4 GiB free or takes no session
-    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 40, 4096)
+    # a VM keeps 5 GiB of its 20 free (about 4 GiB writable by its sessions) or takes no session (ADR-539)
+    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 20, 5120)
+    assert config_module.VM_DISK_FREE_MIN_MIB_DEFAULT == 5120
     assert cfg.pool_size == 1
     assert (cfg.ignored, cfg.test_pool_empty) == ((), False)
     assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
