@@ -41,8 +41,17 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
-Nothing usable is `github_not_connected` (held). A hub that cannot be reached while a record is needed is
-`upstream_error` (a pre-check is not retried; the session may ask again).
+Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no
+`CK` to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the
+verified logs make it a `cred` reader of H, or it is a certified platform device and H a user of its logs, whose `CK`
+the platform key brings, ADR-470; judged again on logs brought up to the hub's heads when the local copy says no; a
+refresh that fails or halts leaves the old answer, held). On any other device H's
+connection never arrives, whatever H connects: that is `identity_unavailable` at once (`NOT_READER`, not held), naming
+the causes and their repairs (no member here, no own workgroup access - also for an admin, whose inherited read does
+not count -, ADR-060 admission without own join, a join by an agent that was disconnected or replaced since and whose
+organization the person has not confirmed by name, `org catch-up --trust`, ADR-082 section 9.1 as amended).
+`github.request_connection` answers the same way (`precheck.verified_connection`). A hub that cannot be reached while a
+record is needed is `upstream_error` (a pre-check is not retried; the session may ask again).
 
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
@@ -69,15 +78,19 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import acting, identities
+from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
+from agent_runner.crypto.log.state import USER as LOG_USER
 from agent_runner.github import fork, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.reconcile import logs, state, wire
+from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
 
 FORBIDDEN = (
     "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
@@ -88,6 +101,17 @@ FORBIDDEN = (
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
+NOT_READER = (
+    "Your own GitHub connection can never reach this device: the verified membership logs do not make it a reader of"
+    " your credentials, so waiting does not help. The causes and their repair: you are no member of an organization"
+    " this device serves; you have no own access to a workgroup it serves (an admin's inherited read does not count,"
+    " also not your own as an admin: give yourself or ask an admin for explicit access); an admin admitted you"
+    " without your own join (join again with your own invitation); the agent that joined an organization for you was"
+    " replaced or disconnected and you have not confirmed that organization since (confirm it by name with"
+    ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
+    " agents > Organizations to confirm; the catch-up then gives this device your credentials). Until then a company"
+    " account enabled for this workgroup can act (`github.list_identities`)."
+)
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
 
@@ -140,6 +164,47 @@ def not_connected() -> CheckFailed:
 
 def forbidden() -> CheckFailed:
     return CheckFailed("identity_forbidden", message=FORBIDDEN)
+
+
+def not_reader() -> CheckFailed:
+    return CheckFailed("identity_unavailable", message=NOT_READER)
+
+
+async def waiting_helps(context: Any, user: str) -> bool:
+    """H's connection may still reach this device (`receives`: a `cred` reader of H, or a certified platform device for
+    a user of its logs), judged again on logs brought up to the hub's heads when the local copy says no (H's join or
+    agent may not have arrived here yet);
+    a refresh that fails or halts keeps the operation waiting as before (module docstring)."""
+    return receives(context, user) or not await _refreshed(context) or receives(context, user)
+
+
+def receives(context: Any, user: str) -> bool:
+    """This device may receive H's `CK`: a `cred` reader of H in the verified logs (`cache.eligible`), or a platform
+    device the verified platform log certifies now while H is a user of one of its verified logs - the platform key
+    brings it every such user's key (ADR-470, `platformkey.sync`), whatever the membership logs say."""
+    if cache.eligible(context, user):
+        return True
+    book = book_for(context)
+    if book.org_device or not book.certified:
+        return False
+    return any(
+        (found := log.state.principals.get(user)) is not None and found.kind == LOG_USER for log in book.logs.values()
+    )
+
+
+async def _refreshed(context: Any) -> bool:
+    """The desired state and the logs up to the hub's heads (the steps of `quota.subscription`'s refresh)."""
+    sync = runtime(context)
+    if sync is None:  # not enrolled: no hub to ask, the operation keeps waiting
+        return False
+    run = Run(context=context, sync=sync, book=book_for(context))
+    try:
+        await state.fetch_state(run)
+        if run.halted is None:
+            await logs.sync_logs(run)
+    except (HubRefusal, HubTransportError, wire.ResponseInvalid):
+        return False
+    return run.halted is None
 
 
 def operator_org(context: Any) -> str | None:
@@ -473,6 +538,9 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     own = await primary(context, operation)
     found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
     if found is None:
+        # waiting helps only a device that may receive H's credential key; any other never receives H's connection
+        if not await waiting_helps(context, user):
+            raise not_reader()
         raise CheckFailed("github_not_connected", message=KEY_MISSING) if KEY_ABSENT.get() else not_connected()
     return found
 
