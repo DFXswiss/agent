@@ -25,7 +25,8 @@ session whose last check is final, confirmed by a second check, and that started
    "since develop is a moving target I test at the end"), that names it next to tests or reviews left undone
    ("develop moved again, merged, not tested"), that waits for it to stand still (`STILL`) or that waits for a "final
    state" (`FINAL`); or the moving in one part and only holding the work in the part right after it (`HOLD`: the next
-   clause, or the next piece after a comma, an "and" or a dash); English and German. A phrase whose negation is bound
+   clause, the next piece after a comma, a dash or an "and" before a new subject, or the first piece of the next
+   sentence); English and German. A phrase whose negation is bound
    to the waiting, pausing, stopping or deferring (`NEGATED`: "never a reason to wait", "I did not wait for it",
    "I do not pause or defer anything", "kein Grund zu warten", "ich warte nicht") states the rule and is taken out;
 3. the turn did not end for a legitimate reason (`LEGITIMATE`): a `human.question`, `human.approval` or
@@ -150,22 +151,36 @@ _TO = (
     r"the\s+final\s+(?:state|head))\b"
 )
 """What a bare wait may wait for: the target branch itself (or a final state), never something else."""
-_UNTIL = r"until\s+(?:develop|main|master|the\s+(?:base|target)(?:\s+branch)?|the\s+final\s+(?:state|head))\b[^,;]*"
-"""Waiting until the target does something ("until develop is stable"); "until it finishes" names no target."""
+_SETTLES = r"(?:settles?|settled|is\s+stable|stops\s+moving|stands\s+still|calms\s+down)\b"
+_UNTIL = (
+    r"until\s+(?:(?:develop|main|master|the\s+(?:base|target)(?:\s+branch)?|the\s+final\s+(?:state|head))\b[^,;]*|"
+    r"(?:it|that|things)\s+(?:has\s+)?" + _SETTLES + ")"
+)
+"""Waiting until the target does something ("until develop is stable", "until it settles"); "until it finishes"
+names no target."""
 _STAND = r"(?:\s+to\s+(?:settle|stand\s+still|stop\s+moving|calm\s+down))?"
 """What the target may be waited for to do: "waiting for it to settle"."""
+_WORK = r"(?:the\s+)?(?:full\s+)?(?:tests?|suite|reviews?)"
 _TAIL = (
-    r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
-    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
-    r"for\s+" + _TO + _STAND + "|" + _UNTIL + "))*"
+    r"(?:\s+(?:here|now|for\s+now|for\s+today|for\s+the\s+day|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|"
+    r"(?:with|on)\s+" + _WORK + r"|(?:the|my)\s+work|to\s+(?:test|review|run\s+" + _WORK + r")|"
+    r"and\s+(?:test|review|run\s+" + _WORK + r")\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
+    r"for\s+" + _TO + _STAND + r"|for\s+things\s+to\s+(?:settle|calm\s+down)|" + _UNTIL + "))*"
 )
-"""What may follow a wait, a pause or a stop that only holds the work: a place or a time, the tests or reviews held,
-the target itself - never another object ("wait for CI", "paused the watcher") or other work."""
-_LATER = r"(?!\s+(?:passed|ran|finished|succeeded|failed|completed|went|were|was)\b)"
-"""A "later" that is no past event ("the tests that ran later passed")."""
+"""What may follow a wait, a pause or a stop that only holds the work: a place or a time, the tests, reviews or work
+held, the target itself - never another object ("wait for CI", "paused the watcher") or other work."""
+_LATER = (
+    r"(?<!\bran\s)(?<!\bcame\s)(?<!\bwent\s)(?<!\bpassed\s)(?<!\bfinished\s)"
+    r"(?!\s+(?:than|passed|ran|finished|succeeded|failed|completed|went|were|was)\b)"
+)
+"""A "later" that is no past event ("the tests that ran later passed", "the suite ran later than planned")."""
 _HOLDING = r"(?:wait|waits|waiting|pause|pauses|pausing|paused|stop|stops|stopping|hold(?:ing)?\s+off)\b"
-_ENDS = r"(?=\W*(?:$|[,;:.!?]|\s+(?:and|then|before)\b))"
-"""Nothing but the end of the thought follows."""
+_ENDS = (
+    r"(?=\W*(?:$|[,;:.!?])|\s+makes\s+sense\b|\s+(?:and\s+then|and|then)\s+(?:i\s+(?:will\s+|'ll\s+)?)?"
+    r"(?:wait|pause|stop|hold\s+off|(?:test|review|run\s+" + _WORK + r")\s+(?:then|later|afterwards))\b"
+    r"|\s+before\s+(?:testing|reviewing|running\s+" + _WORK + r")\b)"
+)
+"""Nothing but the end of the thought follows, or only more holding ("and test then", "before testing")."""
 _WAIT = (
     r"\b(?:" + _HOLDING + _TAIL + _ENDS + "|" + _UNTIL + r"|(?:later|afterwards|at\s+the\s+end)\b" + _LATER + "|"
     r"pointless|warte\w*|später|pausier\w*|sinnlos|aufhören|am\s+ende)"
@@ -231,15 +246,19 @@ _BARE_WAIT = _LEAD + _HALT + r"\W*$"
 HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT)
 """What follows a part that names the moving (`MOVED`) right after it: tests or reviews left undone or for later, or
 only waiting, pausing or stopping (`_HALT`). The part is the next clause of the sentence ("develop moved again; I will
-run the tests later") or the next piece of the same clause after a comma, an "and" or a dash ("develop moved again, I'll
+run the tests later") or the next piece of the same clause (`_PARTS`) or sentence ("develop moved again, I'll
 wait", "develop moved again and I wait", "develop moved again - I pause here"), so neither a `;` nor a missing "so"
 decides. Waiting for something else ("I am waiting for the owner's answer", "I wait until the test run finishes") is no
 excuse, and neither is a stop after a part in between ("develop moved; the suite passed and both reviews are posted;
 I stop here") or a bare stop after a part of the same clause that reports finished tests or reviews (`DONE`: "All
 done: suite green, both reviews posted, develop moved meanwhile, and I stop here"): the session reported its work
 first."""
-_PARTS = re.compile(r"(?:\s*(?:,|\s-\s|[\N{EN DASH}\N{EM DASH}]|\band\b|\bund\b)\s*)+")
-"""Where a clause falls into pieces: commas, dashes and "and", together one cut (", and" is no empty piece)."""
+_PARTS = re.compile(
+    r"(?:\s*(?:,|\s-\s|[\N{EN DASH}\N{EM DASH}]|\band\b(?=\s+(?:i|we)\b)|\bund\b(?=\s+(?:ich|wir)\b))\s*)+"
+)
+"""Where a clause falls into pieces: commas, dashes and an "and" before a new subject ("develop moved again and I
+wait"), together one cut (", and" is no empty piece); an "and" of the same subject goes on with the same piece ("I
+stop and then rerun the suite", "the tests stop and fail early")."""
 DONE = re.compile(
     r"\b(?:suite|tests?|reviews?)\b(?:\s+(?!(?:not|no|never|nicht|nie|yet|noch)\b)\w+){0,2}?\s+"
     r"(?:green|passed|posted|approved|done|finished|completed?|fertig|erledigt|grün)\b"
@@ -386,7 +405,10 @@ async def store(env: SessionEnv, session_id: str, found: Stored, since: datetime
             "INSERT INTO runner.moved_target (session_id, message_id, final, answers, pulls, turn_start)"
             " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET message_id = EXCLUDED.message_id,"
             " final = EXCLUDED.final, answers = EXCLUDED.answers, pulls = EXCLUDED.pulls,"
-            " turn_start = EXCLUDED.turn_start, updated_at = now(),"
+            " updated_at = now(),"
+            # the same final turn end read under a new turn start keeps its first one, so it never settles the new turn
+            " turn_start = CASE WHEN runner.moved_target.final AND runner.moved_target.message_id = EXCLUDED.message_id"
+            " THEN runner.moved_target.turn_start ELSE EXCLUDED.turn_start END,"
             " confirmed = EXCLUDED.final AND runner.moved_target.final"
             " AND runner.moved_target.message_id = EXCLUDED.message_id"
             " AND runner.moved_target.turn_start IS NOT DISTINCT FROM EXCLUDED.turn_start",

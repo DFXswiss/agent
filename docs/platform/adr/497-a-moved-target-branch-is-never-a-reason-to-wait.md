@@ -83,8 +83,8 @@ A case is:
    later ("develop moved, so I wait", "since develop is a moving target I test at the end"), names it next to tests
    or reviews left undone ("develop moved again, merged, not tested"), waits for it to stand still, or waits for a
    "final state" (narrow patterns, English and German, tested with the observed sentences and with legitimate ones);
-   the moving in one part and, in the part right after it (the next piece of the clause after a comma, an "and" or a
-   dash, the next clause, or the first piece of the next sentence), tests or reviews left for later or a bare wait,
+   the moving in one part and, in the part right after it (the next piece of the clause after a comma, a dash or an
+   "and" before a new subject, the next clause, or the first piece of the next sentence), tests or reviews left for later or a bare wait,
    pause or stop ("develop moved again; I pause here", "develop moved again, I'll wait", "develop moved again. I'll
    wait.") count the same, as does the reason given after the waiting ("I
    wait because develop moved", "the suite is paused because develop moved"), so neither a `;` nor a missing "so"
