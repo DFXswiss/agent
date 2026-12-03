@@ -1,4 +1,4 @@
--- 0075_personal_rules_per_workgroup: a user's personal rules per workgroup (ADR-478 section 3; 02-data-model.md
+-- 20261203152017_personal_rules_per_workgroup: a user's personal rules per workgroup (ADR-478 section 3; 02-data-model.md
 -- section 2.7).
 --
 -- A user may hold several `personal_rules` records like several `mailbox` records (ADR-099): the primary one stays the
