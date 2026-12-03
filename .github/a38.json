@@ -5,6 +5,42 @@
   "mode": "enforce",
   "jobs": [
     {
+      "id": "platform-consistency",
+      "name": "platform-consistency",
+      "timeout_s": 1800,
+      "workflow": ".github/workflows/platform-consistency.yml",
+      "job": "consistency",
+      "executor": {
+        "adapter": "commands",
+        "config": {
+          "steps": [
+            [
+              "python3",
+              "-m",
+              "pip",
+              "install",
+              "-q",
+              "-e",
+              ".[platform,platform-test,hub]"
+            ],
+            [
+              "npm",
+              "ci",
+              "--prefix",
+              "contracts",
+              "--no-audit",
+              "--no-fund"
+            ],
+            [
+              "make",
+              "PYTHON=python3",
+              "platform-consistency"
+            ]
+          ]
+        }
+      }
+    },
+    {
       "id": "pytest",
       "name": "pytest",
       "timeout_s": 1800,

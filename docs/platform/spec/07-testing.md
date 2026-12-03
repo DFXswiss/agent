@@ -413,6 +413,7 @@ heads without `log_rollback`/`log_fork`; a follow-up prompt works; `rebuild-proj
 | `platform-web.yml` | agent-core | same | `web`: Node 24, `npm ci`, `npm run lint`, `npm run test:coverage` (Vitest gate), `npx playwright install chromium`, `npm run test:e2e` (component specs with merged monocart gate), `npm run build` + SRI/CSP check |
 | `platform-runner.yml` | agent | same | `runner`: ubuntu-latest (portable parts) and macos-latest (macOS-specific code paths with injected tools), Python 3.12, ephemeral PG, `.coveragerc-platform`, uploads `.coverage.*` |
 | `platform-guest-linux.yml` | agent | same | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`; `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 % |
+| `platform-consistency.yml` | agent | PR to `develop`, push to it | `consistency`: ubuntu-latest, full history, Python 3.12, Node 24, `pip install -q -e ".[platform,platform-test,hub]"`, `npm ci --prefix contracts --no-audit --no-fund`, `make PYTHON=python3 platform-consistency` (top-level tests of `tests/platform`, `contracts`, `monitoring`; the tests of `tests/platform/develop-red.txt` as strict expected failures); the required A38 job `platform-consistency` of `.github/a38.json` runs the same commands |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.

@@ -53,9 +53,22 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         os.close(fd)
 
 
+# The tests develop fails today, one node ID (relative to this directory) per line: they are expected to fail, strictly,
+# so the change that repairs one fails until it removes its line (tests/platform/test_develop_red.py).
+DEVELOP_RED = Path(__file__).resolve().with_name("develop-red.txt")
+
+
+def develop_red(path: Path = DEVELOP_RED) -> frozenset[str]:
+    return frozenset(path.read_text("utf-8").splitlines())
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """The longer hard limit of the request-only suites (`LONG_SUITES`) where no explicit limit is set."""
+    """The tests of `DEVELOP_RED` as strict expected failures, and the longer hard limit of the request-only suites
+    (`LONG_SUITES`) where no explicit limit is set."""
+    red = develop_red()
     for item in items:
+        if item.nodeid in red:
+            item.add_marker(pytest.mark.xfail(strict=True, reason=f"fails on develop today ({DEVELOP_RED.name})"))
         if item.get_closest_marker("timeout") is not None:
             continue
         for marker, limit in LONG_SUITES.items():
