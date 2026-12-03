@@ -62,8 +62,11 @@ def _invite(real: RealHub, ada: Person, org: str, wg: str, name: str) -> Person:
     return other
 
 
-def test_custom_fields_and_labels(real: RealHub) -> None:
-    ada, org, wg, topic = _setup(real)
+def test_field_refusals_and_label_changes(real: RealHub) -> None:
+    """The refusals of field definitions and the changes of the organization's labels. A test of its own on a hub of
+    its own: together with `test_custom_fields_and_labels` one person's requests outgrew the hub's limit of an agent
+    (600 a minute, `agent_hub.http.limits`) on a fast run and were refused with `429 rate_limited`."""
+    ada, org, _wg, topic = _setup(real)
     ids = _fields(ada, org, topic)
     assert list(ids) == ["ID", "Dringlichkeit", "Aktiv", "Phase"]
     for argv, reason in (
@@ -77,6 +80,28 @@ def test_custom_fields_and_labels(real: RealHub) -> None:
         )
     other_topic = "01930000-0000-7000-8000-000000000000"
     assert _error(ada, "topic", "field", "list", "--org", org, "--topic", other_topic) == ("not_found", "topic_unknown")
+    assert _error(ada, "topic", "field", "edit", "--org", org, "--topic", topic, "--field", "Nope", "--name", "X") == (
+        "invalid_argument",
+        "field_unknown",
+    )
+    security = run_ok(ada.tool, "label", "create", "--org", org, "--name", "security", "--color", "red")
+    run_ok(ada.tool, "label", "create", "--org", org, "--name", "ops")
+    assert _error(ada, "label", "create", "--org", org, "--name", "OPS") == ("invalid_argument", "label_taken")
+    run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--archive")
+    renamed = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "security", "--color", "orange")
+    assert (renamed["name"], renamed["color"], renamed["label_id"]) == ("security", "orange", security["label_id"])
+    assert [(row["name"], row["archived"]) for row in run_ok(ada.tool, "label", "list", "--org", org)["labels"]] == [
+        ("ops", True),
+        ("security", False),
+    ]
+    assert _error(ada, "label", "edit", "--org", org, "--label", "ops") == ("invalid_argument", "nothing_to_change")
+    plain = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--color", "", "--name", "Ops")
+    assert (plain["name"], plain["color"], plain["archived"]) == ("Ops", None, True)
+
+
+def test_custom_fields_and_labels(real: RealHub) -> None:
+    ada, org, wg, topic = _setup(real)
+    ids = _fields(ada, org, topic)
     edited = run_ok(
         ada.tool,
         "topic",
@@ -105,24 +130,10 @@ def test_custom_fields_and_labels(real: RealHub) -> None:
         ada.tool, "topic", "field", "edit", "--org", org, "--topic", topic, "--field", ids["Aktiv"], "--unarchive"
     )
     assert "archived" not in back["field"]
-    assert _error(ada, "topic", "field", "edit", "--org", org, "--topic", topic, "--field", "Nope", "--name", "X") == (
-        "invalid_argument",
-        "field_unknown",
-    )
-
+    # the labels of the tasks below: one offered, one archived (label changes: `test_field_refusals_and_label_changes`)
     security = run_ok(ada.tool, "label", "create", "--org", org, "--name", "security", "--color", "red")
     run_ok(ada.tool, "label", "create", "--org", org, "--name", "ops")
-    assert _error(ada, "label", "create", "--org", org, "--name", "OPS") == ("invalid_argument", "label_taken")
     run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--archive")
-    renamed = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "security", "--color", "orange")
-    assert (renamed["name"], renamed["color"], renamed["label_id"]) == ("security", "orange", security["label_id"])
-    assert [(row["name"], row["archived"]) for row in run_ok(ada.tool, "label", "list", "--org", org)["labels"]] == [
-        ("ops", True),
-        ("security", False),
-    ]
-    assert _error(ada, "label", "edit", "--org", org, "--label", "ops") == ("invalid_argument", "nothing_to_change")
-    plain = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--color", "", "--name", "Ops")
-    assert (plain["name"], plain["color"], plain["archived"]) == ("Ops", None, True)
     # a second workgroup without tasks of the topic: the uniqueness check reads it and finds none
     run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Elsewhere")
 
@@ -414,6 +425,19 @@ def test_saved_views(real: RealHub) -> None:
     assert [v["name"] for v in run_ok(ada.tool, "task", "view", "list", "--org", org)["views"]] == ["Security (desc)"]
     _rename_and_share(ada, bob, org, replaced)
     _titles_and_not_unique(ada, org, topic)
+
+
+def test_saved_view_filters(real: RealHub) -> None:
+    """The filters of a view (a workgroup, a custom field, the organizations, the person, the repository, the search,
+    the state, the open-task group) and the refusals of unknown ones. A test of its own on a hub of its own: together
+    with `test_saved_views` one person's requests outgrew the hub's limit of an agent (600 a minute,
+    `agent_hub.http.limits`) on a fast run and were refused with `429 rate_limited`."""
+    ada, org, wg, topic = _setup(real)
+    ids = _fields(ada, org, topic)
+    for key in ("SEC-002", "SEC-010", "SEC-001"):
+        run_ok(
+            ada.tool, "task", "capture", "--wg", wg, "--title", f"Task {key}", "--topic", topic, "--field", f"ID={key}"
+        )
     for argv, reason in (
         (("--name", "X", "--columns", "nope"), "column_invalid"),
         (("--name", "X", "--wg", "01930000-0000-7000-8000-000000000000"), "wg_not_in_org"),
@@ -423,8 +447,7 @@ def test_saved_views(real: RealHub) -> None:
         assert _error(ada, "task", "view", "save", "--org", org, *argv) == ("invalid_argument", reason), argv
     wg_view = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "WG", "--wg", wg, "--status", "todo")
     assert wg_view["filters"] == {"workgroups": [wg], "status": "todo"}
-    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "WG")["rows"]) == 4
-    # a custom field filter and the other filters of a view
+    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "WG")["rows"]) == 3
     fields = run_ok(
         ada.tool,
         "task",
@@ -666,6 +689,16 @@ def test_import(real: RealHub, tmp_path: Path) -> None:
     relabelled = run_ok(ada.tool, "task", "show", "--task", created["SEC-002"])["task"]
     assert sorted(label["name"] for label in relabelled["labels"]) == ["infra", "security"]
     _import_more(ada, (org, wg, topic), created["SEC-003"], tmp_path)
+
+
+def test_import_refusals(real: RealHub, tmp_path: Path) -> None:
+    """Every error form of an imported row and the refusals of a whole import. A test of its own on a hub of its own:
+    together with `test_import` one person's requests outgrew the hub's limit of an agent (600 a minute,
+    `agent_hub.http.limits`) on a fast run and were refused with `429 rate_limited`."""
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+    path = tmp_path / "tasks.csv"
+    path.write_text(CSV, encoding="utf-8")
     _import_errors(ada, (wg, topic), path, tmp_path)
 
 
