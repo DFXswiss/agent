@@ -375,7 +375,8 @@ _SECTIONS = f"after the summary a pull request text may show only the sections {
 def _unknown(heading: str) -> Broken:
     return Broken(
         "section_unknown",
-        f"The heading {heading[:LABEL_LIMIT]} is visible after a section, but {_SECTIONS} (ADR-529); move it and its"
+        f"The heading {heading[:LABEL_LIMIT] or '<hN>'} is visible after a section, but {_SECTIONS} (ADR-529); move it"
+        " and its"
         " text into <details><summary>Details</summary> ... </details>.",
     )
 
@@ -501,10 +502,11 @@ def _text(line: str) -> str:
 
 def _heading(line: str, above: str) -> bool:
     """True when `line` is a heading: `#` marks, an HTML heading, or a setext underline directly below a paragraph
-    line (below a blank line, a list item, a heading or another underline it is a thematic break)."""
+    line (below a blank line, a list item, a heading, another underline, a block quote or code it is a thematic
+    break; `without_code` made every code line the word `code`)."""
     if _HEADING.match(line) or _HTML_HEADING.match(line):
         return True
-    if not _UNDERLINE.match(line) or not above:
+    if not _UNDERLINE.match(line) or not above or above == "code" or above.startswith(">"):
         return False
     return not (_HEADING.match(above) or _LIST_ITEM.match(above) or _UNDERLINE.match(above))
 

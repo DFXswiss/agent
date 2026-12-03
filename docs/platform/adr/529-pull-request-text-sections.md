@@ -34,8 +34,8 @@ Status: Accepted (2026-12-03)
    summary, as before ADR-529. A closed `<details>` inside a `<details open>` hides its content but does not end the
    section, whose open block stays visible. After the first section no other heading may be visible
    (`section_unknown`): a `#` heading, an HTML heading `<h1>` to `<h6>`, or a setext heading (a line of `=` or `-`
-   directly below a paragraph line; below a blank line, a list item or a heading such a line is a thematic break and
-   counts as a line). Nor may an `EN:` / `DE:` label (`summary_labels`). A text whose only visible text is a section has
+   directly below a paragraph line; below a blank line, a list item, a heading, a block quote or code such a line is
+   a thematic break and counts as a line). Nor may an `EN:` / `DE:` label (`summary_labels`). A text whose only visible text is a section has
    no summary (`summary_missing`, as before); a section before a summary that follows later is `summary_missing` with
    the fix to move the summary above the sections.
 4. **How long.** Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted like the summary
@@ -71,4 +71,6 @@ shape).
   used to pass and is now refused with `summary_labels` (the `DE:` block follows a section). Such a line belongs into
   the section after the summary.
 - Remaining risk: a line that is no heading but looks like one (`**Notes**`) after a section is counted into that
-  section, within its bound, rather than refused as `section_unknown`.
+  section, within its bound, rather than refused as `section_unknown`; a paragraph line that is only inline code,
+  underlined, is read as code and counted the same way. A section heading written as an HTML heading over several
+  lines (`<h2>`, the name, `</h2>`) is not recognised as a section; its text then counts as summary text.

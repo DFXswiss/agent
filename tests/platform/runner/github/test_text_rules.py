@@ -612,7 +612,8 @@ def test_every_other_visible_section_is_still_refused() -> None:
     assert pulled("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\nDE:\nZwei.\n") == ["summary_labels"]
     # a section is no summary, and the summary comes first
     (none,) = summary(IMPACT + DETAILS, TEAM, pull=True)
-    assert (none.code, none.text.startswith("Nothing outside <details> summarises the text")) == ("summary_missing", True)
+    assert none.code == "summary_missing"
+    assert none.text.startswith("Nothing outside <details> summarises the text")
     (late,) = summary(IMPACT + DETAILS + "The summary.\n", TEAM, pull=True)
     assert late.code == "summary_missing"
     assert late.text.startswith("A section comes before the summary, but the team rule (one English sentence visible)")
@@ -632,6 +633,11 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     # HTML: <h1> to <h6>, named without its tags
     (html,) = summary(one + "<h2>Testing</h2>\n", TEAM, pull=True)
     assert html.text.startswith("The heading Testing is visible after a section")
+    (split,) = summary(one + "<h2>\nTesting\n</h2>\n", TEAM, pull=True)
+    assert split.text.startswith("The heading <hN> is visible after a section")
+    # below code or a block quote a line of dashes is a thematic break, as GitHub renders it
+    assert pulled(one + "```\nx\n```\n---\n", TEAM) == []
+    assert pulled(one + "> A quote.\n---\n", TEAM) == []
     # below a blank line, a list item, a heading or another underline a line of dashes is a thematic break: a line
     assert pulled(one + "\n---\n", TEAM) == []
     assert pulled(one + "---\n", TEAM) == []  # below the list item `- A.`
