@@ -19,6 +19,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.agent_profiles",
         "log.support_grant",
         "log.support_revoke",
+        "log.trust",
         "support.people",
         "support.write",
         "support.name",

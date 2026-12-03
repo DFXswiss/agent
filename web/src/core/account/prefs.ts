@@ -1,4 +1,4 @@
-// Non-secret preferences of this browser in `localStorage`: the last org a user worked in (route `/`, 06-web.md
+// Non-secret preferences of this browser in `localStorage`: the last org a user worked in (route `/app`, 06-web.md
 // section 2.4) and, for the community (14-community.md section 6), the display name the user chose there and the
 // identity keys of authors the user has seen (pinned on first sight), and the agents whose pairing this browser
 // confirmed with their certificates (ADR-082: the job `agents` adds an agent from the hub's list only then), and the

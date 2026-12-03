@@ -1,0 +1,6 @@
+{
+  "summary": "A pending operation answer that waits for GitHub carries waiting with its reason, end and message (HOT-52).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

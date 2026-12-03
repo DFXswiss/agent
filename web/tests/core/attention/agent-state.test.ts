@@ -56,6 +56,7 @@ const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'working/working': 'working',
   'working/operation': 'working',
   'working/subagents': 'working',
+  'working/github_wait': 'working',
   'done/idle': 'result',
   'done/closed': 'closed',
   'done/unstarted': 'none',

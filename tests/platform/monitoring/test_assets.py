@@ -26,7 +26,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
-    "kind", "level",
+    "kind", "level", "account", "resource", "type", "endpoint", "outcome",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -179,6 +179,7 @@ SPEC_RULES = {
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
+    "agent-runner-github-quota-low": "0m",  # HOT-52
 }
 
 
@@ -262,6 +263,7 @@ def test_dashboards_cover_the_levels_of_section_5() -> None:
         "agent_runner_device_vm_memory_budget_bytes", "agent_runner_device_vm_memory_used_bytes",
         "agent_runner_vm_state", "agent_runner_device_outbox_backlog", "agent_runner_device_hub_connected",
         "agent_runner_device_sync_fatal", "agent_runner_device_capacity_low",
+        "agent_runner_github_rate_remaining", "agent_runner_github_rate_limit", "agent_runner_github_requests_total",
     } <= metrics("agent-platform-devices")  # fmt: skip
     assert {
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
@@ -354,6 +356,11 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
+    assert expr("agent-runner-github-quota-low") == (
+        "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
+        " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"
+    )
+    assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:
@@ -419,6 +426,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-outbox-rejected",
         "agent-runner-workvm-unresponsive",
         "agent-runner-workvm-boundary",
+        "agent-runner-github-quota-low",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

@@ -154,7 +154,7 @@ SPEC_AUDIT_FIXED = (
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
     "log": "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
-    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke",
+    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust",
     # 02-data-model.md section 2.4.1
     "session": "requested vm_assigning vm_ready sandbox_ready agent_starting prompt_delivering working idle suspended"
     " resuming stopping stopped failed",
@@ -260,7 +260,7 @@ SPEC_ATTENTION = {
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable",  # ADR-433 section 5
     ),
-    "working": ("since_desc", "queued starting working operation subagents"),
+    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).

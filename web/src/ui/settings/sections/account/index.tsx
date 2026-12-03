@@ -1,5 +1,6 @@
 // Settings section "Account" (14-community.md section 6): the user ID with a copy button – the operator needs it to
 // grant the community moderator role (`agent-hub community moderator grant --user ID`). The ID is not secret.
+import '../../../../core/i18n/lazy/account';
 import { useState } from 'react';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useStore } from '../../../hooks/useStore';

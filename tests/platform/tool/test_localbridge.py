@@ -52,6 +52,8 @@ class FakeTmux:
     broken: set[str] = field(default_factory=set)
     loaded: list[str] = field(default_factory=list)
     """The texts of `load-buffer` (standard input)."""
+    unkillable: set[str] = field(default_factory=set)
+    """Sessions `kill-session` cannot end."""
 
     def add(self, session: str = SESSION, task: str = TASK, user: str = USER) -> None:
         self.sessions[f"s-{session}"] = {localhost.TASK_OPTION: task, localhost.USER_OPTION: user}
@@ -80,6 +82,8 @@ class FakeTmux:
         elif command == "show-environment":
             code = 0 if "-g" not in args and args[-1] in self.environment else 1
             out = f"{args[-1]}={self.environment.get(args[-1], '')}"
+        elif command == "kill-session" and name in self.unkillable:
+            code = 1  # tmux could not end it: the session stays
         elif command == "kill-session":
             self.sessions.pop(name, None)
         elif command == "load-buffer":
@@ -151,6 +155,9 @@ class Hub:
             if self.control != "stop":
                 raise PlatformError("hub_refused", hub_error="request_invalid")
             self.reports.append((session, body))
+            if body["state"] in ("stopped", "failed"):  # the agent's end after the stop: cleared, the state stays
+                self.control = None
+                return {"state": current, "control": None}
             return {"state": current, "control": "stop"}
         self.reports.append((session, body))
         self.sessions.setdefault(session, {})["state"] = body["state"]
@@ -335,6 +342,120 @@ def test_a_session_closed_before_the_bridge_took_it_ends_on_the_computer(tmp_pat
     assert hub.reports == [(SESSION, {"state": "working"}), (SESSION, {"state": "stopped"})]
     assert found.followed == {}
     assert lines(found) == [f"stopped_before_adoption session_id={SESSION}"]
+
+
+def test_the_end_is_reported_only_once_the_tmux_session_is_gone(tmp_path: Path, hub: Hub) -> None:
+    """Follow-up to #399: a kill that fails reports nothing, so the hub keeps its stop; the bridge tries again with the
+    heartbeat's pace, not every tick, and says so once."""
+    fake = FakeTmux()
+    fake.add()
+    fake.unkillable.add(NAME)
+    hub.add(state="stopped")
+    clock = Clock()
+    found = bridge(tmp_path, hub, fake, clock)
+    hub.control = "stop"
+    found.tick()
+    assert NAME in fake.sessions
+    assert hub.reports == [(SESSION, {"state": "working"})]  # no end reported
+    assert found.refused == set()
+    assert found.followed == {}
+    clock.now = localbridge.HEARTBEAT_S - 1
+    found.tick()
+    assert len(hub.reports) == 1  # not asked again within the heartbeat's pace
+    clock.now = localbridge.HEARTBEAT_S
+    found.tick()
+    assert hub.reports == [(SESSION, {"state": "working"})] * 2
+    assert lines(found) == [f"stop_failed session_id={SESSION}"]  # said once
+    fake.unkillable.clear()
+    clock.now = 2 * localbridge.HEARTBEAT_S
+    found.tick()
+    assert NAME not in fake.sessions
+    assert hub.reports[-1] == (SESSION, {"state": "stopped"})
+    assert lines(found)[-1] == f"stopped_before_adoption session_id={SESSION}"
+    assert found.stop_failed == {}
+
+
+def test_a_failed_session_with_a_kept_stop_reports_failed(tmp_path: Path, hub: Hub) -> None:
+    """Follow-up to #399: a stop kept before the hub failed the session (`local_unreachable`) ends Claude Code too,
+    and the report names the state the hub answered."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="failed")
+    hub.control = "stop"
+    found = bridge(tmp_path, hub, fake)
+    found.tick()
+    assert NAME not in fake.sessions
+    assert hub.reports == [(SESSION, {"state": "working"}), (SESSION, {"state": "failed"})]
+
+
+def test_a_kept_stop_whose_answer_names_no_final_state_reports_stopped(
+    tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #480: an answer with the stop but without a final state (`_stop_kept`): the bridge reports `stopped`,
+    the end it caused."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="stopped")
+    found = bridge(tmp_path, hub, fake)
+    real_call = hub.call
+
+    def bare(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if body == {"state": "working"}:
+            return {"control": "stop"}
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(hub, "call", bare)
+    found.tick()
+    assert NAME not in fake.sessions
+    assert hub.reports == [(SESSION, {"state": "stopped"})]
+    assert lines(found) == [f"stopped_before_adoption session_id={SESSION}"]
+
+
+def test_an_ended_session_whose_answer_carries_no_stop_is_not_adopted(
+    tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #480: the hub takes the report of an ended session but keeps no stop for it (`_stop_kept`): the
+    session is not adopted, its tmux session stays and no end is reported."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="stopped")
+    found = bridge(tmp_path, hub, fake)
+    real_call = hub.call
+
+    def no_stop(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if body == {"state": "working"}:
+            return {"state": "stopped", "control": None}
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(hub, "call", no_stop)
+    found.tick()
+    assert NAME in fake.sessions
+    assert hub.reports == []
+    assert found.refused == {SESSION}
+    assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="session_ended")
+
+
+def test_a_followed_session_failed_with_a_kept_stop_ends_and_clears_it(tmp_path: Path, hub: Hub) -> None:
+    """Review of #480: the bridge kept following the session while the computer slept; the hub failed it with
+    `local_unreachable` and kept the stop. The heartbeat gets the stop, the tmux session ends, and the bridge's
+    `stopped` is the end the hub takes: the stop is cleared."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add()
+    clock = Clock()
+    found = bridge(tmp_path, hub, fake, clock)
+    found.tick()
+    assert SESSION in found.followed
+    hub.sessions[SESSION]["state"] = "failed"
+    hub.control = "stop"
+    clock.now = localbridge.HEARTBEAT_S
+    found.tick()
+    assert NAME not in fake.sessions
+    found.tick()  # gone: the end of its log, then stopped
+    assert hub.reports[-2:] == [(SESSION, {"state": "working"}), (SESSION, {"state": "stopped"})]
+    assert vars(hub)["control"] is None  # the stop is cleared (read past the narrowing of the assignment above)
+    assert hub.sessions[SESSION]["state"] == "failed"
+    assert found.followed == {}
 
 
 def test_an_ended_session_is_asked_again_while_the_hub_is_away(tmp_path: Path, hub: Hub) -> None:
