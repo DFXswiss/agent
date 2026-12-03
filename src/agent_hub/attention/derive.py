@@ -17,6 +17,10 @@
    b. an operation that ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
    (ref: the operation);
+3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
+   item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
+   platform goes on with it by itself, so the task is "In progress" and its text names the time; a time that has
+   passed counts as no wait (`store.read_inputs`: a runner restarted during a wait never reports its end);
 4. task `scheduling` → the newest main session is local (`Inputs.main_local`, ADR-308 second revision: its starter's
    computer is no device) → `working/starting`; a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except
    `device_offline`
@@ -90,7 +94,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "quota_wait",
             ),
         ),
-        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents")),
+        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "github_wait")),
         DONE: (DESCENDING, ("idle", "closed", "unstarted")),
     }
 )
@@ -180,6 +184,8 @@ ENDED = frozenset({"stopped", "failed"})
 QUOTA_CHOICE: Outcome = (NEEDS_DECISION, "quota_choice")
 QUOTA_WAIT: Outcome = (BLOCKED, "quota_wait")
 """No agent works while the main session waits for model quota: never "In progress" (2026-12-01)."""
+GITHUB_WAIT: Outcome = (WORKING, "github_wait")
+"""An operation of the task waits for the GitHub account's quota and goes on by itself at `wait_until` (HOT-52)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -311,6 +317,8 @@ class Inputs:
     """The org's credit is exhausted (read only for a main session waiting for model quota)."""
     assigned_to: UUID | None = None
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
+    github_wait_until: datetime | None = None
+    """The earliest end of the GitHub quota waits of the task's live sessions (HOT-52), else None."""
     pulls_open: bool = False
     """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
     main_local: bool = False
@@ -423,4 +431,8 @@ def derive(inputs: Inputs) -> Attention:
     if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until):
         return _quota(inputs)
     asked = _last_turn(inputs)
-    return _by_state(inputs) if asked is None else asked
+    if asked is not None:
+        return asked
+    if inputs.github_wait_until is not None and inputs.task_state in ("working", "idle"):
+        return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
+    return _by_state(inputs)
