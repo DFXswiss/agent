@@ -12,7 +12,7 @@ import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { selectCountsSignature } from '../../../core/tasks/counts';
-import { byOverview, parseFilter } from '../../../core/tasks/filters';
+import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
@@ -109,7 +109,10 @@ export function TaskTable({
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
   // the overview the list is filtered by: each row's state word stays in that counter's words (06-web.md section 4.0)
-  const overview = parseFilter(state).overview ?? null;
+  const filter = parseFilter(state);
+  const overview = filter.overview ?? null;
+  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
+  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
   const items = useMemo(
     () =>
       rows.map((row): TaskItemData => {
@@ -130,9 +133,10 @@ export function TaskTable({
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
           overview,
+          figures,
         };
       }),
-    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, overview],
+    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, overview, figures],
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;

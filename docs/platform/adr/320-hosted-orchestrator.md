@@ -192,7 +192,8 @@ session still writes no context checkpoint. Instead:
   conversation itself does not move (no transcript checkpoint); the session continues from the task's messages.
 
 ### 5. What the owner enters in the agents' guide
-`docs/platform/agents.md` and its copies are maintained by the owner; the lines for it are named in the pull request.
+The agents' guide (then a protected file with copies; since ADR-492 its one source `src/agent_platform/guide.md`) was
+maintained by the owner; the lines for it are named in the pull request.
 
 ## Consequences
 - Hub: `hub.hosted_orchestrator` (migration `0053`), `agents/hosted.py`, `POST /v1/tasks` `orchestrator`,

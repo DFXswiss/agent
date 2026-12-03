@@ -1,8 +1,10 @@
 """VM runtime to the second (KOR-31, ADR-062 section 3, 12-billing.md section 4; concept idea 46).
 
-Daemon task `billing_meter` (`billing/tasks.py`): every `TICK_S` (5 s) on a **platform device** (an org device is own
-hardware and sends nothing), while the hub bills (`billing.api` and a price list in force), each running VM is
-measured from `runner.billing_meter.measured_through` to now and the interval is attributed:
+Daemon task `billing_meter` (`billing/tasks.py`): every `TICK_S` (5 s) on a **platform device** while the hub bills
+(`billing.api` and a price list in force) - and, towards a hub that records the reserved capacity for the USD
+equivalent (`billing.api >= 2`, ADR-477 section 7), on **every device** at all times (the hub charges only a platform
+device's items under a price list) - each running VM is measured from `runner.billing_meter.measured_through` to now
+and the interval is attributed:
 
 - the **session VM** of a workgroup (`runner.vm`, state `running`) is shared by the sessions that hold it: the
   interval is split evenly, with the largest remainder, between the sessions on it in a holding state (`HOLDING`:
@@ -12,6 +14,9 @@ measured from `runner.billing_meter.measured_through` to now and the interval is
 - other VMs come from the extension point `<area>/billing_vms.py:VMS`, a callable `VMS(context, conn)` returning
   `MeteredVm`s (the temporary work VMs of KOR-29: `vm_kind` `work`, their size and the requesting session, which
   bears the whole interval, with the person whose turn requested it, `workvm.triggered_by`).
+
+Towards a hub of `billing.api >= 2` every item of a VM with a known capacity carries it (`cpus`, `memory_mib`,
+`disk_gib`; `MeteredVm.capacity`): the workgroup VM's row and the device's VM disk, a work VM's row; a Mac has none.
 
 Towards a hub whose device state has the section `prompt_queue` (ADR-083 section 2) every item carries
 `triggered_by`: the person whose instruction the runtime follows from - for a session VM the session's acting user at
@@ -60,6 +65,8 @@ class MeteredVm:
     size: str
     sessions: tuple[str, ...]
     triggered_by: tuple[str | None, ...] = ()
+    capacity: tuple[int, int, int | None] | None = None
+    """The VM's cpus, memory in MiB and disk in GiB (None: unknown, a Mac; the disk alone may be unknown)."""
 
 
 @dataclass(frozen=True)
@@ -89,23 +96,34 @@ def pieces(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
     return found
 
 
-async def session_vms(_context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]:
-    """The running workgroup VMs with the sessions that hold them and their acting users at this moment."""
+def vm_disk_gib(context: Any) -> int | None:
+    """The disk of the device's workgroup VMs (`VM_DISK_GIB`), None when the context has no configuration."""
+    value = getattr(getattr(context, "config", None), "vm_disk_gib", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+async def session_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]:
+    """The running workgroup VMs with the sessions that hold them, their acting users at this moment and the VM's
+    capacity."""
     cursor = await conn.execute(
-        "SELECT v.id, s.id::text, s.depth FROM runner.vm v"
+        "SELECT v.id, s.id::text, s.depth, v.cpus, v.memory_mib FROM runner.vm v"
         " LEFT JOIN runner.session s ON s.vm_id = v.id AND s.state = ANY(%s)"
         " WHERE v.state = 'running' ORDER BY v.id, s.id",
         (sorted(HOLDING),),
     )
     held: dict[str, list[_Holder]] = {}
-    for vm, session_id, depth in await cursor.fetchall():
+    sizes: dict[str, tuple[int, int, int | None]] = {}
+    disk = vm_disk_gib(context)
+    for vm, session_id, depth, cpus, memory in await cursor.fetchall():
         holders = held.setdefault(str(vm), [])
+        sizes[str(vm)] = (int(cpus), int(memory), disk)
         if session_id is not None:
             holders.append(_Holder(str(session_id), int(depth)))
     found = []
     for vm, holders in held.items():
         stamps = tuple([await acting.stamp(conn, holder) for holder in holders])
-        found.append(MeteredVm(vm, SESSION_SIZE, SESSION_SIZE, tuple(holder.id for holder in holders), stamps))
+        sessions = tuple(holder.id for holder in holders)
+        found.append(MeteredVm(vm, SESSION_SIZE, SESSION_SIZE, sessions, stamps, sizes[vm]))
     return found
 
 
@@ -115,11 +133,24 @@ def sources() -> list[VmSource]:
     return found
 
 
+def _capacity(vm: MeteredVm) -> dict[str, int]:
+    if vm.capacity is None:
+        return {}
+    cpus, memory, disk = vm.capacity
+    return {"cpus": cpus, "memory_mib": memory} | ({} if disk is None else {"disk_gib": disk})
+
+
 async def measure(
-    context: Any, conn: AsyncConnection[Any], outbox: Any, now: datetime, *, triggered: bool = False
+    context: Any,
+    conn: AsyncConnection[Any],
+    outbox: Any,
+    now: datetime,
+    *,
+    triggered: bool = False,
+    capacity: bool = False,
 ) -> int:
     """One pass in the caller's transaction (module docstring); the number of `runtime` items written (with
-    `triggered_by` when `triggered`)."""
+    `triggered_by` when `triggered`, with the VM's capacity when `capacity`)."""
     vms: list[MeteredVm] = []
     for source in sources():
         vms.extend(await source(context, conn))
@@ -157,6 +188,8 @@ async def measure(
                 }
                 if triggered:
                     item["triggered_by"] = stamp
+                if capacity:
+                    item |= _capacity(vm)
                 await outbox.enqueue(conn, "runtime", item)
                 written += 1
     return written
@@ -169,22 +202,29 @@ def whole_ms(wall: float) -> datetime:
 
 
 def metering(env: Any) -> bool:
-    """This device meters now: a platform device and a hub that bills."""
-    return bool(env.device_kind == "platform" and state.active(env.desired))
+    """This device meters now: a platform device and a hub that bills, or any device towards a hub that records the
+    reserved capacity (module docstring)."""
+    return bool((env.device_kind == "platform" and state.active(env.desired)) or state.reservations(env.desired))
 
 
 async def tick(context: Any, service: Any) -> int:
     env = service.env
     if not metering(env):
-        # nothing is measured while the hub does not bill: forget where measuring stood, so that billing switched on
-        # (again) starts at that moment and never charges the time in between
-        if env.device_kind == "platform":
-            async with env.transaction() as conn:
-                await conn.execute("DELETE FROM runner.billing_meter")
+        # nothing is measured while the hub neither bills nor records: forget where measuring stood, so that metering
+        # switched on (again) starts at that moment and never counts the time in between
+        async with env.transaction() as conn:
+            await conn.execute("DELETE FROM runner.billing_meter")
         return 0
     now = whole_ms(env.wall())
     async with env.transaction() as conn:
-        return await measure(context, conn, env.outbox, now, triggered=hub_queue.api(env.desired))
+        return await measure(
+            context,
+            conn,
+            env.outbox,
+            now,
+            triggered=hub_queue.api(env.desired),
+            capacity=state.reservations(env.desired),
+        )
 
 
 def _line(context: Any, text: str) -> None:

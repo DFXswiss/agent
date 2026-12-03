@@ -32,7 +32,7 @@ async function chat() {
     sessions: [{ session: sessionRow(t, { state: 'working' }), transitions: [] }],
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
-  // the chat is the second tab of the task page (rule E-43)
+  // the chat is the third tab of the task page (ADR-105)
   mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
   await screen.findByTestId('task.screen');
   act(() => setActiveOrg(t.store, t.org));

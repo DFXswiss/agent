@@ -16,6 +16,8 @@ export const COVERS = [
   'tab:whiteboard',
   'tab:audit',
   'list:task.audit',
+  'tab:consumption',
+  'list:task.consumption',
   'tab:charges',
   'list:task.charges',
 ];
@@ -91,6 +93,17 @@ test('tab:audit', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('audit.row').first(),
     primary: (page) => page.getByTestId('audit.filter.apply'),
     also: ['list:task.audit'],
+  });
+});
+
+// what the volume task consumed (ADR-477): the summary and the breakdown of its many sessions (at most 1000 rows)
+test('tab:consumption', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:consumption',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'consumption'),
+    ready: (page) => page.getByTestId('consumption.breakdown'),
+    primary: (page) => page.getByTestId('consumption.reload'),
+    also: ['list:task.consumption'],
   });
 });
 

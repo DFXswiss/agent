@@ -456,3 +456,26 @@ tests:
         alertname: agent-runner-guest-memory-growing
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-0000beef }
+
+  # Threads of the runner daemon (2026-12-02): test-device leaks 140 threads a minute from 200 (the incident's rate),
+  # passes 2048 at minute 13.25 and fires after the 5 minutes of `for`; burst-device holds 3000 threads for 3 minutes
+  # (shorter than `for`) and ok-device stays at 300: neither fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_process_threads{server="test-device"}'
+        values: '200+35x200'
+      - series: 'agent_runner_process_threads{server="burst-device"}'
+        values: '300x40 3000x12 300x148'
+      - series: 'agent_runner_process_threads{server="ok-device"}'
+        values: '300x200'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: agent-runner-threads-high
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: agent-runner-threads-high
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: agent-runner-threads-high
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }

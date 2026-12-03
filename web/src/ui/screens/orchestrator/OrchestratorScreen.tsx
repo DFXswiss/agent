@@ -1,8 +1,8 @@
 // The page behind the menu entry "Orchestrator" (ADR-320 section 1): it shows only the progress ("Starting the
 // orchestrator…" and the current step) while `startHosted` finds or creates the user's hosted orchestrator, waits for
 // its session and approves it in the background (no dialog, no further passkey gesture: the unlocked identity of this
-// browser session is the approval). Then it opens the task page of the orchestrator, whose default tab is the Claude
-// Code view (ADR-105). A refusal shows its message and "Try again". The route needs the unlocked identity
+// browser session is the approval). Then it opens the task page of the orchestrator on its tab "Claude Code"
+// (`?tab=terminal`, ADR-105: starting an agent opens it). A refusal shows its message and "Try again". The route needs the unlocked identity
 // (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';

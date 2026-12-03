@@ -5,15 +5,19 @@
 // (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the
 // tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
 // form and requests as before, no write path of its own) and the linked pull requests with their state (`LinkList`,
-// as in the tab "Pull requests"). Readers see everything read-only. It is the first tab and the default: the plain link
+// as in the tab "Pull requests"), and what the task has consumed at one glance as a link to the tab "Consumption"
+// (`ConsumptionGlance`, ADR-477). Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
 // and wrap long values, so the tab never scrolls sideways.
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
+import { formatRuntime, formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import '../../../core/i18n/lazy/consumption';
+import { formatBytes, formatDuration } from '../../../core/monitoring/units';
+import { useConsumption } from '../consumption/ConsumptionTab';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
 import { lastChange } from '../../../core/tasks/details';
@@ -140,7 +144,63 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
   );
 }
 
-/** Number, title, workgroup, creation, last change, the agent's state and the charges (module comment). */
+/**
+ * What the task has consumed at one glance (ADR-477): the USD equivalent at market prices, tokens, the comparison
+ * value, the CPU core time, the memory peak ("not measured" when never measured) and the runtime of its sessions, as a
+ * link to the tab "Consumption" with the breakdown; read like the tab (`useConsumption`), left out when the hub refuses
+ * it with `forbidden` or `not_found`.
+ */
+function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
+  const { t, locale } = useI18n();
+  const reason = useReason();
+  const [read, again] = useConsumption(row.task_id, row.state_at, row.state === 'working');
+  if (read.status === 'error' && HIDDEN.has(read.code)) return null;
+  return (
+    <Item label={t('consumption.glance.label')} testId="task.details.consumption" state={read.status}>
+      {read.status === 'loading' && t('consumption.loading')}
+      {read.status === 'error' && (
+        <span className="flex flex-col items-start gap-1">
+          <span role="alert" data-code={read.code}>
+            {t('consumption.load-failed', { reason: reason(read.code) })}
+          </span>
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-400 px-4"
+            onClick={again}
+            data-testid="task.details.consumption.reload"
+          >
+            {t('consumption.reload')}
+          </button>
+        </span>
+      )}
+      {read.status === 'ready' && (
+        <Link
+          className="inline-flex min-h-11 items-center text-blue-800 underline"
+          to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
+          data-testid="task.details.consumption.link"
+        >
+          {t('consumption.glance', {
+            equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
+            tokens: formatNumber(read.found.total.tokens, locale),
+            value: formatUsd(read.found.total.valueMicroUsd, locale),
+            cpu:
+              read.found.total.cpu === null
+                ? t('consumption.not-measured')
+                : t('consumption.glance.core', { core: formatDuration(read.found.total.cpu.coreSeconds) }),
+            memory:
+              read.found.total.memory === null
+                ? t('consumption.not-measured')
+                : formatBytes(read.found.total.memory.peakBytes, locale),
+            runtime: formatRuntime(read.found.total.runtimeMs),
+          })}
+        </Link>
+      )}
+    </Item>
+  );
+}
+
+/** Number, title, workgroup, creation, last change, the agent's state, the charges and what the task has consumed
+ * (`ConsumptionGlance`; module comment). */
 function Summary({ row, directory }: { readonly row: TaskRow; readonly directory: Directory }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -187,6 +247,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
           <time dateTime={changed}>{time(changed)}</time>
         </Item>
         <ChargesTotal row={row} />
+        <ConsumptionGlance row={row} />
       </dl>
     </section>
   );

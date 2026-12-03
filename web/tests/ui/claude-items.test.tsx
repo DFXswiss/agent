@@ -34,7 +34,7 @@ beforeAll(async () => {
   await import('../../src/ui/browser/ClaudeState');
 });
 
-/** The task page on its default tab "Claude Code". */
+/** The task page on its tab "Claude Code" (`?tab=terminal`). */
 async function tab(
   options: {
     session?: Record<string, unknown>;

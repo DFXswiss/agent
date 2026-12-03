@@ -106,7 +106,8 @@ copy_repo() {
   tarball=$(mktemp -t guest-ci.XXXXXX)
   COPYFILE_DISABLE=1 tar -C "$repo" --exclude '__pycache__' --exclude '.coverage' --exclude '.coverage.*' \
     -czf "$tarball" \
-    pyproject.toml README.md LICENSE .coveragerc-platform contracts src docs/platform/agents.md tests/platform
+    pyproject.toml README.md LICENSE .coveragerc-platform contracts src tests/platform \
+    images/files/usr/local/lib/agent-guest
   limactl copy "$tarball" "$vm:/tmp/guest-ci-src.tgz"
   rm -f "$tarball"
   in_vm sudo bash -euo pipefail -c "rm -rf $guest_repo && mkdir -p $guest_repo && \
@@ -134,9 +135,10 @@ run_tests() {
   return "$rc"
 }
 
-# The web build of both sides: a fresh copy of web/ with its own `npm ci` (same lock file, no install scripts), built
-# with an empty environment but for PATH, HOME and the commit time, commit and version (outside a git checkout - the
-# gates copy the tree without .git - fixed values, the same for both sides). This device builds below the scratch
+# The web build of both sides: a fresh copy of web/ (and src/agent_platform/guide.md, which it emits; ADR-492)
+# with its own `npm ci` (same lock file, no install scripts), built with an empty environment but for PATH, HOME and
+# the commit time, commit and version (outside a git checkout - the gates copy the tree without .git - fixed values,
+# the same for both sides). This device builds below the scratch
 # directory, the VM below $guest_web (a `src` component), in another time zone.
 web_build() {
   local scratch="${TMPDIR:-/tmp}/guest-ci-web-$vm" epoch commit version host_node vm_node rc=0
@@ -145,7 +147,8 @@ web_build() {
   version=$(node -p 'require(process.argv[1]).version' "$repo/web/package.json") || { log "web build: node missing"; return 1; }
   local build=("SOURCE_DATE_EPOCH=$epoch" "BUILD_COMMIT=$commit" "BUILD_VERSION=$version")
   rm -rf "$scratch" && mkdir -p "$scratch/host"
-  COPYFILE_DISABLE=1 tar -C "$repo" --exclude 'web/node_modules' -czf "$scratch/web.tgz" web
+  # web/ and the guide the build emits as agents.md (its one source, ADR-492), at their places relative to each other
+  COPYFILE_DISABLE=1 tar -C "$repo" --exclude 'web/node_modules' -czf "$scratch/web.tgz" web src/agent_platform/guide.md
   host_node=$(node --version)
   vm_node=$(in_vm "$guest_node/bin/node" --version) || { log "web build: no Node in the VM"; return 1; }
   log "web build: ${build[*]}, Node $host_node here, $vm_node in the VM"

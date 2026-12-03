@@ -15,6 +15,9 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 `_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
 it (decisions/RUN-15.md).
 
+The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
+measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes.
+
 The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
 `agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
 with `service` `control` or `api`. The alerts `agent-runner-guest-memory-high` (both together above 300 MB)
@@ -198,6 +201,12 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
         device.vms_broken,
     )
+    if device.threads is not None:
+        single(
+            "agent_runner_process_threads",
+            "Threads of the runner daemon process (alert above 2048; macOS refuses more than 16384).",
+            device.threads,
+        )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
         metric.add(counter.labels, device.counters[counter.key])
@@ -321,6 +330,9 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         "disk": _gauge("agent_runner_vm_disk_used_bytes", "Allocated bytes of the VM disk file."),
         "disk_limit": _gauge("agent_runner_vm_disk_limit_bytes", "Size of the VM disk."),
         "uptime": _gauge("agent_runner_vm_uptime_seconds", "Seconds since the VM process started."),
+        "cordoned": _gauge(
+            "agent_runner_vm_cordoned", "1 while the workgroup VM is closed for new sessions (vm cordon, vm replace)."
+        ),
         "rx": Metric("agent_runner_vm_network_receive_bytes_total", "counter", "Bytes received by the VM."),
         "tx": Metric("agent_runner_vm_network_transmit_bytes_total", "counter", "Bytes sent by the VM."),
         "sessions": _gauge("agent_runner_vm_sessions", "Sessions of the VM by state."),
@@ -341,6 +353,7 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         gauges["disk"].add(labels, vm.disk_used_bytes)
         gauges["disk_limit"].add(labels, vm.disk_limit_bytes)
         gauges["uptime"].add(labels, vm.uptime_seconds)
+        gauges["cordoned"].add(labels, vm.cordoned)
         gauges["rx"].add(labels, vm.net_rx_bytes)
         gauges["tx"].add(labels, vm.net_tx_bytes)
         for state in SESSION_STATES:

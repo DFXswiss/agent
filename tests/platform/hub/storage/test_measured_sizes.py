@@ -99,6 +99,8 @@ def _receipts_and_samples(store: Store) -> None:
                 copy.write_row((DEVICE, seq, "usage", os.urandom(32), "ok", now - age))
     for number in range(SAMPLES):
         store.sample(timedelta(hours=48) * number / SAMPLES)
+    # the rollup pass has folded up to the raw retention's edge (ADR-477: a bucket not folded keeps its samples)
+    store.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s", now - timedelta(hours=7))
 
 
 def _vacuumed(connection: Any) -> None:

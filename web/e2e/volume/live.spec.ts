@@ -10,7 +10,7 @@ export const COVERS = ['live:task.chat', 'live:tasks.list', 'live:whiteboard', '
 test('live:task.chat', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'live:task.chat',
-    // the chat is the second tab of the task page (KONZEPT E-43)
+    // the chat is the third tab of the task page (ADR-105)
     path: `${orgPath(volume.data, `/t/${volume.data.small_task}`)}?tab=chat`,
     ready: (page: Page) => page.getByTestId('chat.item').first(),
     primary: (page: Page) => page.getByTestId('chat.composer.prompt'),
