@@ -372,7 +372,10 @@ describe('edits drawn once', () => {
     // an edit at the very start without its file item stays a call, and so does one after another path's batch
     const lone = edit('Edit', { file_path: 'l.py' });
     expect(withoutFileCalls([lone])).toEqual([lone]);
-    const other = [file({ path: 'e.py' }), edit('Edit', { file_path: 'f.py' })];
+    const other = [
+      file({ path: 'e.py' }, { sessionId: null }),
+      edit('Edit', { file_path: 'f.py' }, { sessionId: null }),
+    ];
     expect(withoutFileCalls(other)).toEqual(other);
   });
 
