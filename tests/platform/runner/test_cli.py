@@ -795,7 +795,7 @@ def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
     assert "runner.alert self_restart reason=threads failed_s=60" in text
     assert "runner.supervisor restart_requested reason=threads" in text
     assert text.index("restart_requested") < text.index("runner.supervisor stopped")
-    assert "runner.loop_close_failed code=75 error=RuntimeError at=" in text
+    assert "runner.loop_close_failed code=75 error=RuntimeError reason=threads_exhausted at=" in text
     assert "runner.exit_forced code=75" in text
     assert calls.count("stop pg") == 1  # the watchdog's stop of the store is the main path's, run once
     assert calls[-1] == "stop pg"

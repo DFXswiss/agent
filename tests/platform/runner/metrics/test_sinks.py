@@ -18,6 +18,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import counters, outbox, textfile
 from agent_runner.metrics.device import DeviceValues
@@ -88,6 +89,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_operator_github_connects_total": 0,
                   "agent_runner_operator_github_connect_failures_total": 0,
                   "agent_runner_device_reads_slow_total": 0,
+                  "agent_runner_device_target_moved_idle_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
                   "agent_runner_device_start_timeouts_total": 0,
                   "agent_runner_workvm_start_failures_total": 0,
@@ -124,7 +126,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                    memory_bytes=None, sessions={})  # fmt: skip
     stopped = replace(running, vm_id="vm-0000dead", state="stopped", probe_ok=None, sessions={}, cpu_ratio=None,
                       memory_bytes=None, disk_used_bytes=None, uptime_seconds=None, net_rx_bytes=None,
-                      net_tx_bytes=None)  # fmt: skip
+                      net_tx_bytes=None, cordoned=True)  # fmt: skip
     working = SessionEntry(S1, "vm-0a1b2c3d", "working", 300, 0.5, FULL, True, False)
     ended = SessionEntry(S2, "vm-0a1b2c3d", "stopped", 60, None, {**FULL, "egress_denied": None}, False, True)
     base = Snapshot(wall=1795600000.25, at=AT, device=device, vms=(running, pool, stopped), sessions=(working, ended))
@@ -138,7 +140,8 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     """`fixtures/agent_runner.prom` is the sample `promtool check metrics` (Prometheus 3.11.0) passed on
     (board report RUN-15; the two gauges of the outbox scope queues were added by KOR-10 in the same form, checked by
     reading; the work VM start counters were added with their sample and passed `promtool check metrics` 3.11.0
-    again); the renderer must keep producing exactly it."""
+    again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`); the renderer must
+    keep producing exactly it."""
     text = textfile.render(textfile.metrics_of(snapshot()))
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 
@@ -160,6 +163,16 @@ def test_vms_set_aside_are_counted_for_the_alert() -> None:
     assert "\nagent_runner_device_vms_broken 2\n" in textfile.render(textfile.metrics_of(found))
 
 
+def test_the_threads_of_the_daemon_are_exported_when_measured() -> None:
+    """2026-12-02: the alert `agent-runner-threads-high` watches this gauge; without a count it is left out."""
+    found = snapshot()
+    assert found.device.threads is None
+    assert "agent_runner_process_threads" not in textfile.render(textfile.metrics_of(found))
+    found = replace(found, device=replace(found.device, threads=16365))
+    text = textfile.render(textfile.metrics_of(found))
+    assert "\n# TYPE agent_runner_process_threads gauge\nagent_runner_process_threads 16365\n" in text
+
+
 def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     text = textfile.render(textfile.metrics_of(snapshot(), spend={"day": 1.25}))
     names = {line.split()[2] for line in text.splitlines() if line.startswith("# HELP")}
@@ -176,7 +189,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_metrics_dropped_total", "agent_runner_device_outbox_rejected_total",
         "agent_runner_vm_start_failures_total", "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
-        "agent_runner_device_reads_slow_total",
+        "agent_runner_device_reads_slow_total", "agent_runner_device_target_moved_idle_total",
         "agent_runner_workvm_starts_total", "agent_runner_workvm_cold_starts_total",
         "agent_runner_workvm_start_failures_total", "agent_runner_device_start_timeouts_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
@@ -186,6 +199,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
         "agent_runner_vm_disk_used_bytes", "agent_runner_vm_disk_limit_bytes", "agent_runner_vm_uptime_seconds",
+        "agent_runner_vm_cordoned",
         "agent_runner_vm_network_receive_bytes_total", "agent_runner_vm_network_transmit_bytes_total",
         "agent_runner_vm_sessions", "agent_runner_session_cpu_ratio", "agent_runner_session_memory_bytes",
         "agent_runner_session_memory_limit_bytes", "agent_runner_session_workspace_bytes",
@@ -462,7 +476,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
 
 
 def test_device_counters_read_their_sources() -> None:
@@ -477,6 +491,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_operator_github_connects_total": 0,
         "agent_runner_operator_github_connect_failures_total": 0,
         "agent_runner_device_reads_slow_total": 0,
+        "agent_runner_device_target_moved_idle_total": 0,
         **NO_STARTS,
         **self_check_values({}, None),
     }
@@ -486,6 +501,7 @@ def test_device_counters_read_their_sources() -> None:
     operator_github.state_for(context).connects += 5
     operator_github.state_for(context).failures += 1
     readwatch.watch_for(context).slow += 2
+    moved_target.counts(context).found += 4  # ADR-497
     # the work VMs without a daemon: only the admission they register with (`Deps.admission`) is needed here
     workvms = WorkVms(cast(Deps, SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}))))
     workvms.start_times = StartTimes(
@@ -511,6 +527,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_operator_github_connects_total": 5,
         "agent_runner_operator_github_connect_failures_total": 1,
         "agent_runner_device_reads_slow_total": 2,
+        "agent_runner_device_target_moved_idle_total": 4,
         "agent_runner_workvm_starts_total": 3,
         "agent_runner_workvm_cold_starts_total": 1,
         "agent_runner_workvm_start_failures_total": 2,

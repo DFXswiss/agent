@@ -21,6 +21,8 @@ import httpx
 from agent_guest import files
 from agent_guest.state import Session
 from agent_runner.credentials.cache import _store
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.github import signing
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -36,13 +38,22 @@ from ..reconcile.rig import Rig, standard_world
 from .conftest import PUBLIC, REPO, TOKEN, seed
 
 BINARY = bytes(range(256))
+USER_SEED = bytes(range(32))
+"""The signing seed of the acting user's record `octo-user` (FIX-03; not a secret: a test value)."""
 STATUS = {"path_invalid": 400, "request_invalid": 400, "not_found": 404, "state_conflict": 409, "size_exceeded": 413}
+
+
+def user_signing_key(seed_bytes: bytes = USER_SEED) -> dict[str, Any]:
+    """The signing key of a GitHub record (`signing_key` of the body)."""
+    return {"alg": "ssh-ed25519", "seed": b64u_encode(seed_bytes), "public": signing.public_line(seed_bytes, "agent")}
 
 
 def world() -> dict[str, Any]:
     """The RUN-09 world; `main` of `octo-org/hello` has three more files: `run.sh` (100755), `logo.bin` (binary) and
-    `link` (a symbolic link to `README.md`)."""
+    `link` (a symbolic link to `README.md`); `octo-user` has the signing key `USER_SEED` registered (FIX-03: commits
+    are signed)."""
     data = copy.deepcopy(seed())
+    data["users"][0]["ssh_signing_keys"] = [signing.public_line(USER_SEED, "agent")]
     main = data["repositories"][0]["branches"][0]
     main["commits"].append(
         {
@@ -203,9 +214,12 @@ def run10(
     token: str = TOKEN,
     private: bool = False,
     extra: Mapping[str, Any] | None = None,
+    keyed: bool = True,
 ) -> None:
     """The org of the rig is a team organization unless `private` (ADR-113: company accounts act only there).
-    `extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
+    `extra`: more fields of the acting user's GitHub record; `keyed`: the record holds the signing key `USER_SEED`
+    (FIX-03), False for a person connected without one."""
+    extra = {**({"signing_key": user_signing_key()} if keyed else {}), **(extra or {})}
     guest = guest or FilesGuest(root=root / "guest")
 
     async def main() -> None:

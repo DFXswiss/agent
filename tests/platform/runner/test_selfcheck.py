@@ -10,7 +10,6 @@ import io
 import subprocess
 import sys
 import textwrap
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import threads
 from agent_runner.selfcheck import check, tasks
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -414,12 +414,14 @@ def test_the_limit_of_threads_per_process_is_read_on_macos(tmp_path: Path, monke
 
 
 def test_the_task_classifies_thread_refusals_with_the_limit_it_read() -> None:
-    """Through the task: the limit read at its start decides whether a thread refusal restarts the daemon."""
+    """Through the task: the limit read at its start decides whether a thread refusal restarts the daemon. The thread
+    count is the system's (`threads.count`): a limit of 1 is always reached, one of a billion never."""
+    assert threads.count() >= 1
     own = Context(clock=ticking())
-    asyncio.run(tasks.watch(own, look_once=lambda: "threads", thread_limit=lambda _log: threading.active_count()))
+    asyncio.run(tasks.watch(own, look_once=lambda: "threads", thread_limit=lambda _log: 1))
     assert "runner.alert self_restart reason=threads failed_s=60" in own.log.getvalue()
     system = Context(clock=ticking())
     far_below = stop_after(system, 5, "threads")
-    asyncio.run(tasks.watch(system, look_once=far_below, thread_limit=lambda _log: 100 * threading.active_count()))
+    asyncio.run(tasks.watch(system, look_once=far_below, thread_limit=lambda _log: 10**9))
     assert "reason=threads_in_system" in system.log.getvalue()
     assert "self_restart" not in system.log.getvalue()

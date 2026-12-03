@@ -31,6 +31,8 @@ Package: sessions of agent.dfx.swiss query the DFX production data through the d
 9. **`agents.md`.** The files named `agents.md` (`docs/platform/agents.md`, the guide's copy in the documentation, and
    `web/public/agents.md`, the guide the hub serves at `/agents.md`) are byte-identical copies of
    `src/agent_platform/guide.md` (`test_guide_is_a_byte_copy`); this package changes the guide and both copies with it.
+   Superseded by ADR-492: the guide has that one source and the build emits `/agents.md` from it; nothing reads the
+   two copies any more, and a person removes them with ordinary git (the `git rm` of ADR-492).
 10. **A release command of its own.** `credentials release-dfx-debug` does for the one `dfx_debug` record what
    `mailbox release` does for a mailbox (release to exactly these workgroups, `--none` to none). `mailbox release`
    addresses one of several mailboxes by `--id` and writes the hub's release mirror of ADR-099 §3; the debug sign-in

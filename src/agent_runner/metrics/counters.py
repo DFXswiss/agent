@@ -12,6 +12,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_vm_placements_total{reason}` | `VmEnv.placements` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
+| `agent_runner_device_target_moved_idle_total` | `github.moved_target.counts(context).found` (ADR-497) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
@@ -37,6 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
@@ -105,10 +107,11 @@ def _vm_count(field: str, key: str) -> Callable[[Any, int], int]:
 PLACEMENT_REASONS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
 """Reasons of a session placement (`vm.lifecycle`, HOT-32): a preferred VM, a running VM with measured room, a
 restarted or replaced stopped VM, a new VM (pool or clone), or refused (`capacity_exhausted` and other refusals)."""
-ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
 """Results of the room check of a VM before a placement: room, full (measured), not measured (its guest did not
 answer, no room), an older size (takes no new session), an older golden while a newer one is ready (takes no new task;
-a running one still does when no VM of the newest golden can be made)."""
+a running one still does when no VM of the newest golden can be made), closed for new sessions by an operator
+(`agent-runner vm cordon`, a requested `vm replace`)."""
 
 
 def _start_timeouts(context: Any, _dropped: int) -> int:
@@ -195,6 +198,12 @@ DEVICE_COUNTERS = (
         "agent_runner_device_reads_slow_total",
         "Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.",
         _reads_slow,
+    ),
+    DeviceCounter(
+        "agent_runner_device_target_moved_idle_total",
+        "Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no"
+        " conflict (ADR-497).",
+        moved_target.found_total,
     ),
     DeviceCounter(
         "agent_runner_workvm_starts_total",

@@ -9,15 +9,15 @@ saw that the process itself could no longer work, and a new process would have.
 Every `PROBE_S` the task `self-check` asks the process three things in the event loop's own thread, so the answer
 never depends on a free thread of a pool: start a thread and wait for it (`start_thread`), open and close a pipe
 (`open_pipe`) and start `/usr/bin/true` (`start_process`). A refusal of the system is named by `refused`: `threads`
-(`RuntimeError: can't start new thread`), `open_files` (`EMFILE`, the process's own limit; `files.exhausted`),
-`open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN` of `fork`: the processes of the
-runner's account or of the system). Any other failure of a probe is no verdict on the process: it ends the round (the
-supervisor logs it and restarts the task) and never restarts the daemon. CPython raises the same text whatever made
-`pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's (`kern.num_threads`) or
-memory for a stack. So a `threads` refusal stays `threads` only while the process itself holds at least `OWN_SHARE` of
-its own limit (`threading.active_count()`, a lower bound; the limit read once with `task_thread_limit`); below that it
-is `threads_in_system`. Without a known limit it stays `threads`: on another system than macOS, and on macOS when the
-limit cannot be read (logged once, `runner.selfcheck thread_limit=unknown`).
+(`RuntimeError: can't start new thread`, `threads.exhausted`), `open_files` (`EMFILE`, the process's own limit;
+`files.exhausted`), `open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN` of `fork`: the
+processes of the runner's account or of the system). Any other failure of a probe is no verdict on the process: it ends
+the round (the supervisor logs it and restarts the task) and never restarts the daemon. CPython raises the same text
+whatever made `pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's
+(`kern.num_threads`) or memory for a stack. So a `threads` refusal stays `threads` only while the process itself holds
+at least `OWN_SHARE` of its own limit (`threads.count()`, as the system counts them; the limit read once with
+`task_thread_limit`); below that it is `threads_in_system`. Without a known limit it stays `threads`: on another
+system than macOS, and on macOS when the limit cannot be read (logged once, `runner.selfcheck thread_limit=unknown`).
 
 Every refused probe counts `agent_runner_device_self_check_failures_total{reason}` (alert
 `agent-runner-self-check-failed`). The alarm of the series is the pass alarm of the daemon's passes
@@ -55,7 +55,7 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from agent_runner import files
+from agent_runner import files, threads
 from agent_runner.failplace import PassAlarm
 
 PROBE_S = 15.0
@@ -79,7 +79,6 @@ ATTRIBUTE = "self_check"
 """The context attribute that holds the running `SelfCheck` (for its counters in the metrics)."""
 STATE_KEY = "self_restarts"
 """The key in `runner.sync_state` of the restarts per reason and the wall times of the recent ones (JSON object)."""
-_THREAD_REFUSED = "can't start new thread"
 
 
 def _nothing() -> None:
@@ -121,12 +120,12 @@ def refused(exc: BaseException) -> str | None:
     code = files.exhausted(exc)
     if code is not None:
         return "open_files" if code == "EMFILE" else "open_files_in_system"
+    if threads.exhausted(exc):
+        return "threads"
     seen: BaseException | None = exc
     for _ in range(8):
         if seen is None:
             return None
-        if isinstance(seen, RuntimeError) and str(seen).startswith(_THREAD_REFUSED):
-            return "threads"
         if isinstance(seen, OSError) and seen.errno == errno.EAGAIN:
             return "processes"
         seen = seen.__cause__ or seen.__context__
@@ -179,7 +178,7 @@ class SelfCheck:
         restarts: dict[str, int] | None = None,
         recent: Sequence[float] = (),
         thread_limit: int | None = None,
-        count_threads: Callable[[], int] = threading.active_count,
+        count_threads: Callable[[], int] = threads.count,
     ) -> None:
         self.log = log
         self.clock = clock

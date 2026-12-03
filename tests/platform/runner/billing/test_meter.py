@@ -129,6 +129,42 @@ def test_the_task_meters_only_on_a_platform_device_of_a_billing_hub(rig: Rig) ->
     run(rig, body)
 
 
+def test_towards_a_hub_of_reservations_every_device_meters_with_the_capacity(rig: Rig) -> None:
+    """ADR-477 section 7: `billing.api >= 2` - an org device meters too, also without a price list, and every item
+    names the VM's capacity (the workgroup VM's row and the device's VM disk)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        first = await pk.add_session(1, state="working")
+        vm = (await pk.vm()).id
+        ((cpus, memory),) = await env.rows("SELECT cpus, memory_mib FROM runner.vm WHERE id = %s", vm)
+        session_env = pk.kit.session_env
+        service = SimpleNamespace(env=session_env)
+        times = iter([1_700_000_000.0, 1_700_000_004.0])
+        session_env.wall = lambda: next(times)
+        session_env.device_kind = "org"
+        session_env.desired = {"billing": {"api": 2, "active": False, "orgs": {}}}
+        context = SimpleNamespace(config=SimpleNamespace(vm_disk_gib=100))
+        assert await meter.tick(context, service) == 0  # first sight
+        assert await meter.tick(context, service) == 1
+        item = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
+        assert (item["session_id"], item["vm_id"], item["runtime_ms"]) == (first, vm, 4000)
+        assert (item["cpus"], item["memory_mib"], item["disk_gib"]) == (cpus, memory, 100)
+        # without a configuration the disk is not named
+        assert meter.vm_disk_gib(SimpleNamespace()) is None
+        assert meter.vm_disk_gib(SimpleNamespace(config=SimpleNamespace(vm_disk_gib=True))) is None
+
+    run(rig, body)
+
+
+def test_a_vm_without_capacity_names_none() -> None:
+    assert meter._capacity(meter.MeteredVm("mac-1", "mac", "mac", ("s",))) == {}
+    with_disk = meter.MeteredVm("wvm-1", "work", "large", ("s",), capacity=(8, 16384, 100))
+    assert meter._capacity(with_disk) == {"cpus": 8, "memory_mib": 16384, "disk_gib": 100}
+    without_disk = meter.MeteredVm("vm-1", "session", "session", ("s",), capacity=(2, 4096, None))
+    assert meter._capacity(without_disk) == {"cpus": 2, "memory_mib": 4096}
+
+
 def test_the_daemon_loop() -> None:
     calls: list[str] = []
     stopping = asyncio.Event()

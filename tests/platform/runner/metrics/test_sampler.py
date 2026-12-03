@@ -138,6 +138,7 @@ def check_textfile(path: Path, row: VmRow) -> None:
     text = path.read_text(encoding="utf-8")
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
     assert f'agent_runner_vm_probe_ok{{vm="{row.id}",wg="{WG_A}"}} 1' in text
+    assert f'agent_runner_vm_cordoned{{vm="{row.id}",wg="{WG_A}"}} 0' in text
     assert f'agent_runner_session_oom_kills_total{{vm="{row.id}",session="{WORKING}"}} 1' in text
     assert f'agent_runner_session_runtime_seconds{{vm="{row.id}",session="{CHILD}"}}' in text
     assert f'session="{RECENT}"' in text
@@ -146,6 +147,7 @@ def check_textfile(path: Path, row: VmRow) -> None:
     assert "agent_runner_device_hub_connected 1" in text
     assert "agent_runner_device_outbox_held 3\n" in text
     assert "agent_runner_device_outbox_held_scopes 2\n" in text
+    assert "\nagent_runner_process_threads " in text  # the daemon's own threads, for `agent-runner-threads-high`
 
 
 def check_outbox(items: list[dict[str, Any]], row: VmRow) -> None:
@@ -171,6 +173,7 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
         install_guest(harness, row, guest_session(WORKING), guest_session(CHILD, "idle"), guest_session(FOREIGN))
         stopped_row = await manager.ensure_vm(ORG, WG_B)
         await manager.env.set_state(stopped_row, "stopped")
+        harness.sql("INSERT INTO runner.vm_cordon (vm_id, cordoned_at) VALUES (%s, now())", (stopped_row.id,))
         add_session(harness, WORKING, row.id, "working")
         add_session(harness, CHILD, row.id, "idle", parent=WORKING)
         add_session(harness, RECENT, row.id, "stopped", ended_minutes=5)
@@ -203,6 +206,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert vm_entry.disk_used_bytes is not None
     assert vm_entry.net_rx_bytes == 2940810
     assert [entry.probe_ok for entry in second.vms if entry.vm_id != row.id] == [None]  # the stopped VM
+    # the stopped VM is closed for new sessions (`vm cordon`): `agent_runner_vm_cordoned` 1 for it, 0 for the other
+    assert sorted((entry.vm_id == row.id, entry.cordoned) for entry in second.vms) == [(False, True), (True, False)]
     assert [entry.session_id for entry in second.sessions] == [WORKING, CHILD, RECENT]
     by_id = {entry.session_id: entry for entry in second.sessions}
     assert by_id[WORKING].values is not None
@@ -214,6 +219,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert second.device.hub_connected is True
     assert second.device.values.ok is True
     assert (second.device.held, second.device.held_scopes) == (3, 2)
+    assert second.device.threads is not None
+    assert second.device.threads >= 1  # the threads of this test process, as the system counts them
 
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)

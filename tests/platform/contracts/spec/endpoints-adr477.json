@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints added by ADR-477 (what every task has consumed, 03-api.md sections 4.11 and 4.11a): the consumption of a task - tokens per model, charges beside the comparison value, the USD equivalent at market prices, runtime, CPU and memory - with its breakdown per session and work VM, and the market price list of the equivalent for admins.",
+  "rights": [
+    "task:read",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.11"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/market-prices",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.11a"
+    }
+  ]
+}
