@@ -9,7 +9,9 @@ and 2.8, `04-crypto.md` section 7.
   `requests_default` (true: the platform's default, 150 USD and 2,000 requests).
 - `api/org-cost-warning-put.request.json`, `api/org-cost-warning-put.response.json`: `PUT /v1/orgs/{org}/cost-warning`
   (`org:admin`) `{usd_micro, requests}`, each a positive integer or null for the default; answers as `GET`.
-- `api/objects.json`: the notification kind `task.cost` (`ref` = `usd:<micro-USD>` or `requests:<count>`).
+- `api/objects.json`: the notification kind `task.cost` and its `ref` form in `notification_row.ref`
+  (`^(usd|requests):[1-9][0-9]{0,12}$`: the measure and the threshold reached, micro-USD or a count); fixtures
+  `fixtures/api/notifications-list.response/valid/task-cost.json`, `invalid/task-cost-ref-zero.json`.
 - Audit actions (`enums/audit-actions.json`): `org.cost_warning` with the detail `{usd_micro, requests}`
   (`audit/org.cost_warning.json`) and the read log `read.org.cost_warning` (`audit/read.org.cost_warning.json`, empty
   detail).

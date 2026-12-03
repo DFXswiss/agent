@@ -2355,6 +2355,22 @@
    "/oneOf/0/properties/index/maximum": "answer",
    "/oneOf/1/properties/bytes/maximum": "size",
    "/oneOf/1/properties/chunks/maximum": "answer"
+  },
+  "contracts/api/org-cost-warning-put.request.json": {
+   "/properties/requests/anyOf/0/maximum": "setting",
+   "/properties/usd_micro/anyOf/0/maximum": "setting"
+  },
+  "contracts/api/org-cost-warning-put.response.json": {
+   "/properties/requests/maximum": "setting",
+   "/properties/usd_micro/maximum": "setting"
+  },
+  "contracts/api/org-cost-warning.response.json": {
+   "/properties/requests/maximum": "setting",
+   "/properties/usd_micro/maximum": "setting"
+  },
+  "contracts/audit/org.cost_warning.json": {
+   "/properties/requests/anyOf/0/maximum": "setting",
+   "/properties/usd_micro/anyOf/0/maximum": "setting"
   }
  }
 }

@@ -1251,6 +1251,11 @@
               "description": "task.reply (ADR-351): the task captured for another person was completed; a new message on its whiteboard carries the entry ID instead"
             },
             {
+              "type": "string",
+              "pattern": "^(usd|requests):[1-9][0-9]{0,12}$",
+              "description": "task.cost (03-api.md section 4.11b): <measure>:<threshold reached>, usd with the threshold of the USD equivalent in micro-USD, requests with the threshold of the model requests"
+            },
+            {
               "type": "null"
             }
           ]

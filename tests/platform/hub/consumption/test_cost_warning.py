@@ -41,13 +41,22 @@ def usage(watch: Watch, session: str, *, requests: int, cost: int, ago: timedelt
     )
 
 
-def costly(watch: Watch, *, requests: int, cost: int, ago: timedelta = timedelta(0)) -> str:
-    """A working task with a main session and a subagent that share the usage; the task ID."""
+LONG_AGO = timedelta(days=3)
+ENDED = timedelta(seconds=warning.ENDED_SECONDS)
+
+
+def costly(
+    watch: Watch, *, requests: int, cost: int, ago: timedelta = timedelta(0), ended: timedelta | None = None
+) -> str:
+    """A task with a main session and a subagent that share the usage, both working (`ended` None) or ended `ended`
+    ago (the usage then changed at the latest when they ended); the task ID."""
     task = add_task(watch)
-    main = add_session(watch, task, created=timedelta(hours=1), ended=None, state="working")
-    child = add_session(watch, task, created=timedelta(minutes=30), ended=None, parent=main, depth=1, state="working")
-    usage(watch, main, requests=requests - requests // 2, cost=cost - cost // 2, ago=ago)
-    usage(watch, child, requests=requests // 2, cost=cost // 2, ago=ago)
+    state = "working" if ended is None else "stopped"
+    created = timedelta(hours=1) + (ended or timedelta(0))
+    main = add_session(watch, task, created=created, ended=ended, state=state)
+    child = add_session(watch, task, created=created, ended=ended, parent=main, depth=1, state=state)
+    usage(watch, main, requests=requests - requests // 2, cost=cost - cost // 2, ago=max(ago, ended or ago))
+    usage(watch, child, requests=requests // 2, cost=cost // 2, ago=max(ago, ended or ago))
     return task
 
 
@@ -87,15 +96,20 @@ def test_the_thresholds_of_an_org(watch: Watch) -> None:
     # the same values again change nothing and write no audit row
     assert admin.browser.put(path, json={"usd_micro": 50_000_000, "requests": None}).json() == chosen
     assert len(_rows(watch.hub, audited, org)) == 1
-    # both chosen, then both back to the default: the org's row is removed
+    # both chosen, then both back to the default: the row stays with the time of the change (the job sees it)
     both = {"usd_micro": 1, "requests": 10}
     assert admin.browser.put(path, json=both).json() == {**both, "usd_micro_default": False, "requests_default": False}
     assert admin.browser.put(path, json={"usd_micro": None, "requests": None}).json() == DEFAULTS
-    assert _rows(watch.hub, "SELECT 1 FROM hub.org_cost_warning WHERE org_id = %s", org) == []
+    stored = "SELECT usd_micro, requests, updated_by::text FROM hub.org_cost_warning WHERE org_id = %s"
+    assert _rows(watch.hub, stored, org) == [(None, None, str(admin.id))]
     assert [row[0] for row in _rows(watch.hub, audited, org)][1:] == [both, {"usd_micro": None, "requests": None}]
-    # nothing to remove: unchanged
+    # the same defaults again: unchanged
     assert admin.browser.put(path, json={"usd_micro": None, "requests": None}).json() == DEFAULTS
     assert len(_rows(watch.hub, audited, org)) == 3
+    # an org that never chose: defaults again change nothing either
+    other = watch.other.founder.browser.put(PATH.format(org=watch.other.id), json={"usd_micro": None, "requests": None})
+    assert other.json() == DEFAULTS
+    assert _rows(watch.hub, stored, watch.other.id) == []
     # the other org keeps its defaults
     assert watch.other.founder.browser.get(PATH.format(org=watch.other.id)).json() == DEFAULTS
 
@@ -134,6 +148,11 @@ def test_the_owner_is_told_once_per_measure_and_threshold(watch: Watch) -> None:
     assert warnings(watch, cheap) == []
     assert warnings(watch, usd) == [(owner, f"usd:{warning.DEFAULT_USD_MICRO}", org, wg)]
     assert warnings(watch, many) == [(owner, f"requests:{warning.DEFAULT_REQUESTS}", org, wg)]
+    # the owner lists them like every notification (the response is checked against its contract)
+    response = watch.admin.browser.get("/v1/notifications")
+    assert response.status_code == 200, response.text
+    listed = {(row["task_id"], row["ref"]) for row in response.json()["notifications"] if row["kind"] == "task.cost"}
+    assert listed == {(usd, f"usd:{warning.DEFAULT_USD_MICRO}"), (many, f"requests:{warning.DEFAULT_REQUESTS}")}
     # once: the next pass writes nothing; the task keeps working
     assert run(watch) == 0
     assert _rows(watch.hub, "SELECT state FROM hub.task WHERE id = ANY(%s::uuid[])", [usd, many]) == [
@@ -151,13 +170,58 @@ def test_the_owner_is_told_once_per_measure_and_threshold(watch: Watch) -> None:
     ]
 
 
-def test_only_tasks_with_recent_usage_are_looked_at(watch: Watch) -> None:
-    window = timedelta(seconds=warning.WINDOW_SECONDS)
-    old = costly(watch, requests=warning.DEFAULT_REQUESTS, cost=0, ago=window + timedelta(seconds=1))
-    recent = costly(watch, requests=warning.DEFAULT_REQUESTS, cost=0, ago=window - timedelta(seconds=1))
+def test_the_tasks_whose_figures_can_have_grown_are_looked_at(watch: Watch) -> None:
+    """Recent usage, a session that has not ended or ended within a day; not a task that ended long ago and did not
+    change since."""
+    window, second = timedelta(seconds=warning.WINDOW_SECONDS), timedelta(seconds=1)
+    many = warning.DEFAULT_REQUESTS
+    recent = costly(watch, requests=many, cost=0, ago=window - second, ended=window - second)
+    stale = costly(watch, requests=many, cost=0, ago=window + second, ended=ENDED + second)
+    # usage changed long ago, but a session still holds its VMs or ended within the day
+    live = costly(watch, requests=many, cost=0, ago=LONG_AGO)
+    ended_today = costly(watch, requests=many, cost=0, ago=ENDED - second, ended=ENDED - second)
+    assert run(watch) == 3
+    assert warnings(watch, stale) == []
+    assert [len(warnings(watch, task)) for task in (recent, live, ended_today)] == [1, 1, 1]
+
+
+def test_reservations_alone_can_reach_the_threshold(watch: Watch) -> None:
+    """A task that holds a dedicated Mac without a model request: its equivalent grows with the reservation."""
+    task = costly(watch, requests=1, cost=0, ago=LONG_AGO)
+    (session,) = _rows(watch.hub, "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0", task)[0]
+    _execute(
+        watch.hub,
+        "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+        " VALUES (%s, 'mac-1', 'mac', 'mac', 5, %s)",
+        session,
+        1000 * 3_600_000,
+    )
+    with watch.hub.pool.connection() as connection:
+        usd, requests = read.task_totals(connection, UUID(task))
+    assert (usd >= warning.DEFAULT_USD_MICRO, requests) == (True, 1)
     assert run(watch) == 1
-    assert warnings(watch, old) == []
-    assert len(warnings(watch, recent)) == 1
+    assert [ref for _o, ref, _g, _w in warnings(watch, task)] == [f"usd:{warning.DEFAULT_USD_MICRO}"]
+
+
+def test_a_lowered_threshold_reaches_open_tasks_that_no_longer_grow(watch: Watch) -> None:
+    open_task = costly(watch, requests=50, cost=0, ago=LONG_AGO, ended=LONG_AGO)
+    closed = costly(watch, requests=50, cost=0, ago=LONG_AGO, ended=LONG_AGO)
+    _execute(watch.hub, "UPDATE hub.task SET state = 'idle' WHERE id = %s", open_task)
+    _execute(watch.hub, "UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", watch.now(), closed)
+    assert run(watch) == 0
+    path = PATH.format(org=watch.mine.id)
+    watch.admin.browser.put(path, json={"usd_micro": None, "requests": 40})
+    assert run(watch) == 1
+    assert [ref for _o, ref, _g, _w in warnings(watch, open_task)] == ["requests:40"]
+    assert warnings(watch, closed) == []
+    # once the change is older than the window the idle task is no longer looked at (a row written without a new time)
+    watch.hub.clock.advance(warning.WINDOW_SECONDS + 1)
+    _execute(watch.hub, "UPDATE hub.org_cost_warning SET requests = 30 WHERE org_id = %s", watch.mine.id)
+    assert run(watch) == 0
+    # the next change through the endpoint is seen
+    watch.admin.browser.put(path, json={"usd_micro": None, "requests": 20})
+    assert run(watch) == 1
+    assert [ref for _o, ref, _g, _w in warnings(watch, open_task)] == ["requests:20", "requests:40"]
 
 
 def test_an_owner_who_no_longer_reads_the_workgroup_is_not_told(watch: Watch) -> None:

@@ -596,12 +596,14 @@ platform's defaults apply: 150 USD (`150000000`) and 2,000 requests (`agent_hub.
 - `PUT /v1/orgs/{org}/cost-warning` (org:admin) `{usd_micro, requests}`, each a positive integer (`usd_micro` at most
   10^12, `requests` at most 10^9) or null for the default → the thresholds in force, as `GET` answers them. A change is
   audited (`org.cost_warning {usd_micro, requests}`, the stored values); the same values again change nothing and write
-  no audit row. Both null removes the organization's choice.
+  no audit row. Both null is back to the platform's defaults.
 
-The hub job `consumption.cost_warning` (every 300 s in each hub process, one at a time) looks at the tasks whose usage
-counters changed in the last 600 s; for each measure at or above its threshold it writes `task.cost` to the task owner
-once per task, measure and threshold (`ref` = `usd:<usd_micro>` or `requests:<count>`), while the owner reads the
-workgroup. A raised threshold warns again once it is reached.
+The hub job `consumption.cost_warning` (every 300 s in each hub process, one at a time) looks at every task whose
+figures can have grown: its usage counters changed in the last 600 s; it has a session that has not ended or ended in
+the last 24 hours (reserved VMs, dedicated Macs and egress grow without a model request); or it is open and its
+organization changed the thresholds in the last 600 s. For each measure at or above its threshold it writes `task.cost`
+to the task owner once per task, measure and threshold (`ref` = `usd:<usd_micro>` or `requests:<count>`), while the
+owner reads the workgroup. A raised threshold warns again once it is reached.
 
 ### 4.12 Community
 
