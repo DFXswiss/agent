@@ -292,10 +292,11 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
     harness.settings = settings(pool_size=0)
     running, first, second = new_session(harness), new_session(harness), new_session(harness)
     guest = Guest([running], disk_free_mib=0)
+    full = Guest([first], disk_free_mib=0)  # the further VM fills up as well: only the freed one has room at the end
 
     async def body(manager: VmManager) -> Any:
-        async def client(_row: Any) -> Guest:
-            return guest
+        async def client(row: Any) -> Guest:
+            return guest if row.id == vm.id else full
 
         async def tasks_of(row: Any) -> dict[str, str]:
             return await records.session_tasks(manager.env.db, row.id)
@@ -309,6 +310,7 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
             disk_min_mib=room.DISK_FREE_MIN_MIB,
         )
         elsewhere = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        set_state(harness, first, "working")
         guest.disk_free_mib = room.DISK_FREE_MIN_MIB  # the guest freed space (`agent_guest.sessions.cleanup`)
         back = await manager.ensure_vm(ORG, WG_A, session_id=second)
         return vm, elsewhere, back, dict(manager.env.room_checks)
@@ -316,12 +318,14 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
     vm, elsewhere, back, checks = harness.run(body)
     assert elsewhere.id != vm.id
     assert back.id == vm.id
-    refused, taken = [fields for name, fields in harness.logs if name == "vm.session_room"]
+    judged = [fields for name, fields in harness.logs if name == "vm.session_room" and fields["vm_id"] == vm.id]
+    refused, taken = judged
     assert (refused["fits"], refused["disk"], refused["disk_free_mib"]) == ("no", "low", 0)
     assert (taken["fits"], "disk" in taken, taken["disk_free_mib"]) == ("yes", False, room.DISK_FREE_MIN_MIB)
     assert placements(harness)[1]["passed_over"] == f"{vm.id}:disk"
     assert placements(harness)[2]["reason"] == "room"
-    assert checks["disk"] == 1
+    assert placements(harness)[2]["vm_id"] == vm.id
+    assert checks["disk"] == 1 + (elsewhere.id < vm.id)  # the full further VM is measured first when its ID is lower
 
 
 def test_a_preferred_vm_short_of_disk_is_left_like_a_full_one(harness: Harness) -> None:

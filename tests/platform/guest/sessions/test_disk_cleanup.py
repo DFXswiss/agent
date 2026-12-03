@@ -181,6 +181,20 @@ def test_disk_pressure_removes_oldest_saved_first_and_never_live_suspended_or_un
     assert [exists(manager, item) for item in (UNSAVED, LIVE, PAUSED)] == [True] * 3
 
 
+def test_under_pressure_a_saved_session_still_waits_the_settle_time(
+    manager: sessions.SessionManager, clock: FakeClock
+) -> None:
+    """The runner seals and caches an export within seconds and repeats a failed one first after 5 s, doubling: the
+    directory stays `PRESSURE_SETTLE_SECONDS` after the export, also while the disk is short."""
+    manager.disk = Disk(manager.paths.sessions_root, 1 * GIB)
+    ended(manager, FIRST)
+    manager.saved(FIRST, clock.now())
+    clock.advance(sessions.PRESSURE_SETTLE_SECONDS - 1)
+    assert manager.cleanup() == []
+    clock.advance(1)
+    assert manager.cleanup() == [FIRST]
+
+
 def test_a_user_that_cannot_be_removed_keeps_the_session_for_the_next_run(
     manager: sessions.SessionManager, fake_system: FakeSystem, clock: FakeClock
 ) -> None:
