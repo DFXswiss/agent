@@ -63,9 +63,10 @@ for **platform devices**; it stays for devices of organizations.
 4. **The hub stays blind.** It stores the certificates, the wraps and the signatures (`hub.platform_key`,
    `hub.platform_key_wrap`, `hub.platform_cred_wrap`, migration `0071_platform_key`) and checks signatures with public
    keys; it never holds `PK` or `CK` (04-crypto.md §7 gains the rows' metadata: epochs, devices, users, wrappers). An
-   active platform device may **read** the records of every user (`GET /v1/device/credentials`, the GitHub identities
-   and subscription reads of a device), and gets a user's change notices once that user's `CK` is sealed for the
-   platform key; writes, device requests and the devices a user may address stay with the eligibility of §4.10. A
+   active platform device may **read** the records of every user it shares an organization with - with ADR-471 every
+   organization with platform access - (`GET /v1/device/credentials`, the GitHub identities and subscription reads of
+   a device), and gets such a user's change notices once that user's `CK` is sealed for the platform key; writes,
+   device requests and the devices a user may address stay with the eligibility of §4.10. A
    runner accepts a record authored by a platform device its verified platform log certifies now (records of a user,
    never of an organization).
 5. **Revocation.** `decertify` ends the device at the hub at once (as before) and creates the next epoch without it;

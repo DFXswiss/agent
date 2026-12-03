@@ -12,10 +12,11 @@ For the `cred` scope of an **organization** (its company credentials, KM-35, ADR
 active devices that are active members of it and currently assigned to one of its workgroups (`org_device_ids`,
 `holds_org`); no user is eligible. `holder_ids` / `holds` answer for either kind of owner.
 
-**Platform devices (ADR-470, rule E-50).** Every active platform device may also *read* the records of every user
-(`holds`): it opens them with the user's `CK` sealed for the platform key, whatever its assignments and whether or not
-the user consented in an org (ADR-060's consent rule stays for devices of organizations). Writes, device requests and
-the device list of a user keep the eligibility rule above.
+**Platform devices (ADR-470, rule E-50).** Every active platform device may also *read* the records of every user it
+shares an organization with (`holds`; with ADR-471 every organization with platform access): it opens them with the
+user's `CK` sealed for the platform key, whatever its workgroup assignments and whether or not the user consented in an
+org (ADR-060's consent rule stays for devices of organizations). Writes, device requests and the device list of a user
+keep the eligibility rule above.
 
 The same set serves
 

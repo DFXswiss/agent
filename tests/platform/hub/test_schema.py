@@ -918,7 +918,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the community (KOR-26, ADR-069, 14-community.md section 2, migration 0018)
     "community_epoch": [("epoch", INT), ("key_check", B), ("created_by", U), ("created_at", TS)],
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
-    # the platform key (ADR-470, migration 0064)
+    # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
