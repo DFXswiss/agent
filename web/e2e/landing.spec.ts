@@ -51,7 +51,8 @@ test('the header button sits top right, after the logo', async ({ page }) => {
   const button = (await page.getByTestId('landing.header.signin').boundingBox())!;
   const width = page.viewportSize()!.width;
   expect(button.x).toBeGreaterThan(brand.x + brand.width);
-  expect(width - (button.x + button.width)).toBeLessThan(40);
+  // at the right end of the header's content column (centred at most 72 rem wide, like the sections below it)
+  expect(button.x + button.width).toBeGreaterThan(width * 0.85);
   expect(button.y).toBeLessThan(40);
 });
 
