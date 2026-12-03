@@ -147,6 +147,7 @@ def check_textfile(path: Path, row: VmRow) -> None:
     assert "agent_runner_device_hub_connected 1" in text
     assert "agent_runner_device_outbox_held 3\n" in text
     assert "agent_runner_device_outbox_held_scopes 2\n" in text
+    assert "\nagent_runner_process_threads " in text  # the daemon's own threads, for `agent-runner-threads-high`
 
 
 def check_outbox(items: list[dict[str, Any]], row: VmRow) -> None:
@@ -200,8 +201,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     vm_entry = next(entry for entry in second.vms if entry.vm_id == row.id)
     assert vm_entry.probe_ok is True
     assert vm_entry.cpu_ratio == 0.0  # guest delta of two answers (the fixture does not move)
-    assert vm_entry.memory_bytes == (8397 + 24) * 1024 * 1024  # footprints of VZ and hostagent, not their RSS
-    assert (vm_entry.cpus, vm_entry.broken) == (row.cpus, False)
+    # the memory is the footprints of VZ and hostagent, not their RSS
+    assert (vm_entry.memory_bytes, vm_entry.cpus, vm_entry.broken) == ((8397 + 24) * 1024 * 1024, row.cpus, False)
     assert vm_entry.sessions == {"working": 1, "idle": 1, "stopped": 1}
     assert vm_entry.disk_used_bytes is not None
     assert vm_entry.net_rx_bytes == 2940810
@@ -219,6 +220,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert second.device.hub_connected is True
     assert second.device.values.ok is True
     assert (second.device.held, second.device.held_scopes) == (3, 2)
+    assert second.device.threads is not None
+    assert second.device.threads >= 1  # the threads of this test process, as the system counts them
 
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)

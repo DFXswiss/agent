@@ -58,8 +58,21 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   run the checks the repository's rules require for the new head and go on - never to wait for the base to stop.
 - **The base took migration numbers of the branch** (ADR-386 sections 1 and 3): the branch must change anyway, so the
   keeper still merges and renumbers when the workspace is the branch head (`merged`, `stale`), or names the numbers to
-  take (`behind`). Each notice says that the new head needs the checks the repository's rules require for a new head,
+  take (`behind`).
+- **A finding of the branch's migrations the keeper renames nothing for** (a changed base migration, a name that is
+  not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0059_keeper_findings`
+  adds the outcome) tells the session to make the change in a commit of its own, and the same finding on a later base
+  tip is not told again (its note is stored with the row once the notice reached the session, column `findings`, so
+  also not after a restart of the daemon; a round without findings forgets it, so a finding that comes back is told).
+  Catching up with the base fixes no finding: a `findings` notice that could not be handed over is told late unless
+  the branch fixed its findings meanwhile. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.
+- **A pull request from the identity's fork** (step 7, `keeper.watch`): the keeper never merges into a fork, so before
+  this nothing told such a task of a conflict. Every round reads GitHub's `mergeable` of the pull request; when GitHub
+  reports that it no longer merges, the row `conflict` is written for the base tip and the notice - naming
+  `github.rebase` with the fork, since `github.merge_base` does not take a fork - is handed over, once per base tip,
+  retried while it could not be handed over, waking a suspended session. A task is told of a conflict this way whether
+  it is idle, waiting for a person or suspended; a turn in progress gets it in the first round after the turn.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the
   full suite runs on the finished change, never "once the base stands still".
@@ -72,14 +85,25 @@ is not final (GitHub cannot say yet, the answer could not be handed over, a fail
 A case is:
 
 1. the session is `idle` or `suspended` and its last turn ended normally (`Stop`);
-2. its final text has a sentence that names the target branch moving (or standing still) together with waiting,
-   deferring or not testing, or that waits for a "final state" (narrow patterns, English and German, tested with the
-   observed sentences and with legitimate ones); a sentence whose negation is bound to the reason or the waiting
-   ("never a reason", "no reason to wait", "never wait") states the rule and is no excuse;
-3. the turn asked no person and finished nothing: no `human.question`, `human.approval`, `person.request`,
-   `task.complete`, `review.verdict` or passing test suite (`test.run` of kind `unit`, `integration` or `custom`; lint
-   and format are quick checks before it) since the start of its last turn (its last accepted prompt of a person or of
-   the platform);
+2. its final text has a clause that gives the target branch's moving as the reason to wait, stop or leave work for
+   later ("develop moved, so I wait", "since develop is a moving target I test at the end"), names it next to tests
+   or reviews left undone ("develop moved again, merged, not tested"), waits for it to stand still, or waits for a
+   "final state" (narrow patterns, English and German, tested with the observed sentences and with legitimate ones);
+   the moving in one part and, in the part right after it (the next piece of the clause after a comma, a dash or an
+   "and" before a new subject, a lead-in or a bare wait, the next clause, or the first piece of the next sentence), tests or reviews left for later or a bare wait,
+   pause or stop ("develop moved again; I pause here", "develop moved again, I'll wait", "develop moved again. I'll
+   wait.") count the same, as does the reason given after the waiting ("I
+   wait because develop moved", "the suite is paused because develop moved"), so neither a `;` nor a missing "so"
+   decides (the part right after the moving takes the same holding as the ", so" form, also going idle or leaving
+   work unfinished); waiting for something else ("I wait until the test run finishes") and a bare stop after a report of finished
+   tests or reviews ("suite green, both reviews posted, develop moved meanwhile, and I stop here") are no excuse; a phrase whose negation is bound to the waiting, pausing, stopping or
+   deferring ("never a reason to wait, to pause, to defer", "I did not wait for it", "I do not pause or defer
+   anything", "no test was deferred", "ich warte nicht") states the rule and is taken out before the clause is read;
+3. the session waits for nobody and finished nothing: no `human.question`, `human.approval` or `person.request` since
+   the last prompt of a person (a person asked and not answered yet), no `task.complete` or passing `review.verdict` of
+   the task that succeeded in the last turn (also by a subagent), no `test.run` of the task still running and no
+   subagent at work; refused, denied, duplicate, failed or expired operations count for nothing, and a passed test run
+   is no finished work (the reviews may still be deferred);
 4. GitHub reports no conflict for the session's open pull requests and at least one is still a draft (`mergeable`
    false or `mergeable_state` `dirty` is a conflict being resolved; every open one out of draft is finished work;
    a pull request that is closed, merged, outside the workgroup's repositories or refused for good (not found, gone,
@@ -106,10 +130,12 @@ that this decision does not make; the text check is kept narrow and is only one 
 - A conflict or a renumbering is told at once, with exactly what to do and what the new head needs.
 - Pull requests are no longer kept current with their base by the platform: GitHub's own "Update branch" or a merge by
   the owner remains; the human who merges sees the state GitHub reports.
-- Not covered: a session that stops for this reason without saying it in a sentence the patterns know, or that
-  negates its excuse in the same sentence; subagent sessions (their parent is checked); pull requests opened by a
+- Not covered: a session that stops for this reason without saying it in a sentence the patterns know, or with a
+  part in between ("develop moved again: I merged it; tests later"); subagent sessions (their parent is checked); pull requests opened by a
   person or on another device. The checked turn ends and the answers in a row are stored (runner migration
-  `0058_moved_target`), so a restart of the daemon neither counts nor answers a turn end again; the metric itself
+  `0058_moved_target`, with the turn start the check read since `0060_moved_target_turn_start`; a turn end is settled,
+  its drafts no longer read, only once a second check confirmed it under the same turn start), so a restart of
+  the daemon neither counts nor answers a turn end again; the metric itself
   counts since the daemon started, like every device counter.
 
 ## Open points for the owner

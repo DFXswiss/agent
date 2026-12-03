@@ -172,6 +172,48 @@ def test_a_task_out_of_descriptors_is_named_and_raises_the_alarm() -> None:
     assert "secret" not in log.getvalue()
 
 
+def test_a_task_that_cannot_start_a_thread_is_named_and_raises_the_alarm() -> None:
+    """2026-12-02: at the system's limit of threads every subprocess failed with `can't start new thread`. A task that
+    fails so (as the cause of another error, then directly) names it in `task_failed` and writes one `runner.alert
+    threads_exhausted` per failure with the process's thread count; another failure writes none."""
+    clock = Clock()
+    calls = {"n": 0}
+    stop: list[Callable[[], None]] = []
+
+    async def starved(_ctx: object) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            try:
+                raise RuntimeError("can't start new thread")
+            except RuntimeError as exc:
+                raise Boom("secret detail") from exc
+        if calls["n"] == 2:
+            raise RuntimeError("can't start new thread")
+        if calls["n"] == 3:
+            raise RuntimeError("secret other failure")
+        stop[0]()
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("workvm_health", starved)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    lines = log.getvalue().splitlines()
+    failed = [line for line in lines if line.startswith("runner.supervisor task_failed name=workvm_health")]
+    assert len(failed) == 3
+    assert failed[0].startswith(
+        "runner.supervisor task_failed name=workvm_health error=Boom reason=threads_exhausted at="
+    )
+    assert failed[1].startswith(
+        "runner.supervisor task_failed name=workvm_health error=RuntimeError reason=threads_exhausted at="
+    )
+    assert "reason=" not in failed[2]
+    alerts = [line for line in lines if line.startswith("runner.alert threads_exhausted")]
+    assert len(alerts) == 2
+    assert all(line.startswith("runner.alert threads_exhausted task=workvm_health threads=") for line in alerts)
+    assert all(int(line.rsplit("=", 1)[1]) >= 1 for line in alerts)
+    assert "secret" not in log.getvalue()
+
+
 def test_the_alarm_ends_when_the_task_runs_a_window_without_failing() -> None:
     clock = Clock()
     state = {"n": 0}

@@ -20,6 +20,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
 import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
+import { consumptionBody } from '../core/consumption/world';
 import { T0 } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -57,6 +58,8 @@ interface Options {
   readonly attention?: unknown;
   /** The answer to `GET /v1/tasks/{task}/charges` (a function that throws refuses). */
   readonly charges?: () => unknown;
+  /** The answer to `GET /v1/tasks/{task}/consumption` (a function that throws refuses; ADR-477). */
+  readonly consumption?: () => unknown;
   readonly locale?: 'en' | 'de';
   readonly search?: string;
   /** Open the page while the workgroup's key is missing. */
@@ -90,6 +93,7 @@ async function detailsPage(options: Options = {}) {
     `GET /v1/tasks/${TASK}/charges`,
     options.charges ?? (() => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null })),
   );
+  t.client.on(`GET /v1/tasks/${TASK}/consumption`, options.consumption ?? (() => consumptionBody(TASK)));
   t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async () => ({
     items: [await sealedRow(t, { task: TASK, ref: PR, linkedBy: t.me.id })],
     next_cursor: null,
@@ -172,7 +176,24 @@ describe('the tab Details', () => {
     const terms = within(summary)
       .getAllByRole('term')
       .map((node) => node.textContent);
-    expect(terms).toEqual(['Number', 'Title', 'Workgroup', 'Agent', 'Created by', 'Created', 'Last change', 'Costs']);
+    expect(terms).toEqual([
+      'Number',
+      'Title',
+      'Workgroup',
+      'Agent',
+      'Created by',
+      'Created',
+      'Last change',
+      'Costs',
+      'Consumption',
+    ]);
+    // what the task consumed at one glance, a link to the tab Consumption (ADR-477)
+    const glance = await screen.findByTestId('task.details.consumption.link');
+    expect(glance).toHaveTextContent(
+      'USD equivalent $2.62 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB' +
+        ' · runtime 1 h 20 min',
+    );
+    expect(glance).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
     // the ticket fields of the panel, exactly once on the page (not repeated below the header)
     expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
     expect(within(screen.getByTestId('task.details')).getByTestId('task.fields')).toBeInTheDocument();
@@ -407,6 +428,36 @@ describe('the tab Details', () => {
     expect(malformed.t.store.getState().attention.rows).toEqual({});
   });
 
+  it('leaves the consumption out when the hub refuses it, shows it loading and alerts when it failed', async () => {
+    let release: () => void = () => undefined;
+    await detailsPage({
+      consumption: () =>
+        new Promise((_, reject) => {
+          release = () => reject(new HubError('not_found', 404));
+        }),
+    });
+    expect(field('consumption')).toHaveAttribute('data-state', 'loading');
+    act(() => release());
+    await waitFor(() => expect(screen.queryByTestId('task.details.consumption')).toBeNull());
+    cleanup();
+    let fail = true;
+    await detailsPage({
+      consumption: () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return consumptionBody(TASK, {
+          total: { ...(consumptionBody(TASK).total as object), cpu: null, memory: null },
+        });
+      },
+    });
+    await waitFor(() => expect(field('consumption')).toHaveAttribute('data-state', 'error'));
+    expect(within(field('consumption')).getByRole('alert')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.details.consumption.reload'));
+    expect(await screen.findByTestId('task.details.consumption.link')).toHaveTextContent(
+      'CPU not measured · memory peak not measured',
+    );
+  });
+
   it('leaves the charges out when the hub refuses them and alerts like the tab Costs when they failed', async () => {
     let release: () => void = () => undefined;
     await detailsPage({
@@ -528,6 +579,7 @@ describe('the tab Details', () => {
       'Erstellt',
       'Letzte Änderung',
       'Kosten',
+      'Verbrauch',
     ]);
     await waitFor(() => expect(field('agent')).toHaveTextContent('Frage an dich · Der Agent bittet um deine Freigabe'));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');

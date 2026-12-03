@@ -14,6 +14,7 @@ export const VIEW_PATTERNS = {
   'task.sessions': ['/o/:org/t/:task#sessions'],
   'task.pulls': ['/o/:org/t/:task#pulls'],
   'task.operations': ['/o/:org/t/:task#operations'],
+  'task.consumption': ['/o/:org/t/:task#consumption'],
   'task.charges': ['/o/:org/t/:task#charges'],
   'task.whiteboard': ['/o/:org/t/:task#whiteboard'],
   'task.audit': ['/o/:org/t/:task#audit'],

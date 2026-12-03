@@ -13,6 +13,7 @@ INSTALLERS: tuple[str, ...] = (
     "relay",
     "admission",
     "billing",
+    "consumption",
     "community",
     "identities",
     "runlogs",

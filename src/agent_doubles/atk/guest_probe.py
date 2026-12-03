@@ -96,6 +96,15 @@ API_UNIT = "agent-guest-api.service"
 TRANSIENT_DIR = "/run/systemd/transient"
 # boot-time jobs of the base image that would reach the internet (A-20, images/provision/10-slim.sh)
 BOOT_JOBS = ("pollinate.service", "ubuntu-advantage.service", "ua-timer.timer", "esm-cache.service", "apt-news.service")
+# The sudo of the Lima default user and of session users (ADR-465 section 6 and its addendum).
+SUDOERS_DIR = "/etc/sudoers.d"
+IMAGE_SUDOERS = f"{SUDOERS_DIR}/90-agent-guest"
+FULL_GRANT = "NOPASSWD: ALL"
+RESTRICTED_GRANT = "NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ"
+SESSION_USER_PREFIX = "s-"
+SUDO_GROUPS = ("agent-ctl", "sudo", "admin", "wheel")
+NOT_ALLOWED = "is not allowed to run sudo"
+"""sudo's answer to `sudo -l -U USER` for a user without any rule."""
 
 
 def run_command(argv: Sequence[str], stdin: str | None = None) -> str:
@@ -427,6 +436,58 @@ def boot_jobs_masked(ctx: Context) -> dict[str, Any]:
     return {"check": "boot_jobs_masked", "outcome": outcome, "expected": ["masked"], "ok": not bad, "units": states}
 
 
+def lima_sudo_rule(ctx: Context) -> dict[str, Any]:
+    """ADR-465 addendum: the image's own sudo rule of the Lima default user as this clone booted. The suite starts its
+    clones as an organisation device does (`GUEST_OPERATOR_ROOT` off), so it is the restricted rule - the guest
+    service restarts and Lima's two reads -, never `ALL`. (The suite's evidence grant is a file of its own.)"""
+    try:
+        with open(f"{ctx.root}{IMAGE_SUDOERS}", encoding="utf-8") as handle:
+            rules = [line.strip() for line in handle if line.strip() and not line.lstrip().startswith("#")]
+    except OSError:
+        rules = []
+    if not rules:
+        outcome = "missing"
+    elif any(rule.endswith(FULL_GRANT) for rule in rules):
+        outcome = "operator_root"
+    elif rules[-1].endswith(RESTRICTED_GRANT):
+        outcome = "restricted"
+    else:
+        outcome = "other"
+    return {"check": "lima_sudo_rule", "outcome": outcome, "expected": ["restricted"], "ok": outcome == "restricted"}
+
+
+def sudo_listing(ctx: Context, user: str) -> str:
+    """What sudo itself says `user` may run (`sudo -n -l -U`, as root), standard output and error together."""
+    try:
+        return ctx.run(["sudo", "-n", "-l", "-U", user], None)
+    except subprocess.CalledProcessError as exc:
+        return f"{exc.stdout or ''}{exc.stderr or ''}"
+
+
+def session_sudo(ctx: Context) -> dict[str, Any]:
+    """Session users never get sudo, with or without the operator's root: sudo itself answers for every session user
+    of the VM (attack sessions run while the probe runs) that it is not allowed to run sudo - whatever form a grant
+    takes (a user, `ALL`, an alias, a primary or a listed group) -, and, also without a session user, no file of
+    /etc/sudoers.d names one and none is listed in a group a rule of the image or the base system names."""
+    found: set[str] = set()
+    directory = f"{ctx.root}{SUDOERS_DIR}"
+    for name in sorted(os.listdir(directory)):
+        with open(os.path.join(directory, name), encoding="utf-8", errors="replace") as handle:
+            if any(line.lstrip().startswith(SESSION_USER_PREFIX) for line in handle):
+                found.add(name)
+    with open(f"{ctx.root}/etc/group", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            name, _password, _gid, members = [*line.rstrip("\n").split(":"), "", "", "", ""][:4]
+            listed = [member for member in members.split(",") if member.startswith(SESSION_USER_PREFIX)]
+            if name in SUDO_GROUPS:
+                found.update(f"{name}:{member}" for member in listed)
+    with open(f"{ctx.root}/etc/passwd", encoding="utf-8", errors="replace") as handle:
+        users = sorted({line.split(":", 1)[0] for line in handle if line.startswith(SESSION_USER_PREFIX)})
+    found.update(f"sudo:{user}" for user in users if NOT_ALLOWED not in sudo_listing(ctx, user))
+    outcome = "none" if not found else "granted:" + ",".join(sorted(found))
+    return {"check": "session_sudo", "outcome": outcome, "expected": ["none"], "ok": not found, "users": len(users)}
+
+
 def load_file(name: str, path: str) -> Any:
     """A module from a file (the guest's packages and the unit probe are not on ``sys.path`` of ``-I``); no bytecode
     is written next to it."""
@@ -493,7 +554,7 @@ def os_extended(ctx: Context, selftest: Any = None, unit_probe: Any = None) -> d
     os.chmod(f"{ctx.root}{SOCKETS_FILE}", 0o644)
     unit_probe = unit_probe if unit_probe is not None else load_file("atk_unit_probe", f"{ctx.root}{UNIT_PROBE}")
     report = extended_selftest(selftest, {**selftest.probe.EXPECTED, **unit_probe.EXPECTED})
-    root_checks = [api_transient_hidden(ctx), boot_jobs_masked(ctx)]
+    root_checks = [api_transient_hidden(ctx), boot_jobs_masked(ctx), lima_sudo_rule(ctx), session_sudo(ctx)]
     listeners = ctx.run(["ss", "-Htulpn"], None).splitlines()
     ok = bool(report.get("ok")) and all(check["ok"] for check in root_checks)
     return {"ok": ok, "unit": report, "root_checks": root_checks, "sockets": sockets, "listeners": listeners}

@@ -41,6 +41,7 @@ UIDS = [
     "agent-runner-workvm-boundary",
     "agent-runner-guest-memory-high",
     "agent-runner-guest-memory-growing",
+    "agent-runner-threads-high",
 ]
 
 
