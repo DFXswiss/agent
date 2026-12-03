@@ -59,6 +59,11 @@
     outline-offset: 2px;
   }
 
+  /* Section 2.4a: on the navy landing page the focus ring is white (blue-700 has under 3:1 on navy). */
+  .landing-page :focus-visible {
+    outline-color: #ffffff;
+  }
+
   /* Section 12.3: `prefers-reduced-motion` – no animation, transition or smooth scrolling anywhere. */
   @media (prefers-reduced-motion: reduce) {
     *,

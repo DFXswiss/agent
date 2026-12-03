@@ -56,6 +56,23 @@ test('the header button sits top right, after the logo', async ({ page }) => {
   expect(button.y).toBeLessThan(40);
 });
 
+test('the skip link and the focus ring stay readable on the navy page', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('landing.header.signin')).toBeVisible();
+  await page.keyboard.press('Tab');
+  const skip = page.getByTestId('shell.skip');
+  await expect(skip).toBeFocused();
+  // dark text on the white box of the focused skip link (gray-900), not the page's light text
+  expect(await skip.evaluate((element) => getComputedStyle(element).color)).toBe('rgb(11, 20, 38)');
+  await page.getByTestId('landing.header.signin').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  const ring = await page
+    .getByTestId('landing.header.signin')
+    .evaluate((element) => [getComputedStyle(element).outlineStyle, getComputedStyle(element).outlineColor]);
+  expect(ring).toEqual(['solid', 'rgb(255, 255, 255)']);
+});
+
 test('"Sign in" leads to the passkey sign-in and from there into the app', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL!, code: false });
