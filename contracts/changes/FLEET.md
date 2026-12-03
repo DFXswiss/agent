@@ -27,7 +27,7 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   alarm is possible and pressure, OOM kills and swap stay unknown until the VM's image has the new guest.
 - `enums/ui-views.json`: the view type `platform-fleet` (`/platform/fleet`); an older hub counts it as `other`.
 
-Rollout: hub first (migration 0070, then the code). An older hub refuses a whole `metrics` item with `cpus` or a
+Rollout: hub first (migration `0071_sample_vm_values`, then the code). An older hub refuses a whole `metrics` item with `cpus` or a
 memory field (`request_invalid`), so the runner follows the hub; the guest can come with or after the runner.
 
 The runner also reports stopped work VMs (with their sizes) and the VM memory as physical footprint (`phys_footprint`
