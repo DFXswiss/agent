@@ -336,7 +336,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now". This line is the ONE count of
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
+     does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
+     in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
+     or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1). This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
      right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
@@ -345,7 +348,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
      subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
-     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red;
+     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red. One that does not verify is named
+     "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
+     offered to no session, and the error catalog's text of the code (§2.5);
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
      binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
      and age of its reading.
@@ -383,7 +388,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
   the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
-  (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
+  (`aria-expanded`). A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
+  it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
+  (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
+  out). The card, the page and their texts load lazily. The settings link the page.
   **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
   the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
@@ -1246,7 +1254,11 @@ signing key" (`signing_key:true`, outcome shown). The screen **GitHub** of an or
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
 connected <date>". Admins connect one (`github.connect` with `org_id` to a device of the organization; the browser
 seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
-`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. The workgroup
+`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. One whose newest
+version a revoked agent wrote (its header's author, ADR-082 §9.14) stays listed and says "not verifiable
+(author_not_writer)": the devices refuse it, so no task, workgroup default or organization default offers it (a
+default it already is can be cleared, and the workgroup settings and the task's GitHub account say the same), until an
+admin reconnects it. The workgroup
 settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
 "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab
@@ -1313,7 +1325,9 @@ announced `subscriptions` – no device choice – and continue as the relay of 
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, the operator
 pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
-not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
+not verify). A record that does not verify says "Nicht prüfbar" with its code and the error catalog's text of it and
+offers only "Remove"; one whose author the logs do not name while a log of the user's organizations or the platform
+log is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082 §9.14). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
 further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
