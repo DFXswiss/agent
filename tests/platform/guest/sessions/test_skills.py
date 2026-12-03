@@ -99,14 +99,15 @@ def test_a_resumed_conversation_is_told_changed_and_removed_skills(manager: sess
     other = [skill(files={"SKILL.md": big})]
     block = skills.block(skills.check(other))
     parts = harness.skills_parts(block)
-    assert len(parts) == 2
+    total = len(parts)
+    assert total > 1
+    sentence = harness.SKILLS_CHANGED_SENTENCE.format(parts=total)
+    announced = f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{sentence}"
     told = resume(other)
-    assert told == (
-        f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.SKILLS_CHANGED_SENTENCE.format(parts=2)}"
-    )
-    assert manager.take_notice(SESSION) == harness.skills_part(parts[0], 1, 2)
-    assert manager._meta(SESSION)["skills"] != sessions._digest(block)  # not known before the last piece
-    assert manager.take_notice(SESSION) == harness.skills_part(parts[1], 2, 2)
+    assert told == announced
+    for number, part in enumerate(parts, 1):
+        assert manager._meta(SESSION)["skills"] != sessions._digest(block)  # not known before the last piece
+        assert manager.take_notice(SESSION) == harness.skills_part(part, number, total)
     assert manager._meta(SESSION)["skills"] == sessions._digest(block)
     assert manager.take_notice(SESSION) is None
     assert resume(other) is None
@@ -117,11 +118,9 @@ def test_a_resumed_conversation_is_told_changed_and_removed_skills(manager: sess
     assert resume([skill()]) == told
     # review 1 round 3: back to the block known before a hand-over in progress - the conversation may hold part of
     # the other block, so this one is handed over again
-    assert resume(other) == (
-        f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.SKILLS_CHANGED_SENTENCE.format(parts=2)}"
-    )
+    assert resume(other) == announced
     assert manager._meta(SESSION)["skills"] is None
-    assert manager._meta(SESSION)["skills_parts"]["total"] == 2
+    assert manager._meta(SESSION)["skills_parts"]["total"] == total
     assert resume(None) == f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.NO_SKILLS_SENTENCE}"
     # a damaged queue of pieces is dropped
     meta = manager._meta(SESSION)

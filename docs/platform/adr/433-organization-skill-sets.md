@@ -91,13 +91,15 @@ organization the team's skills, the same for everybody, pinned and visible.
      or restored conversation would keep the skills of its first start; the guest therefore records which block the
      conversation knows (a digest in the session's meta file) and, when the block of this start differs, or what a
      restored conversation knows is unknown, announces it in the session notice of the resume and hands it over
-     in pieces of at most 9 000 characters on the following hook answers, since Claude Code (2.1.89 and later) adds
-     at most 10 000 characters of a hook's context to the conversation (`sessions.notice_keys`, `take_notice`,
-     `harness.skills_parts`; for no skills a sentence that none apply any more). The block counts as known only after
+     in pieces of at most 3 000 characters on the following hook answers, since Claude Code (2.1.89 and later) adds
+     at most 10 000 characters of a hook's context to the conversation and the other texts of an answer share them
+     - the sender line (2 048), the draft pull request notice (4 096), the waiting instruction and a ping notice
+     (`sessions.notice_keys`, `take_notice`, `harness.skills_parts`; for no skills a sentence that none apply any
+     more). The block counts as known only after
      its last piece. The chat and the audit row of a start therefore name the set the model works with, and a skill
      an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
      handed over in notices replaces the one of the instructions. The 56 Ki characters of the block bound what every
-     conversation carries in its system prompt (at most 7 pieces on a resume). After an automatic compaction of a
+     conversation carries in its system prompt (at most 20 pieces on a resume). After an automatic compaction of a
      resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
      earlier block - a remaining limit of the harness text until follow-up 7 (below). Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
      ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the

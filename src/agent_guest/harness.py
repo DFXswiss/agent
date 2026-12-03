@@ -95,9 +95,12 @@ NO_SKILLS_SENTENCE = (
     f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
 )
 SKILLS_PART_SENTENCE = "Organization skills, part {number} of {total} of the block that replaces the earlier one:"
-SKILLS_PART_CHARS = 9000
+SKILLS_PART_CHARS = 3000
 """A piece of a skills block in one session notice: Claude Code (2.1.89 and later) adds at most 10 000 characters of a
-hook's ``additionalContext`` to the conversation, so the block goes in pieces (ADR-433 section 4, review 2 of #433)."""
+hook's ``additionalContext`` to the conversation, and the other texts of the same answer share them - the sender line
+(at most 2048), the draft pull request notice (``hook_addons/draft_pr.MAX_TEXT``, 4096), the waiting instruction and
+a ping notice (``hooks.py`` joins them). So a piece leaves room for all of them (ADR-433 section 4, reviews of #433;
+``tests/platform/guest/sessions/test_notice.py`` sums the bounds)."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"

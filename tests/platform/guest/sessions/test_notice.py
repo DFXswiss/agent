@@ -163,14 +163,17 @@ def test_the_notice_text_with_skills(schemas: SchemaSet) -> None:
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", value) == []
 
 
+N = harness.SKILLS_PART_CHARS
+
+
 @pytest.mark.parametrize(
     ("block", "lengths"),
     [
         ("a\nb", [3]),
         ("\nb", [2]),
-        ("x" * 9000 + "\n" + "y", [9000, 1]),
-        ("a\n" + "x" * 18001 + "\nb", [1, 9000, 9000, 3]),
-        ("\n".join(["l" * 99] * 200), [8999, 8999, 1999]),
+        ("x" * N + "\n" + "y", [N, 1]),
+        ("a\n" + "x" * (2 * N + 1) + "\nb", [1, N, N, 3]),
+        ("\n".join(["l" * 99] * 70), [2999, 2999, 999]),
     ],
 )
 def test_a_skills_block_goes_in_pieces_within_the_hook_limit(block: str, lengths: list[int]) -> None:
@@ -180,18 +183,31 @@ def test_a_skills_block_goes_in_pieces_within_the_hook_limit(block: str, lengths
         assert "\n".join(parts) == block
 
 
-def test_every_skills_notice_of_the_largest_set_fits_claude_codes_hook_limit(schemas: SchemaSet) -> None:
-    """Review 2 of #433: Claude Code adds at most 10 000 characters of a hook's context, so every piece of the largest
-    block (`skills.MAX_BLOCK_CHARS`) fits, also with the longest part number."""
-    from agent_guest import skills  # noqa: PLC0415
+def test_every_skills_notice_fits_claude_codes_hook_limit_with_every_other_text(schemas: SchemaSet) -> None:
+    """Reviews 2 and 4 of #433: Claude Code adds at most 10 000 characters of a hook's context, and `hooks.py` joins
+    every text of a decorated answer into it - the sender line, the waiting instruction, the draft pull request notice
+    and a ping notice share it with a piece. So the longest piece of the largest block (`skills.MAX_BLOCK_CHARS`), with
+    the longest part number, fits next to the longest of each of them."""
+    import json  # noqa: PLC0415
+
+    from agent_guest import pings, skills, waiting  # noqa: PLC0415
+    from agent_guest.hook_addons import draft_pr  # noqa: PLC0415
 
     block = "\n".join(["s" * 120] * (skills.MAX_BLOCK_CHARS // 121))
     parts = harness.skills_parts(block)
     texts = [harness.skills_part(part, number, len(parts)) for number, part in enumerate(parts, 1)]
-    assert len(texts) > 1
-    assert max(len(text) for text in texts) <= 10000
+    assert 1 < len(texts) <= 20
     for text in texts:
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
+    objects = json.loads((Path(__file__).parents[4] / "contracts" / "guest" / "objects.json").read_text("utf-8"))
+    others = [
+        objects["$defs"]["speaker_line"]["maxLength"],  # the sender line of an accepted prompt
+        len(waiting.INSTRUCTION),
+        draft_pr.MAX_TEXT,
+        len(pings.notice_text(999999, pings.KINDS)),
+    ]
+    joined = max(len(text) for text in texts) + sum(others) + 2 * len(others)  # "\n\n" between the texts
+    assert joined <= 10000
 
 
 # -- the manager -----------------------------------------------------------------------------------------------------

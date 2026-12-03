@@ -46,7 +46,7 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
 MAX_BLOCK_CHARS = 56 * 1024
 """The harness block of a set: it is in the system prompt of every conversation of the organization (about 14 000
-tokens at most), and a resumed conversation gets it in at most 7 notice pieces (`harness.SKILLS_PART_CHARS`)."""
+tokens at most), and a resumed conversation gets it in at most 20 notice pieces (`harness.SKILLS_PART_CHARS`)."""
 SKILL_FILE = "SKILL.md"
 DIRECTORY = "skills"
 DIR_MODE = 0o755
