@@ -8,7 +8,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.subscriptions import shared
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
@@ -76,6 +79,18 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
     }
     # the owner lists it among the own subscriptions only
     assert pooled not in {row["id"] for row in _shared(admin)}
+
+
+def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-086 section 2: at most `MAX_SHARED` subscriptions of other owners, the newest changes first."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    older = _record(meter, reader, primary=False)
+    _use(meter, older, reader, orgs=[meter.desk.org])
+    newer = _record(meter, reader, primary=False)
+    _use(meter, newer, reader, orgs=[meter.desk.org])
+    _later(meter, newer)
+    monkeypatch.setattr(shared, "MAX_SHARED", 1)
+    assert [row["id"] for row in _shared(writer)] == [newer]
 
 
 def test_a_pool_without_the_role_or_the_grant_is_not_listed(meter: Meter) -> None:

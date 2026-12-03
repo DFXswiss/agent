@@ -379,7 +379,7 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
 
 def shared_label(record_id: str) -> str:
     """The label of another owner's subscription (ADR-528): `shared-` and the last eight characters of its record ID,
-    the random part of the UUIDv7 - stable, short and naming nobody (the web shows the same characters)."""
+    the random part of the UUIDv7 - stable, short and naming nobody (the web shows the whole ID as a second line)."""
     return f"shared-{record_id[-8:]}"
 
 

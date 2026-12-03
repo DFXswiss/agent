@@ -8,8 +8,8 @@
   operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role `operator`
   there. That is the rule the runner applies to the sealed use (ADR-090 section 3); the hub knows only the mirror,
   which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
-  descending (as the own records). `via()`: whether the pool counts for the caller and the caller's organizations
-  the use names, sorted - never another organization of the owner.
+  descending (as the own records), at most `MAX_SHARED`. `via()`: whether the pool counts for the caller and the
+  caller's organizations the use names, sorted - never another organization of the owner.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
 This module imports nothing of the subscriptions area: `history` (imported by the outbox handlers) and `usage` both use
@@ -30,6 +30,10 @@ from agent_hub.orgs.logs import member_orgs
 
 Connection = psycopg.Connection[Any]
 OPERATOR = "operator"
+MAX_SHARED = 100
+"""The most subscriptions of other owners one answer lists (ADR-086 section 2): the newest changes first. The operator's
+pool and the shares of a user's organizations hold a few dozen; the bound keeps the answer and the page's plain list
+(no `WindowedList`, ADR-086 section 1) bounded whatever they grow to."""
 USABLE = (
     "SELECT c.id, c.owner_id, u.pool, u.orgs FROM hub.subscription_use u"
     " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
@@ -64,7 +68,8 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
         pooled = bool(pool) and granted and platform is not None and platform.has_role(str(owner), OPERATOR)
         if mine or pooled:
             found.append(Shared(record, owner, pooled, mine))
-    return found
+    # the pool flag of a non-operator is filtered here, after the query: the cut comes after it (`MAX_SHARED`)
+    return found[:MAX_SHARED]
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:

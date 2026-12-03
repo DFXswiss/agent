@@ -365,7 +365,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 7,
     reason:
       "the user's own subscriptions (at most 40, subscriptions-list.response.json) and the ones of other owners the " +
-      "user's sessions may use (the operator's pool and the organizations' shares, a few dozen; ADR-528) by provider " +
+      "user's sessions may use (the operator's pool and the organizations' shares, at most 100 per answer, " +
+      'MAX_SHARED of the hub; ADR-528) by provider ' +
       '(a closed set) on the card and within a category of the page, the two categories of the page (DFX Workspace, ' +
       'View only), the counted windows of one subscription (5 hours and week, or the week of Fable: at most 3), and ' +
       "on a shared one the user's use per running window (5 hours and week) and the user's tasks on it (at most 100 " +

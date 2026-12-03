@@ -15,12 +15,12 @@
     },
     "shared": {
       "type": "array",
-      "description": "ADR-528: every subscription of another owner the caller's sessions may use, newest change first; absent from an older hub",
+      "description": "ADR-528: every subscription of another owner the caller's sessions may use, newest change first, at most 100 (agent_hub.subscriptions.shared.MAX_SHARED); absent from an older hub",
       "items": {
         "$ref": "objects.json#/$defs/shared_subscription_row"
       },
       "minItems": 0,
-      "maxItems": 1000
+      "maxItems": 100
     }
   },
   "required": [
