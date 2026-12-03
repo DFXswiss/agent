@@ -206,9 +206,11 @@ accepted this reading with the addendum; one setting turns it (point 3).
    rows `assignee` and `wg` leave. With `assignee=all` and no `wg` both answer as today.
 4. **Pull requests follow their task.** A pull request is the responsibility of the assignee of the task it is linked
    to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`me`, `all`, a user ID, `none`) with the same default (a
-   join with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing
-   else. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is
-   unchanged.
+   join with `hub.task` on `task_id`; the link stays opaque). A request that names `task` (the web task page,
+   `pr list --task`, also of a CLI installed before this change) applies no `assignee` default and answers
+   `"assignee": "all"`, so the pull requests of another person's task stay visible on that task; an `assignee` it
+   names still filters. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no
+   list and is unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
@@ -219,28 +221,28 @@ accepted this reading with the addendum; one setting turns it (point 3).
    its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
    "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
    presets the person to the creator.
-7. **Existing tasks.** Migration `0071_task_assignee_owner` (the next free number of the hub series; it also adds the
+7. **Existing tasks.** Migration `0072_task_assignee_owner` (the next free number of the hub series; it also adds the
    two columns of point 8 and the link columns of point 9) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
 8. **The start page filter and the stored view (KONZEPT E-50).** The start page ("All tasks – n open", the situation
-   tiles, "Done today" and the lists "By situation" / "By person") gets two filters, workgroup (one or several of the
-   readable workgroups, across organizations) and person (as point 6). They apply to everything on the page at once:
-   the headline count, every tile, "Done today" and both lists come from the same filtered hub queries (`wg` and
+   tiles, "Finished today" and the lists "By situation" / "By person") gets two filters, workgroup (one or several of
+   the readable workgroups, across organizations) and person (as point 6). They apply to everything on the page at once:
+   the headline count, every tile, "Finished today" and both lists come from the same filtered hub queries (`wg` and
    `assignee` on the counts and the attention routes). For that `wg` becomes repeatable (one or several workgroup IDs
    of the organization, an unreadable one is refused like today) on `GET /v1/orgs/{org}/tasks/counts`, which takes
    one today, and is new on `GET /v1/orgs/{org}/attention` and `GET /v1/orgs/{org}/attention/summary`, which take
    none; the web asks each organization of the chosen workgroups. In the profile a person sets their view once:
    `task_view_assignee` (`all` or `me`, default `all`) and `task_view_wgs` (workgroup IDs, empty = all), two new
-   columns of `hub.user_settings`, read and written with `GET`/`PUT /v1/me/settings` (`user` right; IDs and codes
-   only, nothing sealed is needed). The view is the default of every web list on every device and browser; a filter
-   chosen on a page changes only that page until it is left. A stored workgroup the person no longer reads is ignored.
+   columns of `hub.user_settings`, read with `GET /v1/me` (its `settings`) and written with `PUT /v1/me/settings`
+   (`user` right; IDs and codes only, nothing sealed is needed). The view is the default of every web list on every
+   device and browser; a filter chosen on a page changes only that page until it is left. A stored workgroup the person no longer reads is ignored.
    The view filters, it never widens: rights stay as they are.
 9. **`pr list` in one call, in seconds (owner, 2026-12-02: "muss in 10 sekunden erfolgen sowas").** Without an
-   argument `pr list` answers the pull requests of the default of point 3 (an agent: its person's) across every
-   organization of the user. For each it gives the number and repository, title, draft or ready, the task with its
-   state and status, the assignee, and the time of the last push. It needs one hub request per organization and no
-   GitHub request:
+   argument `pr list` answers the open pull requests of the default of point 3 (an agent: its person's) across every
+   organization of the user (`--state open|all`, default `open`). For each it gives the number and repository, title,
+   draft or ready, the task with its state and status, the assignee, and the time of the last push. It needs one hub
+   request per organization for up to 200 open pull requests (further pages beyond that) and no GitHub request:
    - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a sealed
      body `{title, draft, head, head_sha}`; merged or closed is the existing `outcome`/`outcome_at`
      (`0058_task_completion`). It also gains, in clear like every time at the hub, `pushed_at` (time of the last push
@@ -281,7 +283,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
      negatives in `contracts/vectors/context.json`.
    - **Reading.** `GET /v1/orgs/{org}/pr-links` (new, `org:member`) lists the links of every workgroup of the
      organization the caller reads, joined with `hub.task` (`task_id`, number, state, status, `assignee_id`). It takes
-     the filters `assignee` (point 3), `wg`, `state` (`open`: `outcome` null) and `order` (`pushed`, the default:
+     the filters `assignee` (point 3), `wg`, `state` (`open`, the default: `outcome` null; `all`: every link) and
+     `order` (`pushed`, the default:
      last push first, links without `pushed_at` last; `created`). Pages hold up to 200 rows. The client opens `sealed`
      and `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
      belongs to which person. Only a link a device registered gets an `outcome` (`0058_task_completion`); a link a
