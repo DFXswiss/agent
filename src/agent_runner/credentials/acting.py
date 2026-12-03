@@ -101,7 +101,7 @@ TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 CONTINUED = "session.continued"
 CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
-(`github.keeper`) and the wake of a working mode's driver (`modes.drivers.wake`, migration `0060_mode_wake`)."""
+(`github.keeper`) and the wake of a working mode's driver (`modes.drivers.wake`, migration `0061_mode_wake`)."""
 
 
 class Acting(Protocol):
