@@ -41,17 +41,18 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
-Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no
-`CK` to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the
-verified logs make it a `cred` reader of H, or it is a certified platform device and H a user of its logs, whose `CK`
-the platform key brings, ADR-470; judged again on logs brought up to the hub's heads when the local copy says no; a
-refresh that fails or halts leaves the old answer, held). On any other device H's
-connection never arrives, whatever H connects: that is `identity_unavailable` at once (`NOT_READER`, not held), naming
-the causes and their repairs (no member here, no own workgroup access - also for an admin, whose inherited read does
-not count -, ADR-060 admission without own join, a join by an agent that was disconnected or replaced since and whose
-organization the person has not confirmed by name, `org catch-up --trust`, ADR-082 section 9.1 as amended).
-`github.request_connection` answers the same way (`precheck.verified_connection`). A hub that cannot be reached while a
-record is needed is `upstream_error` (a pre-check is not retried; the session may ask again).
+Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
+to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
+logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - it
+holds a `CK` of H from the platform key, or a certified platform device is a `cred` reader of H, ADR-470; judged again
+on logs brought up to the hub's heads when the local copy says no; a refresh that fails or halts leaves the old answer,
+held). On any other device H's connection never arrives, whatever H connects: that is `identity_unavailable` at once
+(`NOT_READER`, not held), naming the causes and their repairs (no member here, no own workgroup access - also for an
+admin, whose inherited read does not count -, ADR-060 admission without own join, a join by an agent that was
+disconnected or replaced since and whose organization the person has not confirmed by name, `org catch-up --trust`,
+ADR-082 section 9.1 as amended). `github.request_connection` answers the same way (`precheck.verified_connection`). A
+hub that cannot be reached while a record is needed is `upstream_error` (a pre-check is not retried; the session may ask
+again).
 
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
@@ -81,12 +82,14 @@ from psycopg import AsyncConnection
 from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
-from agent_runner.crypto.log.state import USER as LOG_USER
+from agent_runner.crypto.log.platform import CERTIFIED
+from agent_runner.crypto.log.wraps import CRED, cred_readers
 from agent_runner.github import fork, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.orgs.keys import PLATFORM
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -171,25 +174,37 @@ def not_reader() -> CheckFailed:
 
 
 async def waiting_helps(context: Any, user: str) -> bool:
-    """H's connection may still reach this device (`receives`: a `cred` reader of H, or a certified platform device for
-    a user of its logs), judged again on logs brought up to the hub's heads when the local copy says no (H's join or
-    agent may not have arrived here yet);
-    a refresh that fails or halts keeps the operation waiting as before (module docstring)."""
-    return receives(context, user) or not await _refreshed(context) or receives(context, user)
+    """H's connection may still reach this device (`receives`: a `cred` reader of H, or a certified platform device
+    while the platform key can bring H's key), judged again on logs brought up to the hub's heads when the local copy
+    says no (H's join or agent may not have arrived here yet); a refresh that fails or halts keeps the operation
+    waiting as before (module docstring)."""
+    return await receives(context, user) or not await _refreshed(context) or await receives(context, user)
 
 
-def receives(context: Any, user: str) -> bool:
-    """This device may receive H's `CK`: a `cred` reader of H in the verified logs (`cache.eligible`), or a platform
-    device the verified platform log certifies now while H is a user of one of its verified logs - the platform key
-    brings it every such user's key (ADR-470, `platformkey.sync`), whatever the membership logs say."""
+async def receives(context: Any, user: str) -> bool:
+    """This device may receive H's `CK`: a `cred` reader of H in the verified logs (`cache.eligible`), or - on a
+    platform device the verified platform log certifies now (ADR-470) - while the platform key can actually bring it:
+    the device already holds a `CK` of H that came through the platform key, or a platform device the verified platform
+    log certifies now is a `cred` reader of H in the acting organizations, so it holds H's key and seals it for the
+    platform key (`platformkey.sync`). Nothing else seals for the platform key yet (ADR-470 section 6 b), so without
+    such a reader H's key never arrives here and the person must repair the membership (`NOT_READER`)."""
     if cache.eligible(context, user):
         return True
     book = book_for(context)
-    if book.org_device or not book.certified:
+    platform = book.platform_state
+    if book.org_device or not book.certified or platform is None:
         return False
-    return any(
-        (found := log.state.principals.get(user)) is not None and found.kind == LOG_USER for log in book.logs.values()
-    )
+    orgs = book.acting_orgs()
+    states = [log.state for org in orgs if (log := book.log(org)) is not None]
+    excluded = {device for org in orgs for device in book.excluded(org)}
+    if any(platform.status(device) == CERTIFIED for device in cred_readers(states, user, excluded)):
+        return True
+    async with store_session(context.pool) as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.scope_key WHERE scope = %s AND scope_id = %s AND source = %s LIMIT 1",
+            (CRED, user, PLATFORM),
+        )
+        return await cur.fetchone() is not None
 
 
 async def _refreshed(context: Any) -> bool:

@@ -19,6 +19,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.operations.settings import DEFAULTS
+from agent_runner.orgs.book import book_for
 
 from ..credentials.identity_kit import (
     ORG_A,
@@ -627,27 +628,51 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     assert "use the agent tool once" not in message
 
 
-def test_a_certified_platform_device_may_receive_the_key_of_every_user_of_its_logs(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_certified_platform_device_waits_only_while_the_platform_key_can_bring_the_key(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-470: the platform key brings a certified platform device the `CK` of every user of its verified logs, so
-    there a missing connection is waited for, whatever the membership logs say (`receives`); an organization device,
-    an uncertified device or a person of none of its logs depends on `cache.eligible` alone."""
-    monkeypatch.setattr(cache, "eligible", lambda _context, _owner: False)
-    member = SimpleNamespace(kind="user")
-    log = SimpleNamespace(state=SimpleNamespace(principals={"u": member, "d": SimpleNamespace(kind="device")}))
+    """ADR-470: on a certified platform device that is no `cred` reader of zed, zed's key can arrive only through the
+    platform key - when a certified platform device is a `cred` reader of zed in the acting organizations (it seals
+    zed's key) or the device already holds a key of zed from the platform key; otherwise it never arrives, and the
+    person gets `NOT_READER` (the repair) at once instead of a wait that never ends. An organization device, an
+    uncertified device or one without a verified platform log depends on `cache.eligible` alone."""
 
-    def book(*, org_device: bool, certified: bool) -> SimpleNamespace:
-        return SimpleNamespace(org_device=org_device, certified=certified, logs={"o": log})
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        real = book_for(env.context)
+        sealer, other = pid("sealer"), pid("other")
+        platform = SimpleNamespace(status=lambda device: "certified" if device == sealer else "unknown")
+        readers: set[str] = set()
 
-    for found, expected in (
-        (book(org_device=False, certified=True), True),
-        (book(org_device=True, certified=False), False),
-        (book(org_device=False, certified=False), False),
-    ):
-        monkeypatch.setattr(identity, "book_for", lambda _context, found=found: found)
-        assert identity.receives(None, "u") is expected
-    assert identity.receives(None, "d") is False
-    assert identity.receives(None, "nobody") is False
-    monkeypatch.setattr(cache, "eligible", lambda _context, _owner: True)
-    assert identity.receives(None, "nobody") is True
+        def fake_book(*, org_device: bool = False, certified: bool = True, state: object = platform) -> Any:
+            return SimpleNamespace(
+                org_device=org_device,
+                certified=certified,
+                platform_state=state,
+                acting_orgs=real.acting_orgs,
+                log=real.log,
+                excluded=real.excluded,
+            )
+
+        monkeypatch.setattr(identity, "cred_readers", lambda _states, _owner, _excluded: frozenset(readers))
+        assert cache.eligible(env.context, ZED) is False
+        monkeypatch.setattr(identity, "book_for", lambda _context: fake_book())
+        assert await identity.receives(env.context, ZED) is False  # nobody seals zed's key for the platform key
+        readers.add(other)
+        assert await identity.receives(env.context, ZED) is False  # a reader that is no certified platform device
+        readers.add(sealer)
+        assert await identity.receives(env.context, ZED) is True  # a certified platform device holds and seals it
+        for found in (fake_book(org_device=True), fake_book(certified=False), fake_book(state=None)):
+            monkeypatch.setattr(identity, "book_for", lambda _context, found=found: found)
+            assert await identity.receives(env.context, ZED) is False
+        # a key of zed that already came through the platform key
+        readers.clear()
+        monkeypatch.setattr(identity, "book_for", lambda _context: fake_book())
+        async with env.context.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+                " VALUES ('cred', %s, 1, %s, 'platform')",
+                (ZED, b"sealed"),
+            )
+        assert await identity.receives(env.context, ZED) is True
+
+    run(store_dsn, body)

@@ -1087,8 +1087,8 @@ acting user it is rejected at once and uses nobody's connection, HOT-14); the MC
 `pending` after its 20 s and the result arrives with `operation.finished`. After 15 minutes the operation is rejected
 with `github_not_connected` ("The person who gave this instruction did not connect GitHub within 15 minutes."). At most 3 held operations
 per session (more are rejected at once) and at most one `waiting` event per session per 60 s. `github.request_connection` lets a session ask for the connection without another type: held
-while the acting user is not connected and the device may receive that connection (a `cred` reader of the user, judged
-again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once.
+while the acting user is not connected and the device may receive that connection (a `cred` reader of the user, or a
+certified platform device while the platform key can bring the user's key, ADR-470; judged again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once.
 
 Held for access (KOR-65, rule E-29, ADR-077): a repository-level pre-check that GitHub refuses for access - `404`, or
 a `403` for an organisation's OAuth App restriction, its ban of classic tokens or SAML single sign-on - is held the
