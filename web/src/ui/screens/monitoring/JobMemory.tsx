@@ -1,6 +1,6 @@
 // The memory and CPU timeline of an ended test run or work VM job (JOB-TIMELINE, 08-monitoring.md section 4.1): a
 // button opens it below itself and only then reads it (`GET /v1/monitoring/job`, like the log viewer reads a log on
-// demand). It shows the peak of the job's bytes, a clear marker when the OOM killer ended the job, and the monitoring
+// demand). It shows the job's peak, a marker when the OOM killer ended the job (#385's `vm-memory.alarm.oom`), the
 // chart of the job's bytes with the VM's available bytes (a missed point is a gap), then the VM's memory pressure (PSI
 // `some`/`full` avg10 in percent, with its highest value); a job without a timeline (`404`) gets a short note and the
 // task tabs' "Reload" button (`billing.reload`; the runner hands the timeline to the hub a few seconds after the job's
@@ -41,7 +41,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         </span>
         {timeline.oom_killed && (
           <span className="rounded bg-red-100 px-2 text-sm font-medium text-red-900" data-testid="job.memory.oom">
-            {t('testrun.memory.oom')}
+            {t('vm-memory.alarm.oom')}
           </span>
         )}
       </div>

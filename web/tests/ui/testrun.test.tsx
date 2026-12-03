@@ -508,7 +508,8 @@ describe('memory timeline of a test run', () => {
     w.t.client.on('GET /v1/monitoring/job', () => timeline({ oom_killed: true, oom_kills: 1, peak_bytes: null }));
     mountItem(w, testItem, 'test.run', testRun(), true, 'de');
     fireEvent.click(screen.getByTestId('job.memory.open'));
-    expect(await screen.findByTestId('job.memory.oom')).toHaveTextContent('Vom OOM-Killer beendet');
+    // #385's words for the same kernel event (`vm-memory.alarm.oom`)
+    expect(await screen.findByTestId('job.memory.oom')).toHaveTextContent('Prozess wegen Speichermangel beendet');
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('Spitze 3,0 GiB');
   });
 

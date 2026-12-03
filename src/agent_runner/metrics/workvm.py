@@ -18,7 +18,7 @@ CPU inside a running work VM (CPU-HEALTH, `agent_runner.metrics.cpu`): beside th
 world-readable `/proc` files per round over the same control channel (`cpu_health`; ADR-059 addendum 8), concurrently
 for all running work VMs and bounded by `vm.GUEST_TIMEOUT_S` like the memory read and a workgroup VM's guest read, so
 a busy VM costs the round at most that long and is `unavailable` for it. These two reads are the only commands the
-monitoring runs in a work VM.
+monitoring sampler runs in a work VM (a job's timeline is read once after the job, `agent_runner.workvm.jobmemory`).
 
 With slot accounts the runner may not be able to read a slot's Lima home or its processes (homes are 0700, `lsof` sees
 only the runner's own processes); the probes then answer None and the entry still carries the configured memory and

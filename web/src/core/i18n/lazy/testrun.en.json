@@ -35,7 +35,6 @@
   "memory.title": "Memory of the run",
   "memory.none": "No memory timeline for this run (yet: it arrives a few seconds after the end).",
   "peak": "Peak {value}",
-  "memory.oom": "Killed by the OOM killer",
   "memory.job": "Run",
   "pressure.peak": "Highest pressure {value}",
   "pressure.title": "Memory pressure in the VM",
