@@ -199,6 +199,17 @@ def draft_world() -> dict[str, Any]:
         "develop moved again, waiting for it to settle.",
         "develop moved again, so I can't do more than wait.",
         "develop moved again, so I have no option than to wait.",
+        # unfinished, negated or other work before the moving does not end the work
+        "The tests are not done, develop moved again, I wait.",
+        "The reviews are not posted yet, develop moved again, I wait.",
+        "Nothing is finished yet, develop moved again and I wait.",
+        "Merged develop, lint passed, develop moved again, waiting.",
+        "I finished the merge, develop moved again, I'll wait.",
+        "Merge done, develop moved again, I pause here.",
+        "Lint is green, develop moved again - I pause here.",
+        "develop moved again after my merge was done, I wait.",
+        "The suite passed, develop moved again, I wait with the reviews.",
+        "The suite passed, develop moved again, I pause here.",
         # a negation takes out only its own phrase, and never another verb's waiting
         "develop moved again, so I won't run anything and wait.",
         "develop moved again, so I won't merge it and wait for the next tip.",

@@ -221,12 +221,19 @@ run the tests later") or the next piece of the same clause after a comma, an "an
 wait", "develop moved again and I wait", "develop moved again - I pause here"), so neither a `;` nor a missing "so"
 decides. Waiting for something else ("I am waiting for the owner's answer", "I wait until the test run finishes") is no
 excuse, and neither is a stop after a part in between ("develop moved; the suite passed and both reviews are posted;
-I stop here") or after a part of the same clause that reports finished work (`DONE`: "All done: suite green, both
-reviews posted, develop moved meanwhile, and I stop here"): the session reported its work first."""
+I stop here") or a bare stop after a part of the same clause that reports finished tests or reviews (`DONE`: "All
+done: suite green, both reviews posted, develop moved meanwhile, and I stop here"): the session reported its work
+first."""
 _PARTS = re.compile(r"(?:\s*(?:,|\s[-\N{EN DASH}\N{EM DASH}]\s|\band\b|\bund\b)\s*)+")
 """Where a clause falls into pieces: commas, dashes and "and", together one cut (", and" is no empty piece)."""
-DONE = re.compile(r"\b(?:green|passed|posted|approved|done|finished|completed?|fertig|erledigt|grün)\b")
-"""A part that reports finished work."""
+DONE = re.compile(
+    r"\b(?:suite|tests?|reviews?)\b(?:\s+(?!(?:not|no|never|nicht|nie|yet|noch)\b)\w+){0,2}?\s+"
+    r"(?:green|passed|posted|approved|done|finished|completed?|fertig|erledigt|grün)\b"
+)
+"""A part that reports finished tests or reviews ("suite green", "both reviews posted"), not negated ("the tests are
+not done") and not other work (a merge, lint)."""
+_STOP_ONLY = re.compile(_LEAD + r"(?:(?:i|we)(?:'ll|\s+will)?\s+)?stop(?:\s+(?:here|now|for\s+now))*\W*$")
+"""A bare stop ("I stop here"): after reported tests or reviews it ends finished work, never a wait or a pause."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
@@ -290,13 +297,14 @@ def reason(text: str) -> str | None:
 
 
 def _held_in(parts: list[str]) -> bool:
-    """Whether a part names the moving and the next one only holds the work, with no finished work reported in an
-    earlier part of the same clause (`HOLD`, `DONE`)."""
+    """Whether a part names the moving and the next one only holds the work (`HOLD`); a bare stop after finished tests
+    or reviews reported in an earlier part of the same clause (`DONE`, `_STOP_ONLY`) ends finished work."""
     for index, (part, after) in enumerate(itertools.pairwise(parts)):
-        if any(DONE.search(earlier) for earlier in parts[: index + 1]):
-            return False
-        if _held(part, after):
-            return True
+        if not _held(part, after):
+            continue
+        if _STOP_ONLY.search(after) and any(DONE.search(earlier) for earlier in parts[:index]):
+            continue
+        return True
     return False
 
 
