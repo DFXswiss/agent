@@ -387,7 +387,10 @@ Each series directory also keeps `released.txt` (ADR-504 §4 and §7): a first l
 `<stem> <release>` per migration a release shipped; the release script appends the stems of each release in a pull
 request to develop before the cut. The loaders read only `*.sql`. A listed migration is never renamed; the repair of a
 duplicate on develop (ADR-504 §7) moves only unlisted ones. `tests/platform/migrations/test_order.py` replays the
-release histories of both series from `released.txt` and compares each with a fresh database (ADR-504 §4).
+release histories of both series from `released.txt` and compares each with a fresh database (ADR-504 §4). Column
+positions can differ between such databases, so no code depends on them: no `INSERT` without a column list and no
+`SELECT *` read by position (`tests/platform/migrations/test_positions.py`), and the restore matches rows by column name
+(DR-01).
 
 Test databases: `AGENT_HUB_TEST_POSTGRES` (fixture creates `t_hub_<hex>` with owner/writer roles, pattern of
 `agent-core/tests/conftest.py`), runner tests use `AGENT_RUNNER_TEST_PG` or an ephemeral cluster (pattern of
