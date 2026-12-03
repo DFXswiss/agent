@@ -290,6 +290,18 @@ def test_ids_a_blob_that_cannot_be_read_waits_for_the_next_poll() -> None:
     assert reads.statuses == [(SHA, CONTEXT, "success", f"runner {T3} free on develop")]
 
 
+def test_ids_an_unread_pull_request_holds_every_status_of_its_base() -> None:
+    """#21 and #22 share an ID; while #21 cannot be read, #22 is not judged as if #21 did not exist."""
+    pulls = [Pull(21, SHA, "develop"), Pull(22, NEW, "develop")]
+    for call in ("blob", "changes", "listing"):
+        gate, reads, _logs, _failed = _ids_gate()
+        reads.fail = {call: ["server_error"]}
+        _poll(gate, pulls)
+        assert reads.statuses == [], call
+        _poll(gate, pulls)
+        assert [status[2] for status in reads.statuses] == ["success", "failure"], call
+
+
 def test_the_app_reads_a_blob() -> None:
     double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
     double.installations[11] = Installation({REPO}, {"pull_requests": "read", "contents": "read"})

@@ -413,13 +413,15 @@ repository whose base branch declares `.agent/migrations.json`:
   branch; change one only when your instruction asks for it. A new ADR takes the number of its pull request where the
   repository says so.
 
-A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers; the numbered rules
-above apply only to the other series:
+A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers. For such a series the
+points below replace the points above about numbers (`NNNN_<name>.sql`, `free`, renumbering); the rules above about
+migrations, references and ADRs that are on the base branch stay as they are:
 
 - Create a new migration with the repository's tool where it has one (`scripts/new_migration.py <series> <name>
   --purpose "<one line>"`), otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits
   (`20261203101530_task_links.sql`). Refer to it everywhere by its full stem.
-- Never edit, rename or remove a migration that is on the base branch, as above.
+- Never edit, rename or remove a migration that is on the base branch, and never change a reference to a migration or
+  to an ADR that is on the base branch, as above.
 - When a migration builds on another one, name it in a header line `-- requires: <stem>`.
 - Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement - in the status
   `agent/migrations` of the pull request, on the "Pull requests" page or in a notice of the platform about the branch:

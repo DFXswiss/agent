@@ -1,5 +1,6 @@
 """The platform tells open task branches of a conflict with their base and fixes the migration numbers the base took
-(HOT-43, ADR-497; daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
+and, in series that take IDs, the branch's numbered migrations and IDs that are not unique (HOT-43, ADR-497, ADR-504;
+daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
 the branch itself; a moved base alone now changes nothing and tells nobody (step 4a).
 
 Before this, a task found out that its pull request conflicted only when somebody looked, and every round of
@@ -41,14 +42,15 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    The base tip and the branch head are remembered (`Seen`, `quiet_heads`), so the next round costs two ref reads
    until one of them moves - the branch's own later commits may conflict with this base tip, and that conflict is
    told (log `quiet`). A merge of the keeper on an older tip whose notice was never handed over is still handed over
-   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migration numbers the base took and that the
-   keeper can renumber: that branch must change anyway;
+   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migrations the keeper renames - numbers the base
+   took, or in an ID series a numbered migration to convert or an ID to restamp: that branch must change anyway;
 4b. **clean, with findings the keeper renames nothing for** (a changed base migration, a name that is not
-   `NNNN_<name>.sql`, a rename held back): the row and notice `findings` without a merge - the session makes the
-   change itself; the same findings on a later base tip are not told again once their notice reached the session
-   (`findings_told`: the note is stored with the row by `_hand_over`, so also not after a restart of the daemon) and
-   that round is quiet; a round without findings forgets them, so findings that come back are told again. A
-   `findings` notice that could not be handed over is told late unless the branch fixed its findings meanwhile;
+   `NNNN_<name>.sql` in a numbered series, a requirement on a missing or newer migration, a rename held back): the row
+   and notice `findings` without a merge - the session makes the change itself; the same findings on a later base tip
+   are not told again once their notice reached the session (`findings_told`: the note is stored with the row by
+   `_hand_over`, so also not after a restart of the daemon) and that round is quiet; a round without findings forgets
+   them, so findings that come back are told again. A `findings` notice that could not be handed over is told late
+   unless the branch fixed its findings meanwhile;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -606,7 +608,7 @@ def told_only(
     found: Computed, plan: keeper_migrations.Plan, told: str
 ) -> tuple[str, str | None, list[str], str] | None:
     """Steps 4, 4a and 4b of the module docstring: the outcome of a round that never merges, None when the keeper
-    may merge (the base took migration numbers it renumbers)."""
+    may merge (it renames migrations of the branch: numbers the base took, or IDs it converts or restamps)."""
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts), told
     if not told:

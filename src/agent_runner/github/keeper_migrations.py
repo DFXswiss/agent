@@ -42,7 +42,9 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   `TEXT_MAX` (it is not read), is named in the note.
 - **Note** (`note`): the paragraph the keeper adds to its notice and, after a rename, to its merge commit message: what
   was renamed, where references were updated and where they were left alone, or - when the keeper did not rename -
-  which number or ID each migration takes, and what only the session can fix. `migration_numbers.describe` words the
+  which number or ID each migration takes, and what only the session can fix. After a rename a `requires` finding is
+  named as it stands on the renamed tree (`Plan.requires_after`): one the rename fixed is not named again, one that
+  stays is named with the new file name. `migration_numbers.describe` words the
   status of a pull request in at most 140 characters about its first finding; a notice names every finding and every
   rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording.
 """
@@ -100,6 +102,8 @@ class Plan:
     """The series directories: a migration there that is not renamed keeps its bytes."""
     ambiguous: tuple[str, ...] = ()
     """Old names of renames in ID series that also name another migration: renamed, their references left alone."""
+    requires_after: tuple[Finding, ...] = ()
+    """The `requires` findings that remain once the renames are applied, with the new names (the merge note)."""
 
 
 @dataclass(frozen=True)
@@ -336,9 +340,39 @@ def check(
     ambiguous = sorted({stem for stem in id_olds if stem in others or all_olds.count(stem) > 1})
     held = sorted(((set(olds) | set(news)) & (others | set(id_olds))) | twice)
     dirs = tuple(entry.dir for entry in series)
+    renames = with_ids if held else numbered + with_ids
+    after = _requires_after(series, (o, head, base), renames, ambiguous=set(ambiguous), extra=extra, number=number)
     if held:
-        return Plan(assessment, tuple(with_ids), tuple(held), tuple(numbered), dirs, tuple(ambiguous))
-    return Plan(assessment, tuple(numbered + with_ids), dirs=dirs, ambiguous=tuple(ambiguous))
+        return Plan(assessment, tuple(with_ids), tuple(held), tuple(numbered), dirs, tuple(ambiguous), after)
+    return Plan(assessment, tuple(renames), dirs=dirs, ambiguous=tuple(ambiguous), requires_after=after)
+
+
+def _requires_after(
+    series: tuple[Series, ...],
+    trees: tuple[Mapping[str, tuple[str, str]], Mapping[str, tuple[str, str]], Mapping[str, tuple[str, str]]],
+    renames: Sequence[tuple[str, str]],
+    *,
+    ambiguous: set[str],
+    extra: Rivals,
+    number: int | None,
+) -> tuple[Finding, ...]:
+    """The `requires` findings of the branch once `renames` are applied to its head (`trees`: merge base, head, base
+    tip): a restamped migration's requirements on renamed migrations take their new names (as `apply` rewrites them), a
+    converted one keeps its bytes."""
+    if not renames:
+        return ()
+    o, head, base = trees
+    moved = dict(renames)
+    stems = {_stem(old): _stem(new) for old, new in renames if _stem(old) not in ambiguous}
+    requires: dict[str, tuple[str, ...] | None] = {}
+    for path, found in extra.requires.items():
+        restamped = found is not None and path in moved and _id_name(path)
+        requires[moved.get(path, path)] = tuple(stems.get(stem, stem) for stem in found or ()) if restamped else found
+    renamed = {moved.get(path, path): entry for path, entry in head.items()}
+    again = assess(
+        series, listing(series, base), own_changes(o, renamed), requires=requires, number=number, others=extra.others
+    )
+    return tuple(item for item in again.findings if item.code == "requires")
 
 
 def _bare(line: bytes) -> bytes:
@@ -545,7 +579,8 @@ def note(
                 " migration; update a reference by hand where it means this branch's migration."
             )
         moved = {old.rpartition("/")[2] for old, _ in renamed}
-        rest = [item for item in findings if item.file not in moved or item.code == "requires"]
+        rest = [item for item in findings if item.file not in moved and item.code != "requires"]
+        rest.extend(plan.requires_after)
         if rest:
             parts.append("Still to fix:")
     else:

@@ -18,8 +18,9 @@ The CI controller (`controller.Controller.poll`) hands each repository's open pu
 
 It runs nothing of the repository and reads only names and the headers of new ID migrations, so it covers every open
 pull request - also one the controller refuses to check because no session of the platform created it. A read that
-fails leaves the pull request as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`); log lines
-name numbers and codes, no repository or file.
+fails leaves the pull request as it was until the next poll (`ci.migrations_failed call=<read> error=<kind>`) - on a
+base with an ID series every pull request of that base, since the unread one could share an ID with any of them; log
+lines name numbers and codes, no repository or file.
 """
 
 from __future__ import annotations
@@ -103,13 +104,16 @@ class MigrationGate:
             except (GitHubUnavailable, SeriesError) as error:
                 self._fail("series", error)
         ready: list[tuple[Pull, Followed]] = []
+        unread: set[str] = set()
         for pull in pulls:
             if not declared.get(pull.base_ref):
                 continue
             followed = await self._follow(repository, pull)
-            if followed is not None:
+            if followed is None:
+                unread.add(pull.base_ref)
+            else:
                 ready.append((pull, followed))
-        assessed = await self._assess(repository, declared, ready)
+        assessed = await self._assess(repository, declared, ready, unread)
         for pull, followed in ready:
             own = assessed.get(pull.number)
             if own is None:
@@ -140,8 +144,9 @@ class MigrationGate:
         """The requirements of the head's new files in ID series, each blob read once per head; None when a read
         fails (the pull request waits for the next poll)."""
         for change in wanted(series, followed.changes):
-            if change.path in followed.requires or change.sha is None:
+            if change.path in followed.requires:
                 continue
+            assert change.sha is not None  # `wanted` takes only files with a blob
             try:
                 followed.requires[change.path] = requirements_of(await self.reads.blob(repository, change.sha))
             except GitHubUnavailable as error:
@@ -154,7 +159,11 @@ class MigrationGate:
         repository: Repository,
         declared: dict[str, tuple[Series, ...]],
         ready: Sequence[tuple[Pull, Followed]],
+        unread: set[str],
     ) -> dict[int, Assessment]:
+        """The assessments of the pull requests whose reads succeeded, per base with the tie-break among them. On a
+        base with an ID series, a pull request that could not be read (`unread`: its files, the base's directory or a
+        blob) could share an ID with any other one, so no pull request of that base is assessed in this poll."""
         listings: dict[tuple[str, str], tuple[str, ...] | None] = {}
         groups: dict[str, dict[int, Inputs | None]] = {}
         for pull, followed in ready:
@@ -174,15 +183,19 @@ class MigrationGate:
                         listings[key] = None
                 names = listings[key]
                 if names is None:
+                    unread.add(pull.base_ref)
                     break
                 base[entry.name] = names
             else:
                 requires = await self._requires(repository, series, followed)
-                if requires is not None:
+                if requires is None:
+                    unread.add(pull.base_ref)
+                else:
                     group[pull.number] = Inputs(series, base, followed.changes, dict(requires))
         assessed: dict[int, Assessment] = {}
-        for group in groups.values():
-            assessed.update(settle(group))
+        for ref, group in groups.items():
+            if ref not in unread or not any(entry.ids for entry in declared[ref]):
+                assessed.update(settle(group))
         return assessed
 
     async def _post(self, repository: Repository, followed: Followed, want: tuple[str, str]) -> None:

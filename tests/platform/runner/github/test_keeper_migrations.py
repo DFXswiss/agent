@@ -371,11 +371,29 @@ def test_requirements_are_named_and_never_renamed_away() -> None:
         f"runner {T1 + 1}_a.sql: a -- requires: line names a migration that is not in this series or not older" in told
     )
     assert "scripts/new_migration.py --restamp." in told
-    # a requirement next to a restamp stays to fix after the merge
+    # a malformed requirement next to a restamp stays to fix after the merge, under the new name
     both = branch(**{f"db__runner__{T1}_a_sql": "A"})
     plan = km.check(ID_SERIES, ORIGIN, both, ID_BASE, found=km.Rivals(requires={f"db/runner/{T1}_a.sql": None}))
     merged = km.note(plan, "main", merged=True, done=plan.renames)
-    assert f"Still to fix: runner {T1}_a.sql: a -- requires: line" in merged
+    assert f"Still to fix: runner {T1 + 1}_a.sql: a -- requires: line" in merged
+    # a requirement on a migration that moves with it is fixed by the rename: not named again
+    chain = branch(**{"db__runner__0002_x_sql": "X", f"db__runner__{T1 + 5}_y_sql": "Y"})
+    found = km.Rivals(requires={f"db/runner/{T1 + 5}_y.sql": ("0002_x",)})
+    plan = km.check(ID_SERIES, ORIGIN, chain, ID_BASE, found=found, now=NOW)
+    assert plan.renames == (
+        ("db/runner/0002_x.sql", f"db/runner/{S}_x.sql"),
+        (f"db/runner/{T1 + 5}_y.sql", f"db/runner/{S + 1}_y.sql"),
+    )
+    # before the rename the requirement names a numbered file of the branch, which is no migration of the series yet
+    assert (plan.requires_after, [item.code for item in plan.assessment.findings]) == ((), ["name", "requires"])
+    assert "Still to fix" not in km.note(plan, "main", merged=True, done=plan.renames)
+    # a requirement that was wrong before the rename is still wrong after it, under the new name
+    wrong = km.Rivals(requires={f"db/runner/{T1 + 5}_y.sql": ("0009_gone",)})
+    plan = km.check(ID_SERIES, ORIGIN, chain, ID_BASE, found=wrong, now=NOW)
+    assert plan.requires_after == (Finding("runner", "requires", f"{S + 1}_y.sql"),)
+    assert f"Still to fix: runner {S + 1}_y.sql: a -- requires: line" in km.note(
+        plan, "main", merged=True, done=plan.renames
+    )
 
 
 def test_an_old_name_that_names_another_migration_is_renamed_without_its_references(tmp_path: Path) -> None:
