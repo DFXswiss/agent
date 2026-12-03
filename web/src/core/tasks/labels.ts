@@ -68,21 +68,37 @@ export interface LabelInput {
 
 /**
  * Creates a label (a new ID) or changes `id` – over its newest event read from the hub first (`changeOrgEvent`);
- * returns the label ID. Any member of the org. A name another label of the organization has already (any case,
- * archived ones included, as the agent tool checks) is `duplicate`.
+ * returns the label ID. Any member of the org. A change takes only what the user changed from `base` (the label as the
+ * form started from it) over the newest version: a name, color or archive mark someone else saved meanwhile stays. A
+ * name another label of the organization has already (any case, archived ones included, as the agent tool checks) is
+ * `duplicate`.
  */
-export async function writeLabel(context: TasksContext, org: string, input: LabelInput, id?: string): Promise<string> {
+export async function writeLabel(
+  context: TasksContext,
+  org: string,
+  input: LabelInput,
+  change?: { readonly id: string; readonly base: LabelInput },
+): Promise<string> {
   const name = labelName(input.name);
   if (name === null || (input.color !== null && !isColor(input.color))) throw new SendError('request_invalid');
-  const folded = name.toLocaleLowerCase();
   const body = (state: StoreState) => {
+    const newest = change && selectLabels(org)(state).find((label) => label.id === change.id);
+    // what the user left as it was is taken from the newest version
+    const pick = <K extends keyof LabelInput>(key: K, value: LabelInput[K]): LabelInput[K] =>
+      newest !== undefined && value === change!.base[key] ? newest[key] : value;
+    const written = { name: pick('name', name), color: pick('color', input.color) };
+    const folded = written.name.trim().toLocaleLowerCase();
     const taken = selectLabels(org)(state).some(
-      (label) => label.id !== id && label.name.trim().toLocaleLowerCase() === folded,
+      (label) => label.id !== change?.id && label.name.trim().toLocaleLowerCase() === folded,
     );
     if (taken) throw new SendError('duplicate');
-    return { name, ...(input.color !== null && { color: input.color }), ...(input.archived && { archived: true }) };
+    return {
+      name: written.name,
+      ...(written.color !== null && { color: written.color }),
+      ...(pick('archived', input.archived) && { archived: true }),
+    };
   };
-  return id === undefined
+  return change === undefined
     ? writeOrgEvent(context, org, LABEL_KIND, body(context.store.getState()))
-    : changeOrgEvent(context, org, LABEL_KIND, id, body);
+    : changeOrgEvent(context, org, LABEL_KIND, change.id, body);
 }

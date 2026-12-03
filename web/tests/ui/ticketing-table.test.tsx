@@ -3,7 +3,7 @@
 // move, narrower, wider), the drag handle, the order (client and hub), the filters per column (hub, text, options,
 // range, yes/no), inline edit of every editable kind of cell with its refusals, "Load more", "Load all", the empty
 // list and a failed list.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -230,6 +230,7 @@ function mount(
     readonly tickets?: TicketFilterValues;
     /** The list key follows the sort as the dashboard sets it (`hubOrder` into the key). */
     readonly hubSorted?: boolean;
+    readonly wgs?: readonly string[];
   } = {},
 ): Seen {
   const seen: Seen = {
@@ -251,7 +252,7 @@ function mount(
       <TableView
         org={t.org}
         orgs={[t.org]}
-        wgs={[t.wg]}
+        wgs={options.wgs ?? [t.wg]}
         listKey={
           options.hubSorted === true
             ? hubKey(null, tickets, (hubOrder(config.sort) as Order | null) ?? 'activity')
@@ -431,26 +432,96 @@ describe('the table view', () => {
     sortBy('Dringlichkeit');
     expect(seen.config.sort).toBeNull();
     await waitFor(() => expect(order()).toEqual([B, A]));
-    // every column: the whole order ascending, then descending (empty values last both ways; creation, urgency and
-    // the latest activity descending are the hub's orders, answered by the hub)
-    for (const [name, ascending, descending] of [
-      ['Status', [A, B], [B, A]],
-      ['Title', [B, A], [A, B]],
-      ['Person', [A, B], [A, B]],
-      ['Aktiv', [B, A], [A, B]],
-      ['Created', [A, B], [B, A]],
-      ['Due', [A, B], [A, B]],
-      // a text field sorts by its text
-      ['ID', [A, B], [B, A]],
-      ['Labels', [A, B], [A, B]],
-      ['#', [A, B], [B, A]],
-      ['Urgency', [B, A], [A, B]],
-      ['Last activity', [A, B], [B, A]],
-    ] as const) {
+    // empty values last both ways: B has no due date
+    sortBy('Due');
+    await waitFor(() => expect(order()).toEqual([A, B]));
+    sortBy('Due');
+    await waitFor(() => expect(order()).toEqual([A, B]));
+    expect(screen.queryByTestId('table.load-all')).toBeNull();
+  });
+
+  it('sorts by each of the 18 columns, ascending and descending in opposite orders', async () => {
+    const { t, rowA, rowB } = await world();
+    const WG2 = '0190f000-0000-7000-8000-0000000000d2';
+    const TOPIC2 = '0190f000-0000-7000-8000-0000000000c2';
+    const BOB = '0190f000-0000-7000-8000-0000000000bb';
+    // B holds a value in every column, different from A's, in a second workgroup; its activity is the later one
+    const otherB = {
+      ...rowB,
+      wg_id: WG2,
+      assignee_id: BOB,
+      topic_id: TOPIC2,
+      last_activity_at: at(9),
+    } as TaskRow;
+    putEvents(t.store, t.org, [
+      event(t, t.org, { kind: 'member.profile', ref: BOB }, { display_name: 'Bob' }),
+      event(t, t.org, { kind: 'wg.profile', wg: WG2 }, { name: 'Archive' }),
+      event(t, t.org, { kind: 'topic.profile', ref: TOPIC2 }, { name: 'Billing' }),
+    ]);
+    putEvents(t.store, WG2, [
+      event(
+        t,
+        WG2,
+        { kind: 'task.meta', task: B },
+        { title: 'Audit logs', github_org: 'zeta', github_repo: 'zeta/api' },
+      ),
+      event(
+        t,
+        WG2,
+        { kind: 'task.fields', task: B },
+        {
+          values: {
+            [F.id]: 'SEC-002',
+            [F.dring]: 3,
+            [F.aktiv]: false,
+            [F.phase]: 'p1',
+            [F.tags]: ['t2'],
+            [F.due]: '2026-11-01',
+          },
+          labels: [L2],
+        },
+      ),
+    ]);
+    const lists = { [t.wg]: [rowA], [WG2]: [otherB] };
+    for (const wg of [t.wg, WG2]) {
+      t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => ({
+        tasks: hubOrdered(lists[wg]!, target),
+        next_before: null,
+      }));
+      t.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null }));
+    }
+    mount(t, { hubSorted: true, wgs: [t.wg, WG2] });
+    const order = () => rows().map((row) => row.dataset.task);
+    await waitFor(() => expect(order()).toEqual([B, A]));
+    const sortBy = (name: string) => fireEvent.click(within(header(name)).getByTestId('table.sort'));
+    // ascending; descending is the opposite order (creation, urgency and the latest activity descending are the hub's
+    // orders, answered by the hub); a third click ends the sort (the latest activity first)
+    const ascending: readonly (readonly [string, readonly string[]])[] = [
+      ['#', [A, B]],
+      ['Title', [B, A]],
+      ['Status', [A, B]],
+      ['Urgency', [B, A]],
+      ['Person', [A, B]],
+      ['Topic', [B, A]],
+      ['GitHub organisation', [A, B]],
+      ['Repository', [A, B]],
+      ['Labels', [A, B]],
+      ['Workgroup', [B, A]],
+      ['Created', [A, B]],
+      ['Last activity', [A, B]],
+      ['ID', [A, B]],
+      ['Dringlichkeit', [B, A]],
+      ['Aktiv', [B, A]],
+      ['Phase', [B, A]],
+      ['Tags', [B, A]],
+      ['Due', [B, A]],
+    ];
+    expect(ascending).toHaveLength(ALL.columns.length);
+    for (const [name, up] of ascending) {
       sortBy(name);
-      await waitFor(() => expect([name, order()]).toEqual([name, ascending]));
+      await waitFor(() => expect([name, order()]).toEqual([name, up]));
       sortBy(name);
-      await waitFor(() => expect([name, order()]).toEqual([name, descending]));
+      await waitFor(() => expect([name, order()]).toEqual([name, [...up].reverse()]));
       sortBy(name);
       await waitFor(() => expect([name, order()]).toEqual([name, [B, A]]));
     }
@@ -458,7 +529,6 @@ describe('the table view', () => {
     const targets = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => call.target);
     expect(targets.some((target) => target.includes('order=urgency'))).toBe(true);
     expect(targets.some((target) => target.includes('order=created'))).toBe(true);
-    expect(screen.queryByTestId('table.load-all')).toBeNull();
   });
 
   it('renames column headers and filters by number, workgroup, creation and last activity', async () => {
@@ -723,6 +793,14 @@ describe('inline edit', () => {
       fireEvent.click(within(cell(task, column)).getByTestId('table.edit.save'));
       await waitFor(() => expect(within(cell(task, column)).queryByTestId('table.edit')).toBeNull());
     };
+    // the person editor offers nobody and the people of the row's organization (Ada here), no one else
+    fireEvent.click(within(cell(A, 'assignee')).getByTestId('table.edit.open'));
+    expect(
+      within(within(cell(A, 'assignee')).getByTestId('table.edit.input'))
+        .getAllByRole('option')
+        .map((node) => (node as HTMLOptionElement).value),
+    ).toEqual(['', t.me.id]);
+    fireEvent.click(within(cell(A, 'assignee')).getByTestId('table.edit.cancel'));
     await edit(A, 'status', 'completed');
     await edit(A, 'urgency', 'urgent');
     await edit(A, 'assignee', '');
@@ -867,7 +945,8 @@ describe('inline edit', () => {
               t,
               t.wg,
               { kind: 'task.fields', task: B },
-              { values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [] },
+              // someone else set the label L2 meanwhile
+              { values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [L2] },
             ),
           ]);
         }
@@ -885,8 +964,9 @@ describe('inline edit', () => {
     const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
     const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, t.world.state.epoch(WG, t.wg)))!;
     const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
-    // the hub's newer values are kept (7, SEC-007), not the shown ones (3, SEC-002, false)
-    expect(body).toEqual({ values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [L1] });
+    // the hub's newer values are kept (7, SEC-007), not the shown ones (3, SEC-002, false); only the user's added
+    // label L1 is applied, the label L2 set meanwhile stays
+    expect(body).toEqual({ values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [L2, L1] });
   });
 
   it('refuses a unique text another task of the topic holds', async () => {
@@ -950,7 +1030,7 @@ describe('inline edit', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
 
-  it('renders every one of 250 loaded rows, 200 at a time, and counts groups over all of them', async () => {
+  it('renders every one of 250 loaded rows, 200 at a time, each with its own key', async () => {
     const { t } = await world();
     // the ~220-row list of the owner and more: 250 tasks in one page, every one with its key "SEC-NNN"
     const many = Array.from(
@@ -988,6 +1068,9 @@ describe('inline edit', () => {
     await waitFor(() => expect(rows()).toHaveLength(250));
     expect(screen.queryByTestId('table.show-more')).toBeNull();
     expect(screen.getByTestId('table.count')).toHaveTextContent('250 shown of 250 loaded');
+    // every row once, the last one with its own key
+    expect(new Set(rows().map((item) => item.dataset.task)).size).toBe(250);
+    expect(value(many[249]!.task_id, fieldColumn(F.id))).toBe('SEC-249');
   });
 
   it('groups 250 rows: the counts of all of them, 200 rendered at a time, none from a collapsed group', async () => {
@@ -1011,6 +1094,19 @@ describe('inline edit', () => {
     expect(headers()).toEqual(['▾todo (220)', '▾completed (30)']);
     fireEvent.click(screen.getByTestId('table.show-more'));
     await waitFor(() => expect(rows()).toHaveLength(250));
+    cleanup();
+    // "completed" collapsed: still counted, none of its 30 rows rendered, also after "Show more"
+    const completed = new Set(many.slice(220).map((item) => item.task_id));
+    mount(t, {
+      config: { ...ALL, columns: ['number', 'status'] },
+      group: { ...group, collapsed: ['completed'] },
+    });
+    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    expect(headers()).toEqual(['▾todo (220)', '▸completed (30)']);
+    fireEvent.click(screen.getByTestId('table.show-more'));
+    await waitFor(() => expect(rows()).toHaveLength(220));
+    expect(rows().some((item) => completed.has(item.dataset.task!))).toBe(false);
+    expect(screen.queryByTestId('table.show-more')).toBeNull();
   });
 
   it('renders none of the rows of a collapsed group while counting them', async () => {
@@ -1049,13 +1145,18 @@ describe('inline edit', () => {
 });
 
 describe('paging', () => {
-  it('loads more rows, and all rows for a browser order', async () => {
+  it('loads the next page with "Load more" and offers no more after the last one', async () => {
     const { t } = await world({ more: true });
     mount(t);
     await waitFor(() => expect(screen.getByTestId('table.more')).toBeInTheDocument());
     expect(screen.getByTestId('table.count')).toHaveTextContent('1 shown of 1 loaded tasks');
+    // no browser order: "Load all" is not offered
+    expect(screen.queryByTestId('table.load-all')).toBeNull();
     fireEvent.click(screen.getByTestId('table.more'));
     await waitFor(() => expect(rows()).toHaveLength(2));
+    // the next page was asked for where the first one ended
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target).toContain('before=c1');
+    expect(screen.getByTestId('table.count')).toHaveTextContent('2 shown of 2 loaded tasks');
     expect(screen.queryByTestId('table.more')).toBeNull();
   });
 

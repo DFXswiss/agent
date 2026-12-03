@@ -1,7 +1,7 @@
 // Shared parts of the custom fields and labels (ADR-455 sections 2 and 3) for the task page, "Capture task" and the
 // table view: the hooks that pull and select definitions, values and labels, the input of one field by its type, the
 // shown text of a value with its hints (archived, does not fit the definition) and the label chips.
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   EMPTY_SET,
   type FieldDef,
@@ -249,6 +249,10 @@ export function valueError(
       return t('ticketing.ref.locked');
     case 'ticketing_unsupported':
       return t('ticketing.unsupported');
+    case 'labels_too_many':
+      return t('ticketing.labels.too-many');
+    case 'text_invalid':
+      return t('ticketing.value.text-invalid');
     case 'request_invalid':
       return t(keys.invalid);
     default:
@@ -282,7 +286,33 @@ export function valueHints(def: FieldDef, value: FieldValue): readonly string[] 
 
 const INPUT = 'min-h-11 w-full rounded border border-gray-300 px-2';
 
-/** The input of one field by its type (integer, single, multi, text, date, yes/no). */
+/**
+ * The caption of a `FieldInput` with `id`: a `<label>` of the control, or – for a multiple choice, a group of
+ * checkboxes that no `<label>` can name – a text that names the group (`aria-labelledby`).
+ */
+export function FieldLabel({
+  multi,
+  id,
+  className,
+  children,
+}: {
+  readonly multi: boolean;
+  readonly id: string;
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  return multi ? (
+    <span id={`${id}-label`} className={className}>
+      {children}
+    </span>
+  ) : (
+    <label htmlFor={id} className={className}>
+      {children}
+    </label>
+  );
+}
+
+/** The input of one field by its type (integer, single, multi, text, date, yes/no); its caption is a `FieldLabel`. */
 export function FieldInput({
   def,
   value,
@@ -307,7 +337,7 @@ export function FieldInput({
   if (def.type === 'multi') {
     const chosen = value as readonly string[];
     return (
-      <div className="flex flex-wrap gap-x-4" id={id} role="group" data-testid={testId}>
+      <div className="flex flex-wrap gap-x-4" id={id} role="group" aria-labelledby={`${id}-label`} data-testid={testId}>
         {options.map((option) => (
           <label key={option.id} className="flex min-h-11 items-center gap-2 text-sm">
             <input

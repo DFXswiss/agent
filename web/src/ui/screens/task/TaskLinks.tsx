@@ -214,14 +214,30 @@ function AddLink({
   );
 }
 
-/** The rows of the linked tasks (loaded once each; a task the user cannot read stays unnamed). */
+/** Linked tasks read at a time (`useLinkedRows`). */
+export const LINKED_READS_AT_ONCE = 8;
+
+/**
+ * The rows of the linked tasks (loaded once each, at most 8 reads at a time; a task the user cannot read stays
+ * unnamed).
+ */
 function useLinkedRows(ids: readonly string[]): readonly TaskRow[] {
   const { app } = useAppEnv();
   const key = ids.join(',');
   useEffect(() => {
-    for (const task of key === '' ? [] : key.split(',')) {
-      if (app.store.getState().tasks.tasks[task] === undefined) loadTask(app.tasks, task).catch(() => null);
-    }
+    let live = true;
+    const missing = (key === '' ? [] : key.split(',')).filter(
+      (task) => app.store.getState().tasks.tasks[task] === undefined,
+    );
+    void (async () => {
+      for (let start = 0; live && start < missing.length; start += LINKED_READS_AT_ONCE) {
+        const batch = missing.slice(start, start + LINKED_READS_AT_ONCE);
+        await Promise.all(batch.map((task) => loadTask(app.tasks, task).catch(() => null)));
+      }
+    })();
+    return () => {
+      live = false;
+    };
   }, [app, key]);
   const select = useMemo(() => selectRows(key), [key]);
   return useStore(select, app.store);
@@ -262,13 +278,18 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
   const links = loaded.status === 'ready' && loaded.links.supported ? loaded.links.links : NO_LINKS;
   const others = useLinkedRows(links.map(otherTask));
   const name = useTaskNames(others);
+  // the link being removed: its button shows it and every Remove waits (no second click while it runs)
+  const [removing, setRemoving] = useState<string | null>(null);
   const remove = async (link: string) => {
     setCode(null);
+    setRemoving(link);
     try {
       await removeLink(app.tasks, taskId, link);
-      setRound(round + 1);
+      setRound((value) => value + 1);
     } catch (failure) {
       setCode(sendErrorCode(failure));
+    } finally {
+      setRemoving(null);
     }
   };
   return (
@@ -328,10 +349,12 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
                   <button
                     type="button"
                     className={BUTTON}
+                    disabled={removing !== null}
+                    aria-busy={removing === link.link_id}
                     onClick={() => void remove(link.link_id)}
                     data-testid="task.links.remove"
                   >
-                    {t('ticketing.links.remove')}
+                    {t(removing === link.link_id ? 'ticketing.links.removing' : 'ticketing.links.remove')}
                   </button>
                 )}
               </li>

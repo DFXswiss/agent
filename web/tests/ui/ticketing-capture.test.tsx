@@ -88,6 +88,9 @@ describe('capture task with custom fields and labels', () => {
     // the captured task keeps its title and topic: they can no longer be changed here, the form says so; the custom
     // values and labels stay editable
     expect(screen.getByTestId('tickets.capture.captured')).toHaveTextContent('change them on its page');
+    // the hint names the button as it reads now
+    expect(screen.getByTestId('tickets.capture.submit')).toHaveTextContent('Save fields and labels');
+    expect(screen.getByTestId('tickets.capture.captured')).toHaveTextContent('"Save fields and labels" now saves');
     expect(screen.getByTestId('tickets.capture.title')).toBeDisabled();
     expect(screen.getByTestId('tickets.capture.topic')).toBeDisabled();
     expect(field('f-code')).toBeEnabled();
@@ -106,6 +109,9 @@ describe('capture task with custom fields and labels', () => {
     expect(field('f-code')).toHaveValue('');
     expect(screen.getAllByTestId('tickets.capture.labels.option')[0]).not.toBeChecked();
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Second' } });
+    // the multiple choice is a group named by its field (no <label> of a group)
+    expect(field('f-areas')).toHaveAccessibleName('Areas');
+    expect(field('f-areas')).toHaveAttribute('role', 'group');
     fireEvent.click(within(field('f-areas')).getByRole('checkbox'));
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(3));
@@ -123,6 +129,32 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument();
     expect(screen.queryByTestId('tickets.capture')).toBeNull();
     expect(t.client.of('POST /v1/tasks')).toHaveLength(3);
+    // the form opened again is empty: its input belonged to the task captured
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+    expect(screen.getByTestId('tickets.capture.title')).toBeEnabled();
+    expect(screen.getAllByTestId('tickets.capture.labels.option')[0]).not.toBeChecked();
+    expect(screen.getByTestId('tickets.capture.submit')).toHaveTextContent('Capture task');
+    expect(screen.queryByTestId('tickets.capture.captured')).toBeNull();
+  });
+
+  it('refuses a unique text while the workgroups to check are unknown, never captures it unchecked', async () => {
+    const t = await world();
+    // the organization's log is not known: whose tasks hold the code cannot be checked
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Unchecked' } });
+    fireEvent.change(field('f-code'), { target: { value: 'C-9' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    const error = await screen.findByTestId('tickets.capture.error');
+    expect(error).toHaveAttribute('data-code', 'unique_unchecked');
+    expect(error).toHaveTextContent('could not be checked for uniqueness');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
   });
 
   it('says when the hub does not support the values and labels of a task yet', async () => {

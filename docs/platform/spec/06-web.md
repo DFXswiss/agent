@@ -705,8 +705,11 @@ memory never measured, never 0, which comes last). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
 route's organization; once a topic is chosen it shows the topic's custom fields and the organization's labels, which
 follow the capture as the task's first `task.fields` (a unique text another task of the topic holds is refused first).
-The form keeps every value until that `task.fields` is written: when it fails the form stays open with the reason and
-"Save" writes the values again without capturing the task a second time; "Cancel" then leaves the task captured.
+The form keeps every value until that `task.fields` is written: when it fails the form stays open with the reason, the
+submit button reads "Save fields and labels" and writes the values again without capturing the task a second time;
+"Cancel" then leaves the task captured and empties the form. A unique text is never captured unchecked: while the
+workgroups to check are unknown (no usable log of the organization) the capture is refused ("could not be checked for
+uniqueness").
 
 **Labels, table view and saved views ([ADR-455](../adr/455-jira-like-tickets.md) §3, §5, §6).** A filter "Label" (the
 organization's labels, sealed `label.profile`) filters the opened `task.fields` of the loaded rows with the bounded
@@ -721,8 +724,10 @@ switch – a board – can sit beside):
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
   filter once one is set. A row whose `task.fields` are not read yet (or whose newest one is locked) shows its labels
   and custom values as "Loading …", offers no edit of them and matches no filter of them (an unknown value is no empty
-  one); a task without any `task.fields` counts as empty once its workgroup's `task.fields` were read to the start
-  (`knownTaskFields`: the one rule of the table, the grouping and the bounded pull).
+  one); a task without any `task.fields` counts as empty once its workgroup's `task.fields` or its own (`task=`) were
+  read to the start (`knownTaskFields`: the one rule of the table, the grouping and the bounded pull). A row still
+  unknown after the bounded pages (10 per workgroup) is read on its own (`task=`, newest first until its newest set or
+  the start; 8 at a time), so it never stays "Loading …".
 - In the table the filters of status, urgency, person, topic and labels sit in the header of their column; while that
   column is shown, the same control above the table (the ticket filters, "Label") is left out – a filter is never
   offered twice. The list shows them all.
@@ -736,12 +741,15 @@ switch – a board – can sit beside):
   and repository (a new `task.meta` with the full set, over the task's own newest sealed fields), labels and custom
   fields (a new `task.fields` written over the task's own newest one); both are read first with `task=` (newest first,
   until every field is named or the start is reached), and nothing is written while the read fails or the newest event
-  is locked (`meta_locked`, `fields_locked`); a unique text is checked first.
+  is locked (`meta_locked`, `fields_locked`); a unique text is checked first. The edits of one task run one at a time,
+  each on a fresh read after the one before was written; a label edit applies only the labels the user added and
+  removed, so a label set meanwhile stays. The person editor offers only the people of the row's organization.
 - "Not unique" (two writers at the same moment): a unique text column marks the loaded rows whose value another loaded
   row holds too. Only while "Only not unique" (`table.filter.duplicates`, in the header of the column) is on or a
   unique field is being edited, every task of the topic in the readable workgroups is scanned (hub filter `topic`,
   every page, and their `task.fields`) and the marks and "Only not unique" follow the agent tool's count over all of
-  them; otherwise nothing is scanned.
+  them; otherwise nothing is scanned. A load of the same list that runs already (the table's, another scan's next
+  page) is waited for, never counted as a list that could not be read.
 - The list of the owner – ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv – is this table with a topic whose
   fields are "ID" (unique text), "Dringlichkeit" (integer 1–10) and "Aktiv" (yes/no), and the display names "Repo",
   "Name" and "Zuständig" given to repository, title and person – in every language; German column words of the
@@ -924,8 +932,13 @@ the task keeps working.
   archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
   stored field is fixed (only a new, unsaved field offers the
   choice), no stored field and no stored option is left out (an option is archived, never removed); "Save fields"
-  writes the full set. Labels of the organization (sealed `label.profile`) as chips, "Edit labels" for writers (at most
-  20), "Manage labels" (create, rename, color, archive; a name another label has already, in any case, is refused);
+  writes the full set: the dialog's change from the definitions it started from, applied by field and option ID to the
+  newest ones read on save (`mergeDefs`) – a field, option or property someone else saved meanwhile stays. Labels of
+  the organization (sealed `label.profile`) as chips, "Edit labels" for writers (at most 20; only the labels added and
+  removed are applied to the task's fresh set; a refusal names its cause: more than 20 labels, a stored text value of
+  several lines or over 1000 characters, or a set the hub refused), "Manage labels" (create, rename, color, archive;
+  a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
+  label has already, in any case, is refused);
   the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" first
   read the newest `topic.fields` / `label.profile` of what they change from the hub (newest first until each `ref` is
   met or the start is reached; "Reading the newest version …" and no change meanwhile; a failed read is "The newest version could not be
@@ -937,7 +950,9 @@ the task keeps working.
   screens say "The hub does not support this yet." (`ticketing_unsupported`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
   "relates to", "duplicates", "is duplicated by"), newest first (at most 1000, the hub's bound per task), with the other
-  task's number and title; "Remove" for writers (`DELETE /v1/tasks/{task}/links/{link}`); "Add link": the kind and a
+  task's number and title (a linked task not loaded is read with `GET /v1/tasks/{task}`, at most 8 at a time); "Remove"
+  for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile);
+  "Add link": the kind and a
   task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
   bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most
   `SCAN_PAGES` pages per request, with "Searched the N most recent tasks." and "Search further") –,

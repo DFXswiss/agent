@@ -498,11 +498,22 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(appliedView()).toBe(''));
     expect((await written(t)).at(-1)).toMatchObject({ name: 'Our table', deleted: true });
     expect(viewChoices()).toHaveLength(2);
-    // choosing "No saved view" leaves the dashboard as it is
+    // choosing "No saved view" leaves the dashboard as it is: mode, columns and filters of the view stay, only the
+    // view is no longer applied
     chooseView(SHARED);
+    await waitFor(() => expect(appliedView()).toBe(SHARED));
+    const headers = () => screen.getAllByTestId('table.header').map((item) => item.dataset.column);
+    await waitFor(() => expect(headers()).toEqual(['title', fieldColumn(FIELD)]));
+    // the view's topic and label filters leave task A
+    const shown = () => screen.getAllByTestId('table.row').map((item) => item.dataset.task);
+    await waitFor(() => expect(shown()).toEqual([A]));
     chooseView('');
     expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
+    expect(appliedView()).toBe('');
+    expect(screen.queryByTestId('views.applied')).toBeNull();
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+    expect(headers()).toEqual(['title', fieldColumn(FIELD)]);
+    expect(shown()).toEqual([A]);
   });
 
   it('applies a list view with a workgroup, an order and a topic no longer known, then "only mine" in the table', async () => {

@@ -111,11 +111,16 @@ function FieldEditor({
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label htmlFor={`${id}-type`} className="text-xs text-gray-700">
-            {t('ticketing.fields.type')}
-          </label>
+          {/* a stored field's type is text, not a control: its caption is no <label> (labels name controls only) */}
           {saved ? (
-            <span id={`${id}-type`} className="flex min-h-11 items-center" data-testid="fields.field.type-fixed">
+            <span className="text-xs text-gray-700">{t('ticketing.fields.type')}</span>
+          ) : (
+            <label htmlFor={`${id}-type`} className="text-xs text-gray-700">
+              {t('ticketing.fields.type')}
+            </label>
+          )}
+          {saved ? (
+            <span className="flex min-h-11 items-center" data-testid="fields.field.type-fixed">
               {t(`ticketing.type.${field.type}`)}
             </span>
           ) : (
@@ -254,22 +259,26 @@ export function FieldsDialog({
   const stored = useFieldDefs(org, topic);
   // the topic's newest definitions are read from the hub first: nothing is edited over the bounded pull
   const newest = useNewest(org, TOPIC_FIELDS_KIND, [topic]);
-  const [draft, setDraft] = useState<readonly FieldDef[] | null>(null);
+  // the working copy and the definitions it started from: only the user's change is written over the newest ones
+  const [draft, setDraft] = useState<{
+    readonly base: readonly FieldDef[];
+    readonly fields: readonly FieldDef[];
+  } | null>(null);
   const [name, setName] = useState('');
   const [type, setType] = useState<FieldType>('text');
   const [working, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const busy = working || newest.status !== 'ready';
-  const fields = draft ?? stored;
+  const fields = draft?.fields ?? stored;
   const change = (next: readonly FieldDef[]) => {
-    setDraft(next);
+    setDraft({ base: draft?.base ?? stored, fields: next });
     setCode(null);
   };
   const save = async () => {
     setBusy(true);
     setCode(null);
     try {
-      await writeFieldDefs(app.tasks, org, topic, fields);
+      await writeFieldDefs(app.tasks, org, topic, draft!.base, draft!.fields);
       onClose();
     } catch (failure) {
       setCode(sendErrorCode(failure));

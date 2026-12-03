@@ -3,7 +3,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { openEvent } from '../../src/core/crypto/event';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { createI18n } from '../../src/core/i18n';
+import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -497,6 +501,32 @@ describe('fields of this topic', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
+  it('writes only the change of the dialog over the newest definitions: a field added meanwhile stays', async () => {
+    const { t } = await ticketWorld();
+    defs(t, 20, TOPIC, [PRIO]);
+    let saving = false;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      // read again on save: someone else added CODE in the meantime
+      if (saving) defs(t, 30, TOPIC, [PRIO, CODE]);
+      return { events: [{ scope_seq: 20, received_at: null, event: { header: { ref: TOPIC } } }], next_before: null };
+    });
+    t.client.on('POST /v1/events', accept(t.org));
+    mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    // every <label> names a control (a stored field's fixed type is text with a caption, no label of it)
+    for (const node of screen.getByTestId('fields.dialog').querySelectorAll('label[for]')) {
+      expect(['INPUT', 'SELECT', 'TEXTAREA']).toContain(document.getElementById(node.getAttribute('for')!)?.tagName);
+    }
+    fireEvent.change(screen.getByTestId('fields.field.name'), { target: { value: 'Urgency' } });
+    saving = true;
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+    expect(body).toEqual({ fields: [{ ...PRIO, name: 'Urgency' }, CODE] });
+  });
+
   it('refuses a change of definitions whose newest version is locked, and says when the hub lacks the kind', async () => {
     const { t } = await ticketWorld();
     defs(t, 20, TOPIC, [PRIO]);
@@ -879,8 +909,42 @@ describe('the custom fields and labels of a task', () => {
     fireEvent.click(screen.getByTestId('task.labels.edit'));
     expect(screen.queryByTestId('task.labels.empty')).toBeNull();
     fireEvent.click(screen.getByTestId('task.labels.save'));
-    expect(await screen.findByTestId('task.labels.error')).toHaveAttribute('data-code', 'request_invalid');
+    // the real cause: the held text, not the number of labels
+    const error = await screen.findByTestId('task.labels.error');
+    expect(error).toHaveAttribute('data-code', 'text_invalid');
+    expect(error).toHaveTextContent(
+      'Nothing was saved: a text value of this task has several lines or more than 1000 characters. Correct it first.',
+    );
+    expect(error).not.toHaveTextContent('at most 20 labels');
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('names too many labels, and a set the hub refuses, each by its cause', async () => {
+    const many = Array.from(
+      { length: 21 },
+      (_, index) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`,
+    );
+    const { t, row } = await world({}, many);
+    t.client.on('POST /v1/events', accept(t.wg));
+    await panel(t, row);
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    const error = await screen.findByTestId('task.labels.error');
+    expect(error).toHaveAttribute('data-code', 'labels_too_many');
+    expect(error).toHaveTextContent('A task carries at most 20 labels.');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // a set the hub refuses as invalid: said as such, not as too many labels
+    const { t: u, row: other } = await world({}, []);
+    u.client.on('POST /v1/events', () => {
+      throw new HubError('request_invalid', 400);
+    });
+    cleanup();
+    await panel(u, other);
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    const refused = await screen.findByTestId('task.labels.error');
+    expect(refused).toHaveAttribute('data-code', 'request_invalid');
+    expect(refused).toHaveTextContent("The labels could not be saved: the task's set was not valid");
   });
 
   it('is read-only to a reader and explains a task without a topic or without fields', async () => {

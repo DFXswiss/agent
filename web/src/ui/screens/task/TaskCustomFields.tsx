@@ -25,7 +25,7 @@ import {
   inputValue,
   selectNotUnique,
   type TopicScope,
-  withLabels,
+  withLabelChanges,
   withValue,
 } from '../../../core/tasks/fields';
 import { useStore } from '../../hooks/useStore';
@@ -37,6 +37,7 @@ import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import {
   FieldInput,
+  FieldLabel,
   LabelChips,
   type RawValue,
   rawOf,
@@ -237,9 +238,9 @@ function FieldLine({
               void save(raw);
             }}
           >
-            <label htmlFor={id} className="sr-only">
+            <FieldLabel multi={def.type === 'multi'} id={id} className="sr-only">
               {def.name}
-            </label>
+            </FieldLabel>
             <FieldInput
               def={def}
               value={raw}
@@ -294,6 +295,8 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
   const failed = !known && read.code !== null && !locked;
   const [dialog, setDialog] = useState<'fields' | 'labels' | null>(null);
   const [picking, setPicking] = useState<readonly string[] | null>(null);
+  // the labels the picker started from
+  const [from, setFrom] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const defs = topic === null ? [] : (byTopic.get(topic) ?? []);
@@ -309,7 +312,8 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
     setBusy(true);
     setCode(null);
     try {
-      await editTaskFields(app.tasks, row, (current) => withLabels(current, next));
+      // only the user's additions and removals, applied to the task's fresh set: a label set meanwhile stays
+      await editTaskFields(app.tasks, row, (current) => withLabelChanges(current, from, next));
       setPicking(null);
     } catch (failure) {
       setCode(sendErrorCode(failure));
@@ -403,6 +407,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
               className={BUTTON}
               onClick={() => {
                 setPicking(set.labels);
+                setFrom(set.labels);
                 setCode(null);
               }}
               data-testid="task.labels.edit"
@@ -454,9 +459,11 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
         )}
         {code !== null && (
           <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
-            {code === 'request_invalid'
-              ? t('ticketing.labels.too-many')
-              : valueError(t, (failed) => error(failed).title, code)}
+            {/* each cause by name: too many labels, a stored text that does not fit, or a refused set */}
+            {valueError(t, (failed) => error(failed).title, code, {
+              invalid: 'ticketing.labels.refused',
+              failed: 'ticketing.value.failed',
+            })}
           </p>
         )}
         {dialog === 'labels' && <LabelsDialog org={org} onClose={() => setDialog(null)} />}

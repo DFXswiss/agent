@@ -9,8 +9,11 @@
 //   is the full current set `{values: {<field id>: value}, labels: [<label id>]}`; the newest one of a task wins
 //   (`selectTaskFields`; a locked newest one leaves the values unknown, `selectFieldsLocked`) and writers send the full
 //   set every time. An edit reads the task's own newest `task.fields` first (`editTaskFields`, `readTaskFields`) and
-//   writes nothing while it is unknown or locked. The values belong to the task, not to its topic: a value of a field
-//   the current topic does not define stays.
+//   writes nothing while it is unknown or locked; the edits of one task run one at a time, each on a fresh read, and a
+//   label edit applies only the user's additions and removals (`withLabelChanges`). Definitions and labels of the
+//   organization are changed the same way: only the user's change is applied over the newest version read from the hub
+//   (`mergeDefs`, `writeLabel`). The values belong to the task, not to its topic: a value of a field the current topic
+//   does not define stays.
 // - A value that no longer fits its definition (`valueFits`: a type or a range changed) is kept and shown with a hint;
 //   `inputValue` refuses to write a new value that does not fit (`request_invalid`).
 // - Unique text (`unique: true`): the hub cannot compare sealed values, so `findHolders` scans every task of the topic
@@ -22,8 +25,8 @@
 //   organization the user reads, independent of shown columns; otherwise nothing is scanned and `duplicateTasks`
 //   compares only the loaded rows.
 // - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded);
-//   `knownTaskFields` is what they know: a task without any `task.fields` is known as empty once its workgroup's list
-//   was read to the start.
+//   rows still unknown after the bounded pages are read one by one (`task=`); `knownTaskFields` is what they know: a
+//   task without any `task.fields` is known as empty once its workgroup's list or its own was read to the start.
 import { uuid7 } from '../encoding/ids';
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
@@ -37,7 +40,8 @@ import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
 import { changeOrgEvent, newestByRef, postEvent } from './org-events';
 import { readableWorkgroups } from './overview';
-import { pagesKey } from './paged-list';
+import { type PagedList, pagesKey } from './paged-list';
+import { setPage } from '../store/slices/pages';
 import { orgEntry } from '../store/slices/orgs';
 import { pullOnce, type TasksContext } from './pull';
 import { sealWg, SendError } from './send';
@@ -197,29 +201,77 @@ export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
   });
 }
 
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** `newest` with the properties the user changed from `base` to `draft` (the others stay as `newest` has them). */
+function changedProps<T extends object>(newest: T, base: T, draft: T, skip: readonly string[]): T {
+  const merged = { ...newest } as Record<string, unknown>;
+  const keys = new Set([...Object.keys(base), ...Object.keys(draft)].filter((key) => !skip.includes(key)));
+  for (const key of keys) {
+    const before = (base as Record<string, unknown>)[key];
+    const after = (draft as Record<string, unknown>)[key];
+    if (same(before, after)) continue;
+    if (after === undefined) delete merged[key];
+    else merged[key] = after;
+  }
+  return merged as T;
+}
+
 /**
- * Writes the full set of definitions of `topic` (a newer `topic.fields`); any member of the org. The topic's newest
- * definitions are read from the hub first (`changeOrgEvent`, never the bounded pull): every stored field stays, with
- * its type (a change would drop its options, range or unique mark) and every one of its options (an option is
- * archived, never removed) – else `request_invalid`.
+ * The user's change of the definitions (`base`: what the dialog started from, `draft`: what it holds now) applied to
+ * the `newest` definitions, by field and option ID: a field or option the user did not touch stays as `newest` has it,
+ * of a touched one only the changed properties are taken, new fields and options are added; nothing of `newest` is
+ * left out. So a change someone else saved meanwhile stays.
+ */
+export function mergeDefs(
+  newest: readonly FieldDef[],
+  base: readonly FieldDef[],
+  draft: readonly FieldDef[],
+): FieldDef[] {
+  const byId = <T extends { readonly id: string }>(items: readonly T[] | undefined) =>
+    new Map((items ?? []).map((item) => [item.id, item]));
+  const bases = byId(base);
+  const drafts = byId(draft);
+  const mergeField = (stored: FieldDef): FieldDef => {
+    const before = bases.get(stored.id);
+    const after = drafts.get(stored.id);
+    if (before === undefined || after === undefined || same(before, after)) return stored;
+    const field = changedProps(stored, before, after, ['id', 'type', 'options']);
+    if (stored.options === undefined) return field;
+    const beforeOptions = byId(before.options);
+    const afterOptions = after.options ?? [];
+    const options = stored.options.map((option) => {
+      const was = beforeOptions.get(option.id);
+      const now = afterOptions.find((item) => item.id === option.id);
+      return was === undefined || now === undefined ? option : changedProps(option, was, now, ['id']);
+    });
+    const known = new Set(options.map((option) => option.id));
+    const added = afterOptions.filter((option) => !beforeOptions.has(option.id) && !known.has(option.id));
+    return { ...field, options: [...options, ...added] };
+  };
+  const merged = newest.map(mergeField);
+  const known = new Set(newest.map((field) => field.id));
+  return [...merged, ...draft.filter((field) => !bases.has(field.id) && !known.has(field.id))];
+}
+
+/**
+ * Writes the definitions of `topic` (a newer `topic.fields`); any member of the org. The topic's newest definitions are
+ * read from the hub first (`changeOrgEvent`, never the bounded pull) and only the user's change from `base` to `draft`
+ * is applied to them (`mergeDefs`): every stored field stays, with its type (a change would drop its options, range or
+ * unique mark) and every one of its options (an option is archived, never removed). Definitions that do not pass
+ * `checkDefs` are `request_invalid`.
  */
 export async function writeFieldDefs(
   context: TasksContext,
   org: string,
   topic: string,
-  defs: readonly FieldDef[],
+  base: readonly FieldDef[],
+  draft: readonly FieldDef[],
 ): Promise<void> {
-  const fields = checkDefs(defs);
-  const optionIds = (def: FieldDef | undefined) => new Set((def?.options ?? []).map((option) => option.id));
-  const kept = (def: FieldDef) => {
-    const field = fields.find((item) => item.id === def.id && item.type === def.type);
-    const ids = optionIds(field);
-    return field !== undefined && [...optionIds(def)].every((id) => ids.has(id));
-  };
-  await changeOrgEvent(context, org, TOPIC_FIELDS_KIND, topic, (state) => {
-    if (!selectFieldDefs(org, topic)(state).every(kept)) invalid();
-    return { fields };
-  });
+  checkDefs(draft);
+  await changeOrgEvent(context, org, TOPIC_FIELDS_KIND, topic, (state) => ({
+    fields: checkDefs(mergeDefs(selectFieldDefs(org, topic)(state), base, draft)),
+  }));
 }
 
 /** A new field (a new ID). */
@@ -290,26 +342,70 @@ export const selectFieldsLocked =
  * first, until one is found or the start is reached – never the bounded workgroup pull. `fields_locked` when the
  * newest one cannot be opened; any failure to read is passed on, so nothing is written over unknown values.
  */
-export async function readTaskFields(context: TasksContext, task: TaskRow): Promise<TaskFieldSet> {
+export async function readTaskFields(context: TasksContext, task: FieldsTarget): Promise<TaskFieldSet> {
   const query = { kinds: [TASK_FIELDS_KIND], task: task.task_id };
+  let found = false;
   for (let before: number | null = NEWEST; before !== null;) {
     const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
     await context.ingest(task.org_id, task.wg_id, read.events);
-    before = read.events.length > 0 ? null : read.nextBefore;
+    found = read.events.length > 0;
+    before = found ? null : read.nextBefore;
+  }
+  // read to the start without any: the task has no set (known as empty, `knownTaskFields`)
+  if (!found) {
+    const list = taskFieldsList(task);
+    setPage(context.store, pagesKey(list), {
+      status: 'ready',
+      list: { scope: list.scope, query: list.query },
+      before: null,
+    });
   }
   const state = context.store.getState();
   if (selectFieldsLocked(task.wg_id, task.task_id)(state)) throw new SendError('fields_locked');
   return selectTaskFields(task.wg_id, task.task_id)(state) ?? EMPTY_SET;
 }
 
-/** Changes the set of `task`: reads the current one first (`readTaskFields`), then writes the full changed set. */
-export async function editTaskFields(
+/** The paged list of one task's own `task.fields` (its `before` null: read to the start without finding one). */
+const taskFieldsList = (task: FieldsTarget) => ({
+  org: task.org_id,
+  scope: task.wg_id,
+  query: { kinds: [TASK_FIELDS_KIND], task: task.task_id },
+});
+
+/** The edits of `task.fields` running per store and task (one after another, `editTaskFields`). */
+const editQueues = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+/**
+ * Changes the set of `task`: reads the current one first (`readTaskFields`), then writes the full changed set. Edits of
+ * one task run one at a time, each on a fresh read after the one before was written: two quick edits (a value and a
+ * label, two cells) never write over each other.
+ */
+export function editTaskFields(
   context: TasksContext,
   task: TaskRow,
   change: (set: TaskFieldSet) => TaskFieldSet,
 ): Promise<number> {
-  writerState(context, task.org_id, task.wg_id);
-  return writeTaskFields(context, task, change(await readTaskFields(context, task)));
+  const queues = editQueues.get(context.store) ?? new Map<string, Promise<unknown>>();
+  editQueues.set(context.store, queues);
+  const before = queues.get(task.task_id) ?? Promise.resolve();
+  const run = before
+    .catch(() => undefined)
+    .then(async () => {
+      writerState(context, task.org_id, task.wg_id);
+      return writeTaskFields(context, task, change(await readTaskFields(context, task)));
+    });
+  queues.set(task.task_id, run);
+  return run;
+}
+
+/**
+ * `set` with the labels the user added (in `after`, not in `before`) and removed (in `before`, not in `after`) – applied
+ * to the fresh set, so a label someone else set meanwhile stays.
+ */
+export function withLabelChanges(set: TaskFieldSet, before: readonly string[], after: readonly string[]): TaskFieldSet {
+  const removed = new Set(before.filter((id) => !after.includes(id)));
+  const added = after.filter((id) => !before.includes(id));
+  return withLabels(set, [...set.labels.filter((id) => !removed.has(id)), ...added]);
 }
 
 /** Whether `value` is a valid calendar date `YYYY-MM-DD`. */
@@ -400,12 +496,16 @@ export function sameSet(a: TaskFieldSet, b: TaskFieldSet): boolean {
 
 /**
  * Writes the full set as a new `task.fields` of `task` (a writer of the workgroup), read into the store at once;
- * returns its `scope_seq`. At most 20 labels; a text of at most 1000 characters on one line.
+ * returns its `scope_seq`. More than 20 labels are `labels_too_many`, a text value of more than 1000 characters or
+ * several lines (also one the set held already) `text_invalid`, a label twice `request_invalid`.
  */
 export async function writeTaskFields(context: TasksContext, task: TaskRow, set: TaskFieldSet): Promise<number> {
   writerState(context, task.org_id, task.wg_id);
-  const badText = Object.values(set.values).some((value) => typeof value === 'string' && !oneLine(value, TEXT_MAX));
-  if (set.labels.length > LABELS_PER_TASK || new Set(set.labels).size !== set.labels.length || badText) invalid();
+  if (set.labels.length > LABELS_PER_TASK) throw new SendError('labels_too_many');
+  if (Object.values(set.values).some((value) => typeof value === 'string' && !oneLine(value, TEXT_MAX))) {
+    throw new SendError('text_invalid');
+  }
+  if (new Set(set.labels).size !== set.labels.length) invalid();
   const body = { values: set.values, labels: set.labels };
   const event = await sealWg(context, task.org_id, task.wg_id, task.task_id, TASK_FIELDS_KIND, body);
   const answer = await postEvent(context, TASK_FIELDS_KIND, event);
@@ -426,23 +526,62 @@ export type FieldsTarget = Pick<TaskRow, 'org_id' | 'wg_id' | 'task_id'>;
 
 /**
  * The known set of a task: its newest `task.fields`; the empty set when it has none – its workgroup's `task.fields`
- * list was read to the start (`pullMissing`) and holds none of it; null while unknown (not read so far, or the newest
- * one locked). The one rule of every reader of the bounded pull (the table, the grouping, `loadTaskFields`, the
+ * list (`pullMissing`) or its own (`readTaskFields`) was read to the start and holds none of it; null while unknown
+ * (not read so far, or the newest one locked). The one rule of every reader of the bounded pull (the table, the grouping, `loadTaskFields`, the
  * uniqueness check).
  */
 export function knownTaskFields(state: StoreState, row: FieldsTarget): TaskFieldSet | null {
   const found = selectTaskFields(row.wg_id, row.task_id)(state);
   if (found !== null || selectFieldsLocked(row.wg_id, row.task_id)(state)) return found;
-  return state.pages[pagesKey(fieldsList(row.org_id, row.wg_id))]?.before === null ? EMPTY_SET : null;
+  const readToStart = (list: PagedList) => state.pages[pagesKey(list)]?.before === null;
+  // the workgroup's list, or the task's own list (`readTaskFields`), read to the start without a set of it
+  return readToStart(fieldsList(row.org_id, row.wg_id)) || readToStart(taskFieldsList(row)) ? EMPTY_SET : null;
 }
 
-/** Reads the `task.fields` of `rows` whose set is not known yet (bounded, `pages` pages per workgroup). */
-export function loadTaskFields(
+/** Reads of one task's own `task.fields` running per store and task (`loadTaskFields`). */
+const ownReads = new WeakMap<object, Map<string, Promise<void>>>();
+
+/** Own reads of single tasks at a time (`loadTaskFields`). */
+const OWN_READS_AT_ONCE = 8;
+
+/**
+ * Reads the `task.fields` of `rows` whose set is not known yet: the workgroup's pages first (bounded, `pages` pages per
+ * workgroup), then each row still unknown on its own (`task=`, newest first until its newest set or the start,
+ * `readTaskFields`), 8 at a time – so a row beyond the bounded pages shows its values, never "Loading …" for good. A
+ * failed own read leaves that set unknown for the next call.
+ */
+export async function loadTaskFields(
   context: TasksContext,
   rows: readonly TitleTarget[],
   pages: number = FIELD_PAGES,
 ): Promise<void> {
-  return pullMissing(context, rows, fieldsList, (row, state) => knownTaskFields(state, row) === null, pages);
+  // unknown after the workgroup's pages were read (a list whose first page failed is left for the next call)
+  const unknown = (row: FieldsTarget, state: StoreState) =>
+    knownTaskFields(state, row) === null &&
+    !selectFieldsLocked(row.wg_id, row.task_id)(state) &&
+    state.pages[pagesKey(fieldsList(row.org_id, row.wg_id))] !== undefined;
+  await pullMissing(context, rows, fieldsList, (row, state) => knownTaskFields(state, row) === null, pages);
+  const left = rows.filter((row) => unknown(row, context.store.getState()));
+  const running = ownReads.get(context.store) ?? new Map<string, Promise<void>>();
+  ownReads.set(context.store, running);
+  const readOwn = (row: FieldsTarget): Promise<void> => {
+    const known = running.get(row.task_id);
+    if (known !== undefined) return known;
+    const read = readTaskFields(context, row).then(
+      () => undefined,
+      () => undefined,
+    );
+    running.set(row.task_id, read);
+    return read.finally(() => running.delete(row.task_id));
+  };
+  for (let start = 0; start < left.length; start += OWN_READS_AT_ONCE) {
+    await Promise.all(
+      left
+        .slice(start, start + OWN_READS_AT_ONCE)
+        .filter((row) => unknown(row, context.store.getState()))
+        .map(readOwn),
+    );
+  }
 }
 
 /** A text compared for uniqueness: trimmed, any case. */
@@ -465,17 +604,31 @@ export async function scanTopic(
 ): Promise<{ readonly rows: readonly TaskRow[]; readonly complete: boolean }> {
   const key = filterKey({ topic });
   const state = () => context.store.getState();
+  const list = (wg: string) => taskList(state().tasks, wg, key);
+  // a load of the same list that runs already (the table's, another scan's) is waited for, never counted as unread;
+  // the state is checked again after each wait (another load may have started meanwhile)
+  const generation = context.store.generation;
+  const loading = (wg: string) => context.store.generation === generation && list(wg).status === 'loading';
+  const changed = () =>
+    new Promise<void>((resolve) => {
+      const unsubscribe = context.store.subscribe(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
   let complete = true;
   for (const wg of wgs) {
-    if (taskList(state().tasks, wg, key).status !== 'ready') await loadTasks(context, wg, key);
+    while (loading(wg)) await changed();
+    if (list(wg).status !== 'ready') await loadTasks(context, wg, key);
     // every page to the end; a page that fails or brings no rows ends the reading (incomplete)
-    while (taskList(state().tasks, wg, key).nextBefore !== null) {
-      if ((await loadTasks(context, wg, key, true)).length === 0) break;
+    for (;;) {
+      while (loading(wg)) await changed();
+      if (list(wg).status !== 'ready' || list(wg).nextBefore === null) break;
+      if ((await loadTasks(context, wg, key, true)).length === 0 && !loading(wg)) break;
     }
-    const list = taskList(state().tasks, wg, key);
-    if (list.status !== 'ready' || list.nextBefore !== null) complete = false;
+    if (list(wg).status !== 'ready' || list(wg).nextBefore !== null) complete = false;
   }
-  const rows = wgs.flatMap((wg) => taskList(state().tasks, wg, key).ids.map((id) => state().tasks.tasks[id]!));
+  const rows = wgs.flatMap((wg) => list(wg).ids.map((id) => state().tasks.tasks[id]!));
   await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
   return { rows, complete };
 }

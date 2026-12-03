@@ -151,7 +151,8 @@ function LabelItem({ item }: RowProps<LabelItemProps>) {
         submit={t('ticketing.labels.save')}
         blocked={blocked}
         onSave={async (input) => {
-          await writeLabel(app.tasks, org, input, label.id);
+          // only what the user changed from the label as shown is written over its newest version
+          await writeLabel(app.tasks, org, input, { id: label.id, base: inputOf(label) });
         }}
       />
     </div>

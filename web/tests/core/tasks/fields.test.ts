@@ -47,12 +47,15 @@ import {
   type TaskFieldSet,
   uniqueText,
   valueFits,
+  mergeDefs,
+  withLabelChanges,
   withLabels,
   withValue,
   writeFieldDefs,
   writeTaskFields,
 } from '../../../src/core/tasks/fields';
 import { filterKey } from '../../../src/core/tasks/filters';
+import { loadTasks } from '../../../src/core/tasks/list';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import { T0 } from '../log/world';
 import { taskRow, type TaskWorld, taskWorld } from './world';
@@ -270,11 +273,18 @@ describe('definitions', () => {
     for (const defs of invalid) expect(() => checkDefs(defs)).toThrow('request_invalid');
   });
 
+  /** The body of the `index`th written event (opened with the org key). */
+  const writtenDefs = async (t: TaskWorld, index: number) => {
+    const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
+  };
+
   it('writes the full set of definitions of a topic as any member', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
-    await writeFieldDefs(t.context, t.org, TOPIC, [{ ...INT, name: ' Points ' }, BOOL]);
+    await writeFieldDefs(t.context, t.org, TOPIC, [], [{ ...INT, name: ' Points ' }, BOOL]);
     // the topic's newest definitions were read first (`kinds=topic.fields`, newest first)
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toBe(
       eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: NEWEST }, PAGE_MAX),
@@ -287,7 +297,7 @@ describe('definitions', () => {
     expect(JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))))).toEqual({
       fields: [INT, BOOL],
     });
-    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [{ ...INT, name: '' }]))).toBe('request_invalid');
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [], [{ ...INT, name: '' }]))).toBe('request_invalid');
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
@@ -296,19 +306,24 @@ describe('definitions', () => {
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, TEXT] })]);
-    // a type change of a stored field, or a stored field left out, is refused before anything is sent
-    expect(
-      await rejects(writeFieldDefs(t.context, t.org, TOPIC, [{ id: INT.id, name: INT.name, type: 'text' }, TEXT])),
-    ).toBe('request_invalid');
-    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT]))).toBe('request_invalid');
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // a type change of a stored field and a stored field left out change nothing of it
+    await writeFieldDefs(t.context, t.org, TOPIC, [INT, TEXT], [{ ...INT, type: 'text' }]);
+    expect(await writtenDefs(t, 0)).toEqual({ fields: [INT, TEXT] });
     // renamed, archived and with a new field: written
-    await writeFieldDefs(t.context, t.org, TOPIC, [
-      { ...INT, name: 'Story points' },
-      { ...TEXT, archived: true },
-      BOOL,
-    ]);
-    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    await writeFieldDefs(
+      t.context,
+      t.org,
+      TOPIC,
+      [INT, TEXT],
+      [{ ...INT, name: 'Story points' }, { ...TEXT, archived: true }, BOOL],
+    );
+    expect(await writtenDefs(t, 1)).toEqual({
+      fields: [{ ...INT, name: 'Story points' }, { ...TEXT, archived: true }, BOOL],
+    });
+    // a property taken away by the user (the range) is taken away
+    const { max: _max, ...open } = INT;
+    await writeFieldDefs(t.context, t.org, TOPIC, [INT, TEXT], [open, TEXT]);
+    expect(await writtenDefs(t, 2)).toEqual({ fields: [open, TEXT] });
   });
 
   it('keeps every stored option of a field (an option is archived, never removed)', async () => {
@@ -317,17 +332,16 @@ describe('definitions', () => {
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [SINGLE] })]);
     const without = SINGLE.options!.filter((option) => option.id !== 'm');
-    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [{ ...SINGLE, options: without }]))).toBe(
-      'request_invalid',
-    );
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    await writeFieldDefs(t.context, t.org, TOPIC, [SINGLE], [{ ...SINGLE, options: without }]);
+    expect(await writtenDefs(t, 0)).toEqual({ fields: [SINGLE] });
     // an archived, a renamed and a new option: written
     const kept = SINGLE.options!.map((option) => (option.id === 'm' ? { ...option, archived: true } : option));
-    await writeFieldDefs(t.context, t.org, TOPIC, [{ ...SINGLE, options: [...kept, { id: 'l', label: 'Large' }] }]);
-    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    const draft = { ...SINGLE, options: [...kept, { id: 'l', label: 'Large' }] };
+    await writeFieldDefs(t.context, t.org, TOPIC, [SINGLE], [draft]);
+    expect(await writtenDefs(t, 1)).toEqual({ fields: [draft] });
   });
 
-  it("builds on the topic's newest definitions read from the hub, never on the bounded pull", async () => {
+  it("applies only the user's change to the topic's newest definitions read from the hub", async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
     // the store holds an older version; the hub's newest one (a second page) added TEXT
@@ -342,18 +356,68 @@ describe('definitions', () => {
       putEvents(t.store, t.org, [entry(t, t.org, 7, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, TEXT] })]);
       return { events: [{ scope_seq: 7, received_at: null, event: { header: { ref: TOPIC } } }], next_before: 3 };
     });
-    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT, BOOL]))).toBe('request_invalid');
+    // the dialog started from INT alone and added BOOL: TEXT, added meanwhile, stays
+    await writeFieldDefs(t.context, t.org, TOPIC, [INT], [INT, BOOL]);
     expect(targets).toEqual([
       eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: NEWEST }, PAGE_MAX),
       eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: 8 }, PAGE_MAX),
     ]);
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(await writtenDefs(t, 0)).toEqual({ fields: [INT, TEXT, BOOL] });
     // a failed read refuses: nothing is written over definitions it does not know
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
       throw new HubError('unavailable', 503);
     });
-    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT, TEXT, BOOL]))).toBe('unavailable');
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT], [INT, TEXT, BOOL]))).toBe('unavailable');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('keeps a change someone else saved meanwhile, by field and option ID', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    // the user's dialog started from INT and SINGLE; meanwhile someone renamed INT and the option "s" and added "xs"
+    const theirs: FieldDef[] = [
+      { ...INT, name: 'Effort' },
+      {
+        ...SINGLE,
+        options: [{ id: 's', label: 'Small' }, ...SINGLE.options!.slice(1), { id: 'xs', label: 'XS' }],
+      },
+    ];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      putEvents(t.store, t.org, [entry(t, t.org, 5, { kind: 'topic.fields', ref: TOPIC }, { fields: theirs })]);
+      return { events: [{ scope_seq: 5, received_at: null, event: { header: { ref: TOPIC } } }], next_before: null };
+    });
+    // the user changed the range of INT, archived the option "m" and added the option "l"
+    const mine: FieldDef[] = [
+      { ...INT, max: 20 },
+      {
+        ...SINGLE,
+        options: [
+          ...SINGLE.options!.map((option) => (option.id === 'm' ? { ...option, archived: true } : option)),
+          { id: 'l', label: 'L' },
+        ],
+      },
+    ];
+    await writeFieldDefs(t.context, t.org, TOPIC, [INT, SINGLE], mine);
+    expect(await writtenDefs(t, 0)).toEqual({
+      fields: [
+        { ...INT, name: 'Effort', max: 20 },
+        {
+          ...SINGLE,
+          options: [
+            { id: 's', label: 'Small' },
+            { id: 'm', label: 'M', archived: true },
+            { id: 'xl', label: 'XL', archived: true },
+            { id: 'xs', label: 'XS' },
+            { id: 'l', label: 'L' },
+          ],
+        },
+      ],
+    });
+    // a field the user did not touch is written as the newest version has it
+    expect(mergeDefs(theirs, [INT, SINGLE], [INT, SINGLE])).toEqual(theirs);
+    // a dialog that knew the field without options (another type) changes no option of it
+    const plain: FieldDef = { id: SINGLE.id, name: 'Size', type: 'text' };
+    expect(mergeDefs([SINGLE], [plain], [{ ...plain, name: 'Sizes' }])).toEqual([{ ...SINGLE, name: 'Sizes' }]);
   });
 
   it('says the hub does not support it yet when the hub refuses the kind', async () => {
@@ -362,7 +426,7 @@ describe('definitions', () => {
     t.client.on('POST /v1/events', () => {
       throw new HubError('kind_not_allowed', 403);
     });
-    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT]))).toBe('ticketing_unsupported');
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [], [INT]))).toBe('ticketing_unsupported');
     const u = await taskWorld();
     u.client.on('POST /v1/events', () => {
       throw new HubError('kind_not_allowed', 403);
@@ -540,13 +604,15 @@ describe('writeTaskFields', () => {
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 1 }] }));
     expect(await writeTaskFields(t.context, task, { values: {}, labels })).toBe(1);
     expect(await rejects(writeTaskFields(t.context, row(t, { wg_id: 'unknown' }), EMPTY_SET))).toBe('forbidden');
-    const invalid: TaskFieldSet[] = [
-      { values: {}, labels: [...labels, 'one more'] },
-      { values: {}, labels: ['l1', 'l1'] },
-      { values: { a: '' }, labels: [] },
-      { values: { a: 'x'.repeat(1001) }, labels: [] },
+    // each refusal names its cause
+    const invalid: [TaskFieldSet, string][] = [
+      [{ values: {}, labels: [...labels, 'one more'] }, 'labels_too_many'],
+      [{ values: {}, labels: ['l1', 'l1'] }, 'request_invalid'],
+      [{ values: { a: '' }, labels: [] }, 'text_invalid'],
+      [{ values: { a: 'x'.repeat(1001) }, labels: [] }, 'text_invalid'],
+      [{ values: { a: 'two\nlines' }, labels: [] }, 'text_invalid'],
     ];
-    for (const set of invalid) expect(await rejects(writeTaskFields(t.context, task, set))).toBe('request_invalid');
+    for (const [set, code] of invalid) expect(await rejects(writeTaskFields(t.context, task, set))).toBe(code);
     for (const bad of [
       'x',
       { results: 'x' },
@@ -616,6 +682,50 @@ describe('reading the set of a task before an edit', () => {
     expect(await opened(t, 0)).toEqual({ values: {}, labels: ['l1'] });
   });
 
+  it('runs the edits of one task one at a time, each on a fresh read, and applies only label changes', async () => {
+    const t = await taskWorld();
+    const task = row(t, { task_id: T1 });
+    const order: string[] = [];
+    let seq = 10;
+    // the hub's newest set of T1 (what an own read finds; the test reader only records, so the store gets it here)
+    const hubHolds = (set: unknown) => {
+      seq += 1;
+      putEvents(t.store, t.wg, [entry(t, t.wg, seq, { kind: 'task.fields', task: T1 }, set)]);
+    };
+    hubHolds({ values: { a: 1 }, labels: ['l1'] });
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        order.push('read');
+        return { events: [{ scope_seq: seq, received_at: null, event: { header: { id: 'x' } } }], next_before: 1 };
+      })
+      .on('POST /v1/events', async (body) => {
+        order.push('write');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const event = (body as { events: { event: unknown }[] }).events[0]!.event;
+        const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+        hubHolds(JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig)))));
+        return { results: [{ id: 'x', scope_id: t.wg, scope_seq: seq }] };
+      });
+    // two quick edits: a value and a label; the second reads after the first was written
+    const first = editTaskFields(t.context, task, (set) => withValue(set, 'a', 2));
+    const second = editTaskFields(t.context, task, (set) => withLabelChanges(set, ['l1'], ['l1', 'l2']));
+    await Promise.all([first, second]);
+    expect(order).toEqual(['read', 'write', 'read', 'write']);
+    expect(await opened(t, 1)).toEqual({ values: { a: 2 }, labels: ['l1', 'l2'] });
+    // someone else added l3 meanwhile: removing l1 in a picker that started from [l1, l2] keeps l3
+    hubHolds({ values: { a: 2 }, labels: ['l1', 'l2', 'l3'] });
+    await editTaskFields(t.context, task, (set) => withLabelChanges(set, ['l1', 'l2'], ['l2']));
+    expect(await opened(t, 2)).toEqual({ values: { a: 2 }, labels: ['l2', 'l3'] });
+    // a failed edit does not stop the next one
+    const failing = editTaskFields(t.context, task, () => {
+      throw new Error('boom');
+    });
+    const next = editTaskFields(t.context, task, (set) => withValue(set, 'a', 3));
+    await expect(failing).rejects.toThrow('boom');
+    await next;
+    expect(await opened(t, 3)).toEqual({ values: { a: 3 }, labels: ['l2', 'l3'] });
+  });
+
   it('writes nothing over unknown values: a failed read, a locked newest set, no right', async () => {
     const t = await taskWorld();
     const task = row(t, { task_id: T1 });
@@ -649,8 +759,14 @@ describe('loadTaskFields', () => {
     const t = await taskWorld();
     expect(fieldsList(t.org, t.wg)).toEqual({ org: t.org, scope: t.wg, query: { kinds: ['task.fields'] } });
     const targets: string[] = [];
+    const own: string[] = [];
     let before = 100;
     t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      // the own read of a task still unknown after the bounded pages fails here: it stays unknown
+      if (target.includes('task=')) {
+        own.push(target);
+        throw new HubError('unavailable', 503);
+      }
       targets.push(target);
       before -= 1;
       return { events: [], next_before: before };
@@ -660,6 +776,8 @@ describe('loadTaskFields', () => {
     await loadTaskFields(t.context, rows);
     expect(targets).toHaveLength(10);
     expect(targets[0]).toBe(eventsTarget(t.wg, { kinds: ['task.fields'] }, { before: NEWEST }, PAGE_MAX));
+    expect(own).toEqual([eventsTarget(t.wg, { kinds: ['task.fields'], task: 't2' }, { before: NEWEST }, PAGE_MAX)]);
+    expect(knownTaskFields(t.store.getState(), rows[1]!)).toBeNull();
     targets.length = 0;
     await loadTaskFields(t.context, rows, 2);
     expect(targets).toEqual([
@@ -700,6 +818,49 @@ describe('loadTaskFields', () => {
     // nothing is read again
     await loadTaskFields(t.context, [plain, sealed]);
     expect(pages).toBe(2);
+  });
+
+  it('reads each row still unknown after the bounded pages on its own, 8 at a time, never twice at once', async () => {
+    const t = await taskWorld();
+    const rows = Array.from({ length: 10 }, (_, index) => row(t, { task_id: `t${index}` }));
+    let running = 0;
+    let most = 0;
+    const own: string[] = [];
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, async (_body, target) => {
+      // the workgroup's pages go on beyond the bound
+      if (!target.includes('task=')) return { events: [], next_before: 5 };
+      own.push(target);
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      const task = new URLSearchParams(target.split('?')[1]).get('task')!;
+      // t0 holds a set (the test reader only records: the store gets it here); the others have none
+      if (task === 't0') {
+        putEvents(t.store, t.wg, [entry(t, t.wg, 3, { kind: 'task.fields', task }, { values: {}, labels: ['l1'] })]);
+        return { events: [{ scope_seq: 3, received_at: null, event: { header: { id: 'x' } } }], next_before: 2 };
+      }
+      return { events: [], next_before: null };
+    });
+    await Promise.all([loadTaskFields(t.context, rows, 1), loadTaskFields(t.context, rows, 1)]);
+    // every row once, at most 8 at a time, although two calls asked for them
+    expect(own).toHaveLength(10);
+    expect(most).toBe(8);
+    const state = t.store.getState();
+    expect(knownTaskFields(state, rows[0]!)).toEqual({ values: {}, labels: ['l1'] });
+    for (const item of rows.slice(1)) expect(knownTaskFields(state, item)).toBe(EMPTY_SET);
+    // known now: nothing is read on its own again
+    await loadTaskFields(t.context, rows, 1);
+    expect(own).toHaveLength(10);
+  });
+
+  it('reads no row on its own while the workgroup list could not be read', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await loadTaskFields(t.context, [row(t, { task_id: 't1' })]);
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
   });
 });
 
@@ -774,6 +935,39 @@ describe('findHolders', () => {
     ]);
     expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: ['t150'], complete: true });
     expect(count).toBe(150);
+  });
+
+  it('waits for a load of the same list that runs already instead of counting the list as unread', async () => {
+    const t = await taskWorld();
+    const key = filterKey({ topic: TOPIC });
+    const pending: (() => void)[] = [];
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        // the first page answers late; the second at once
+        const answer = target.includes('before=')
+          ? page([row(t, { task_id: 't2', topic_id: TOPIC })], null)
+          : page([row(t, { task_id: 't1', topic_id: TOPIC })], 'c1');
+        return target.includes('before=') ? answer : new Promise((resolve) => pending.push(() => resolve(answer)));
+      })
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { ref: 'X' }, labels: [] }),
+    ]);
+    // the table's own load of the topic list runs when the check starts
+    const running = loadTasks(t.context, t.wg, key);
+    expect(taskList(t.store.getState().tasks, t.wg, key).status).toBe('loading');
+    // two checks at once: the second waits for the next page the first one reads
+    const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'x', task: null };
+    const found = [findHolders(t.context, query), findHolders(t.context, query)];
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    pending.forEach((answer) => answer());
+    await running;
+    expect(await Promise.all(found)).toEqual([
+      { tasks: ['t2'], complete: true },
+      { tasks: ['t2'], complete: true },
+    ]);
+    // the first page was asked for once only (the running load), the second once by the first check
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2);
   });
 
   it('names the tasks "not unique" over every task of the topic, per unique field', async () => {

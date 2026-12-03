@@ -6,7 +6,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { openEvent } from '../../src/core/crypto/event';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { createI18n } from '../../src/core/i18n';
+import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
@@ -251,12 +255,18 @@ describe('task dashboard', () => {
         ]),
       ),
     );
-    // saved again: both are kept
+    // saved again: both organizations and both workgroups are in the written view
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 50 }] }));
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+    expect(body.name).toBe('Copy');
+    expect([...body.filters.orgs].sort()).toEqual([t.org, beta.org].sort());
+    expect([...body.filters.workgroups].sort()).toEqual([t.wg, beta.defaultWg].sort());
     // one workgroup chosen again: the choice of several is gone
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));

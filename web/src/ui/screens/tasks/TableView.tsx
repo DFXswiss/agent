@@ -33,7 +33,7 @@ import {
   editTaskFields,
   inputValue,
   loadTaskFields,
-  withLabels,
+  withLabelChanges,
   withValue,
 } from '../../../core/tasks/fields';
 import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
@@ -87,7 +87,16 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
-import { FieldInput, type RawValue, rawOf, useNotUnique, valueError, valueHints, valueText } from './fieldkit';
+import {
+  FieldInput,
+  FieldLabel,
+  type RawValue,
+  rawOf,
+  useNotUnique,
+  valueError,
+  valueHints,
+  valueText,
+} from './fieldkit';
 import { useDirectories } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { scanPages, useSearchScan } from './scan';
@@ -633,7 +642,9 @@ function CellEditor({
         }
         await editTaskFields(app.tasks, row, (set) => withValue(set, field.id, next));
       } else if (column === 'labels') {
-        await editTaskFields(app.tasks, row, (set) => withLabels(set, raw as readonly string[]));
+        // only the user's additions and removals, applied to the task's fresh set: a label set meanwhile stays
+        const [before, after] = [initial, raw] as (readonly string[])[];
+        await editTaskFields(app.tasks, row, (set) => withLabelChanges(set, before!, after!));
       } else if (column === 'title' || column === 'github_repo') {
         // the task's own current sealed fields are read first (`editMeta`): the others are kept, never assumed empty
         const text = raw as string;
@@ -736,9 +747,12 @@ function CellEditor({
       }}
       data-testid="table.edit"
     >
-      <label htmlFor={id} className="sr-only">
-        {t('ticketing.table.edit-cell')}
-      </label>
+      {/* the label picker names its own group */}
+      {column !== 'labels' && (
+        <FieldLabel multi={field?.type === 'multi'} id={id} className="sr-only">
+          {t('ticketing.table.edit-cell')}
+        </FieldLabel>
+      )}
       {input}
       <div className="flex gap-1">
         <button type="submit" className={SMALL} disabled={busy} data-testid="table.edit.save">
@@ -823,7 +837,8 @@ export function TableView(props: TableViewProps) {
   useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
   const columnsKey = shownColumns(config, fields).join(',');
   const columns = useMemo(() => (columnsKey === '' ? [] : columnsKey.split(',')), [columnsKey]);
-  // the sealed values of every merged row: titles and task.meta, task.fields (bounded per workgroup)
+  // the sealed values of every merged row: titles and task.meta, task.fields (bounded pages per workgroup, then each
+  // row still unknown on its own, `loadTaskFields`)
   useEffect(() => {
     if (view.merged.length === 0) return;
     void titles(app.tasks, view.merged);

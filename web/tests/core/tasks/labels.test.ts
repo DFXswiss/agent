@@ -102,7 +102,8 @@ describe('labels', () => {
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     const id = await writeLabel(t.context, t.org, { name: ' Bug ', color: null, archived: false });
     expect(await opened(t, 0)).toEqual({ name: 'Bug' });
-    expect(await writeLabel(t.context, t.org, { name: 'Bug', color: 'blue', archived: true }, id)).toBe(id);
+    const base = { name: 'Bug', color: null, archived: false };
+    expect(await writeLabel(t.context, t.org, { name: 'Bug', color: 'blue', archived: true }, { id, base })).toBe(id);
     expect(await opened(t, 1)).toEqual({ name: 'Bug', color: 'blue', archived: true });
     const header = (t.client.of('POST /v1/events')[1]!.body as { events: { event: { header: { ref: string } } }[] })
       .events[0]!.event.header;
@@ -126,7 +127,12 @@ describe('labels', () => {
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.org, [entry(t, 1, A, { name: 'Bug' }), entry(t, 2, B, { name: 'Old', archived: true })]);
     const write = (name: string, id?: string) =>
-      writeLabel(t.context, t.org, { name, color: null, archived: false }, id);
+      writeLabel(
+        t.context,
+        t.org,
+        { name, color: null, archived: false },
+        id === undefined ? undefined : { id, base: { name: 'Before', color: null, archived: false } },
+      );
     expect(await rejects(() => write(' bug '))).toBe('duplicate');
     expect(await rejects(() => write('OLD'))).toBe('duplicate');
     expect(await rejects(() => write('Bug', B))).toBe('duplicate');
@@ -147,13 +153,32 @@ describe('labels', () => {
       putEvents(t.store, t.org, [entry(t, 5, B, { name: 'Docs' })]);
       return { events: [{ scope_seq: 5, received_at: null, event: { header: { ref: A } } }], next_before: null };
     });
-    expect(await rejects(() => writeLabel(t.context, t.org, { name: 'docs', color: null, archived: false }, A))).toBe(
-      'duplicate',
-    );
+    const change = { id: A, base: { name: 'Bug', color: null, archived: false } };
+    expect(
+      await rejects(() => writeLabel(t.context, t.org, { name: 'docs', color: null, archived: false }, change)),
+    ).toBe('duplicate');
     putEvents(t.store, t.org, [{ ...entry(t, 6, A, null), status: 'locked', code: 'key_missing', body: null }]);
-    expect(await rejects(() => writeLabel(t.context, t.org, { name: 'Bugs', color: null, archived: false }, A))).toBe(
-      'label_locked',
-    );
+    expect(
+      await rejects(() => writeLabel(t.context, t.org, { name: 'Bugs', color: null, archived: false }, change)),
+    ).toBe('label_locked');
     expect(t.client.of('POST /v1/events')).toEqual([]);
+  });
+
+  it("applies only the user's change over the label's newest version: a change saved meanwhile stays", async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    // the form started from "Bug" without a color; meanwhile someone colored it red and renamed it "Bugs"
+    putEvents(t.store, t.org, [entry(t, 1, A, { name: 'Bug' })]);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      putEvents(t.store, t.org, [entry(t, 5, A, { name: 'Bugs', color: 'red' })]);
+      return { events: [{ scope_seq: 5, received_at: null, event: { header: { ref: A } } }], next_before: null };
+    });
+    const base = { name: 'Bug', color: null, archived: false };
+    // the user archived it only: the newer name and color stay
+    await writeLabel(t.context, t.org, { ...base, archived: true }, { id: A, base });
+    expect(await opened(t, 0)).toEqual({ name: 'Bugs', color: 'red', archived: true });
+    // the user renamed it and chose a color: those win
+    await writeLabel(t.context, t.org, { name: 'Defect', color: 'blue', archived: false }, { id: A, base });
+    expect(await opened(t, 1)).toEqual({ name: 'Defect', color: 'blue' });
   });
 });

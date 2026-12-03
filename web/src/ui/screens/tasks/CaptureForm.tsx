@@ -19,11 +19,11 @@ import {
 } from '../../../core/tasks/fields';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { readableWorkgroups } from '../../../core/tasks/overview';
-import { sendErrorCode } from '../../../core/tasks/send';
+import { SendError, sendErrorCode } from '../../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { FieldInput, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
+import { FieldInput, FieldLabel, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
 import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { EMPTY_VALUES, INPUT, TicketForm, type TicketValues } from './TicketForm';
@@ -88,7 +88,9 @@ export function CaptureForm({
       // a unique text another task of the topic holds is refused before the task is captured
       for (const def of fields) {
         const value = set.values[def.id];
-        if (def.unique !== true || typeof value !== 'string' || state === null || userId === null) continue;
+        if (def.unique !== true || typeof value !== 'string') continue;
+        // the workgroups to check are unknown (no usable log of the org): refused, never captured unchecked
+        if (state === null || userId === null) throw new SendError('unique_unchecked');
         const wgsOfOrg = readableWorkgroups(state, userId);
         await checkUnique(app.tasks, { wgs: wgsOfOrg, topic: values.topic, field: def.id, value, task: null });
       }
@@ -210,9 +212,9 @@ export function CaptureForm({
           <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>
           {fields.map((def) => (
             <div key={def.id} className="flex flex-col gap-1" data-testid="tickets.capture.field" data-field={def.id}>
-              <label htmlFor={`${wgId}-${def.id}`} className="text-sm">
+              <FieldLabel multi={def.type === 'multi'} id={`${wgId}-${def.id}`} className="text-sm">
                 {def.name}
-              </label>
+              </FieldLabel>
               <FieldInput
                 def={def}
                 value={custom[def.id] ?? rawOf(def, undefined)}
@@ -259,15 +261,22 @@ export function CaptureForm({
           disabled={busy || values.title.trim() === ''}
           data-testid="tickets.capture.submit"
         >
-          {t('tickets.capture.submit')}
+          {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
         </button>
         <button
           type="button"
           className="min-h-11 rounded border border-gray-300 px-4"
           disabled={busy}
           onClick={() => {
-            // a task captured already stays captured (without the values that failed): it is shown as done
-            if (captured !== null) setDone(captured.task_id);
+            // a task captured already stays captured (without the values that failed): it is shown as done, and the
+            // form starts empty next time (its input belongs to that task)
+            if (captured !== null) {
+              setDone(captured.task_id);
+              setValues(EMPTY_VALUES);
+              setCustom({});
+              setLabels([]);
+              setCode(null);
+            }
             setCaptured(null);
             setLater(null);
             setOpen(false);

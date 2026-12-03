@@ -86,6 +86,45 @@ describe('the links of a task', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${THIRD}`));
   });
 
+  it('reads at most 8 linked tasks at a time and shows a running removal, with every Remove waiting', async () => {
+    const { t, own } = await world();
+    const others = Array.from(
+      { length: 20 },
+      (_, index) => `0190f000-0000-7000-8000-0000000005${String(index).padStart(2, '0')}`,
+    );
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
+      links: others.map((other, index) => link(`k${index}`, TASK, other, 'relates', 'out', index)),
+    }));
+    let running = 0;
+    let most = 0;
+    for (const other of others) {
+      t.client.on(`GET /v1/tasks/${other}`, async () => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running -= 1;
+        throw new HubError('not_found', 404);
+      });
+    }
+    let release: () => void = () => undefined;
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/k19`, () => new Promise((resolve) => (release = () => resolve({}))));
+    show(t, own);
+    await waitFor(() => expect(items()).toHaveLength(20));
+    await waitFor(() => expect(others.every((other) => t.client.of(`GET /v1/tasks/${other}`).length === 1)).toBe(true));
+    expect(most).toBe(8);
+    // the newest link (k19) is first: while it is removed its button says so and no Remove can be clicked
+    const removes = () => screen.getAllByTestId('task.links.remove');
+    fireEvent.click(removes()[0]!);
+    await waitFor(() => expect(removes()[0]).toHaveTextContent('Removing …'));
+    expect(removes()[0]).toHaveAttribute('aria-busy', 'true');
+    expect(removes().every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+    fireEvent.click(removes()[1]!);
+    expect(t.client.of(`DELETE /v1/tasks/${TASK}/links/k18`)).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(removes()[0]).toHaveTextContent('Remove'));
+    expect(removes().some((button) => (button as HTMLButtonElement).disabled)).toBe(false);
+  });
+
   it('adds a link to a task picked by number or title, retrying the same link', async () => {
     const { t, own } = await world();
     let links: unknown[] = [];
