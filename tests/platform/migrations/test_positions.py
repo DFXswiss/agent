@@ -25,10 +25,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = (ROOT / "src" / "agent_hub", ROOT / "src" / "agent_runner")
 NAME = r"(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])"
-TABLE_STATEMENT = (
-    rf"(?:^|[;(]|\b(?:UNION|EXCEPT|INTERSECT)(?:\s+ALL)?)\s*TABLE\s+{NAME}\s*"
-    r"(?:$|[;)]|\b(?:ORDER|LIMIT|OFFSET|FETCH|UNION|EXCEPT|INTERSECT)\b)"
-)
+TABLE_END = r"\s*(?:$|[;)]|\b(?:ORDER|LIMIT|OFFSET|FETCH|UNION|EXCEPT|INTERSECT)\b)"
+"""What may follow `TABLE <name>` in the statement."""
+TABLE_STATEMENT = rf"(?:^|[;(]|\b(?:UNION|EXCEPT|INTERSECT)(?:\s+ALL)?)\s*TABLE\s+{NAME}{TABLE_END}"
 KEYWORD_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|COPY|WITH|TABLE|RETURNING)\b")
 SQL_RE = re.compile(
     rf"\bSELECT\b[\s\S]*?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+{NAME}\s+SET\b|\bDELETE\s+FROM\b|\bRETURNING\b"
@@ -40,7 +39,7 @@ several strings) or the shape of a statement in any case anywhere in it (`select
 <name> set`, `delete from`, `returning`, `copy ... from stdin`, `table <name>`); prose is no SQL."""
 INSERT_RE = re.compile(
     rf"\bINSERT\s+INTO\s+{NAME}(?:\s+AS\s+\w+(?!\w))?\s*"
-    rf"(?=(?:VALUES|SELECT|WITH|OVERRIDING)\b|TABLE\s+{NAME}\s*(?:$|[;)])|\(\s*(?:SELECT|WITH|VALUES|TABLE)\b|$|\{{\}}|--)",
+    rf"(?=(?:VALUES|SELECT|WITH|OVERRIDING)\b|TABLE\s+{NAME}{TABLE_END}|\(\s*(?:SELECT|WITH|VALUES|TABLE)\b|$|\{{\}}|--)",
     re.IGNORECASE,
 )
 """An `INSERT INTO <table> [AS <alias>]` whose values follow the table directly (`VALUES`, a query, also in
@@ -198,6 +197,7 @@ def test_every_allowed_select_star_is_still_there_and_examined() -> None:
         ("INSERT INTO hub.t", True),  # its values come in another string
         ("INSERT INTO hub.t AS o ", True),
         ("INSERT INTO {} {}", True),  # the second value may be the values
+        ("INSERT INTO hub.t TABLE hub.s ORDER BY a", True),
         ("INSERT INTO hub.t\n  -- the rows\n  VALUES (1)", True),
         ("INSERT INTO hub.t OVERRIDING SYSTEM VALUE VALUES (1)", True),
         ("INSERT INTO hub.t TABLE hub.s", True),
