@@ -9,7 +9,8 @@
 // - Jobs, the newest state of each: a work VM waits from its request (`requested_at` of its state, before any wait in
 //   the capacity queue; from an older runner the earliest `started_at`) to its `created` event; the first job of that
 //   VM waited for it (requested at = its start minus the wait), later jobs found it ready. Run time `duration_ms`;
-//   while it runs, the time since its start. `lost`: the VM was released while the job ran. A job of a dedicated Mac has no work VM size.
+//   while it runs, the time since its start. `lost`: the VM was released while the job ran. A job of a dedicated Mac
+//   has no work VM size.
 // - Summary: counts per result, summed waiting and run times, and the capacity reserved over time - cores and GiB of
 //   memory times the time each VM was up after it was ready (a test VM while its run ran, a work VM from each
 //   `created` event to its stop or end, or now) in core-hours and GiB-hours. A reservation is never use.

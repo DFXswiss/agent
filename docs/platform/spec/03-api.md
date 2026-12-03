@@ -212,8 +212,9 @@ activity, then task ID, with its own cursor. `order=tokens|value|core_time|memor
 §4, §7) puts the largest consumption figure first, then the task ID; every row then carries `consumption {tokens,
 value, core_time, memory_peak, runtime, equivalent}` (integers: tokens, comparison value in micro-USD, CPU core
 milliseconds, memory peak in bytes, session runtime in ms, USD equivalent at market prices in micro-USD; CPU and
-memory null when never measured, ordered after every measured one) and the cursor the figure. Both routes take `overview=working|waiting|no_agent`: the open tasks of
-one of the start page's three groups, read from the task's attention record (`agent_hub.attention.derive.OVERVIEW`:
+memory null when never measured, ordered after every measured one) and the cursor the figure.
+Both routes take `overview=working|waiting|no_agent`: the open tasks of one of the start page's three groups, read
+from the task's attention record (`agent_hub.attention.derive.OVERVIEW`:
 `working`; `needs_decision`; `blocked` and `done` except `done/closed`); the counts answer `by_overview {working,
 waiting,no_agent}` (ignoring the `overview` filter). A captured task nobody started has the record `done/unstarted` (HOT-53; before: `done/idle`, re-derived by
 `attention.recheck`) and counts as `no_agent`. Both also take `situation=answer|person|merge|decision|stuck|result|todo|working` (HOT-53, as for

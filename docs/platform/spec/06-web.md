@@ -797,8 +797,9 @@ the task keeps working.
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
 - **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
-  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money charged), the CPU core time, the memory peak
-  and the runtime of its sessions, "not measured" for what was never measured - as a link to the tab Consumption
+  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
+  charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
+  measured - as a link to the tab Consumption
   (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
   `forbidden` or `not_found`, any other failure an alert with "Reload").
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
@@ -820,28 +821,29 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
 - **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
   section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
   resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) with its amount, a quantity without a
-  price named "without a price – not in the total", the VM time held and "network egress: not recorded"; then AI tokens (input, output, cache read, cache write; thinking) in requests; the
-  comparison value with its bases ("provider price", "list price", "subscription equivalent") named as a comparison
-  value, not charged; the real charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the
-  last two from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until
-  they are read, never 0 -, `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never
-  was; the time of the last measurement. The measured CPU and memory are never shown in money (the equivalent prices
-  the reservation). Test runs and work VM jobs (ADR-477
+  price named "without a price – not in the total", the VM time held and "network egress: not recorded"; then AI
+  tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
+  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged; the real
+  charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the last two from their sealed
+  `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
+  `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
+  peak, GiB-hours), each "not measured" when it never was; the time of the last measurement. The measured CPU and
+  memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
   section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
   tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
-  the summed run time, and the reserved capacity in core-hours and GiB-hours, named a reservation, not use, with
-  "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
-  events are known, never 0. The tab reads at most ten pages of these events (`consumption.machines-cut`): when older
-  ones remain, a line says that these figures miss them.
+  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
+  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
+  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
+  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. A count names its
+  noun first ("requests: 4", "test VMs: 1"), so one reads right as well.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
-- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a
-  session by its creation, a work VM by its newest measurement, a test run and a job by its request, the key breaking a
-  tie): role (main
-  session or subagent and its level), model, state, runtime, USD equivalent, tokens, comparison value, charges, CPU and memory per
-  session; measured runtime, CPU and memory per work VM; per test run and per job requested at, waiting, run time,
-  result and reserved size (cores, memory; "dedicated Mac" for a job of a Mac). When the hub cut the list (1000 rows) a line says so; the
-  summary covers all.
+- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
+  newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
+  the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
+  tokens, comparison value, charges, CPU and memory per session; measured runtime, CPU and memory per work VM; per
+  test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
+  job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
 
 The tab "Costs" stays the page of the charges (per session the token and runtime charges, per person).
 

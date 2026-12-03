@@ -58,7 +58,7 @@ describe('the tab Consumption', () => {
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
     const t = await consumptionTab(() => consumptionBody(TASK));
     expect(await screen.findByTestId('consumption.tokens')).toHaveTextContent(
-      '6,500 (1,000 input, 200 output, 5,000 cache read, 300 cache write; 50 thinking) in 4 requests',
+      '6,500 (1,000 input, 200 output, 5,000 cache read, 300 cache write; 50 thinking) · requests: 4',
     );
     expect(screen.getByTestId('consumption.value')).toHaveTextContent(
       '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
@@ -66,9 +66,9 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.charged')).toHaveTextContent('$0.45');
     // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
-      '$2.56 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved: 2' +
-        ' vCPU-hours, $0.05 · memory reserved: 4 GiB-hours, $0.01 · disk reserved: 0.0137 GiB-months without a price' +
-        ' – not in the total · VM time held: 1 h · network egress: not recorded',
+      '$2.56 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved in' +
+        ' vCPU-hours: 2, $0.05 · memory reserved in GiB-hours: 4, $0.01 · disk reserved in GiB-months: 0.0137' +
+        ' without a price – not in the total · VM time held: 1 h · network egress: not recorded',
     );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
@@ -78,8 +78,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.memory')).toHaveTextContent('mean 2.0 KiB · peak 4.0 KiB · 0.25 GiB-hours');
     expect(screen.getByTestId('consumption.measured-at')).not.toHaveTextContent('no measurement yet');
     expect(screen.getAllByTestId('consumption.model').map((node) => node.textContent)).toEqual([
-      '6,500 tokens in 4 requests · comparison value $2.00',
-      '6,500 tokens in 4 requests · comparison value $0.50',
+      'tokens 6,500 · requests 4 · comparison value $2.00',
+      'tokens 6,500 · requests 4 · comparison value $0.50',
     ]);
     expect(screen.getByText('Model not reported')).toBeVisible();
     const sessions = screen.getAllByTestId('consumption.session');
@@ -87,7 +87,7 @@ describe('the tab Consumption', () => {
     expect(sessions[0]).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
     expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
     expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
-    expect(sessions[1]).toHaveTextContent('USD equivalent $2.06 · 6,500 tokens');
+    expect(sessions[1]).toHaveTextContent('USD equivalent $2.06 · tokens 6,500');
     expect(sessions[1]).toHaveTextContent('charged $0.45 · CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
@@ -214,7 +214,7 @@ describe('the tab Consumption', () => {
     );
     // reserved: 4 cores and 8 GiB while the test ran and while the work VM is up (18 min); measured use apart
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      '1.21 core-hours · 2.42 GiB-hours reserved – a reservation, not use; use inside 1 test VMs and 1 work VMs not measured',
+      '1.21 core-hours · 2.42 GiB-hours reserved – a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
     );
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time');
     expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('Test run tr-000000000001 · requested');
@@ -426,7 +426,7 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.value')).toHaveTextContent('–');
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
       '0,05 $ – ein Vergleichswert zu Marktpreisen, kein ausgegebenes Geld (davon 0,00 $ KI-Token) · reservierte' +
-        ' vCPUs: 2 vCPU-Stunden, 0,05 $ · dedizierte Macs: 1 Stunden ohne Preis – nicht in der Summe',
+        ' vCPUs in vCPU-Stunden: 2, 0,05 $ · dedizierte Macs in Stunden: 1 ohne Preis – nicht in der Summe',
     );
     expect(screen.queryByTestId('consumption.models')).toBeNull();
     expect(screen.getByTestId('consumption.truncated')).toBeVisible();
@@ -479,7 +479,7 @@ describe('a task list row ordered by consumption', () => {
     mount(t, [{ path: '/', element: <TaskItem item={item(figures)} /> }], '/');
     await waitFor(() =>
       expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        'USD equivalent $2.56 · 6,500 tokens · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
+        'USD equivalent $2.56 · tokens 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
           ' KiB · runtime 1 h 20 min',
       ),
     );

@@ -1,9 +1,9 @@
 // What a task has consumed (ADR-477, 06-web.md section 5.2c; `GET /v1/tasks/{task}/consumption`): the summary over all
 // its sessions (main sessions and subagents at every depth) and their work VMs - AI requests and tokens, per model; the
 // real charges beside the comparison value of the usage counters (never money spent); the runtime; the CPU as core
-// time, mean and peak; the memory as mean, peak and GiB-hours, null when never measured - and the breakdown, one row per
-// session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are never
-// priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
+// time, mean and peak; the memory as mean, peak and GiB-hours, null when never measured - and the breakdown, one row
+// per session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are
+// never priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
 // capacity, a comparison value never shown as money spent. Twin of `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';

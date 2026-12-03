@@ -144,9 +144,10 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
 }
 
 /**
- * What the task has consumed at one glance (ADR-477): tokens, the comparison value, the CPU core time, the memory peak
- * and the runtime of its sessions, as a link to the tab "Consumption" with the breakdown; read like the tab
- * (`useConsumption`), left out when the hub refuses it with `forbidden` or `not_found`.
+ * What the task has consumed at one glance (ADR-477): the USD equivalent at market prices, tokens, the comparison
+ * value, the CPU core time, the memory peak ("not measured" when never measured) and the runtime of its sessions, as a
+ * link to the tab "Consumption" with the breakdown; read like the tab (`useConsumption`), left out when the hub refuses
+ * it with `forbidden` or `not_found`.
  */
 function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
