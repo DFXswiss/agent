@@ -174,13 +174,23 @@ const NEWEST_READY: NewestState = { status: 'ready' };
 export const NO_REFS: readonly string[] = [];
 
 /**
- * Reads the newest event of `kind` of each of `refs` in `org` from the hub (`readRefs`) when a dialog opens and while
- * the refs change: `loading` until it is done, then `ready`, or `error` with the code of the failed read – the dialog
- * offers no change meanwhile (every write reads its `ref` again before it builds on it).
+ * Reads the newest event of `kind` of each of `refs` in `org` from the hub (`readRefs`) when a dialog opens and when a
+ * new ref joins: `loading` until it is done, then `ready`, or `error` with the code of the failed read – the dialog
+ * offers no change meanwhile (every write reads its `ref` again before it builds on it). The refs asked for only grow:
+ * a ref that leaves the list for a moment (its event is read into the store again and checked anew) is not read once
+ * more when it comes back – else reading it would make it leave and come back again, without end.
  */
 export function useNewest(org: string, kind: string, refs: readonly string[]): NewestState {
   const { app } = useAppEnv();
-  const key = `${org}|${kind}|${refs.join(',')}`;
+  const scope = `${org}|${kind}`;
+  const [asked, setAsked] = useState<{ readonly scope: string; readonly refs: readonly string[] }>({
+    scope,
+    refs: [],
+  });
+  const known = asked.scope === scope ? asked.refs : NO_REFS;
+  const joined = refs.filter((ref) => !known.includes(ref));
+  if (asked.scope !== scope || joined.length > 0) setAsked({ scope, refs: [...known, ...new Set(joined)].sort() });
+  const key = `${scope}|${known.join(',')}`;
   const [read, setRead] = useState<{ readonly key: string; readonly code: string | null } | null>(null);
   useEffect(() => {
     let live = true;

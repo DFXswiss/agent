@@ -23,6 +23,7 @@ import {
   useFieldDefs,
   useLabels,
   useLabelsOf,
+  useNewest,
   useTaskFieldSet,
   valueError,
   valueHints,
@@ -282,6 +283,49 @@ describe('the field kit', () => {
       'Old (archived)',
       'Label',
     ]);
+  });
+});
+
+describe('the newest version a dialog changes (useNewest)', () => {
+  const A = '0190f000-0000-7000-8000-0000000000a1';
+  const B = '0190f000-0000-7000-8000-0000000000a2';
+
+  function Probe({ steps }: { steps: readonly (readonly [string, readonly string[]])[] }) {
+    const [step, setStep] = useState(0);
+    const [org, refs] = steps[step]!;
+    const state = useNewest(org, 'label.profile', refs);
+    return (
+      <>
+        <p data-testid="probe">{state.status}</p>
+        <button type="button" onClick={() => setStep(step + 1)} data-testid="next" />
+      </>
+    );
+  }
+
+  it('reads when a ref joins, never again when a ref leaves for a moment and comes back', async () => {
+    const { t } = await ticketWorld();
+    const reads = () => t.client.of(`GET /v1/scopes/${t.org}/events`).length;
+    // A, then A gone for a moment (its event read and checked anew), A again, then B joins; then another organization
+    const steps = [[A], [], [A], [A, B], [B, A, B]].map((refs) => [t.org, refs] as const);
+    mount(t, <Probe steps={[...steps, [STRANGER, [A]] as const]} />);
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('ready'));
+    expect(reads()).toBe(1);
+    fireEvent.click(screen.getByTestId('next'));
+    fireEvent.click(screen.getByTestId('next'));
+    await act(async () => undefined);
+    expect(screen.getByTestId('probe')).toHaveTextContent('ready');
+    expect(reads()).toBe(1);
+    fireEvent.click(screen.getByTestId('next'));
+    expect(screen.getByTestId('probe')).toHaveTextContent('loading');
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('ready'));
+    expect(reads()).toBe(2);
+    fireEvent.click(screen.getByTestId('next'));
+    await act(async () => undefined);
+    expect(reads()).toBe(2);
+    // another organization asks anew (its events cannot be read here)
+    fireEvent.click(screen.getByTestId('next'));
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('error'));
+    expect(t.client.of(`GET /v1/scopes/${STRANGER}/events`)).toHaveLength(1);
   });
 });
 
