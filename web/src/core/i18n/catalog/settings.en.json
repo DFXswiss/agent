@@ -17,7 +17,6 @@
   "rules.load-failed": "Your rules could not be loaded: {reason}",
   "rules.retry": "Try again",
   "rules.unverifiable": "Not verifiable ({code}): your stored rules could not be opened. Save new rules to replace them, or remove them.",
-  "rules.unverifiable.why": "Not verifiable ({code}): {why}",
   "rules.save": "Save rules",
   "rules.saved": "Saved. New sessions read these rules; running sessions keep the rules they started with.",
   "rules.save-failed": "Saving failed: {reason}",

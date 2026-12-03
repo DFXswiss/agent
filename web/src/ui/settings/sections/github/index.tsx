@@ -28,7 +28,7 @@ export function GithubSection() {
   // code keeps the plain instruction
   const unverifiable = (code: string): string =>
     code === 'author_not_writer'
-      ? t('github.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+      ? t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
       : t('github.unverifiable', { code });
   const connection = useStore((state) => state.github, app.store);
   const [loadError, setLoadError] = useState<string | null>(null);

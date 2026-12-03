@@ -5,7 +5,6 @@
   "connected": "Verbunden als {login}",
   "disconnected": "Kein GitHub-Konto verbunden.",
   "unverifiable": "Nicht prüfbar ({code}): die gespeicherte GitHub-Verbindung wird nicht verwendet. Trennen und neu verbinden.",
-  "unverifiable.why": "Nicht prüfbar ({code}): {why}",
   "connect": "GitHub verbinden",
   "disconnect": "Trennen",
   "disconnect.title": "GitHub trennen?",

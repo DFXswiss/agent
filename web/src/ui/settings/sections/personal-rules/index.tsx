@@ -31,7 +31,7 @@ export function PersonalRulesSection() {
   // the repair (ADR-082 §9.14) - removing them would lose what `credentials rotate --force` re-signs
   const unverifiable = (code: string): string =>
     code === 'author_not_writer'
-      ? t('settings.rules.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+      ? t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
       : t('settings.rules.unverifiable', { code });
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
   const [text, setText] = useState('');

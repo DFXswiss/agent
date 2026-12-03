@@ -93,7 +93,7 @@ export function CredentialList({
   // code keeps the plain instruction
   const unverifiable = (code: string): string =>
     code === 'author_not_writer'
-      ? t('credentials.list.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+      ? t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
       : t('credentials.list.unverifiable', { code });
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);

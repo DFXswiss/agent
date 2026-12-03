@@ -5,7 +5,6 @@
   "connected": "Connected as {login}",
   "disconnected": "No GitHub account is connected.",
   "unverifiable": "Not verifiable ({code}): the stored GitHub connection is not used. Disconnect it and connect again.",
-  "unverifiable.why": "Not verifiable ({code}): {why}",
   "connect": "Connect GitHub",
   "disconnect": "Disconnect",
   "disconnect.title": "Disconnect GitHub?",
