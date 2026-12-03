@@ -20,13 +20,18 @@ commit - nobody gives numbers by hand.
 - **IDs** (ADR-504 section 6): a series named in `.agent/migration-ids.json` of the base tree (`declared_ids`) is never
   renumbered. The branch's new numbered migrations there are converted to IDs in their order, bytes unchanged
   (`scripts/new_migration.py --convert`); a new migration whose ID is used twice is restamped together with the
-  branch's later new migrations of that series (`--restamp`); the IDs are consecutive above every ID of the base and
-  the branch. Nothing is held: an old name that also names another migration is renamed all the same, and only the
-  references to it are left to the session (`Plan.unrewritten`, named in the note).
+  branch's later new migrations of that series (`--restamp`); the IDs follow the tool's rule (`next_ids`):
+  consecutive from the UTC time of the keeper's clock, or from one above every ID of the base and the branch when
+  that is later. An old name with IDs that also names another migration is renamed all the same, and only the
+  references to it are left to the session (`Plan.unrewritten`, named in the note); only a held numbered rename holds
+  every rename, IDs too.
 - **Apply** (`apply`, only for a merge the keeper commits itself): the renames on the merged tree, all at once; a
-  renamed migration keeps its bytes, so its checksum stays. The old names are then replaced by the new ones, as whole
-  words, in the branch's own regular text files - every path whose merged entry differs from the base's, except every
-  `.sql` file of a series directory (a migration keeps its bytes); at most `TEXT_MAX` bytes, no NUL byte. In a file the
+  renamed migration keeps its bytes, so its checksum stays - except the `-- requires:` lines of a restamped migration
+  and of every other new migration of the branch with an ID, merged nowhere, which name the new stems as `--restamp`
+  moves them (`_requirements`; a requirement on an old name left alone is named). The old names are then replaced by
+  the new ones, as whole words, in the branch's own regular text files - every path whose merged entry differs from
+  the base's, except every other `.sql` file of a series directory (a migration keeps its bytes); at most `TEXT_MAX`
+  bytes, no NUL byte. In a file the
   base has too, only the lines the base's version does not have (compared without their line ending) are changed (a
   file whose base version is not at hand is left alone): a line of the base is never changed. A file left alone that
   still names an old name, or that is larger than `TEXT_MAX` (it is not read), is named in the note.
@@ -68,7 +73,8 @@ TEXT_MAX = 2 * 1024 * 1024
 NAMED_MAX = 20
 HEADING = "Migration numbers:"
 REQUIRES_LINE = re.compile(rb"^([ \t]*--[ \t]*requires:[ \t]*)(\S+)", re.MULTILINE)
-"""A `-- requires: <stem>` line of a migration (ADR-504 section 3): the stem is group 2."""
+"""A `-- requires: <stem>` line of a migration (ADR-504 section 3), to replace its stem (group 2) in the bytes of a
+file; `migration_files.REQUIRES_RE` judges one decoded header line whole and has no prefix group to keep."""
 
 
 @dataclass(frozen=True)
@@ -240,8 +246,8 @@ def check(
     given_olds = [_stem(old) for old, _ in given]
     unrewritten = sorted({stem for stem in given_olds if stem in others or given_olds.count(stem) > 1})
     dirs = tuple(entry.dir for entry in series)
-    if held:
-        return Plan(assessment, tuple(given), tuple(held), tuple(renames), dirs, tuple(unrewritten), tuple(restamped))
+    if held:  # nothing is renamed, also no ID is given: the notice names every rename it would make
+        return Plan(assessment, (), tuple(held), tuple(renames + given), dirs, tuple(unrewritten), tuple(restamped))
     return Plan(
         assessment, tuple(renames + given), dirs=dirs, unrewritten=tuple(unrewritten), restamped=tuple(restamped)
     )
@@ -383,17 +389,22 @@ def _finding(item: Finding, base_ref: str, targets: Mapping[str, str], held: set
 
 
 def _done(renamed: list[tuple[str, str]], base_ref: str) -> str:
-    """The sentence about the renames the keeper made in its merge commit: IDs given, or numbers taken by the base."""
-    pairs = _named([f"{old} -> {new}" for old, new in renamed])
-    if any(_is_id(new.rpartition("/")[2]) for _, new in renamed):
-        return (
-            "the new migrations of this branch need IDs that no other migration has (ADR-504), so the platform gave"
-            f" them IDs in the merge commit, in their order: {pairs}."
+    """The sentences about the renames the keeper made in its merge commit: numbers the base took, and IDs given in a
+    series with IDs, each for its own renames."""
+    numbers = [f"{old} -> {new}" for old, new in renamed if not _is_id(new.rpartition("/")[2])]
+    ids = [f"{old} -> {new}" for old, new in renamed if _is_id(new.rpartition("/")[2])]
+    parts = []
+    if numbers:
+        parts.append(
+            f"{base_ref} took the numbers of new migrations of this branch, so the platform renumbered them in the"
+            f" merge commit, in their order: {_named(numbers)}."
         )
-    return (
-        f"{base_ref} took the numbers of new migrations of this branch, so the platform renumbered them in the merge"
-        f" commit, in their order: {pairs}."
-    )
+    if ids:
+        parts.append(
+            f"{'The' if numbers else 'the'} new migrations of this branch need IDs that no other migration has"
+            f" (ADR-504), so the platform gave them IDs in the merge commit, in their order: {_named(ids)}."
+        )
+    return " ".join(parts)
 
 
 def note(

@@ -386,6 +386,29 @@ def test_a_restamp_moves_the_requirements_and_ids_start_from_the_clock(tmp_path:
     assert named == [f"db/hub/{ID + 40}_other.sql", "db/runner/20270115080001_later.sql"]
 
 
+def test_a_held_numbered_rename_holds_the_ids_too_and_mixed_renames_are_told_apart() -> None:
+    """Runner numbered, hub with IDs: the runner's rename would take `0003_quota`, a name the hub has, so it is held,
+    and the hub's conversion waits with it; the notice names both."""
+    base = {**BASE, "db/hub/0002_h2.sql": entry("h2"), "db/hub/0003_quota.sql": entry("q")}
+    head = branch(db__runner__0002_quota_sql="r", db__hub__0004_new_sql="n")
+    plan = km.check(SERIES, ORIGIN, head, base, ids=frozenset({"hub"}))
+    assert (plan.renames, plan.held) == ((), ("0003_quota",))
+    assert plan.proposed == (
+        ("db/runner/0002_quota.sql", "db/runner/0003_quota.sql"),
+        ("db/hub/0004_new.sql", "db/hub/10000000000000_new.sql"),
+    )
+    told = km.note(plan, "develop", merged=True)
+    assert "the platform renamed nothing because 0003_quota also names another migration" in told
+    assert "gave them IDs" not in told
+    done = [("db/runner/0002_quota.sql", "db/runner/0003_quota.sql"), ("db/hub/0004_new.sql", f"db/hub/{ID}_new.sql")]
+    assert km._done(done, "develop") == (
+        "develop took the numbers of new migrations of this branch, so the platform renumbered them in the merge"
+        " commit, in their order: db/runner/0002_quota.sql -> db/runner/0003_quota.sql. The new migrations of this"
+        " branch need IDs that no other migration has (ADR-504), so the platform gave them IDs in the merge commit, in"
+        f" their order: db/hub/0004_new.sql -> db/hub/{ID}_new.sql."
+    )
+
+
 def test_an_old_name_that_names_another_migration_is_renamed_and_its_references_are_left(tmp_path: Path) -> None:
     """Hub and runner both add `0002_quota`: both get IDs, references to the shared old name are the session's."""
     head = branch(db__runner__0002_quota_sql="r", db__hub__0002_quota_sql="h")
