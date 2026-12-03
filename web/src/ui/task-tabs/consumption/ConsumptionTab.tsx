@@ -130,7 +130,7 @@ function MachineRow({ item }: { readonly item: Extract<Item, { kind: 'test' | 'j
   if (item.kind === 'test')
     return (
       <span data-testid="consumption.test-run" data-run={item.row.runId} data-result={row.result}>
-        {t('consumption.test-run.row', { id: item.row.runId, ...figures })}
+        {t('consumption.test-run.row', { testrun: item.row.runId, ...figures })}
       </span>
     );
   return (

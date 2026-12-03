@@ -71,7 +71,7 @@
   "result.lost": "lost",
   "size.value": "{size} ({cpus} cores, {memory})",
   "size.mac": "dedicated Mac",
-  "test-run.row": "Test run {id} · requested {requested} · waited {waiting} · ran {run} · {result} · {size}",
+  "test-run.row": "Test run {testrun} · requested {requested} · waited {waiting} · ran {run} · {result} · {size}",
   "job.row": "Job {job} on {machine} · requested {requested} · waited {waiting} · ran {run} · {result} · {size}",
   "breakdown": "Per session, work VM, test run and job",
   "breakdown.truncated": "Only the newest 1000 rows are listed; the totals above cover all.",

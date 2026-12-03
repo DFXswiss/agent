@@ -71,7 +71,7 @@
   "result.lost": "verloren",
   "size.value": "{size} ({cpus} Kerne, {memory})",
   "size.mac": "dedizierter Mac",
-  "test-run.row": "Testlauf {id} · angefordert {requested} · gewartet {waiting} · gelaufen {run} · {result} · {size}",
+  "test-run.row": "Testlauf {testrun} · angefordert {requested} · gewartet {waiting} · gelaufen {run} · {result} · {size}",
   "job.row": "Job {job} auf {machine} · angefordert {requested} · gewartet {waiting} · gelaufen {run} · {result} · {size}",
   "breakdown": "Pro Session, Arbeits-VM, Testlauf und Job",
   "breakdown.truncated": "Nur die neuesten 1000 Zeilen sind aufgeführt; die Summen oben umfassen alle.",
