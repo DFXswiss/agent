@@ -16,6 +16,10 @@ across restarts; `mark_reported` and `hold_reported`: which holds a hub showed, 
 `runner.vm_broken` names the VMs whose restart failed (HOT-34): `mark_broken` sets one aside, `broken` lists the live
 ones (a VM the reconciliation marked `deleted` no longer counts).
 
+`runner.vm_cordon` names the workgroup VMs an operator closed for new sessions (`agent-runner vm cordon`); `cordoned`
+lists them together with the VMs whose replacement was requested (`runner.vm_replace_request`), `prune_cordons` ends
+the cordons of VMs that are no longer live.
+
 The control token itself is kept in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600, directory 0700, written once and
 atomically) and in memory; `TokenStore.read` refuses a file whose hash differs from the row (`vm_token_invalid`).
 
@@ -499,6 +503,34 @@ async def replace_requests(db: Any) -> list[str]:
 
 async def forget_replace(db: Any, vm_id: str) -> None:
     await _execute(db, "DELETE FROM runner.vm_replace_request WHERE vm_id = %s", (vm_id,))
+
+
+CORDONED = (
+    "SELECT c.vm_id, string_agg(c.why, ',' ORDER BY c.why) AS why FROM"
+    " (SELECT vm_id, 'cordon' AS why FROM runner.vm_cordon"
+    " UNION ALL SELECT vm_id, 'replace' FROM runner.vm_replace_request) AS c"
+    " JOIN runner.vm v ON v.id = c.vm_id"
+    " WHERE v.state <> 'deleted' AND v.wg_id IS NOT NULL AND v.dedicated_task_id IS NULL GROUP BY c.vm_id"
+)
+"""The live workgroup VMs closed for new sessions and why (`cordon`: `agent-runner vm cordon`; `replace`: a requested
+replacement waits, `vm replace`; both: `cordon,replace`). A row of a VM deleted, replaced or gone counts no more. Read
+by the placement (`cordoned`) and by `agent-runner status`."""
+
+
+async def cordoned(db: Any) -> dict[str, str]:
+    """The live workgroup VMs closed for new sessions with the reason (`CORDONED`)."""
+    rows = await _rows(db, CORDONED)
+    return {str(row["vm_id"]): str(row["why"]) for row in rows}
+
+
+async def prune_cordons(db: Any) -> list[str]:
+    """End the cordons of VMs that are no longer live workgroup VMs (deleted, replaced, gone); returns their IDs."""
+    rows = await _rows(
+        db,
+        "DELETE FROM runner.vm_cordon c WHERE NOT EXISTS (SELECT 1 FROM runner.vm v WHERE v.id = c.vm_id"
+        " AND v.state <> 'deleted' AND v.wg_id IS NOT NULL AND v.dedicated_task_id IS NULL) RETURNING c.vm_id",
+    )
+    return sorted(str(row["vm_id"]) for row in rows)
 
 
 async def switched_to(db: Any, old_vm_id: str) -> str | None:

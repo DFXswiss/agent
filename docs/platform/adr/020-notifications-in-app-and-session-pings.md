@@ -15,7 +15,8 @@ KONZEPT §12: when creating a whiteboard entry the author may notify the entitle
 - Same mechanism for `subagent.finished` and `operation.finished` pings.
 
 ## Consequences
-- Users who are not in the app are not reached outside it in v1.
+- Users who are not in the app are not reached outside it in v1. ADR-456 (2026-12-02) adds push notifications of the
+  installed web app for the task kinds; every other kind stays in the app.
 - Hook `additionalContext` support of the pinned Claude Code version is verified in M0 (fallback: `get_notifications` only).
 
 ## Alternatives considered

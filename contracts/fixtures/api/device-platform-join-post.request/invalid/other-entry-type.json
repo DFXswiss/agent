@@ -1,0 +1,17 @@
+{
+  "org_id": "0193000c-0000-7000-8000-00000000000c",
+  "entry": {
+    "body": {
+      "org": "0193000c-0000-7000-8000-00000000000c",
+      "seq": 4,
+      "prev": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY",
+      "type": "remove",
+      "by": "0193000d-0000-7000-8000-00000000000d",
+      "ts": "2026-12-02T12:00:00.000Z",
+      "v": 1,
+      "device": "0193000d-0000-7000-8000-00000000000d",
+      "platform_seq": 3
+    },
+    "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
+  }
+}

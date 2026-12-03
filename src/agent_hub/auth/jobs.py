@@ -45,6 +45,7 @@ USER_ROWS = (
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_unreadable WHERE owner_id = %(user)s",
     "DELETE FROM hub.notification WHERE recipient_id = %(user)s",
+    "DELETE FROM hub.push_subscription WHERE user_id = %(user)s",
     "DELETE FROM hub.user_settings WHERE user_id = %(user)s",
     "DELETE FROM hub.user_identity WHERE user_id = %(user)s",
     "DELETE FROM hub.principal WHERE id = %(user)s AND kind = 'user'",

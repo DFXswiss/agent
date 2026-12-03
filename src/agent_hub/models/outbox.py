@@ -3,8 +3,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
 
 - `operator_quota` (platform devices only, else `403 forbidden`): the complete snapshot of the device's operator
   subscriptions replaces the stored one unless the stored one was taken later (`hub.operator_quota`, one row per
-  device; `GET /v1/orgs/{org}/quotas` reads it), and every token file of it keeps its sample for the course of "net
-  free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c).
+  device; `GET /v1/orgs/{org}/quotas` reads it), and every token file of a kept snapshot keeps its sample for the
+  course of "net free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c; an older snapshot
+  changes no sample either).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -49,8 +50,11 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
     """Keep the newest snapshot of the device (module docstring)."""
     dfx.require_platform(item)
     snapshot = [entry.model_dump() for entry in body.subscriptions]
-    item.connection.execute(UPSERT_SNAPSHOT, (item.device, moment(body.at), Jsonb(snapshot), item.now))
-    history.record_operator(item.connection, item.device, snapshot, moment(body.at))
+    kept = item.connection.execute(UPSERT_SNAPSHOT, (item.device, moment(body.at), Jsonb(snapshot), item.now))
+    # a snapshot older than the stored one changes nothing, not even the samples: with the same read it would replace
+    # the newer entry (state, limit) of a file in its bucket
+    if kept.rowcount:
+        history.record_operator(item.connection, item.device, snapshot, moment(body.at))
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:

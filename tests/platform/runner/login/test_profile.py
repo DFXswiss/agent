@@ -1,5 +1,6 @@
 """U-RUN-login (profile): the `LOGIN_AUTOMATION` default per device kind (05-runner.md section 1.3) and
-`agent-runner service install --profile platform|org` (login extra, plist environment; explicit setting wins)."""
+`agent-runner service install --profile platform|org` (login extra, plist environment with `LOGIN_AUTOMATION` and
+`GUEST_OPERATOR_ROOT`; an explicit setting wins)."""
 
 from __future__ import annotations
 
@@ -163,9 +164,32 @@ def test_under_pytest_no_installer_runs() -> None:
 def test_the_org_profile_disables_and_an_explicit_value_wins(tmp_path: Path) -> None:
     org = profile.apply(config(kind="platform"), "org", Host(env={}))
     assert (org.login_automation, org.login_automation_set) == (False, True)
-    explicit = dataclasses.replace(home_config(tmp_path), login_automation=False, login_automation_set=True)
+    # ADR-465 addendum: the org profile also switches the operator's root in the guest VMs off
+    assert (org.guest_operator_root, org.guest_operator_root_set) == (False, True)
+    explicit = dataclasses.replace(
+        home_config(tmp_path),
+        login_automation=False,
+        login_automation_set=True,
+        guest_operator_root=False,
+        guest_operator_root_set=True,
+    )
     kept = profile.apply(explicit, "platform", host_for(tmp_path), run=Runs((0,)), find_spec=lambda _n: object())
     assert kept is explicit
+
+
+def test_the_platform_profile_switches_the_operator_root_on_unless_set_explicitly() -> None:
+    """ADR-465 addendum: the platform install profile gives the operator root in every guest VM; an explicit value -
+    the documented way an organisation's device admin switches it on, or a platform device off - wins, each setting
+    on its own."""
+    host = Host(env={"PYTEST_CURRENT_TEST": "x"})
+    platform = profile.apply(config(kind="org"), "platform", host)
+    assert (platform.guest_operator_root, platform.guest_operator_root_set) == (True, True)
+    off = profile.apply(config({"AGENT_RUNNER_GUEST_OPERATOR_ROOT": "off"}), "platform", host)
+    assert (off.login_automation, off.guest_operator_root, off.guest_operator_root_set) == (True, False, True)
+    on = profile.apply(config({"AGENT_RUNNER_GUEST_OPERATOR_ROOT": "on"}, kind="org"), "org", host)
+    assert (on.login_automation, on.guest_operator_root, on.guest_operator_root_set) == (False, True, True)
+    automation = profile.apply(config({"AGENT_RUNNER_LOGIN_AUTOMATION": "off"}), "platform", host)
+    assert (automation.login_automation, automation.guest_operator_root) == (False, True)
 
 
 def test_service_install_with_a_profile_writes_the_setting(
@@ -175,4 +199,6 @@ def test_service_install_with_a_profile_writes_the_setting(
     for name, value in (("platform", "on"), ("org", "off")):
         captured = make_host(env_for(runner_home))
         assert run_cli(["service", "install", "--profile", name, "--user", "svc"], captured.host) == 0
-        assert plistlib.loads(plist.read_bytes())["EnvironmentVariables"]["AGENT_RUNNER_LOGIN_AUTOMATION"] == value
+        environment = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
+        assert environment["AGENT_RUNNER_LOGIN_AUTOMATION"] == value
+        assert environment["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] == value

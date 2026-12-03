@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
+from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, operator_root_params
+
 IMAGES = Path(__file__).resolve().parents[3] / "images"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 VERSION_KEYS = {
@@ -138,8 +140,10 @@ def test_resources_have_defaults(golden: dict[str, Any]) -> None:
     assert golden["disk"] == "20GiB"
 
 
-def test_control_token_is_a_parameter_without_default(golden: dict[str, Any]) -> None:
-    assert golden["param"] == {"AGENT_GUEST_CONTROL_TOKEN": ""}
+def test_control_token_and_operator_root_are_parameters_without_default(golden: dict[str, Any]) -> None:
+    """Both empty by default: a start without the operator-root parameter (a runner that does not know it) boots the
+    restricted rule (ADR-465 addendum)."""
+    assert golden["param"] == {"AGENT_GUEST_CONTROL_TOKEN": "", "AGENT_GUEST_OPERATOR_ROOT": ""}
 
 
 def test_provisioning_is_system_mode_with_existing_files(golden: dict[str, Any]) -> None:
@@ -157,6 +161,24 @@ def test_token_step_only_stages_the_parameter_for_the_harden_unit(golden: dict[s
     assert "install -d -m 0700 -o root -g root /run/agent-guest-param" in script
     harden = (IMAGES / "files/usr/local/lib/agent-guest/harden.sh").read_text(encoding="utf-8")
     assert f"STAGED={STAGED_TOKEN}\n" in harden
+
+
+def test_operator_root_step_only_stages_the_parameter_for_the_harden_unit(golden: dict[str, Any]) -> None:
+    """ADR-465 addendum: the step runs at every boot and hands the value of the last start to harden.sh unchanged (the
+    check is harden.sh's); the runner's `pool.operator_root_params` recognises the declaration of this template."""
+    script = golden["provision"][1]["script"]
+    assert '"$PARAM_AGENT_GUEST_OPERATOR_ROOT" >/run/agent-guest-param/operator-root' in script
+    assert 'if [ -n "${PARAM_AGENT_GUEST_OPERATOR_ROOT:-}" ]; then' in script
+    harden = (IMAGES / "files/usr/local/lib/agent-guest/harden.sh").read_text(encoding="utf-8")
+    assert "STAGED_OPERATOR_ROOT=/run/agent-guest-param/operator-root\n" in harden
+    # the staged copies go with their directory at the end of every harden run
+    assert harden.count('rm -rf "$(dirname "$STAGED")"') == 1
+
+
+def test_the_runner_recognises_the_operator_root_declaration_of_the_template(tmp_path: Path) -> None:
+    """The template as Lima copies it into an instance: `operator_root_params` finds the declaration."""
+    (tmp_path / "lima.yaml").write_text((IMAGES / "golden.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    assert operator_root_params(str(tmp_path), False) == {OPERATOR_ROOT_PARAM: "off"}
 
 
 def test_template_does_not_spell_the_versions_twice(versions: dict[str, str]) -> None:

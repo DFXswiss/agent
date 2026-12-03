@@ -66,6 +66,17 @@ def test_the_overview_lists_the_work_vms_of_visible_sessions(watch: Watch) -> No
     assert [item["workvm_id"] for item in other["workvms"]] == [OTHER_WVM]
 
 
+def test_a_stopped_work_vm_keeps_no_ended_session(watch: Watch) -> None:
+    """A runner reports stopped work VMs too (with their sizes, for the platform overview); only a starting or running
+    one keeps an ended session in the overview."""
+    _, ended = watch.session(watch.own, watch.mine.default_wg, state="stopped")
+    watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(minutes=16), ended)
+    watch.sample("workvm", WVM, watch.own, session=ended, state="stopped")
+    assert ended not in {item["session_id"] for item in overview(watch, watch.admin)["sessions"]}
+    watch.sample("workvm", WVM, watch.own, age=1, session=ended, state="starting")
+    assert ended in {item["session_id"] for item in overview(watch, watch.admin)["sessions"]}
+
+
 def test_work_vm_series_and_rights(watch: Watch) -> None:
     _, session = watch.session(watch.own, watch.mine.default_wg)
     _, hidden_session = watch.session(watch.own, watch.hidden)

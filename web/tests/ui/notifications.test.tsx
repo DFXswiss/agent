@@ -154,6 +154,25 @@ describe('bell', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/notifications'));
   });
 
+  it('keeps the app badge at the unread count, cleared at none', async () => {
+    const setAppBadge = vi.fn(async (_count: number) => undefined);
+    const clearAppBadge = vi.fn(async () => undefined);
+    Object.assign(navigator, { setAppBadge, clearAppBadge });
+    try {
+      const w = await world();
+      setProfile(w.store, { unread_notifications: 2 });
+      mount(w, [{ path: '/', element: <Bell /> }], '/');
+      expect(setAppBadge).toHaveBeenLastCalledWith(2);
+      act(() => receive(w.store, notification('n1', { org_id: w.org })));
+      expect(setAppBadge).toHaveBeenLastCalledWith(3);
+      act(() => setProfile(w.store, { unread_notifications: 0 }));
+      expect(clearAppBadge).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(navigator, 'setAppBadge');
+      Reflect.deleteProperty(navigator, 'clearAppBadge');
+    }
+  });
+
   it('closes toasts by itself, with the button, or by opening the target', async () => {
     const w = await world();
     const { router } = mount(w, [{ path: '/', element: <Bell /> }], '/');

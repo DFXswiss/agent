@@ -474,6 +474,40 @@ def orgwide_builder() -> LogBuilder:
 ORGWIDE_COUNT = 15
 
 
+def platform_join_builder() -> LogBuilder:
+    """A platform device joins the organization by itself (ADR-471, E-50): `device_assign_org` signed by the device
+    with the key of its certification; it reads every workgroup, also a later one, until an admin takes it out (it
+    stays a principal); it then joins again by itself (as after the org lost and regained platform access); an admin
+    takes it out once more and assigns it by an own entry, which ends its own join for good: taken out again, it stays
+    out."""
+    log = LogBuilder()
+    log.genesis()  # 0
+    log.add("wg_create", "alice", wg=W1, epoch=1)  # 1
+    log.add("device_assign_org", "pdev", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 2 (by itself)
+    log.add("wg_create", "alice", wg=W2, epoch=1)  # 3 (the platform device reads it as well)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 4 (an admin takes it out)
+    log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=2)  # 5
+    log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=2)  # 6
+    log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=2)  # 7
+    log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=2)  # 8
+    log.add("device_assign_org", "pdev", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 9 (by itself again)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 10 (an admin takes it out once more)
+    log.add("device_assign_org", "alice", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 11 (an admin assigns it)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 12 (and takes it out: it stays out)
+    log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=3)  # 13
+    log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=3)  # 14
+    log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=3)  # 15
+    log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=3)  # 16
+    return log
+
+
+PLATFORM_JOIN_COUNT = 17
+SELF_JOINED_COUNT = 10
+"""The platform-join log after the device joined again by itself: it serves the org only by its own join."""
+REMOVABLE_COUNT = 9
+"""The platform-join log while the device that joined by itself is a principal without an assignment."""
+
+
 def agents_builder() -> LogBuilder:
     """A log with agents (ADR-082): alice creates the org through her agent `bot`, which then works with her admin
     rights; bob accepts through his agent `bot2`; carol adds `bot3` herself, removes it, and `bot4` adds itself with
@@ -735,6 +769,7 @@ def build_log() -> Json:
     recert = recertified_builder()
     admit = admit_builder()
     orgwide = orgwide_builder()
+    joined = platform_join_builder()
     agents = agents_builder()
     ctx = Context(
         {
@@ -743,6 +778,7 @@ def build_log() -> Json:
             "platform_recertified": recert.entries,
             "admit": admit.entries,
             "orgwide": orgwide.entries,
+            "platform_join": joined.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
         }
@@ -1149,6 +1185,7 @@ def build_log() -> Json:
         ),
         neg("L10_lh_beyond_head", "require_lh", _main_args(27, lh=27), "log_fork"),
         *_admit_negatives(ctx, admit),
+        *_platform_join_negatives(ctx, joined),
     ]
     agents_valid, agents_invalid = _agent_log_part(ctx, agents)
     invalid += agents_invalid
@@ -1167,6 +1204,7 @@ def build_log() -> Json:
             "platform_recertified": recert.entries,
             "admit": admit.entries,
             "orgwide": orgwide.entries,
+            "platform_join": joined.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
         },
@@ -1178,6 +1216,20 @@ def build_log() -> Json:
                 "excluded": sorted(
                     platform.verify_platform_log(recert.entries, sig_pk("root")).state.excluded(verified.state)
                 ),
+            },
+            # ADR-471: a device that joined by itself counts while the org has platform access (granted at platform
+            # seq 5) and is excluded once the platform state gives it none (`granted: false` at seq 10); an admin's own
+            # assignment afterwards makes it count again
+            {"platform": _platform_ref(10), "log": _ref("platform_join", SELF_JOINED_COUNT), "excluded": []},
+            {
+                "platform": _platform_ref(PLATFORM_COUNT),
+                "log": _ref("platform_join", SELF_JOINED_COUNT),
+                "excluded": [pid("pdev")],
+            },
+            {
+                "platform": _platform_ref(PLATFORM_COUNT),
+                "log": _ref("platform_join", PLATFORM_JOIN_COUNT),
+                "excluded": [],
             },
         ],
         "valid": {
@@ -1198,6 +1250,7 @@ def build_log() -> Json:
         ],
         "lh": {"log": _ref("main", 27), "needs_refresh": [{"lh": 26, "refresh": False}, {"lh": 27, "refresh": True}]},
         "orgwide": _orgwide_valid(orgwide, plat),
+        "platform_join": _platform_join_valid(joined, plat),
         "agents_valid": agents_valid,
         "support_valid": support_valid,
         "invalid": invalid,
@@ -1611,6 +1664,92 @@ def _orgwide_valid(orgwide: LogBuilder, plat: PlatformBuilder) -> Json:
         "projections": [s.projection() for s in verified.states],
         "device_wgs": [{device: s.device_wgs(device) for device in devices} for s in verified.states],
     }
+
+
+def _join_args(count: int, **extra: object) -> Json:
+    return {"log": _ref("platform_join", count), "founder": sig_pk("alice"), "platform": _platform_ref(), **extra}
+
+
+def _platform_join_valid(joined: LogBuilder, plat: PlatformBuilder) -> Json:
+    """States of the log in which a platform device joins by itself (ADR-471): projections and, per state, the
+    workgroups the device is assigned to."""
+    verified = verify.verify_log(
+        joined.entries, sig_pk("alice"), platform=platform.verify_platform_log(plat.entries, sig_pk("root")).state
+    )
+    return {
+        "log": _ref("platform_join", PLATFORM_JOIN_COUNT),
+        "platform": _platform_ref(),
+        "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
+        "projections": [s.projection() for s in verified.states],
+        "device_wgs": [{pid("pdev"): s.device_wgs(pid("pdev"))} for s in verified.states],
+    }
+
+
+def _platform_join_negatives(ctx: Context, joined: LogBuilder) -> list[Json]:
+    """log.json, ADR-471: a platform device joining by itself needs the key of its own certification, at the hub
+    platform access and a valid certification; it never joins by itself while it is assigned, after an admin's
+    `remove` or after an admin's own assignment."""
+    neg = ctx.negative
+
+    def broken(seq: int, build: Callable[[LogBuilder], object], **extra: object) -> Json:
+        prefix = LogBuilder(ORG, joined.entries[:seq])
+        build(prefix)
+        return _join_args(seq, entries=prefix.entries[seq:], **extra)
+
+    def join(signer: str = "pdev", **fields: object) -> Callable[[LogBuilder], object]:
+        body = {"device": pid("pdev"), "platform_seq": PDEV_SEQ, **fields}
+        return lambda b: b.add("device_assign_org", "pdev", signer=signer, **body)
+
+    def hub(seq: int, entry: Json, **extra: object) -> Json:
+        return {**_join_args(seq), "append": [entry], "now": ts(30), **extra}
+
+    qdev = LogBuilder(ORG, joined.entries[:2])
+    qdev_join = qdev.add("device_assign_org", "qdev", device=pid("qdev"), platform_seq=QDEV_SEQ)
+    without_state = broken(2, join())
+    del without_state["platform"]
+    return [
+        neg("platform_join_wrong_key", "verify_log", broken(2, join(signer="hub")), "log_signature"),
+        neg(
+            "platform_join_other_certification",
+            "verify_log",
+            broken(2, join(platform_seq=QDEV_SEQ)),
+            "log_signature",
+        ),
+        neg(
+            "platform_join_without_platform_seq",
+            "verify_log",
+            broken(2, lambda b: b.add("device_assign_org", "pdev", device=pid("pdev"))),
+            "log_signature",
+        ),
+        neg("platform_join_without_platform_state", "verify_log", without_state, "log_signature"),
+        neg("platform_join_while_assigned", "verify_log", broken(SELF_JOINED_COUNT, join()), "log_rights"),
+        neg(
+            "platform_join_after_admin_removed_it",
+            "verify_log",
+            broken(REMOVABLE_COUNT, lambda b: (b.add("remove", "alice", subject=pid("pdev")), join()(b))),
+            "log_rights",
+        ),
+        neg("platform_join_after_admin_assignment", "verify_log", broken(PLATFORM_JOIN_COUNT, join()), "log_rights"),
+        # joining again under a new certification of the same device (its old key compromised) would make the old key
+        # valid again: only the certification it joined with
+        neg(
+            "platform_join_again_under_another_certification",
+            "verify_log",
+            broken(
+                REMOVABLE_COUNT,
+                join(signer="pdev-new", platform_seq=PDEV_RECERT_SEQ),
+                platform=_platform_ref(len(recertified_builder().entries), "platform_recertified"),
+            ),
+            "log_rights",
+        ),
+        neg("platform_join_without_platform_access", "append_log", hub(2, joined.entries[2]), "log_rights"),
+        neg(
+            "platform_join_decertified",
+            "append_log",
+            hub(2, qdev_join, platform_access=True),
+            "log_rights",
+        ),
+    ]
 
 
 # --- platform-log.json ---

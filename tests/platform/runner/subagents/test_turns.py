@@ -158,7 +158,8 @@ def limited(found: SKit, running: int) -> None:
 
 
 def vm_full(found: SKit) -> None:
-    """The task's VM measured full (`vm.room`, through the daemon's VM manager): RAM and CPU used up (HOT-32)."""
+    """The child's own VM measured full (`vm.room`, through the daemon's VM manager): RAM and CPU used up
+    (HOT-32)."""
 
     async def session_room(_row: Any) -> Room:
         return Room(False, 512, 2048, 1.1, 1.2)
@@ -358,7 +359,7 @@ def test_an_idle_child_is_suspended_and_resumed_by_its_next_instruction(rig: Rig
         answer = await result(found, parent, child)
         assert (answer["state"], answer["final_text"], answer["instruction_id"]) == ("suspended", "Answer.", first)
         # resuming makes it run again: no number of running children (an older hub's `subagent_max_running` is read
-        # past, ADR-075 addendum 2) and no refusal although the task's VM is measured full (HOT-32: running work)
+        # past, ADR-075 addendum 2) and no refusal although the child's own VM is measured full (HOT-32: running work)
         _other_parent, _busy, _ = await full_child(found, await found.parent(2))
         limited(found, running=1)
         vm_full(found)

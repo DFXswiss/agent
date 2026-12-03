@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -398,19 +399,21 @@ def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:
     assert stage.act()[:2] == (keeper.BEHIND, None)
 
 
-def test_a_merge_with_a_held_rename_says_the_platform_renamed_nothing(
-    stage: Stage, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_held_rename_is_told_without_a_merge(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-497 step 4b: a finding the keeper renames nothing for gives no merge (before, the keeper merged the clean
+    base anyway, at every move of the base, and the finding stayed)."""
+
     async def two(*_args: Any) -> tuple[Series, ...]:
         return (Series("db", "db"), Series("hub", "hub"))
 
     monkeypatch.setattr(keeper_migrations, "declared", two)
     stage.head["hub/0002_mine.sql"] = mig(b"hub")  # the same old name in a second series: held
     stage.result["hub/0002_mine.sql"] = stage.head["hub/0002_mine.sql"]
-    outcome, _sha, _paths, told = stage.act()
-    assert outcome == keeper.MERGED
-    assert "the platform renamed nothing because 0002_mine also names another migration" in told
-    assert stage.messages == [told]
+    outcome, sha, paths, told = stage.act()
+    assert (outcome, sha, paths) == (keeper.FINDINGS, None, [])
+    assert "0002_mine" in told
+    assert stage.messages == []  # no merge commit
+    assert stage.asked == []  # nothing read for a merge
 
 
 def test_renames_apply_refuses_still_leave_the_note_in_the_merge_commit(stage: Stage) -> None:
@@ -419,12 +422,22 @@ def test_renames_apply_refuses_still_leave_the_note_in_the_merge_commit(stage: S
     assert outcome == keeper.MERGED
     assert stage.messages == [told]  # the merge commit carries the note, so a later notice can name it again
     assert "rename it to 0003_mine.sql" in told
-    # without renames, too many contents leave the branch behind at once
+    # without a migration of the branch the base took, a clean base is left alone at once (ADR-497)
     stage.head.pop("db/0002_mine.sql")
     stage.result.pop("db/0002_mine.sql")
     stage.refusals[:] = [1]
+    assert stage.act() == (keeper.QUIET, None, [], "")
+    assert len(stage.asked) == 1  # nothing read for it
+
+
+def test_too_many_contents_without_base_versions_leave_the_branch_behind(stage: Stage) -> None:
+    """A rename whose merge changes no file of the base (no base versions to read): too many contents of the merge
+    itself leave the branch behind at once."""
+    stage.head["docs/n.md"] = stage.base["docs/n.md"]
+    stage.result["docs/n.md"] = stage.base["docs/n.md"]
+    stage.refusals[:] = [1]
     assert stage.act()[:2] == (keeper.BEHIND, None)
-    assert len(stage.asked) == 2
+    assert len(stage.asked) == 1
 
 
 def test_a_base_ref_that_cannot_be_read_counts_as_changed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -434,3 +447,8 @@ def test_a_base_ref_that_cannot_be_read_counts_as_changed(monkeypatch: pytest.Mo
     monkeypatch.setattr(merge_base, "_tip", tip)
     client: Any = None
     assert run(keeper._unchanged(client, ITEM, ("main", B))) is False
+    # the same for the branch of a quiet round (ADR-497); without one only the base decides
+    assert run(keeper._head_unchanged(client, ITEM, ("feature", B))) is False
+    assert run(keeper._head_unchanged(client, ITEM, None)) is True
+    context = SimpleNamespace()
+    assert keeper.quiet_heads(context) is keeper.quiet_heads(context)

@@ -17,13 +17,18 @@ the window of the rule that raised the alarm (60 s or one hour) without failing.
 
 SIGTERM (and SIGINT): stop accepting work (`context.stopping` is set), await the shutdown hooks of
 `<area>/shutdown.py:HOOKS` (outbox flush), cancel the tasks and return 0, all within 10 s. Running sessions are
-left as they are; VMs keep running.
+left as they are; VMs keep running. `restart(reason)` stops the same way but returns `EXIT_RESTART`: the daemon's
+check of itself (`selfcheck.check`) found that the process's own limit of threads or of open files refuses it, which
+only a new process heals; launchd's `KeepAlive` starts the daemon again (log line `runner.supervisor
+restart_requested reason=<reason>`). A failing task never does that (HOT-59).
 
 A failure is logged with its type, closed code, errno name and place (`failplace.describe`: the innermost frames of the
 traceback), never its message (it may carry content, a path or a secret). A task that ran out of descriptors (`EMFILE`,
 `ENFILE`, also as the cause of another exception) has `errno=<code>` in its `task_failed` line and writes
 `runner.alert open_files_exhausted task=<name> errno=<code> reason=too_many_open_files open=<n> limit=<soft>` on every
-failure (HOT-61, `files`).
+failure (HOT-61, `files`). A task that failed because no thread could be started (`RuntimeError: can't start new
+thread`, also as the cause) has `reason=threads_exhausted` in its `task_failed` line and writes `runner.alert
+threads_exhausted task=<name> threads=<n>` on every failure (`threads`).
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from agent_runner import files
+from agent_runner import files, threads
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.registry import ShutdownHook, TaskSpec
@@ -52,6 +57,8 @@ STOP_TIMEOUT_S = 10.0
 # Share of the stop budget given to the shutdown hooks; the rest is for cancelling the tasks.
 HOOK_SHARE = 0.8
 EXIT_OK = 0
+EXIT_RESTART = 75
+"""`EX_TEMPFAIL`: the daemon ended itself so that the service manager starts a new process (`Supervisor.restart`)."""
 
 
 @dataclass
@@ -116,6 +123,7 @@ class Supervisor:
         self._wake: asyncio.Event | None = None
         self._stopping: asyncio.Event | None = None
         self._context: Any = None
+        self._exit = EXIT_OK
 
     def _line(self, text: str, *, prefix: str = "runner.supervisor") -> None:
         self._log.write(f"{prefix} {text}\n")
@@ -140,6 +148,15 @@ class Supervisor:
             return
         self._recovered(state)
 
+    def _exhausted(self, name: str, code: str | None, exc: BaseException) -> None:
+        """The alarms of a task that ran out of descriptors (`code`, HOT-61) or could not start a thread (2026-12-02):
+        never a silent restart loop."""
+        if code is not None:
+            self._log.write(files.alert_line(name, code) + "\n")
+        if threads.exhausted(exc):
+            self._log.write(threads.alert_line(name) + "\n")
+        self._log.flush()
+
     @staticmethod
     def _unwatch(state: _TaskState) -> None:
         if state.watch is not None:
@@ -162,6 +179,14 @@ class Supervisor:
             self._line("stop_requested")
             self._stopping.set()
             self._wake.set()
+
+    def restart(self, reason: str) -> None:
+        """Stop like SIGTERM, but end the daemon with `EXIT_RESTART` (module docstring); ignored once a stop began."""
+        if self._stopping is None or self._stopping.is_set():
+            return
+        self._exit = EXIT_RESTART
+        self._line(f"restart_requested reason={reason}")
+        self.request_stop()
 
     def spawn(self, spec: TaskSpec) -> None:
         """Start an additional task while running (for example `guestlink` per VM)."""
@@ -220,9 +245,7 @@ class Supervisor:
                 # HOT-61: out of descriptors also as the cause of another error (describe names a direct OSError's)
                 cause = "" if code is None or f"errno={code}" in described else f" errno={code}"
                 self._line(f"task_failed name={state.spec.name} {described} restarts={count}{cause}")
-                if code is not None:  # HOT-61: out of descriptors - never a silent restart loop
-                    self._log.write(files.alert_line(state.spec.name, code) + "\n")
-                    self._log.flush()
+                self._exhausted(state.spec.name, code, exc)
                 quick = count > self.policy.restart_limit
                 if (quick or steady) and not state.alerted:
                     state.alerted = True
@@ -241,7 +264,8 @@ class Supervisor:
             return
 
     async def run(self, context: Any) -> int:
-        """Run until SIGTERM/SIGINT; return the exit code (0; a failing task never ends the daemon, HOT-59).
+        """Run until SIGTERM/SIGINT or `restart`; return the exit code (0, or `EXIT_RESTART` after `restart`; a failing
+        task never ends the daemon, HOT-59).
 
         `context` is passed to every task and hook; when it has an attribute `stopping` that is an
         `asyncio.Event`, the supervisor uses that event as its stop flag so tasks can observe it.
@@ -262,7 +286,7 @@ class Supervisor:
             self._line(f"started tasks={len(self._initial)}")
             await self._wake.wait()
             await self._graceful_stop(loop)
-            return EXIT_OK
+            return self._exit
         finally:
             for signum in installed:
                 loop.remove_signal_handler(signum)

@@ -13,7 +13,9 @@ alone on a device may fill it. When requests of several kinds compete, **the kin
 this device goes first**, on a tie the older request (`Ticket.since`). Active instances per kind come from the areas
 (`counters`: the workgroup VMs that hold a slot, the work VMs that are not stopped). A request waits with a `Ticket`
 (`waits`); a session the device refused for lack of capacity keeps a hold (`refused`, at most `REFUSAL_HOLD_S`, its age
-from the first refusal) until the hub's next attempt starts here (`started`). A new request may start only with the
+from the first refusal) until the hub's next attempt starts here, or a placement of the task ends with a VM without a
+new one (a stay on a VM without room, the older-golden fallback: no next attempt follows; `vm.lifecycle.ensure_vm`)
+(`started`). A new request may start only with the
 RAM that the waiting requests ahead of it leave (`ahead_mib`; reason `turn`), so freed room goes to them first. Within
 one kind its own queue keeps the order (work VMs: FIFO); requests of one kind that carry a `group` (CI: the GitHub
 organisation and class) follow the same rule between the groups (`counters` keyed by the group).

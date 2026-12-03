@@ -13,6 +13,7 @@ import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
 import { setPhase } from '../../src/core/store/slices/session';
 import { renderApp } from './harness';
+import { pushPage } from './push-page';
 
 const CODE = 'ABCDE-FGHIJ-KLMNO-PQRST-UVWXYZ';
 
@@ -174,6 +175,22 @@ describe('InviteScreen', () => {
     fireEvent.click(screen.getByTestId('invite.unlock'));
     await waitFor(() => expect(harness.router.state.location.pathname).toMatch(/^\/o\//));
     expect(screen.queryByTestId('recovery-code.step')).toBeNull();
+  });
+
+  it('without PRF switches push off before the registration is withdrawn', async () => {
+    const hub = new SimHub();
+    const auth = new FakeAuthenticator();
+    auth.prf = false;
+    await toUnlock(await openInvite(hub, auth));
+    const push = pushPage(hub);
+    try {
+      fireEvent.click(screen.getByTestId('invite.unlock'));
+      await screen.findByTestId('prf-required');
+      expect(push.switchedOff()).toBe(true);
+      expect(push.deletedAt()).toBeLessThan(push.lastAt('DELETE /v1/me/registration'));
+    } finally {
+      push.restore();
+    }
   });
 
   it('without PRF the registration fails with the message, leaves nothing, and the same link works again', async () => {

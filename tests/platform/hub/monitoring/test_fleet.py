@@ -1,0 +1,296 @@
+"""U-HUB-fleet: the platform overview of every device and VM for platform admins (`GET /v1/platform/fleet`, 03-api.md
+section 4.11, 08-monitoring.md section 6.2): only holders of the platform role `operator` or `inviter` read it (the
+switch `open_platform_invites` grants nothing), every read is in the audit, it lists the devices of every org with
+presence, version, capacity and the newest sample, their workgroup, pool, work, stopped and broken VMs with size,
+org, workgroup and sessions, and the orgs they name - IDs and operational values only, never a name or a task."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.device.features import LOG_POLICY
+from agent_hub.platform import fleet
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.orgs.support import Actor
+
+WVM = "wvm-0a1b2c3d"
+STOPPED_WVM = "wvm-11111111"
+OTHER_WVM = "wvm-22222222"
+OLD_WVM = "wvm-33333333"
+
+
+def policy_ready(watch: Watch) -> None:
+    """Every device announced `log.policy`: the hub refuses `role_grant operator` and switches before (ADR-079)."""
+    watch.desk.execute("UPDATE hub.device SET features = array_append(features, %s)", LOG_POLICY)
+
+
+def grant(watch: Watch, user: Actor, role: str) -> None:
+    policy_ready(watch)
+    watch.fleet.platform.ensure_root()
+    watch.fleet.platform.post({"type": "role_grant", "subject": user.id, "role": role})
+
+
+def admin(watch: Watch, role: str = "operator") -> Actor:
+    user = watch.world.user()
+    grant(watch, user, role)
+    return user
+
+
+def read(user: Actor, **kwargs: Any) -> dict[str, Any]:
+    response = user.browser.get("/v1/platform/fleet", **kwargs)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def refused(user: Actor) -> None:
+    response = user.browser.get("/v1/platform/fleet")
+    assert (response.status_code, response.json()["error"]) == (403, "forbidden")
+
+
+def test_only_platform_admins_read_the_fleet(watch: Watch) -> None:
+    refused(watch.admin)  # an org admin is no platform admin
+    assert watch.hub.anon.get("/v1/platform/fleet").status_code == 401
+    policy_ready(watch)
+    watch.fleet.platform.ensure_root()
+    watch.fleet.platform.post({"type": "platform_policy", "name": "open_platform_invites", "on": True})
+    refused(watch.member)  # the switch lets everybody invite, but grants no admin right
+    operator = admin(watch, "operator")
+    inviter = admin(watch, "inviter")
+    assert read(operator)["devices"]
+    assert read(inviter)["devices"]
+    watch.fleet.platform.post({"type": "role_revoke", "subject": operator.id, "role": "operator"})
+    refused(operator)
+    watch.hub.flush_read_log()
+    with watch.hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT actor_id, result FROM hub.audit WHERE action = 'read.platform.fleet' ORDER BY seq"
+        ).fetchall()
+    assert {str(row[0]) for row in rows} >= {operator.id, inviter.id}
+
+
+def scene(watch: Watch) -> dict[str, str]:
+    """VMs of every kind on both devices, their samples and a removed device; the IDs by name."""
+    default = watch.mine.default_wg
+    found = {
+        "agent": watch.vm(watch.own, default),
+        "pool": watch.vm(watch.shared, None, "pool"),
+        "stopped": watch.vm(watch.own, watch.hidden, "stopped"),
+        "broken": watch.vm(watch.own, default, "stopped"),
+        "foreign": watch.vm(watch.shared, watch.other.default_wg),
+        "gone": watch.vm(watch.own, default, "deleted"),
+        "session": watch.session(watch.own, default)[1],
+        "other_session": watch.session(watch.shared, watch.other.default_wg, watch.other)[1],
+        "removed": watch.world.device().id,
+    }
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", found["agent"], found["session"])
+    watch.sample("device", watch.own.id, watch.own, cpu_ratio=3.0, mem_used_bytes=6 * 2**30)
+    watch.sample("device", watch.shared.id, watch.shared, age=600)
+    watch.sample("vm", found["agent"], watch.own, mem_used_bytes=8_200_000_000, mem_limit_bytes=8 * 2**30)
+    watch.sample("vm", found["broken"], watch.own, state="broken", cpu_ratio=None)
+    watch.sample("vm", found["stopped"], watch.own, state="stopped", cpu_ratio=None)
+    session = found["session"]
+    watch.sample("workvm", WVM, watch.own, session=session, cpus=4, mem_limit_bytes=8 * 2**30)
+    watch.sample("workvm", STOPPED_WVM, watch.own, session=session, state="stopped", cpus=2, uptime_seconds=None)
+    watch.sample("workvm", OTHER_WVM, watch.shared, session=found["other_session"])
+    watch.sample("workvm", OLD_WVM, watch.own, age=16 * 60, session=session)  # torn down long ago
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", found["removed"])
+    return found
+
+
+def test_every_device_of_the_platform(watch: Watch) -> None:
+    reader = admin(watch)
+    ids = scene(watch)
+    # the fixture enrols the org device under a random org; here it is the org it serves
+    watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, watch.own.id)
+    found = read(reader)
+    devices = {item["device_id"]: item for item in found["devices"]}
+    assert ids["removed"] not in devices
+    own, shared = devices[watch.own.id], devices[watch.shared.id]
+    assert (own["kind"], own["org_ids"], own["owner_org"]) == ("org", [watch.mine.id], watch.mine.id)
+    assert own["owner_org"] in {item["org_id"] for item in found["orgs"]}  # the org it enrolled in is named
+    assert (own["online"], own["latest"]["cpu_ratio"], own["stale"]) == (True, 3.0, False)
+    assert own["agent_version"]
+    assert own["last_seen_at"] is not None
+    assert isinstance(own["capacity_low"], bool)
+    assert (shared["kind"], shared["owner_org"], shared["stale"]) == ("platform", None, True)
+    assert shared["org_ids"] == sorted([watch.mine.id, watch.other.id])
+    orgs = {item["org_id"]: item for item in found["orgs"]}
+    assert orgs[watch.mine.id] == {"org_id": watch.mine.id, "private": True, "owner_id": watch.admin.id}
+    assert orgs[watch.other.id]["owner_id"] == watch.other.founder.id
+    assert "devices_truncated" not in found
+    assert "vms_truncated" not in found
+
+
+def test_every_vm_of_every_device(watch: Watch) -> None:
+    reader = admin(watch)
+    ids = scene(watch)
+    default, session = watch.mine.default_wg, ids["session"]
+    agent, pool, stopped, broken = ids["agent"], ids["pool"], ids["stopped"], ids["broken"]
+    found = read(reader)
+    vms = {item["vm_id"]: item for item in found["vms"]}
+    assert ids["gone"] not in vms
+    assert OLD_WVM not in vms
+    assert vms[agent] | {"latest": None} == {
+        "vm_id": agent,
+        "device_id": watch.own.id,
+        "kind": "agent",
+        "state": "running",
+        "broken": False,
+        "size": {"cpus": 4, "memory_bytes": 8192 * 2**20, "disk_bytes": 20 * 2**30},
+        "org_id": watch.mine.id,
+        "wg_id": default,
+        "sessions": 1,
+        "session_id": None,
+        "latest": None,
+        "stale": False,
+    }
+    assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
+    assert (vms[pool]["kind"], vms[pool]["org_id"], vms[pool]["wg_id"], vms[pool]["sessions"]) == (
+        "pool",
+        None,
+        None,
+        0,
+    )
+    assert vms[pool]["latest"] is None
+    assert vms[pool]["stale"] is True
+    assert (vms[broken]["state"], vms[broken]["broken"]) == ("stopped", True)
+    assert (vms[stopped]["state"], vms[stopped]["broken"], vms[stopped]["wg_id"]) == ("stopped", False, watch.hidden)
+    assert vms[ids["foreign"]]["org_id"] == watch.other.id
+    work = vms[WVM]
+    assert (work["kind"], work["state"], work["session_id"], work["sessions"]) == ("work", "running", session, None)
+    assert (work["org_id"], work["wg_id"], work["broken"]) == (watch.mine.id, default, False)
+    assert work["size"] == {"cpus": 4, "memory_bytes": 8 * 2**30, "disk_bytes": 8000}
+    assert work["latest"]["cpus"] == 4  # the newest sample names the vCPUs it was sent with
+    assert "cpus" not in vms[OTHER_WVM]["latest"]  # a sample without them names none
+    assert (vms[STOPPED_WVM]["state"], vms[STOPPED_WVM]["size"]["cpus"]) == ("stopped", 2)
+    assert vms[OTHER_WVM]["org_id"] == watch.other.id
+    # device order (newest enrolment first), then agent, pool, work, then ID
+    order = [devices_index(found, item["device_id"]) for item in found["vms"]]
+    assert order == sorted(order)
+    own_kinds = [item["kind"] for item in found["vms"] if item["device_id"] == watch.own.id]
+    assert own_kinds == sorted(own_kinds, key=fleet.KIND_ORDER.__getitem__)
+
+
+def devices_index(found: dict[str, Any], device: str) -> int:
+    return [item["device_id"] for item in found["devices"]].index(device)
+
+
+def test_no_names_and_no_tasks(watch: Watch) -> None:
+    """Operational data only: the answer carries no task ID and no field that could hold a name or a text."""
+    reader = admin(watch)
+    task, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", WVM, watch.own, session=session)
+    text = read(reader, extensions={"contract": True})
+    assert task not in str(text)
+    assert {key for item in text["vms"] for key in item} == {
+        "vm_id",
+        "device_id",
+        "kind",
+        "state",
+        "broken",
+        "size",
+        "org_id",
+        "wg_id",
+        "sessions",
+        "session_id",
+        "latest",
+        "stale",
+    }
+
+
+def test_an_org_that_is_not_private_has_no_owner(watch: Watch) -> None:
+    reader = admin(watch)
+    watch.desk.execute("UPDATE hub.org SET private = false WHERE id = %s", watch.other.id)
+    orgs = {item["org_id"]: item for item in read(reader)["orgs"]}
+    assert orgs[watch.other.id] == {"org_id": watch.other.id, "private": False, "owner_id": None}
+
+
+def test_the_lists_are_cut_at_their_caps(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = admin(watch)
+    for device in (watch.own, watch.shared):  # whichever device is the newest enrolment, it has two VMs
+        watch.vm(device, watch.mine.default_wg)
+        watch.vm(device, watch.mine.default_wg)
+    monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    monkeypatch.setattr(fleet, "ORGS_MAX", 1)
+    found = read(reader)
+    assert (len(found["devices"]), found["devices_truncated"]) == (1, True)
+    assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
+    assert (len(found["orgs"]), found["orgs_truncated"]) == (1, True)
+    # the cut keeps the orgs in the answer's order: the one left is named by the device listed first
+    first = found["devices"][0]
+    named = [vm["org_id"] for vm in found["vms"] if vm["device_id"] == first["device_id"]]
+    assert found["orgs"][0]["org_id"] in [first["owner_org"], *first["org_ids"], *named]
+
+
+def test_the_orgs_of_a_device_are_cut_with_a_flag(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-086 section 2: a platform device that serves more orgs than `ORG_IDS_MAX` lists the first ones, ascending,
+    and says it was cut; a device within the cap has no flag."""
+    reader = admin(watch)
+    monkeypatch.setattr(fleet, "ORG_IDS_MAX", 1)
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    shared, own = devices[watch.shared.id], devices[watch.own.id]
+    assert (shared["org_ids"], shared["org_ids_truncated"]) == ([min(watch.mine.id, watch.other.id)], True)
+    assert own["org_ids"] == [watch.mine.id]
+    assert "org_ids_truncated" not in own
+
+
+def test_each_vm_read_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-086 section 2: both VM reads stop after `VMS_MAX + 1` rows; a cut of either one, or of both lists
+    together, says so."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    devices = [watch.own.id, watch.shared.id]
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    with watch.hub.pool.connection() as connection:
+        watch.vm(watch.own, watch.mine.default_wg)
+        assert fleet._vms(connection, devices, watch.now())[1] is False
+        watch.sample("workvm", WVM, watch.own, session=session)
+        found, cut = fleet._vms(connection, devices, watch.now())
+        assert (len(found), cut) == (2, False)  # each read within its cap; the answer cuts the two together
+        watch.sample("workvm", STOPPED_WVM, watch.own, session=session)
+        assert fleet._vms(connection, devices, watch.now())[1] is True  # the work VM read was cut
+        watch.vm(watch.own, watch.mine.default_wg)
+        found, cut = fleet._vms(connection, devices, watch.now())
+        assert (len([vm for vm in found if vm["kind"] == "agent"]), cut) == (1, True)
+    reader = admin(watch)
+    assert read(reader)["vms_truncated"] is True
+
+
+def test_the_vm_read_is_cut_in_the_order_of_the_answer(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cut inside one device keeps its agent VMs before its pool VMs, as the answer orders them, also when a pool
+    VM has the smaller ID."""
+    agent, pool = "vm-ffffff01", "vm-00000001"
+    watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", agent, watch.vm(watch.own, watch.mine.default_wg))
+    watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", pool, watch.vm(watch.own, None, "pool"))
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    with watch.hub.pool.connection() as connection:
+        found, cut = fleet._vms(connection, [watch.own.id], watch.now())
+    assert ([vm["vm_id"] for vm in found], cut) == ([agent], True)
+    assert pool not in {vm["vm_id"] for vm in found}
+
+
+def test_the_combined_vms_are_cut(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = admin(watch)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.vm(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", WVM, watch.own, session=session)
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    found = read(reader)
+    assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
+
+
+def test_a_device_named_after_its_hardware(watch: Watch) -> None:
+    reader = admin(watch)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac Studio M5 Ultra' WHERE id = %s", watch.own.id)
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    assert devices[watch.own.id]["name_hint"] == "Mac Studio M5 Ultra"
+    assert "name_hint" not in devices[watch.shared.id]
+
+
+def test_an_empty_platform(hub: Any) -> None:
+    """Without any device every list is empty (the queries need no device)."""
+    with hub.pool.connection() as connection:
+        assert fleet._vms(connection, [], hub.clock()) == ([], False)
+        assert fleet._orgs(connection, [None]) == ([], False)

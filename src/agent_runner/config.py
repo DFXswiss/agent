@@ -73,6 +73,7 @@ NAMES = (
     "CLAUDE_OAUTH_CLIENT_ID",
     "LOGIN_AUTOMATION",
     "LOGIN_SANDBOX",
+    "GUEST_OPERATOR_ROOT",
     "GOLDEN_TEMPLATE",
     "TEST_MODE",
     "TEST_POOL_EMPTY",
@@ -325,6 +326,12 @@ class Config:
     test_pool_empty: bool = False
     """`TEST_POOL_EMPTY=1`, only together with `TEST_MODE=1`: the pool is held empty so the E2E suite can measure the
     clone path (E2E-07, PERF-02). Never a production setting: without test mode it is `config_invalid`."""
+    guest_operator_root: bool = False
+    """`GUEST_OPERATOR_ROOT`: the Lima default user - the runner account - gets root in the guest VMs of this device
+    (ADR-465 section 6 and its addendum; 05-runner.md section 3.1). `on` by default on platform devices, `off` on
+    organisation devices and before enrollment; the guest falls back to the restricted rule for anything but `on`."""
+    guest_operator_root_set: bool = False
+    """True when `GUEST_OPERATOR_ROOT` was set explicitly (otherwise the default follows the device kind)."""
 
     @property
     def pool_size(self) -> int:
@@ -354,8 +361,9 @@ def load_config(
     """Validate `AGENT_RUNNER_*` from `env`.
 
     `device_kind` is the kind recorded in the device identity (None before enrollment); it selects the
-    `LOGIN_AUTOMATION` default and refuses `OPENROUTER_KEY_FILE` and `OPENROUTER_MANAGEMENT_KEY_FILE` on org
-    devices. `require` names the variables that must be set (default: the hub settings needed by the daemon).
+    `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE`
+    and `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the
+    hub settings needed by the daemon).
     """
     check_platform(platform)
     for key in sorted(env):
@@ -398,6 +406,9 @@ def load_config(
     sandbox = raw("LOGIN_SANDBOX") or "vm"
     if sandbox not in LOGIN_SANDBOXES:
         raise RunnerError("config_invalid", "LOGIN_SANDBOX")
+    operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
+    if operator_root_raw not in ("on", "off"):
+        raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
     return Config(
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
@@ -470,6 +481,8 @@ def load_config(
         mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
         test_pool_empty=test_pool_empty,
+        guest_operator_root=operator_root_raw == "on",
+        guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
     )
 
 
@@ -569,6 +582,8 @@ def environment(config: Config) -> dict[str, str]:
         out[PREFIX + "CLAUDE_OAUTH_CLIENT_ID"] = config.claude_oauth_client_id
     if config.login_automation_set:
         out[PREFIX + "LOGIN_AUTOMATION"] = "on" if config.login_automation else "off"
+    if config.guest_operator_root_set:
+        out[PREFIX + "GUEST_OPERATOR_ROOT"] = "on" if config.guest_operator_root else "off"
     switches = {
         "TEST_MODE": config.test_mode,
         "WORKVM_SLOTS_SELF": config.workvm_slots_self,

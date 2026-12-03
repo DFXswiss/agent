@@ -237,6 +237,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
     ),
+    ("tmux_missing", "window_tmux"): (
+        "This Mac has no tmux, which the window of a cloud task needs: run `agent-platform window install`, which "
+        "installs it with Homebrew; without Homebrew install Homebrew (https://brew.sh) first."
+    ),
+    ("tmux_missing", "window_no_homebrew"): (
+        "This Mac has neither tmux nor Homebrew: install Homebrew (https://brew.sh), then run "
+        "`agent-platform window install` again."
+    ),
+    ("tmux_missing", "window_brew_failed"): (
+        "`brew install tmux` did not finish: run it in a terminal to see why, then run `agent-platform window install` "
+        "again."
+    ),
+    ("local_unavailable", "window_socket_dir_unsafe"): (
+        "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
+        "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
+    ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),

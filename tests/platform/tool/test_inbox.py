@@ -55,6 +55,30 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("notifications", "list")[1]["reason"] == "response_invalid"
 
 
+def test_push_devices(tool: Tool, hub: HubFake, account: User) -> None:
+    subscription = uuid7()
+    row = {
+        "subscription_id": subscription,
+        "service": "apple",
+        "created_at": "2026-12-02T12:00:00.000Z",
+        "last_used_at": None,
+        "endpoint_sha256": "0" * 64,
+    }
+    broken = [{**row, "service": "other"}, {**row, "created_at": "x"}, {**row, "last_used_at": "x"}, {"x": 1}, "x"]
+    used = {**row, "last_used_at": "2026-12-02T13:00:00.000Z"}
+    hub.hooks[("GET", "/v1/me/push-subscriptions")] = lambda body, request: (
+        200,
+        {"subscriptions": [row, used, *broken]},
+    )
+    code, listed = tool.run("notifications", "push-devices")
+    assert code == 0, listed
+    assert listed["subscriptions"] == [row, used]
+    hub.hooks[("DELETE", f"/v1/me/push-subscriptions/{subscription}")] = lambda body, request: (200, {})
+    assert tool.run("notifications", "push-remove", "--id", subscription)[1]["removed"] == subscription
+    assert any(r.method == "DELETE" and r.path.endswith(subscription) for r in hub.requests)
+    assert tool.run("notifications", "push-remove", "--id", "x")[1]["error"] == "invalid_argument"
+
+
 def test_quotas(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
     # the subscription refuses the read (a long-lived setup token, KOR-40); a malformed time is no such state

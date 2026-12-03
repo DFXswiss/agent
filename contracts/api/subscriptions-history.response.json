@@ -42,7 +42,7 @@
     },
     "operator": {
       "type": "array",
-      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with a sample in the span or before it, by label",
+      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with a sample in the span or before it, only those of the devices' current snapshots (the files the page lists), by label",
       "items": {
         "type": "object",
         "properties": {
@@ -106,13 +106,31 @@
     },
     "operator_sample": {
       "type": "object",
-      "description": "one measurement of a token file: its time and its entry as GET /v1/orgs/{org}/quotas gave it at that time",
+      "description": "one measurement of a token file: its time and its entry as GET /v1/orgs/{org}/quotas gives it at that time; that entry is computed at the time of the request (the fullest window and the release for Fable change when a window resets), so later: the entry from each later reset of its windows before until on, where it changes, oldest first",
       "properties": {
         "at": {
           "$ref": "../common.json#/$defs/time"
         },
         "entry": {
           "$ref": "objects.json#/$defs/operator_subscription"
+        },
+        "later": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "entry": {
+                "$ref": "objects.json#/$defs/operator_subscription"
+              }
+            },
+            "required": ["from", "entry"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 16
         }
       },
       "required": ["at", "entry"],

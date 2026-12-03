@@ -248,8 +248,8 @@ Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/be
    - These figures are noisier than before. While a session waits for `browser.open`, it polls the operation every
      30 s, and each poll is a model request. The browser waits here were 51–611 s, longer than in the earlier
      measurements, so requests and cache tokens grow with the wait in both arms.
-3. **Net time is not better with the helpers.**
-   - multipage: 115 s against 73 s. table: 133 s against 32 s. download: 38 s with the helpers.
+3. **Net time is shorter with the helpers only in download.**
+   - multipage: 115 s against 73 s. table: 133 s against 32 s. download: 38 s against about 57 s.
    - The download baseline's net 611 s includes a failed first `browser.open` of 554 s (below); without that wait it
      is about 57 s.
 4. **The corrected helpers did what the review asked.**
@@ -297,7 +297,8 @@ Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/be
 - **Do not take the copy-paste helpers into production.**
   - Three measurements on the DFX runner, the last with the corrected helpers, show the same success and a model cost
     4–406 % higher per scenario (in total +86 %, +155 % and +87 %).
-  - Net time is not better.
+  - Net time is not consistently better: shorter only in download (first and third measurement), longer in
+    multipage and table in every measurement.
   - The cost lies in the transport: every call repeats the code.
 - **Keep them as a pilot artifact.** That is: the helpers, the build with the record header, the comparison and the
   tests.

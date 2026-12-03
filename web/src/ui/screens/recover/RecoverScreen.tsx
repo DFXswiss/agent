@@ -25,6 +25,7 @@ import {
 import { useI18n } from '../../i18n';
 import { rejectPasskey } from '../../prf-missing/device';
 import { PrfRequired } from '../../prf-missing/PrfRequired';
+import { pushSignOut } from '../../push/start';
 import { RecoveryCodeStep } from '../invite/RecoveryCodeStep';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
@@ -149,6 +150,8 @@ export function RecoverScreen() {
       await app.begin(result);
       await app.unlock(current.start.identity);
       if (!(await app.uploadPasskeySlot(result, current.start.identity))) {
+        // the hub ends this session with the passkey: switch push off while the session can still delete its row
+        await pushSignOut(app.client);
         const removed = await rejectPasskey(app, current.passkey.credentialId);
         await app.signOut();
         setStep({ step: 'prf_required', removed });

@@ -253,6 +253,8 @@ describe('the hub list', () => {
     const rows = [
       hubRow('d1', { assigned_org: true, vms: [{ vm_id: 'vm-1a2b3c4d', wg_id: 'w', state: 'running', sessions: 2 }] }),
       hubRow('d2', { kind: 'platform', last_seen_at: null }),
+      // ADR-471: whom a platform device serves and how much runs on it
+      hubRow('d3', { kind: 'platform', serves: { orgs: 3, joined_by_itself: true, sessions: 2, vms: 1 } }),
     ];
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: rows }));
     expect(await loadOrgDevices(w.context, w.org)).toEqual({ rows, nextBefore: null, truncated: false });
@@ -277,6 +279,11 @@ describe('the hub list', () => {
       { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 1, state: 'running', sessions: 1 }] }] },
       { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 1, sessions: 1 }] }] },
       { devices: [null] },
+      { devices: [{ ...hubRow('d'), serves: null }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: -1, joined_by_itself: true, sessions: 0, vms: 0 } }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: 1, joined_by_itself: 'yes', sessions: 0, vms: 0 } }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: 1, joined_by_itself: true, sessions: 'x', vms: 0 } }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: 1, joined_by_itself: true, sessions: 0 } }] },
     ];
     for (const body of bad) {
       w.client.on(`GET /v1/orgs/${w.org}/devices`, () => body);

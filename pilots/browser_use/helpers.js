@@ -52,10 +52,11 @@ const ROOM = 64;
 // @end
 
 // @shared count
-// count(v, dflt, max): a whole number of at least 1 and at most max; anything else (missing, not a number, 0 or
-// negative) gives the default, so a wrong limit never cuts rows from the end or empties a list.
+// count(v, dflt, max): a whole number of at least 1 and at most max, given as a number or a numeric string; anything
+// else (missing, a boolean, not a number, 0 or negative) gives the default, so a wrong limit never cuts rows from the
+// end or empties a list.
 const count = (v, dflt, max) => {
-  const n = Math.trunc(Number(v));
+  const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
   return n >= 1 ? Math.min(n, max) : dflt;
 };
 // @end
@@ -262,14 +263,15 @@ async (a) => {
 // button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A
 // disabled control or none gives null and false. A control counts as disabled when it or a parent element is
 // disabled, aria-disabled="true" or of class disabled (the Bootstrap pattern <li class="disabled"><a href="#">Next</a>).
-// A link that only points back to this page (href "#" or the same URL with another #fragment) gives next null with
-// next_control true. A URL longer than 4000 characters is given as null with the control true (click the control
-// instead), so the answer stays within LIMIT.
+// A link that only points back to this page (href "#" or the same URL with another #fragment) or that is not an http
+// or https URL (javascript:, mailto:, which browser_navigate cannot open) gives next null with next_control true. A
+// URL longer than 4000 characters is given as null with the control true (click the control instead), so the answer
+// stays within LIMIT.
 async (a) => {
   const cap = (u) => (u && u.length > 4000 ? null : u);
   const off = (e) => !!e.closest('[disabled],[aria-disabled=true],.disabled');
-  const here = (u) => u && u.split('#')[0] === location.href.split('#')[0];
-  const target = (u) => (here(u) ? null : u || null);
+  const here = (u) => u.split('#')[0] === location.href.split('#')[0];
+  const target = (u) => (u && /^https?:/i.test(u) && !here(u) ? u : null);
   const pick = (rel, words) => {
     const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
     if (r && !off(r)) return [target(r.href), true];

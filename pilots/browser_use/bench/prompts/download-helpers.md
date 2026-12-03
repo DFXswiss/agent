@@ -61,13 +61,13 @@ Arguments (all optional unless stated) and answers:
 `selector` scopes the search (default `main`/`article`/`body`); for `tables` it may also name the table itself
 (`#example`). Field specs of `items`: `"css"` (text), `"css@attr"` (attribute; `href`/`src` as absolute URLs),
 `"css*"` (texts of all matches), `""` (the item itself). `pager`: `next` is the URL of the next page; `next: null`
-with `next_control: true` is a control without a URL of another page (a script button or a `#` link: click it with
-`browser_click`); `next_control: false` means no usable control (none, or disabled on itself or a parent, as on the
-last page).
+with `next_control: true` is a control without an http(s) URL of another page (a script button, a `#`,
+`javascript:` or `mailto:` link, or a URL longer than 4000 characters: click it with `browser_click`);
+`next_control: false` means no usable control (none, or disabled on itself or a parent, as on the last page).
 </skill>
 
 <helpers>
-downloads: /*dfx-bu:downloads@a5be1545*/(async()=>{
+downloads: /*dfx-bu:downloads@83a5db39*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -86,7 +86,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const url = (href) => {
@@ -130,7 +130,7 @@ out.push({ text, href: e.href, ext: x || null });
 }
 return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-items: /*dfx-bu:items@b1837b15*/(async()=>{
+items: /*dfx-bu:items@6e116256*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -149,7 +149,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const url = (href) => {
@@ -200,7 +200,7 @@ out.push(o);
 }
 return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-links: /*dfx-bu:links@89861ec9*/(async()=>{
+links: /*dfx-bu:links@286664fb*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -219,7 +219,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const url = (href) => {
@@ -275,7 +275,7 @@ url: clip(location.href, 2000), title: clip(document.title, 500), ready: documen
 w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: d.scrollHeight,
 };
 })(__ARGS__)})()
-pager: /*dfx-bu:pager@e0b211cc*/(async()=>{
+pager: /*dfx-bu:pager@354cba9e*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -289,8 +289,8 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 return(async (a) => {
 const cap = (u) => (u && u.length > 4000 ? null : u);
 const off = (e) => !!e.closest('[disabled],[aria-disabled=true],.disabled');
-const here = (u) => u && u.split('#')[0] === location.href.split('#')[0];
-const target = (u) => (here(u) ? null : u || null);
+const here = (u) => u.split('#')[0] === location.href.split('#')[0];
+const target = (u) => (u && /^https?:/i.test(u) && !here(u) ? u : null);
 const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
 if (r && !off(r)) return [target(r.href), true];
@@ -307,7 +307,7 @@ const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächst
 const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
 return { next: cap(next), prev: cap(prev), next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
-tables: /*dfx-bu:tables@3010b218*/(async()=>{
+tables: /*dfx-bu:tables@546e94a5*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -326,7 +326,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const fit = (list, room) => {
@@ -381,7 +381,7 @@ kept.push(t);
 }
 return { tables: kept, truncated };
 })(__ARGS__)})()
-text: /*dfx-bu:text@fc30b150*/(async()=>{
+text: /*dfx-bu:text@9905255c*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -400,7 +400,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 return(async (a) => {

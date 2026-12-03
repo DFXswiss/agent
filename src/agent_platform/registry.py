@@ -15,6 +15,7 @@ from agent_platform import (
     browser,
     community,
     connector,
+    consumption,
     credkey,
     creds,
     devices,
@@ -44,6 +45,7 @@ from agent_platform import (
     vnc,
     wgsettings,
     whiteboards,
+    window,
     workvm,
 )
 
@@ -65,10 +67,12 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     testruns.register,
     browser.register,
     billing.register,
+    consumption.register,
     community.register,
     alone.register,
     ownmac.register,
     local.register,
+    window.register,
     connector.register,
     modelaccess.register,
     pulls.register,

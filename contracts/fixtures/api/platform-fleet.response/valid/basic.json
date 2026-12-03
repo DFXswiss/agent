@@ -1,0 +1,105 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "state": "active",
+      "owner_org": null,
+      "org_ids": ["01930001-0000-7000-8000-000000000001"],
+      "org_ids_truncated": true,
+      "online": true,
+      "last_seen_at": "2026-12-01T21:22:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 16384,
+        "vm_slots_total": 8,
+        "vm_slots_free": 6,
+        "pool_ready": 1,
+        "cpus": 24
+      },
+      "capacity_low": false,
+      "name_hint": "Mac Studio M5 Ultra",
+      "latest": {
+        "ts": "2026-12-01T21:22:00.000Z",
+        "cpu_ratio": 3.5,
+        "mem_used_bytes": 64424509440,
+        "mem_limit_bytes": 103079215104,
+        "disk_used_bytes": 500000000000,
+        "disk_limit_bytes": 2000000000000,
+        "net_rx_bytes": 1000,
+        "net_tx_bytes": 2000,
+        "uptime_seconds": 86400,
+        "reachable": true,
+        "state": "active",
+        "free_vm_slots": 6,
+        "free_mem_bytes": 51539607552
+      },
+      "stale": false
+    }
+  ],
+  "vms": [
+    {
+      "vm_id": "vm-39b49870",
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "agent",
+      "state": "running",
+      "broken": false,
+      "size": { "cpus": 4, "memory_bytes": 8589934592, "disk_bytes": 53687091200 },
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000001",
+      "sessions": 22,
+      "session_id": null,
+      "latest": {
+        "ts": "2026-12-01T21:22:00.000Z",
+        "cpu_ratio": 3.9,
+        "mem_used_bytes": 8804682956,
+        "mem_limit_bytes": 8589934592,
+        "disk_used_bytes": 20000000000,
+        "disk_limit_bytes": 53687091200,
+        "net_rx_bytes": 100,
+        "net_tx_bytes": 200,
+        "uptime_seconds": 3600,
+        "reachable": true,
+        "state": "running",
+        "free_vm_slots": null,
+        "free_mem_bytes": null,
+        "cpus": 4,
+        "guest_mem_total_bytes": 8321499136,
+        "guest_mem_available_bytes": 1073741824,
+        "mem_reserve_bytes": 832569344,
+        "swap_total_bytes": 0,
+        "mem_psi_some_avg10": 0.42,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": 0,
+        "mem_psi_full_avg60": 0,
+        "oom_kills": 0,
+        "mem_state": "tight",
+        "mem_alarms": ["pressure"]
+      },
+      "stale": false
+    },
+    {
+      "vm_id": "wvm-0a1b2c3d",
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "work",
+      "state": "stopped",
+      "broken": false,
+      "size": { "cpus": 4, "memory_bytes": 8589934592, "disk_bytes": null },
+      "org_id": "01930001-0000-7000-8000-000000000002",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "sessions": null,
+      "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
+      "latest": null,
+      "stale": true
+    }
+  ],
+  "orgs": [
+    { "org_id": "01930001-0000-7000-8000-000000000001", "private": false, "owner_id": null },
+    {
+      "org_id": "01930001-0000-7000-8000-000000000002",
+      "private": true,
+      "owner_id": "01930003-0000-7000-8000-000000000001"
+    }
+  ]
+}

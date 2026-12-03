@@ -18,6 +18,7 @@ import { browserSupported, type SupportScope } from '../../src/ui/shell/support'
 import { FakeAuthenticator } from '../core/account/authenticator';
 import { CONFIG, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
+import { pushPage } from './push-page';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -316,5 +317,32 @@ describe('renewal notice', () => {
     fireEvent.click(screen.getByTestId('shell.renew.submit'));
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/login'));
     expect(harness.app.store.getState().session.phase).toBe('anonymous');
+  });
+
+  it('keeps push on for a renewal of the same person and switches it off before signing out another account', async () => {
+    const auth = new FakeAuthenticator();
+    const hub = new SimHub();
+    const harness = await renderApp('/settings', { auth, hub }, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const push = pushPage(hub);
+    try {
+      act(() => noteSession(harness.app.store, 'expiring'));
+      fireEvent.click(screen.getByTestId('shell.renew.submit'));
+      await waitFor(() => expect(screen.queryByTestId('shell.renew')).toBeNull());
+      expect(push.subscription.unsubscribe).not.toHaveBeenCalled();
+      expect(push.deletedAt()).toBe(-1);
+      expect(window.localStorage.getItem('agent-push-off')).toBeNull();
+
+      await register(harness.app.anon, auth, hub.addInvite());
+      act(() => noteSession(harness.app.store, 'expired'));
+      fireEvent.click(screen.getByTestId('shell.renew.submit'));
+      await waitFor(() => expect(harness.router.state.location.pathname).toBe('/login'));
+      expect(push.switchedOff()).toBe(true);
+      expect(push.deletedAt()).toBeLessThan(push.lastAt('POST /v1/session/end'));
+    } finally {
+      push.restore();
+    }
   });
 });

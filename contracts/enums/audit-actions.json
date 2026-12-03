@@ -74,6 +74,14 @@
       "group": "notification"
     },
     {
+      "action": "notification.push_subscribe",
+      "group": "notification"
+    },
+    {
+      "action": "notification.push_unsubscribe",
+      "group": "notification"
+    },
+    {
       "action": "invite.lookup",
       "group": "invite"
     },
@@ -458,6 +466,10 @@
       "group": "credit"
     },
     {
+      "action": "consumption.price_added",
+      "group": "credit"
+    },
+    {
       "action": "platform.root",
       "group": "platform"
     },
@@ -504,6 +516,22 @@
     {
       "action": "platform.user_decertify",
       "group": "platform"
+    },
+    {
+      "action": "platform_key.put",
+      "group": "platform"
+    },
+    {
+      "action": "platform_key.wraps",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.key",
+      "group": "read"
+    },
+    {
+      "action": "read.device.platform_key",
+      "group": "read"
     },
     {
       "action": "read.device.credential",
@@ -674,6 +702,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.market_prices",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
@@ -726,6 +758,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.fleet",
+      "group": "read"
+    },
+    {
       "action": "read.scope.events",
       "group": "read"
     },
@@ -739,6 +775,10 @@
     },
     {
       "action": "read.task.charges",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption",
       "group": "read"
     },
     {
@@ -1103,6 +1143,14 @@
     },
     {
       "action": "read.me.mailboxes",
+      "group": "read"
+    },
+    {
+      "action": "read.push.key",
+      "group": "read"
+    },
+    {
+      "action": "read.me.push_subscriptions",
       "group": "read"
     },
     {

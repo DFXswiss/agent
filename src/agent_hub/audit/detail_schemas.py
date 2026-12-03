@@ -261,6 +261,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["day", "chf_per_usd_e8", "source", "kind"],
     },
+    "consumption.price_added": {
+        "properties": {
+            "price_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "resource": [{"type": "string", "enum": ["vcpu", "memory", "disk", "egress", "mac"]}],
+            "unit": [{"type": "string", "enum": ["vcpu_hour", "gib_hour", "gib_month", "gib", "hour"]}],
+            "price_usd": [{"type": "string", "pattern": "^[0-9]{1,4}(\\.[0-9]{1,12})?$"}],
+            "read_on": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}],
+            "valid_from": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,12}Z$"}],
+        },
+        "required": ["price_id", "resource", "unit", "price_usd", "read_on", "valid_from"],
+    },
     "ci.job": {
         "properties": {
             "stage": [{"type": "string", "enum": ["accepted", "refused", "ended"]}],
@@ -743,6 +754,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
         },
         "required": ["provider", "model"],
+    },
+    "notification.push_subscribe": {
+        "properties": {
+            "service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["service", "created"],
+    },
+    "notification.push_unsubscribe": {
+        "properties": {"service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}]},
+        "required": ["service"],
     },
     "notification.read": {
         "properties": {
@@ -1565,6 +1587,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.push_subscriptions": {"properties": {}, "required": []},
+    "read.push.key": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
@@ -1592,6 +1616,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
+    "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
@@ -1812,8 +1837,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
+    "read.platform.key": {"properties": {}, "required": []},
+    "read.device.platform_key": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
+    "read.task.consumption": {"properties": {}, "required": []},
+    "read.org.market_prices": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
@@ -2242,6 +2271,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["model_access", "model_id", "locale"],
     },
     "support.name": {"properties": {}, "required": []},
+    "platform_key.put": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "wraps": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+        },
+        "required": ["epoch", "wraps"],
+    },
+    "platform_key.wraps": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 1, "maximum": 2000}],
+            "ignored": [{"type": "integer", "minimum": 0, "maximum": 2000}],
+        },
+        "required": ["stored", "ignored"],
+    },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
         "required": ["change"],

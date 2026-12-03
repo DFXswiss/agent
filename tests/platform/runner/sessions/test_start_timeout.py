@@ -165,7 +165,8 @@ def test_even_a_progressing_start_ends_after_the_longest_start(rig: Rig) -> None
 
 
 def test_a_subagent_that_does_not_start_fails_as_before(rig: Rig) -> None:
-    """A subagent lives in its parent's VM and cannot start elsewhere: `agent_start_failed`, no new attempt."""
+    """A subagent is not started a second time - its first instruction comes from the request that started it -:
+    `agent_start_failed`, no new attempt."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
@@ -218,7 +219,8 @@ def test_a_start_set_up_again_is_left_alone_when_the_journal_moved_it_on(rig: Ri
 
 
 def test_what_the_runner_cannot_set_up_again(rig: Rig) -> None:
-    """A subagent (its parent's VM), a session of a test workgroup (its task's own VM), a VM that cannot be had and a
+    """A subagent (its first instruction comes from the request that started it), a session of a test workgroup (its
+    task's own VM), a VM that cannot be had and a
     guest that is not ready: `Starter.restart` answers False and says why."""
 
     async def body(env: Any) -> None:

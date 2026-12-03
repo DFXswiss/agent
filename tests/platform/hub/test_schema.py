@@ -148,7 +148,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
     ],
-    # the newest VM start queue of a device (VM-QUEUE, migration 0064, 02-data-model.md section 2.8)
+    # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
@@ -391,6 +391,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
+    # failed starts from a checkpoint (migration 0073_context_start_failures)
+    "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
@@ -598,9 +600,78 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it
+        # (migration 0072_sample_vm_values)
+        ("cpus", SI),
+        ("guest_mem_total_bytes", BI),
+        ("guest_mem_available_bytes", BI),
+        ("mem_reserve_bytes", BI),
+        ("swap_total_bytes", BI),
+        ("mem_psi_some_avg10", R),
+        ("mem_psi_some_avg60", R),
+        ("mem_psi_full_avg10", R),
+        ("mem_psi_full_avg60", R),
+        ("oom_kills", BI),
+        ("mem_state", T),
+        ("mem_alarms", A),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
-    "metric_rollup_cursor": [("id", SI), ("received_through", TS)],
+    # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
+    "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
+    # 0070_task_consumption)
+    "metric_total": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("session_id", U),
+        ("task_id", U),
+        ("samples", BI),
+        ("measured_seconds", BI),
+        ("cpu_seconds", BI),
+        ("cpu_core_seconds", "double precision"),
+        ("cpu_peak", R),
+        ("mem_seconds", BI),
+        ("mem_byte_seconds", "double precision"),
+        ("mem_peak_bytes", BI),
+        ("first_at", TS),
+        ("last_at", TS),
+        ("net_tx_last", BI),
+    ],
+    # the market prices of the USD equivalent and the capacity reserved per session, VM, resource and price (ADR-477
+    # section 7, migration 0070_task_consumption)
+    "market_price": [
+        ("id", BI),
+        ("resource", T),
+        ("unit", T),
+        ("price_pico_usd", BI),
+        ("provider", T),
+        ("product", T),
+        ("region", T),
+        ("price_page", T),
+        ("read_on", "date"),
+        ("valid_from", TS),
+        ("created_at", TS),
+    ],
+    "reservation_counter": [
+        ("session_id", U),
+        ("vm_id", T),
+        ("vm_kind", T),
+        ("resource", T),
+        ("price_id", BI),
+        ("quantity", BI),
+    ],
+    # the usage counters per session and model (ADR-477, migration 0070_task_consumption)
+    "usage_model_counter": [
+        ("session_id", U),
+        ("model_id", T),
+        ("requests", BI),
+        ("input_tokens", BI),
+        ("output_tokens", BI),
+        ("cache_read_tokens", BI),
+        ("cache_write_tokens", BI),
+        ("thinking_tokens", BI),
+        ("cost_micro_usd", BI),
+    ],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
@@ -625,6 +696,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
+    "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
+    "push_subscription": [
+        ("id", U),
+        ("user_id", U),
+        ("endpoint", T),
+        ("service", T),
+        ("p256dh", B),
+        ("auth", B),
+        ("lang", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("last_used_at", TS),
+    ],
     # the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)
     "subscription_quota": [
         ("credential_id", U),
@@ -849,6 +934,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the community (KOR-26, ADR-069, 14-community.md section 2, migration 0018)
     "community_epoch": [("epoch", INT), ("key_check", B), ("created_by", U), ("created_at", TS)],
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
+    # the platform key (ADR-470, migration 0071_platform_key)
+    "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
+    "platform_key_wrap": [
+        ("epoch", INT),
+        ("device_id", U),
+        ("wrap", B),
+        ("wrapped_by", U),
+        ("sig", B),
+        ("created_at", TS),
+    ],
+    "platform_cred_wrap": [
+        ("user_id", U),
+        ("cred_epoch", INT),
+        ("platform_epoch", INT),
+        ("wrap", B),
+        ("wrapped_by", U),
+        ("sig", B),
+        ("created_at", TS),
+    ],
     "community_request": [
         ("user_id", U),
         ("id", U),
@@ -940,6 +1044,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
+    "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
+    "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
@@ -957,6 +1064,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "audit_checkpoint": ("hub_key_id", "seq"),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
+    "platform_key_wrap": ("epoch", "device_id"),
+    "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
 
@@ -1083,6 +1192,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
+        ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1122,6 +1232,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
@@ -1250,6 +1361,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
+        ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
+        ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
@@ -1329,7 +1442,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
             # pruned terminal output (HOT-37): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
-        elif table in APPEND_ONLY:
+        elif table in APPEND_ONLY or table == "market_price":
+            # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
+            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

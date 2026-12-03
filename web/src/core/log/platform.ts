@@ -189,11 +189,14 @@ export class PlatformState implements PlatformStateFields {
 
   /**
    * Platform devices of an org whose certification (the one their keys come from, `platformSeq`) has ended: they
-   * are no recipients, readers or authors any more, also after a re-certification with new keys. Sorted.
+   * are no recipients, readers or authors any more, also after a re-certification with new keys. ADR-471: so is a
+   * platform device that joined by itself (`Principal.selfJoined`) while this platform state gives the org no platform
+   * access (only the hub checks the access when it appends the join). Sorted.
    */
   excluded(org: OrgState): string[] {
+    const access = this.platformAccess(org.org, org.private);
     return [...org.principals.values()]
-      .filter((p) => p.platformSeq !== null && !this.valid(p.platformSeq))
+      .filter((p) => p.platformSeq !== null && (!this.valid(p.platformSeq) || (p.selfJoined === true && !access)))
       .map((p) => p.id)
       .sort();
   }

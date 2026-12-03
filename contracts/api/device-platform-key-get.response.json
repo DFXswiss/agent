@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-platform-key-get.response.json",
+  "title": "GET /v1/device/platform-key response",
+  "description": "For a platform device (03-api.md section 4.16, ADR-470): the certificates of the platform key, the wraps of it for this device (`wrapped_by` null: the root), the platform devices without a wrap of the newest epoch and one page of the users' credential keys sealed for an epoch this device holds (`next_after` for the next page, null on the last).",
+  "type": "object",
+  "properties": {
+    "keys": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "objects.json#/$defs/platform_key_certificate"
+      }
+    },
+    "wraps": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "epoch": {
+            "$ref": "objects.json#/$defs/platform_epoch"
+          },
+          "wrap": {
+            "$ref": "objects.json#/$defs/platform_wrap"
+          },
+          "wrapped_by": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sig": {
+            "$ref": "../common.json#/$defs/b64u_64"
+          }
+        },
+        "required": [
+          "epoch",
+          "wrap",
+          "wrapped_by",
+          "sig"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "missing": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    },
+    "cred_wraps": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "cred_epoch": {
+            "$ref": "objects.json#/$defs/platform_epoch"
+          },
+          "platform_epoch": {
+            "$ref": "objects.json#/$defs/platform_epoch"
+          },
+          "wrap": {
+            "$ref": "objects.json#/$defs/platform_wrap"
+          },
+          "wrapped_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "sig": {
+            "$ref": "../common.json#/$defs/b64u_64"
+          }
+        },
+        "required": [
+          "user_id",
+          "cred_epoch",
+          "platform_epoch",
+          "wrap",
+          "wrapped_by",
+          "sig"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "next_after": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "keys",
+    "wraps",
+    "missing",
+    "cred_wraps",
+    "next_after"
+  ],
+  "additionalProperties": false
+}

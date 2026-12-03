@@ -127,6 +127,8 @@ PAGES = {
 <button>A button whose label is much longer than forty characters</button></body>""",
     "/pager-parent": """<!doctype html><title>P</title><body><ul>
 <li class="disabled"><a href="#">Next</a></li><li><a href="#top">Previous</a></li></ul></body>""",
+    "/pager-script": """<!doctype html><title>P</title><body>
+<a href="javascript:void(0)">Next</a><a href="mailto:pages@fixture.test">Previous</a></body>""",
     "/pager-rel-disabled": """<!doctype html><title>P</title><body>
 <span aria-disabled="true"><a rel="next" href="/p2">2</a></span></body>""",
     "/broken": """<!doctype html><title>Broken</title><body><main>
@@ -215,7 +217,7 @@ def test_wrong_limits_give_the_default(page: Any, build: ModuleType) -> None:
     """A limit below 1 or not a number gives the default: it never cuts rows from the end or empties a list."""
     whole = run(page, build, "/long", "text")
     assert (whole["chars"], whole["truncated"]) == (6000, True)
-    for bad in (-3, 0, "x", None, 0.5):
+    for bad in (-3, 0, "x", None, 0.5, True, False, [5], {"n": 5}):
         people = run(page, build, "/tables", "tables", {"index": 0, "max_rows": bad})
         assert (people["tables"][0]["rows"], people["truncated"]) == ([["Ann", "London"], ["Bob", "Tokyo"]], False)
         assert run(page, build, "/long", "text", {"max_chars": bad}) == whole
@@ -223,6 +225,7 @@ def test_wrong_limits_give_the_default(page: Any, build: ModuleType) -> None:
         assert len(run(page, build, "/items", "items", {"item": ".q", "limit": bad})["items"]) == 3
         assert run(page, build, "/article", "downloads", {"limit": bad})["truncated"] is False
     assert len(run(page, build, "/tables", "tables", {"index": 1, "max_rows": 1.9})["tables"][0]["rows"]) == 1
+    assert len(run(page, build, "/tables", "tables", {"index": 1, "max_rows": "1"})["tables"][0]["rows"]) == 1
 
 
 def test_a_link_that_does_not_parse_breaks_no_helper(page: Any, build: ModuleType) -> None:
@@ -404,6 +407,12 @@ def test_pager(page: Any, build: ModuleType) -> None:
     assert run(page, build, "/pager-class", "pager") == none
     assert run(page, build, "/pager-none", "pager") == none
     assert run(page, build, "/pager-rel-disabled", "pager") == none
+    assert run(page, build, "/pager-script", "pager") == {
+        "next": None,
+        "prev": None,
+        "next_control": True,
+        "prev_control": True,
+    }
     assert run(page, build, "/pager-parent", "pager") == {
         "next": None,
         "prev": None,
@@ -480,6 +489,8 @@ COVERAGE_CALLS: list[Call] = [
     ("/contents", "pager", None),
     ("/pager-parent", "pager", None),
     ("/pager-rel-disabled", "pager", None),
+    ("/pager-script", "pager", None),
+    ("/tables", "tables", {"index": 1, "max_rows": True}),
     ("/broken", "downloads", None),
     ("/broken", "links", {"same_origin": True}),
     ("/broken", "items", {"item": ".it", "fields": {"l": ".l@href"}}),

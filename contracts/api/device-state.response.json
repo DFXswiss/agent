@@ -152,6 +152,19 @@
                 ],
                 "additionalProperties": false
               },
+              "context_refused": {
+                "type": "object",
+                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. Absent from an older hub",
+                "properties": {
+                  "object_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "object_id"
+                ],
+                "additionalProperties": false
+              },
               "vm_id_pref": {
                 "anyOf": [
                   {
@@ -439,7 +452,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib"
             },
             "active": {
               "type": "boolean",
@@ -858,6 +871,11 @@
           "minItems": 0,
           "maxItems": 1000
         },
+        "restore_reports": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub reads restored_object of a failed session_transition (the checkpoint a failed start had restored, agent_hub.contexts.start_failures); a runner sends that field only to a hub that sends this one"
+        },
         "agent_profiles": {
           "type": "object",
           "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup; always sent by a hub of this release, optional in the schema for older hubs",
@@ -934,6 +952,32 @@
             "tasks"
           ],
           "additionalProperties": false
+        },
+        "platform_join": {
+          "type": "array",
+          "description": "ADR-471 (E-50): the organizations with platform access a certified platform device may still join by itself (POST /v1/device/platform-join), oldest first, each with the head its entry must extend and the platform_seq of the device's valid certification; left out while there is none",
+          "items": {
+            "type": "object",
+            "properties": {
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "platform_seq": {
+                "$ref": "../common.json#/$defs/seq"
+              },
+              "log_head": {
+                "$ref": "../common.json#/$defs/log_head"
+              }
+            },
+            "required": [
+              "org_id",
+              "platform_seq",
+              "log_head"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 50
         }
       },
       "required": [
