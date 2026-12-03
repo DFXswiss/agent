@@ -74,7 +74,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 RULES_FILE = "/opt/agent-guest/harness/RULES.md"
 FILE_MODE = 0o444
@@ -379,8 +379,8 @@ def skills_parts(block: str) -> list[str]:
             parts.append(current)
             joined = rest
         current = joined
-    if current is not None:
-        parts.append(current)
+    # the loop ran at least once (`split` gives at least one line), so `current` holds the last piece
+    parts.append(cast(str, current))
     return parts
 
 

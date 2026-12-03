@@ -14,7 +14,8 @@
 4. else the commit's tree (`GET /repos/{repo}/git/trees/{sha}?recursive=1`; `truncated: true` is `tree_truncated`), the
    manifest's blob, the plan of `manifest.plan` (every limit before a blob is read), every planned blob
    (`GET /repos/{repo}/git/blobs/{sha}`, its decoded size must be the tree's) and `manifest.check_skill`; the set is
-   then kept (written to a temporary file and renamed, the least recently used kept sets beyond `CACHE_BYTES` removed);
+   then kept (written to a temporary file and renamed, the least recently used kept sets beyond `CACHE_BYTES` removed;
+   keeping is a cache, so a write or trim that fails is a log line through `note`, never a failed start);
 5. a read or kept set passes the guest's own check before it is used (`manifest.fits_guest`).
 
 GitHub's failures: `404`, `409`, `410`, `422` and `403` (the connection does not reach the repository, the ref or the
@@ -35,7 +36,7 @@ import binascii
 import hashlib
 import os
 import tempfile
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 DIRECTORY = "skill-sets"
 CACHE_BYTES = 256 * 1024 * 1024
 LOAD_TIMEOUT_S = 60.0
+Note = Callable[[str], None]
 RETRY_DELAYS_S = (5.0, 20.0)
 """The waits before the second and third attempt after `source_unreachable` (module docstring)."""
 NOT_FOUND_KINDS = frozenset({"not_found", "conflict", "gone", "unprocessable", "forbidden"})
@@ -197,7 +199,7 @@ def _keep(directory: Path, name: str, found: SkillSet) -> None:
     trim(directory, CACHE_BYTES)
 
 
-async def _load(context: Any, owner_id: str, source: Source, pinned: list[str]) -> SkillSet:
+async def _load(context: Any, owner_id: str, source: Source, pinned: list[str], note: Note) -> SkillSet:
     async with owner_client(context, owner_id) as github:
         sha = await pin(github, source)
         pinned.append(sha)
@@ -206,14 +208,22 @@ async def _load(context: Any, owner_id: str, source: Source, pinned: list[str]) 
         if kept is not None and kept.sha == sha and kept.source == source:
             return manifest.fits_guest(kept)
         found = manifest.fits_guest(await _take(github, source, sha))
-    await bulkio.run(_keep, directory, name, found)
+    try:
+        await bulkio.run(_keep, directory, name, found)
+    except OSError as error:
+        # keeping is a cache: a full disk or a kept set another start just removed costs a read next time, not a start
+        note(f"skills keep_failed sha={sha} error={type(error).__name__}")
     return found
 
 
-async def _attempt(context: Any, owner_id: str, source: Source, timeout: float) -> SkillSet:
+def _quiet(_text: str) -> None:
+    return None
+
+
+async def _attempt(context: Any, owner_id: str, source: Source, timeout: float, note: Note = _quiet) -> SkillSet:
     pinned: list[str] = []
     try:
-        return await asyncio.wait_for(_load(context, owner_id, source, pinned), timeout)
+        return await asyncio.wait_for(_load(context, owner_id, source, pinned, note), timeout)
     except SkillError as error:
         raise Failed(error.code, pinned[0] if pinned else None) from None
     except TimeoutError:
@@ -225,14 +235,17 @@ async def load(
     owner_id: str,
     source: Source,
     timeout: float = LOAD_TIMEOUT_S,
+    *,
     delays: Sequence[float] = RETRY_DELAYS_S,
+    note: Note = _quiet,
 ) -> SkillSet:
-    """The set of `source` for a start (module docstring); `Failed` with the code and the pinned commit."""
+    """The set of `source` for a start (module docstring); `Failed` with the code and the pinned commit. `note` takes
+    the log line of a set that could not be kept."""
     for delay in delays:
         try:
-            return await _attempt(context, owner_id, source, timeout)
+            return await _attempt(context, owner_id, source, timeout, note)
         except Failed as failure:
             if failure.code != "source_unreachable":
                 raise
         await asyncio.sleep(delay)
-    return await _attempt(context, owner_id, source, timeout)
+    return await _attempt(context, owner_id, source, timeout, note)

@@ -1608,7 +1608,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   otherwise there is none. The notice (`agent.dfx.swiss session notice: <sentence>` and, after a blank line,
   `Current facts of this session (they replace the ones in your instructions):` with the lines) is handed out once
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
-  restart of the control process neither loses nor repeats it. The conversation's history is never replaced.
+  restart of the control process neither loses nor repeats it. The conversation's history is never replaced. A
+  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
+  notices, one piece of at most 9 000 characters on each following decorated hook answer (Claude Code adds at most
+  10 000 characters of a hook's context); it becomes known with its last piece, and a new start during the hand-over
+  hands the block of that start over again.
 
 ## 9. Pings (ADR-020)
 

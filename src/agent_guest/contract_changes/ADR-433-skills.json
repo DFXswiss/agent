@@ -3,6 +3,7 @@
   "parts": [
     "contracts/common.json#/$defs/session_failure_reason",
     "contracts/guest/sessions-create.request.json",
+    "contracts/mcp/objects.json",
     "contracts/skills/manifest.json#/$defs/skill",
     "contracts/skills/manifest.json#/$defs/skill_file_path",
     "contracts/skills/manifest.json#/$defs/skill_name"

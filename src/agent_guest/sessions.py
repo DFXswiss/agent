@@ -1322,16 +1322,18 @@ def notice_keys(
 
     ``skills_text`` is the harness block of this start's skills (``skills.block``, ``""`` for none; ADR-433 section
     4). ``skills`` records the digest of the block the conversation knows (null: unknown, as after a replace until
-    its notice was handed out; a meta file without it is of a conversation from before the skills: none); when this
-    start's block differs, or the known one is unknown, the notice carries it (``notice.skills``), so a resumed
-    conversation never keeps skills that were changed or removed.
+    its notice was handed out, and while the pieces of a block are being handed over; a meta file without it is of a
+    conversation from before the skills: none); when this start's block differs, or the known one is unknown, the
+    notice carries it (``notice.skills``), so a resumed conversation never keeps skills that were changed or removed.
     """
     digest = _digest(skills_text)
     if start == "fresh":
         return {"facts": current, "skills": digest}
     kept = start == "kept"
     known = _lines(previous.get("facts")) if kept else None
-    known_skills = previous.get("skills", _digest("")) if kept else None
+    # a hand-over in progress (`skills_parts`) may have given the conversation part of another block: unknown
+    handing_over = isinstance(previous.get("skills_parts"), dict)
+    known_skills = previous.get("skills", _digest("")) if kept and not handing_over else None
     pending = previous.get("notice") if kept else None
     sentences = (_lines(pending.get("sentences")) if isinstance(pending, dict) else None) or []
     changed = known is None or any(line not in known for line in current)

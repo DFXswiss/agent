@@ -64,6 +64,9 @@
   "src/agent_guest/control_routes/pending.py": {
    "MAX_WAIT_SECONDS": "time"
   },
+  "src/agent_guest/control_routes/sessions.py": {
+   "CREATE_MAX_BODY": "size"
+  },
   "src/agent_guest/control_routes/tools.py": {
    "MAX_TOOLS": "answer"
   },
@@ -175,6 +178,7 @@
    "limits": "resource"
   },
   "src/agent_guest/skills.py": {
+   "MAX_BLOCK_CHARS": "size",
    "MAX_FILE_BYTES": "size",
    "MAX_SET_BYTES": "size"
   },

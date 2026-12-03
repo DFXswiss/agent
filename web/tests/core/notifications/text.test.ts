@@ -17,6 +17,8 @@ import {
   notificationTarget,
   OPERATOR_REASONS,
   REPLY_KIND,
+  SKILLS_KIND,
+  skillsError,
   switchedOf,
 } from '../../../src/core/notifications/text';
 import { notification } from './rows';
@@ -267,6 +269,32 @@ describe('requests to the operator and computers needed (ADR-079)', () => {
       params: { wg: 'a workgroup', org: 'an organization' },
     });
     expect(notificationTarget(row)).toBe(`/o/${ORG}/devices`);
+  });
+});
+
+describe('a skill source that could not be used (ADR-433 section 5)', () => {
+  const failed = (ref: string | null) =>
+    notification('n1', { kind: SKILLS_KIND, org_id: ORG, wg_id: WG, task_id: TASK, ref });
+
+  it('names the task, the organization and the skill error, and leads to the settings', () => {
+    const row = failed('skills:0190f000-0000-7000-8000-0000000000f1:symlink');
+    expect(skillsError(row)).toBe('symlink');
+    expect(notificationMessage(row, NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.skills.failed',
+      params: { task: 'Fix the build', org: 'Acme', error: 'symlink' },
+    });
+    expect(notificationTarget(row)).toBe('/settings');
+  });
+
+  it('reads no error from a reference without the skills prefix, or none', () => {
+    expect(skillsError(failed('skills::settings_unreadable'))).toBe('settings_unreadable');
+    expect(skillsError(failed('other:x:symlink'))).toBe('');
+    expect(skillsError(failed('skills'))).toBe('');
+    expect(skillsError(failed(null))).toBe('');
+    expect(notificationMessage(failed(null), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.skills.failed',
+      params: { task: 'a task', org: 'an organization', error: '' },
+    });
   });
 });
 

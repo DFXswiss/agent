@@ -115,6 +115,13 @@ def test_a_resumed_conversation_is_told_changed_and_removed_skills(manager: sess
     assert told is not None
     assert "skills_parts" in manager._meta(SESSION)
     assert resume([skill()]) == told
+    # review 1 round 3: back to the block known before a hand-over in progress - the conversation may hold part of
+    # the other block, so this one is handed over again
+    assert resume(other) == (
+        f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.SKILLS_CHANGED_SENTENCE.format(parts=2)}"
+    )
+    assert manager._meta(SESSION)["skills"] is None
+    assert manager._meta(SESSION)["skills_parts"]["total"] == 2
     assert resume(None) == f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}\n\n{harness.NO_SKILLS_SENTENCE}"
     # a damaged queue of pieces is dropped
     meta = manager._meta(SESSION)

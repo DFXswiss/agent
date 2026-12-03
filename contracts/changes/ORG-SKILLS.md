@@ -29,6 +29,10 @@ rule E-52). This record replaces the placeholder that #422 left on `develop`.
   `# Organization skills` (before the personal rules; the sandbox keeps the `Skill` tool from the model). Sent only to
   guests with the change `ADR-433-skills`; a session whose organization has a source and whose guest lacks it fails
   `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
+- `mcp/objects.json#/$defs/session_notice` (hook answers): besides the one notice after a resume, a changed skills
+  block of a resumed or restored conversation follows as further session notices, one piece of at most 9000
+  characters on each following decorated hook answer (Claude Code adds at most 10 000 characters of a hook's
+  context). The shape of a notice is unchanged; only its description names the pieces.
 - Guest change `src/agent_guest/contract_changes/ADR-433-skills.json` (`scripts/guest_version.py --record`, ADR-491):
   the contracts the guest bundles change, so the derived guest version moves.
 

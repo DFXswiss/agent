@@ -148,6 +148,26 @@ def test_a_set_is_pinned_read_and_kept_per_commit(tmp_path: Path, monkeypatch: p
     assert hub.blobs() == 6
 
 
+@pytest.mark.parametrize("error", [OSError(28, "No space left on device"), FileNotFoundError("trimmed meanwhile")])
+def test_a_set_that_cannot_be_kept_still_starts_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    """Review 1 round 3 of #433: keeping is a cache; a full disk or a concurrent trim is a log line, not a failure."""
+    hub = Hub()
+    serve(monkeypatch, hub)
+
+    def refuse(*_args: object) -> None:
+        raise error
+
+    monkeypatch.setattr(fetch, "_keep", refuse)
+    lines: list[str] = []
+    found = asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, delays=(), note=lines.append))
+    assert found.sha == SHA
+    assert lines == [f"skills keep_failed sha={SHA} error={type(error).__name__}"]
+    # without a note the failure is still no failure
+    assert asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, delays=())).sha == SHA
+
+
 def test_the_kept_name_ignores_the_case_of_the_repository() -> None:
     upper = Source("Example-Org/Team-Skills", "main", "skills.json")
     assert fetch.kept_name(upper, SHA) == fetch.kept_name(SOURCE, SHA)
@@ -280,13 +300,16 @@ def test_the_owner_connection_fails_with_its_error(
 ) -> None:
     monkeypatch.setattr(acting, "opened_for_start", lambda *_args: raising(error))
 
+    entered: list[bool] = []
+
     async def main() -> None:
         async with fetch.owner_client(SimpleNamespace(), "owner"):
-            pass  # pragma: no cover - the connection fails first
+            entered.append(True)
 
     with pytest.raises(SkillError) as raised:
         asyncio.run(main())
     assert raised.value.code == expected
+    assert entered == []  # the connection fails before a client exists
 
 
 def test_the_owner_connection_gives_a_client_of_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -354,11 +377,11 @@ def test_only_an_unreachable_source_is_tried_again(
     waits: list[float] = []
     real = fetch._attempt
 
-    async def attempt(context: Any, owner: str, source: Source, timeout: float) -> SkillSet:
+    async def attempt(context: Any, owner: str, source: Source, timeout: float, note: fetch.Note) -> SkillSet:
         calls.append(timeout)
         if len(calls) <= len(codes):
             raise fetch.Failed(codes[len(calls) - 1], None)
-        return await real(context, owner, source, timeout)
+        return await real(context, owner, source, timeout, note)
 
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
