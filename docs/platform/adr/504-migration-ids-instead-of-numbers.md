@@ -111,8 +111,7 @@ parent.
   session or author with `--restamp`. Two restamps at the same moment on different devices can meet again; each round
   the lowest number keeps its ID, so the set shrinks and ends. A restamp is a rename of an unmerged file.
 - A merged migration is never renamed, so a reference to it never needs a rewrite - with one exception, the repair of
-  section 6: two migrations with the same ID, in one series or in two, that both reached develop before any release
-  shipped them.
+  section 6: two migrations with the same ID on develop, at least one of them unreleased; only unreleased files move.
 
 ### 2. The tool to create a migration
 
@@ -268,9 +267,10 @@ develop - the old failure, but now needing the same second instead of the same n
 
 The repair of that case is the one exception to "a merged migration is never renamed", and it is one rule for IDs
 and for numbers (section 7 applies it to numbered series). It applies when develop holds two files with the same
-version - in one series or in two - and at least one of them is not released. `released.txt` records the stem, not
-only the version (`0057_keeper_merging 47`), so a check can tell which of two files with the same version a release
-shipped.
+version - with IDs in one series or in two, with numbers in one series only (hub and runner are numbered apart, so
+the same number in both is normal) - and at least one of them is not released; only unreleased files move.
+`released.txt` records the stem, not only the version (`0057_keeper_merging 47`), so a check can tell which of two
+files with the same version a release shipped.
 - **Which file keeps the version:** the released one, if there is one (as `0064_org_device_enrollment` kept 0064 in
   #495); otherwise the one the repair pull request names (by default the first merged; #514 kept the second-merged
   `0058_golden_guest_changes`, which is allowed when the pull request says so). For a pair in two series, the file
@@ -279,8 +279,9 @@ shipped.
   that keeps its version, in an order that keeps every dependency between them (by default merge order; the pull
   request names the dependencies it checked). That may include files of other pull requests merged after the
   duplicate, as #514 moved the files of #510 with numbers. With IDs they take consecutive IDs greater than every ID of
-  every series on develop and in the open pull requests (as `--restamp` does); with numbers they take the numbers after
-  the kept one, gapless.
+  every series on develop and in the open pull requests (as `--restamp` does); with numbers they take the free numbers
+  above the kept file and above every released file, so that the series is gapless (in #495 the released 0064 and
+  0065 stayed, and the moved files took 0068 and 0069 after `0066_pr_missing` and `0067_web_push`).
 - **References** to the moved stems - also `-- requires:` headers and lines already on develop - are rewritten.
 - A released file is never moved. The check lets exactly such a repair through instead of `changed` (a duplicate on
   the base, only unreleased files moved, references rewritten, the result unique and, for numbers, gapless; the
@@ -294,8 +295,8 @@ release dry run runs the test suite). A pair that a release shipped all the same
 exempt from the test: the IDs stay as they are, both loaders work, and references to them name the series
 (section 1).
 
-The harness rules (below) and the tool allow the repair only for such an unreleased pair on develop, named by the
-loader refusing to start, the check or the uniqueness test.
+The harness rules (below) and the tool allow the repair only for such a pair on develop (at least one file
+unreleased, only unreleased files moved), named by the loader refusing to start, the check or the uniqueness test.
 
 The branch keeper's renumbering (ADR-386 §3) becomes a conversion in an ID series: every new numbered migration of the
 branch that the base does not have - above the base's highest number or on a number the base already uses (a branch
@@ -312,8 +313,9 @@ IDs keeps the renumbering of ADR-386.
 Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches") get a second case: in a
 series named in `.agent/migration-ids.json` of the base, create a migration with the repository's tool where it has
 one (here `scripts/new-migration`), otherwise name it `<UTC timestamp>_<name>.sql`; never edit, rename or remove a
-migration of the base, except the repair of an unreleased duplicate ID on develop when the platform or the uniqueness
-test names it (`--restamp --repair`, with the later unreleased migrations of the series and the references to them);
+migration of the base, except the repair of a duplicate ID on develop - only unreleased files move - when the platform
+or the uniqueness test names it (`--restamp --repair`, with the later unreleased migrations of the series and the
+references to them);
 name requirements with `-- requires:`; restamp only
 when the platform names a duplicate ID or a requirement. In every other series the numbered rules stay.
 
@@ -346,7 +348,7 @@ when the platform names a duplicate ID or a requirement. In every other series t
     not in this repository; the owner adapts them. Until a release cut after step (0) is listed in `released.txt`,
     the file may lag behind; before each cut the stems of that release are appended (by the adapted script, or by hand
     in the release's pull request to develop).
-  - **Repair.** The rule of section 6, byte-identical, with the numbers after the kept file, gapless: for example the
+  - **Repair.** The rule of section 6 for two files of one series, byte-identical, gapless: for example the
     released `0064_org_device_enrollment` keeps 0064 (#495), or #514 kept `0058_golden_guest_changes` and moved
     `0058_vm_cordon`, `0058_moved_target` and #510's `0059_keeper_findings` and `0060_moved_target_turn_start`. The
     references to the renamed files are rewritten, also in lines that are already on develop (specs, ADRs, code
@@ -358,8 +360,9 @@ when the platform names a duplicate ID or a requirement. In every other series t
     duplicate number on the base, only unreleased files renamed byte-identically, a gapless result), and the branch
     keeper's notice never says "undo the change and add a new migration instead" for it. Until a release cut after
     step (0) is listed in `released.txt` (an entry above the `# seed` release), the check cannot trust the file, so
-    for a rename next to a duplicate it reports a finding `repair` ("repair of a duplicate: the review decides which
-    files are unreleased") instead of `changed`, and the keeper's notice repeats that sentence; the pull request then
+    for a rename next to a duplicate number of the same series it keeps the kind `changed` (no contract change) with
+    the text "repair of a duplicate: the review decides which files are unreleased" instead of the undo text, and the
+    keeper's notice repeats that sentence; the pull request then
     names the release commits it compared with, and the review decides. A rename of a migration without a duplicate
     stays `changed` with the undo notice, as today.
   - **Pull request text**: the duplicate, that no release shipped the renamed files, and the dependencies between
@@ -405,11 +408,10 @@ when the platform names a duplicate ID or a requirement. In every other series t
 - `agent_runner.github.migration_numbers` (`.agent/migration-ids.json`, findings of section 6, blob reads),
   `agent_runner.ci.migrations`, `agent_runner.github.keeper_migrations` (conversion and restamp by the tie-break).
 - Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, the finding kinds
-  `requires` and `repair` (section 7, from step (0) on) and a field `late` are added. `free` (an integer or null, "the
-  number the file has to take") holds in an ID series a suggested ID for `name` and `duplicate` (greater than every ID
-  of the base, of the pull request and of the other pull requests that share the ID, as the tie-break of section 1
-  needs) and null for `changed`, `requires` and `repair`. A strict older client would refuse a 14-digit version or a
-  new kind, so this is not
+  `requires` and a field `late` are added. `free` (an integer or null, "the number the file has to take") holds in an
+  ID series a suggested ID for `name` and `duplicate` (greater than every ID of the base, of the pull request and of
+  the other pull requests that share the ID, as the tie-break of section 1 needs) and null for `changed` and
+  `requires`. A strict older client would refuse a 14-digit version or a new kind, so this is not
   additive: a `contracts/changes/` note, rollout hub and web client first, agent tool with them, runners last; until a
   runner runs A it sends no ID (it has none to send).
 - Web: `web/src/core/pulls/checks.ts` (the strict check of `migration_check`: `MIGRATION_CODES`, `isVersion`, the
