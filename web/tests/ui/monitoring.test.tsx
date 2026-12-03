@@ -671,10 +671,14 @@ describe('CPU health of VMs and work VMs', () => {
         'memory',
         'disk',
         'network',
+        'inside',
         'wait',
         'load',
       ]),
     );
+    // the memory inside the VM over time (available against total), beside the host's footprint in "memory"
+    expect(within(chart('inside')!).getByRole('heading')).toHaveTextContent('Memory in the VM');
+    expect(metrics).toEqual(expect.arrayContaining(['guest_mem_available_bytes', 'guest_mem_total_bytes']));
     expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
     expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25%');
     expect(metrics).toEqual(expect.arrayContaining(['cpu_ratio', 'cpu_psi_some_avg10', 'load1']));

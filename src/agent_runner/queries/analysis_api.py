@@ -104,6 +104,14 @@ METRICS = frozenset(
         "cpu_psi_some_avg10",
         "cpu_psi_some_total_usec",
         "load1",
+        "guest_mem_total_bytes",
+        "guest_mem_available_bytes",
+        "swap_total_bytes",
+        "mem_psi_some_avg10",
+        "mem_psi_full_avg10",
+        "mem_psi_some_avg60",
+        "mem_psi_full_avg60",
+        "oom_kills",
     }
 )
 FIGURES = (

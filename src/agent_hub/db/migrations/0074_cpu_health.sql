@@ -8,6 +8,11 @@
 -- not answer in time: every CPU value is then NULL). The 5-minute rollups keep the gauges as average and maximum and
 -- the counter as its newest value, like the existing columns.
 --
+-- The memory inside a VM or work VM (`0072_sample_vm_values`, 08-monitoring.md section 1.1) becomes a series with the
+-- rollups' retention as well: `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes` and the four
+-- memory pressures `mem_psi_some_avg10`, `mem_psi_full_avg10`, `mem_psi_some_avg60`, `mem_psi_full_avg60` (percent
+-- 0..100) as average and maximum, the counter `oom_kills` as its newest value.
+--
 -- `job_memory`: one row per job of a work VM (a `test.run` or a command of `workvm_exec`) with the memory and CPU
 -- timeline its job helper sampled inside the VM from start to end: `samples` is a JSON array of `[offset_ms, job_bytes,
 -- available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (memory PSI in percent 0..100; all values but the
@@ -33,6 +38,21 @@ ALTER TABLE hub.metric_rollup ADD COLUMN cpu_psi_some_avg10_max real NULL;
 ALTER TABLE hub.metric_rollup ADD COLUMN load1_avg real NULL;
 ALTER TABLE hub.metric_rollup ADD COLUMN load1_max real NULL;
 ALTER TABLE hub.metric_rollup ADD COLUMN cpu_psi_some_total_usec bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN guest_mem_total_bytes_avg bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN guest_mem_total_bytes_max bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN guest_mem_available_bytes_avg bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN guest_mem_available_bytes_max bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN swap_total_bytes_avg bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN swap_total_bytes_max bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_avg10_avg real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_avg10_max real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_avg10_avg real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_avg10_max real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_avg60_avg real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_avg60_max real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_avg60_avg real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_avg60_max real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN oom_kills bigint NULL;
 
 CREATE TABLE hub.job_memory (
   device_id    uuid        NOT NULL,

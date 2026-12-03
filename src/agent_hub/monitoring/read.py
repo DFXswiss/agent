@@ -27,8 +27,10 @@ short, ADR-364) and, once their runner proposed one, `name_hint` (`agent_hub.dev
 `ceil((to - from) / step)` (at most `MAX_POINTS`) buckets starting at `from`; each point is `[bucket start, value]`
 with null for a bucket without data. A range that starts within the raw retention (48 h) is read from the raw samples
 (`step` >= 15 s), an older one from the 5-minute rollups (`step` >= 300 s). Gauges are averaged over a bucket (rollups
-weighted by their sample count); counters (`net_rx_bytes`, `net_tx_bytes`), `uptime_seconds` and `reachable` (1/0)
-take the newest value in the bucket. The rights are those of the overview for the entity: a device of an org the
+weighted by their sample count); counters (`net_rx_bytes`, `net_tx_bytes`, `cpu_psi_some_total_usec`, `oom_kills`),
+`uptime_seconds` and `reachable` (1/0) take the newest value in the bucket. The memory inside a VM or work VM is a
+series too (`MEMORY_SERIES`: total, available, swap, the memory pressure and the OOM kills; 08-monitoring.md section
+1.1), with the same retention. The rights are those of the overview for the entity: a device of an org the
 caller is a member of, a VM or session of a workgroup the caller reads, a work VM whose session (of its newest sample)
 is of a workgroup the caller reads; anything else is `404 not_found`.
 
@@ -61,7 +63,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, RAW_RETENTION
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION
 from agent_hub.orgs.rights import wg_access
 from agent_hub.stream.sse import readable_scopes
 from agent_hub.workgroups.read import device_window, org_devices
@@ -132,7 +134,10 @@ LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
 with `mem_state`."""
 RAW_ONLY = ("state", "cpu_probe")
 """Sample columns that are no series: states."""
-METRICS = frozenset(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY)
+MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
+"""The memory inside a VM or work VM that is also a series (raw and rollups): the reserve, the light and the alarms are
+judgements of one sample, no series."""
+METRICS = frozenset((*(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY), *MEMORY_SERIES))
 _FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
 CPU_FULL_BUSY = 0.90
 """CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the

@@ -1475,7 +1475,10 @@ stored credentials (§8.2) shows the record with its length.
   disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
   reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
   memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
-  with a memory alarm in a sample that is not stale, also while their device is closed.
+  with a memory alarm in a sample that is not stale, also while their device is closed. Their charts add "Memory in
+  the VM" (`guest_mem_available_bytes` against `guest_mem_total_bytes` over the chosen range, raw or rollups;
+  `08-monitoring.md` §1.1): the row shows the newest value inside, the chart its course, the "Memory" chart stays the
+  host's footprint.
 - CPU health of a VM and a work VM (CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the badge of the hub's
   `cpu_state` ("CPU: enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
   its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's

@@ -258,7 +258,11 @@ CPU health (CPU-HEALTH, hub migration `0074_cpu_health`): `metric_sample` also h
 VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM `cpu_job_busy_ratio` (real,
 0..1: the busy share of its job limit, vCPUs - 1), `cpu_psi_some_avg10` (real, percent 0..100), `cpu_psi_some_total_usec`
 (counter), `load1` (real) and `cpu_probe` (`ok`, `unavailable`: no value at all; NULL for the other kinds and older
-runners). `metric_rollup` keeps the CPU gauges as avg/max and the stall time as the newest value.
+runners). `metric_rollup` keeps the CPU gauges as avg/max and the stall time as the newest value. The same migration
+makes the memory inside a VM or work VM (`0072_sample_vm_values`, `08-monitoring.md` §1.1) a series with the rollups'
+90 days: `metric_rollup` keeps `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes` (bigint) and
+`mem_psi_{some,full}_avg{10,60}` (real, percent 0..100) as `_avg`/`_max` and `oom_kills` as the newest value; the
+reserve, `mem_state` and `mem_alarms` stay in the raw samples only (judgements of one sample, no series).
 
 `job_memory` (JOB-TIMELINE, same migration; (`device_id`, `job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`,
 `session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`, `peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb

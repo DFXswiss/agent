@@ -69,8 +69,17 @@ METRICS = (
     "cpu_psi_some_avg10",
     "cpu_psi_some_total_usec",
     "load1",
+    "guest_mem_total_bytes",
+    "guest_mem_available_bytes",
+    "swap_total_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_avg60",
+    "mem_psi_full_avg60",
+    "oom_kills",
 )
-"""The series `monitoring --metric` reads; the CPU health of a VM or work VM (CPU-HEALTH) from the guest."""
+"""The series `monitoring --metric` reads; the CPU health of a VM or work VM (CPU-HEALTH) from the guest and the memory
+inside it (08-monitoring.md section 1.1)."""
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 ENTITY_ID_RES = {"vm": re.compile(r"vm-[0-9a-f]{8}"), "workvm": re.compile(r"wvm-[0-9a-f]{8}")}
 AGENT_ACTORS = ("main_agent", "subagent")

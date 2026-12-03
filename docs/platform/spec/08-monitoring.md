@@ -91,6 +91,13 @@ reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_o
 The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the
 allocated RAM) next to it, the light, pressure, OOM kills and swap; the host value only as an extra.
 
+Storage as series with retention, work VMs included (the client's requirement for the memory inside VMs): the hub keeps `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes` and the four
+memory pressures as gauges and `oom_kills` as a counter in the raw samples (7 h) and in the 5-minute rollups (90 days,
+§4; hub migration `0074_cpu_health`), selectable like every other series in `GET /v1/monitoring/series`, the
+device's `GET /v1/device/workgroups/{wg}/metrics`, the sessions' `get_metrics` and `agent-platform monitoring
+--metric`. The reserve, the light and the alarms are judgements of one sample and stay in the raw samples. The chart
+"Memory in the VM" of a VM and a work VM (§6) shows `MemAvailable` against `MemTotal` over the chosen range.
+
 ## 2. Sampling pipeline (runner)
 
 1. Every 15 s the `metrics` task collects device values, `limactl list --json`, VZ/hostagent process values per
@@ -335,6 +342,11 @@ of a VM and a work VM add the CPU pressure (`cpu_psi_some_avg10`) and the load (
 share with that of its job limit (`cpu_busy_ratio`, `cpu_job_busy_ratio`): a workgroup VM's `cpu` chart is already the
 guest's busy time (`cpu_ratio`), a work VM's is the host's cost. `cpu_psi_some_total_usec` is stored and readable as a
 series but has no chart of its own (one chart per CPU pressure).
+
+Memory inside a VM (§1.1): the charts of a VM and a work VM add "Memory in the VM", `guest_mem_available_bytes`
+against `guest_mem_total_bytes`, before the CPU charts. No other chart shows it: the "Memory" chart is the host's
+footprint, the row only the newest value. The memory pressure, swap and OOM kills are series without a chart of their
+own (readable through the APIs of §1.1); the row shows their newest values.
 
 ### 6.1 UI health of the web clients (early warning, ADR-086 §5, KOR-35)
 

@@ -162,7 +162,11 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   free_mem_bytes_max:number net_rx_bytes:number net_tx_bytes:number uptime_seconds:number reachable:flag state:code
   cpu_busy_ratio_avg:number cpu_busy_ratio_max:number cpu_job_busy_ratio_avg:number cpu_job_busy_ratio_max:number
   cpu_psi_some_avg10_avg:number cpu_psi_some_avg10_max:number load1_avg:number load1_max:number
-  cpu_psi_some_total_usec:number
+  cpu_psi_some_total_usec:number guest_mem_total_bytes_avg:number guest_mem_total_bytes_max:number
+  guest_mem_available_bytes_avg:number guest_mem_available_bytes_max:number swap_total_bytes_avg:number
+  swap_total_bytes_max:number mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number
+  mem_psi_full_avg10_avg:number mem_psi_full_avg10_max:number mem_psi_some_avg60_avg:number
+  mem_psi_some_avg60_max:number mem_psi_full_avg60_avg:number mem_psi_full_avg60_max:number oom_kills:number
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number

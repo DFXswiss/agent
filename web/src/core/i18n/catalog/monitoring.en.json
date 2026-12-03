@@ -95,5 +95,8 @@
   "metric.cpu_job_busy_ratio": "Busy of the job limit (vCPUs − 1)",
   "metric.cpu_psi_some_avg10": "Waiting (10 s)",
   "metric.cpu_psi_some_total_usec": "Waiting",
-  "metric.load1": "Load (1 min)"
+  "metric.load1": "Load (1 min)",
+  "chart.inside": "Memory in the VM",
+  "metric.guest_mem_available_bytes": "Available",
+  "metric.guest_mem_total_bytes": "Total"
 }

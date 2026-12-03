@@ -57,6 +57,8 @@ export type Metric =
   | 'disk_limit_bytes'
   | 'net_rx_bytes'
   | 'net_tx_bytes'
+  | 'guest_mem_available_bytes'
+  | 'guest_mem_total_bytes'
   | CpuMetric;
 
 /** The CPU health series of a VM and a work VM, measured inside the guest (CPU-HEALTH, 08-monitoring.md section 1). */
@@ -88,7 +90,7 @@ export type JobSeries = 'job_bytes' | 'available_bytes' | 'psi_some_avg10' | 'ps
 export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio' | 'psi' | 'load';
 
 export interface ChartSpec {
-  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'busy' | 'wait' | 'load';
+  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'inside' | 'busy' | 'wait' | 'load';
   readonly unit: ChartUnit;
   readonly metrics: readonly Metric[];
 }
@@ -115,9 +117,19 @@ export function cpuCharts(kind: 'vm' | 'workvm'): readonly ChartSpec[] {
   return [{ id: 'busy', unit: 'ratio', metrics: ['cpu_busy_ratio', 'cpu_job_busy_ratio'] }, ...pressure];
 }
 
-/** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also their `cpuCharts`. */
+/**
+ * The memory inside a VM and a work VM over time (08-monitoring.md section 1.1): `MemAvailable` against `MemTotal`. The
+ * `memory` chart of a VM is the host's footprint of it, the row shows only the newest value inside.
+ */
+export const INSIDE_CHART: ChartSpec = {
+  id: 'inside',
+  unit: 'bytes',
+  metrics: ['guest_mem_available_bytes', 'guest_mem_total_bytes'],
+};
+
+/** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also the memory inside and `cpuCharts`. */
 export const chartsOf = (kind: EntityKind): readonly ChartSpec[] =>
-  kind === 'vm' || kind === 'workvm' ? [...CHARTS, ...cpuCharts(kind)] : CHARTS;
+  kind === 'vm' || kind === 'workvm' ? [...CHARTS, INSIDE_CHART, ...cpuCharts(kind)] : CHARTS;
 
 export interface SeriesRequest {
   readonly kind: EntityKind;

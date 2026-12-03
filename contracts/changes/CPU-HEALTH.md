@@ -14,7 +14,8 @@ idle and iowait - in microseconds; with `cpu_usage_usec` it gives the busy share
 `cpu_psi_some_total_usec` (its stall time in microseconds). A kernel without PSI leaves the pressure out; an older guest
 sends none of them, and the runner then reports the VM's CPU health as `unavailable`. The guest version for these
 fields is not written by hand: under ADR-491 it follows from the change file
-`src/agent_guest/contract_changes/CPU-HEALTH.json` (`python scripts/guest_version.py` reports 0.34.0 with it).
+`src/agent_guest/contract_changes/CPU-HEALTH.json` (`python scripts/guest_version.py` reports 0.35.0 with it on a base that has the platform overview's change file
+`FLEET.json`).
 
 ## Metric samples: CPU health of VMs and work VMs (additive)
 
@@ -27,6 +28,19 @@ a `metrics` item that carries them (`request_invalid`), so the hub is rolled out
 `api/monitoring-series.request.json`, `api/device-workgroup-metrics.*`, the sessions' `get_metrics`
 (`mcp/objects.json`) and `agent-platform monitoring --metric` accept the five CPU metrics (`cpu_busy_ratio`,
 `cpu_job_busy_ratio`, `cpu_psi_some_avg10`, `cpu_psi_some_total_usec`, `load1`).
+
+## Series: the memory inside VMs and work VMs (additive)
+
+The memory inside a VM or work VM that the platform overview's change (`FLEET.md`, hub migration
+`0072_sample_vm_values`) stores per sample becomes a series with the rollups' retention (90 days; hub migration
+`0074_cpu_health` adds the rollup columns): `api/monitoring-series.request.json`, `api/device-workgroup-metrics.*`, the
+sessions' `get_metrics` (`mcp/objects.json`) and `agent-platform monitoring --metric` accept `guest_mem_total_bytes`,
+`guest_mem_available_bytes`, `swap_total_bytes`, `mem_psi_some_avg10`, `mem_psi_full_avg10`, `mem_psi_some_avg60`,
+`mem_psi_full_avg60` (gauges: average per bucket) and `oom_kills` (counter: newest value per bucket). The reserve, the
+light and the alarms stay in the samples (no series). An older hub refuses these metrics (`request_invalid`); the
+answer's form is unchanged. Fixtures `fixtures/api/monitoring-series.request/valid/memory-inside.json`,
+`invalid/memory-state.json`, `fixtures/api/device-workgroup-metrics.request/valid/memory-pressure.json`,
+`fixtures/api/device-workgroup-metrics.response/valid/oom-kills.json`.
 
 ## Overview: CPU state of every VM (additive)
 
