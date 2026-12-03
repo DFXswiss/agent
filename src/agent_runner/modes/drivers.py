@@ -24,7 +24,7 @@ driver and a live main session of its task on this device, one step each when it
 5. **Wake-up**: when the step has work for the model, the session is resumed if it is paused and gets a content-free
    platform sentence naming the operation (`wake`; the path of the continuation after a model or credit pause,
    ADR-081 section 5, with a stable prompt ID per operation). Models never poll and never wait. The wake is a prompt
-   of the platform (PROMPT-UNDELIVERED, migration `0061_mode_wake`): it is stored with the person who chose the mode
+   of the platform (PROMPT-UNDELIVERED, migration `0063_mode_wake`): it is stored with the person who chose the mode
    (`acting.continuation`, cause `mode`), so its turn is reported as the platform's and the hub never counts it as a
    delivered instruction; an instruction of a person that waits for the session is handed over first (the delivery
    resumes the session for it), and a wake that must wait stays in `runner.mode_driver.wake_ref` and goes out at a
@@ -67,7 +67,7 @@ BUDGET_PER_HOUR = 600
 """Requests per GitHub identity and hour for all drivers of the device (GitHub allows 5000; sessions keep the rest)."""
 WINDOW = timedelta(hours=1)
 CAUSE = "mode"
-"""The cause of the wake as a prompt of the platform (`credentials.acting.continuation`, migration `0061_mode_wake`)."""
+"""The cause of the wake as a prompt of the platform (`credentials.acting.continuation`, migration `0063_mode_wake`)."""
 WAKE = (
     "A working mode of this task has new work for you: operation {ref} finished. Read its result with get_operation"
     " and continue as the section of the mode in your rules says."
