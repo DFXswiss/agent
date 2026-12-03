@@ -2,7 +2,7 @@
 //
 // - `parseWorkvmRun` / `parseWorkvmState`: the decrypted body checked against `contracts/events/objects.json`
 //   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log` and `resources` of a
-//   run, no other field); anything else is null and the chat shows a neutral row instead of content;
+//   run and `requested_at` of a state, no other field); anything else is null and the chat shows a neutral row;
 // - `resourcesText`: the size a job got and why (ADR-390) as a translation key and its values;
 // - `latestRuns`: a job (and a test run, `testrun.ts`) is written when it starts and again when it is final; the
 //   timeline keeps only the latest item per `job_id` / `run_id`, so a running item is replaced by the final one;
@@ -93,6 +93,8 @@ export interface WorkvmState {
   readonly started_at: string;
   readonly ended_at: string | null;
   readonly runtime_ms: number;
+  /** When the request that obtained the VM came, before its wait in the capacity queue (optional, ADR-477 §6). */
+  readonly requested_at?: string;
 }
 
 const workvmId = pattern(/^wvm-[0-9a-f]{8}$/);
@@ -114,7 +116,7 @@ const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources'>, 
 };
 const RUN_OPTIONAL = { log: logRef, resources };
 
-const STATE_SHAPE: Readonly<Record<keyof WorkvmState, Check>> = {
+const STATE_SHAPE: Readonly<Record<Exclude<keyof WorkvmState, 'requested_at'>, Check>> = {
   workvm_id: workvmId,
   state: oneOf(...VM_STATES),
   scope: oneOf('task', 'session'),
@@ -135,7 +137,7 @@ export const parseWorkvmRun = (body: unknown): WorkvmRun | null =>
 
 /** A `workvm.state` body, or null when it does not follow the contract. */
 export const parseWorkvmState = (body: unknown): WorkvmState | null =>
-  matches(body, STATE_SHAPE) ? (body as unknown as WorkvmState) : null;
+  matches(body, STATE_SHAPE, { requested_at: time }) ? (body as unknown as WorkvmState) : null;
 
 /**
  * The line of a job's `resources` (ADR-390): which text (`workvm.resources.<reason>`), the size (shown by its label

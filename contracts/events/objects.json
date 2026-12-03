@@ -2547,6 +2547,10 @@
         },
         "runtime_ms": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "requested_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "when the request that obtained the VM came, before any wait in the capacity queue (ADR-477 section 6: the waiting time until it was ready); absent from an older runner and for a VM no request of this runner's run obtained"
         }
       },
       "required": [

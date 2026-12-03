@@ -283,6 +283,9 @@
    "max_total": "setting",
    "subagent_limits": "setting"
   },
+  "src/agent_hub/consumption/read.py": {
+   "ROWS_MAX": "answer"
+  },
   "src/agent_hub/contexts/routes.py": {
    "LIST_MAX": "page",
    "MAX_EPOCH": "integer"
@@ -1767,6 +1770,12 @@
   "contracts/api/task-charges.response.json": {
    "/properties/people/maxItems": "answer",
    "/properties/sessions/maxItems": "answer"
+  },
+  "contracts/api/task-consumption.response.json": {
+   "/properties/models/maxItems": "answer",
+   "/properties/sessions/maxItems": "answer",
+   "/properties/total/properties/value_bases/maxItems": "structure",
+   "/properties/workvms/maxItems": "answer"
   },
   "contracts/api/task-contexts.response.json": {
    "/properties/contexts/items/properties/chunks/maximum": "integer",

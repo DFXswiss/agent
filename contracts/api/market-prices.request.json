@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/market-prices.request.json",
+  "title": "GET /v1/orgs/{org}/market-prices request",
+  "description": "no query parameters (ADR-477 section 7)",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

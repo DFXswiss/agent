@@ -3,7 +3,10 @@
 
 `{"api": 1, "active": bool, "orgs": {<org_id>: {"exhausted": bool}}}` for every organization with a workgroup assigned
 to the device. `api` tells a runner that this hub accepts `runtime` items and the billing fields of `usage` items;
-`active` that a price list is in force. The provider also binds the start credit (`agent_hub.billing.binding`).
+from 2 (ADR-477 section 7) that it records the reserved capacity of every device's runtime items for the USD
+equivalent, so the runner meters on every device kind, also while no price list is in force, and names the VM's
+`cpus`, `memory_mib` and `disk_gib`. `active` tells that a price list is in force. The provider also binds the start
+credit (`agent_hub.billing.binding`).
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from typing import Any
 from agent_hub.billing import binding, credit
 from agent_hub.device.state import Section, StateRequest
 
-API = 1
+API = 2
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
