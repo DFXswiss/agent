@@ -134,7 +134,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      stays sealed (`contracts/audit/session.skills.json`).
    A failure fails the start with `skills_unavailable` (a new session failure reason; the hub's automatic recovery of
    [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it: the passing cause was already tried
-   again within the start, section 3, and every other cause needs an admin or the owner); the task's attention record is `blocked/
+   again within the start, section 3, and every other cause needs an admin or the owner - `guest_outdated` needs the
+   workgroup VM to follow the newest golden, ADR-093, after which a person retries the task: a manual step of the
+   roll-out, named in the error's next step and in the consequences below); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
    `skills:<setting>:<error>`, once while unread; hub migration `0075_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
@@ -183,15 +185,21 @@ only the listed directories and end root-owned outside the workspace. Personal r
 one user rendered into the harness file; skills are many files per organization that Claude Code discovers in its
 skills directory. `settings.workgroup` is written by every writer of a workgroup; the skill source is the admins'
 decision for the whole organization. Claude Code plugins would be installed from the session and bring hooks,
-commands and MCP servers.
+commands and MCP servers. The retry and hold clocks of operations (the transient hold of the operations pipeline, the
+GitHub quota wait `github_wait` of HOT-52) park an operation across turns until a later time; a session start must
+end within its own deadline with a failure reason, so the skills load has its own short clock (`fetch.LOAD_TIMEOUT_S`,
+`RETRY_DELAYS_S`).
 
 ## Consequences
 - No existing rule is superseded. Extended: the closed lists of event kinds, session failure reasons, attention
   reasons, outbox audit actions and notification kinds; the guest contract (change `ADR-433-skills`); the harness rules.
 - Every start of a session in an organization with a source costs one GitHub request of the owner's connection (a
   conditional one for a branch, none for a pinned SHA); the set itself is read once per commit and device.
-- A workgroup VM whose guest lacks the change `ADR-433-skills` cannot run sessions of an organization with a source until it follows the
-  newest golden ([ADR-093](093-workgroup-vms-follow-the-golden.md)); the failure says so (`guest_outdated`).
+- A workgroup VM whose guest lacks the change `ADR-433-skills` cannot run sessions of an organization with a source
+  until it follows the newest golden ([ADR-093](093-workgroup-vms-follow-the-golden.md)); the failure says so
+  (`guest_outdated`, in the chat and the admins' notification). Such a start is not retried by itself: once the VM
+  follows the golden, a person retries the task. Rolling the goldens out before an admin names the first source
+  avoids the case.
 - A task owner without a GitHub connection that reaches the source cannot start sessions in such an organization; the
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
 - Roll-out: hub first (failure reason, audit action, notification kind, the device pull of `settings.skills` of
