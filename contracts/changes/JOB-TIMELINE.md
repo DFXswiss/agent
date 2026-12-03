@@ -25,4 +25,6 @@ New endpoint `GET /v1/monitoring/job?id=` (`api/monitoring-job.{request,response
 `audit/ci.job.json` (and its copy in `outbox/objects.json#/$defs/body_audit`) gets the optional `job_id` (`j-…` or
 null): the job of an ended check in its work VM, which names the check's timeline (`GET /v1/monitoring/job?id=j-…`). A
 controller before this change omits it; an older hub refuses a detail that carries it (closed object), so the hub is
-rolled out before the runner. Fixture `fixtures/audit/ci.job/valid/ended-job.json`.
+rolled out before the runner. On a device the runner's area (`agent-runner`) is restarted before the CI controller
+(`agent-ci`): the area accepts a detail with or without `job_id`, while an area before this change refuses one that
+carries it (`request_invalid`, the row is lost). Fixture `fixtures/audit/ci.job/valid/ended-job.json`.
