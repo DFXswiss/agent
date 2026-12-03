@@ -478,7 +478,7 @@ def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake
     [shown] = tool.run("subscriptions", "usage")[1]["subscriptions"]
     assert (shown["label"], "owner_id" in shown) == (f"shared-{pooled[-8:]}", False)
     own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
-    mine = {**entry, "subscription_id": own, "owner_id": account.id, "own": True, "total": {}}
+    mine: Json = {**entry, "subscription_id": own, "owner_id": account.id, "own": True, "total": {}}
     state_of(hub).usage = {"period": "five_hour", "subscriptions": [mine, entry]}
     first, second = tool.run("subscriptions", "usage")[1]["subscriptions"]
     assert (first["name"], "label" in first, second["label"]) == ("Team", False, f"shared-{pooled[-8:]}")
