@@ -50,9 +50,9 @@ add the same ID, the one with the lowest number keeps it, every other one gets `
 
 **Reads** (`read_series`, `read_ids`, `read_listing`, `read_changes`, `read_blob`):
 `GET /repos/{r}/contents/<path>?ref=<base>`, `GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/git/blobs/{sha}`
-(the text of a new migration in a series with IDs, for `requires`) with the caller's client; they go through its
-response cache, so an unchanged answer is a `304` that GitHub does not count (HOT-52), and a blob, whose content never
-changes, is asked once per head (ADR-370). A missing declaration or directory is empty, never an error.
+(a new migration's text in a series with IDs, for `requires`) with the caller's client; all but the blob go through
+its response cache (a `304` GitHub does not count, HOT-52); a blob never changes and is read streamed, bounded and
+once per head (the CI gate keeps it). A missing declaration or directory is empty, never an error.
 """
 
 from __future__ import annotations
