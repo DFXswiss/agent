@@ -345,7 +345,8 @@ session once it had ended (a session refused for lack of capacity before it work
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
 checkpoint failed (`agent_hub.contexts.start_failures`, 05-runner.md §6.6): then the entry carries `context_refused
 {object_id}` instead of `context` - when the task's previous start failed from it, or always after two such failures -
-and the runner starts without a checkpoint (`restore_failed`). Newest means ordered by the
+and the runner starts without a checkpoint (`restore_failed`) unless its cache holds another checkpoint of the session
+itself or of its source. Newest means ordered by the
 creation of the checkpoint's session at the hub, then by the object ID (UUIDv7) - never by a device clock or the time
 of the commit, so a late upload of an earlier session never supersedes its successor's. When `context.session_id` is
 not `resume_from`, the final checkpoint of that session has not arrived yet; the runner waits for it a bounded time

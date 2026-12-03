@@ -1481,7 +1481,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
-  waiting for a final checkpoint and without an older one. Every `restore_failed` adds the line to take the workspace
+  waiting for a final checkpoint and without a checkpoint of the hub or an older one - unless its cache holds another
+  checkpoint of the session itself or of its source, which the hub may not hold yet (upload pending or refused): that
+  one is restored. Every `restore_failed` adds the line to take the workspace
   from the task's branch. `note` stays within the 4096 characters of the guest contract (the list of
   rebuildable directories and pending repositories is shortened). A failed start names its cause in the log line and
   in the `details` of its `session.status` event (the guest call, error code and status, the request fields a

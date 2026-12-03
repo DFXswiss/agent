@@ -45,8 +45,9 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    with the workspace from the task's branch and its messages (`RESTORE_FAILED_LINE`, also for the other
    `restore_failed` cases), and the task shows the one sentence of the web's `resume.reason.restore_failed`. The hub
    keeps the same rule for every device (`agent_hub.contexts.start_failures`): a desired entry that names
-   `context_refused` takes that emergency path at once, without waiting for a final checkpoint and without an older
-   one (`refused_object`).
+   `context_refused` takes that emergency path at once, without waiting for a final checkpoint and without a
+   checkpoint of the hub or an older one (`refused_object`) - unless the cache holds another checkpoint of the session
+   itself or of its source, which the hub may not hold yet (upload pending or refused): that one is restored.
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
@@ -351,14 +352,28 @@ class Restorer:
         if failover is not None and failover.from_session != source:
             failover = None
         refused = refused_object(entry)
-        if refused is not None:
-            # the hub refused the checkpoint after a failed start from it (on any device): no wait, no older one
-            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
-            return await self.fallback(session, request, "restore_failed")
         stale = False
-        if source is not None and failover is None:
-            ref, stale = await self.wait_final(session, source, ref)
-        chosen = choose(await self.candidates(session, source, ref))
+        if refused is not None:
+            # the hub refused the checkpoint after a failed start from it (on any device): no wait, no checkpoint of
+            # the hub and no older one - only a cached checkpoint of this session or of its source, which the hub
+            # may not hold yet (upload pending or refused)
+            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
+            chosen = choose(
+                [
+                    item
+                    for item in await self.candidates(session, source, None)
+                    if item.object_id != refused
+                    and item.cached is not None
+                    and item.cached.session_id in (session.id, source)
+                ]
+            )
+            if chosen is None:
+                return await self.fallback(session, request, "restore_failed")
+            ref = None
+        else:
+            if source is not None and failover is None:
+                ref, stale = await self.wait_final(session, source, ref)
+            chosen = choose(await self.candidates(session, source, ref))
         if chosen is None:
             earlier = session.state == "resuming" or await restarted(env.sessions, session, request)
             return await self.fallback(session, request, "context_missing") if earlier else None
