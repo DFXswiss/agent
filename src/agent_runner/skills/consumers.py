@@ -6,7 +6,11 @@ not a UUID is refused) and the body (`manifest.source_of`); a failure of either 
 check (`runner.inbound_rejected`, source `setting`, code `settings_invalid`). An event with a valid target is kept as
 received (`skills.settings.keep`) also when its body is outside the contract: it is the newest setting of its target,
 the one the web and the agent tool show as invalid, and it may have named a source, so the older setting must not stay
-in force - the next start of that target fails `settings_unreadable` (`skills.settings`).
+in force - the next start of that target fails `settings_unreadable` (`skills.settings`). For the same reason the
+consumer also takes the events this device cannot open (`unopened`; the hub returns `settings.skills` of every epoch,
+`agent_hub.device.pull`): a device assigned after a rotation of the organization's key keeps such a setting as
+unreadable instead of starting without the skills, and the admins learn of it from the failed start; saving the
+setting again seals it under the current epoch.
 """
 
 from __future__ import annotations
@@ -30,10 +34,11 @@ async def keep_skills(context: Any, conn: AsyncConnection[Any], event: VerifiedE
     if not isinstance(target, str) or not _UUID_RE.fullmatch(target):
         await _reject(context, conn, event, "setting", INVALID)
         return
-    try:
-        source_of(event.body)
-    except SkillError:
-        await _reject(context, conn, event, "setting", INVALID)
+    if event.opened:
+        try:
+            source_of(event.body)
+        except SkillError:
+            await _reject(context, conn, event, "setting", INVALID)
     await settings.keep(
         conn,
         org_id=event.org_id,
@@ -45,4 +50,4 @@ async def keep_skills(context: Any, conn: AsyncConnection[Any], event: VerifiedE
     )
 
 
-CONSUMERS = [Consumer("skills.settings", frozenset({"settings.skills"}), keep_skills)]
+CONSUMERS = [Consumer("skills.settings", frozenset({"settings.skills"}), keep_skills, unopened=keep_skills)]

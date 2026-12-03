@@ -6,7 +6,11 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 - `$CLAUDE_CONFIG_DIR/skills/<name>/<path>` of the session (`<base>/home/.claude/skills`), the user-level skills
   directory Claude Code reads at its start; directories 0755 and files 0444, created by the control process (root)
   and so owned by root, never handed to the session user (unlike `work` and `home`): the session user reads every
-  skill and changes none (the harness also keeps `.claude` from the agent's tools, ADR-045);
+  file of a skill and changes none. `home/.claude` itself belongs to the session user, who could still move the
+  `skills` directory aside as a whole and put another one there; the session's agent cannot (no execution, and the
+  harness keeps `.claude` from its tools, ADR-045), and what the model reads is the harness block rendered from the
+  request (`texts`), not this directory. A root-owned mount, for Claude Code's own skill loading, is part of ADR-433's
+  follow-up 7;
 - every step works on directory descriptors opened without following a link (`O_NOFOLLOW`): `home` and `home/.claude`
   belong to the session user, who could have put a link there;
 - whatever is at `skills` (an earlier set, or anything the session left there) is removed first, so a session has

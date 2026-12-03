@@ -336,7 +336,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
-  the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
+  the older ones with the first page. One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
+  §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
+  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained; the scheduler places
   a new session on a device that is still catching up on the workgroup only when no other device has room
   (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to

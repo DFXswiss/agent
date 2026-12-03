@@ -27,14 +27,17 @@ organization the team's skills, the same for everybody, pinned and visible.
    - The newest verified event of a `ref` wins (`scope_seq`); `source: null` removes it. A session of a workgroup uses
      the workgroup's override when it names a source, else the organization's source, else none.
    - There is **no default**: the platform names no repository, and nothing happens without an admin's setting.
-   - The hub's device pull returns `settings.skills` of the org scope (`agent_hub/device/pull.py` `ORG_KINDS`). The
-     runner keeps the newest verified event per target as received with the author's verified signing key
-     (`runner.skill_settings`, filled by the inbox consumer `skills.settings`; migration `0065_skill_settings`) and
-     opens it only into memory. A stored event that no longer opens or a body outside the contract fails
-     (`settings_unreadable`): it may have named a source. The consumer therefore keeps an event whose body is outside
-     the contract as well (and audits it, `settings_invalid`), so an older setting never stays in force behind it -
-     the web and the agent tool show that event as the invalid newest setting; only an event without a valid target
-     (`ref`) is refused.
+   - The hub's device pull returns `settings.skills` of the org scope (`agent_hub/device/pull.py` `ORG_KINDS`), and
+     of every epoch (`ANY_EPOCH_KINDS`): a device assigned after a rotation of the organization's key holds no key of
+     an older setting, and without it would start the organization's sessions without the skills. The runner keeps
+     the newest verified event per target as received with the author's verified signing key
+     (`runner.skill_settings`, filled by the inbox consumer `skills.settings`, which also takes the events this device
+     cannot open, `Consumer.unopened`; migration `0065_skill_settings`) and opens it only into memory. A stored event
+     that does not open on this device or a body outside the contract fails (`settings_unreadable`): it may have
+     named a source. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
+     `settings_invalid`), so an older setting never stays in force behind it - the web and the agent tool show that
+     event as the invalid newest setting; only an event without a valid target (`ref`) is refused. The admins learn
+     of either from the failed start (section 5) and save the setting again, which seals it under the current epoch.
 2. **Zero knowledge.** The source is sealed under the organization's scope key like every setting; the skills are
    repository content of the device, read like `github.checkout` reads a repository, and never reach the hub. The hub
    sees the kind, the `ref`, the commit SHA, the number of skills and error codes - never the repository, the paths or
@@ -82,7 +85,10 @@ organization the team's skills, the same for everybody, pinned and visible.
    sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/
    skills.py`): directories 0755 and files 0444 of the control process (root), never handed to the session user,
    written through directory descriptors opened without following a link; whatever was at `skills` before is removed
-   first, so a session has exactly the set of this start, and none when the request has none. An older guest would
+   first, so a session has exactly the set of this start, and none when the request has none. No file of a skill can
+   be changed by the session user; `.claude` itself is the session user's, who could move the `skills` directory
+   aside as a whole - the session's agent cannot (no execution, no file tool outside the workspace), and the model
+   reads the skills from the harness block below, not from the directory (a read-only mount belongs to follow-up 7). An older guest would
    start without the skills, so a session whose organization has a source and whose guest is older fails
    `guest_outdated` instead.
    - **What the model reads: the harness, not the `Skill` tool.** The session sandbox denies the `Skill` tool
@@ -120,8 +126,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    again within the start, section 3, and every other cause needs an admin or the owner); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
    `skills:<setting>:<error>`, once while unread; hub migration `0074_skill_sets`). A session never starts silently
-   without the skills of a setting its device received, and an older kept set is never used instead of the pinned
-   commit (the one setting a device does not receive, after a key rotation, is a consequence below).
+   without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web settings section "Organization skills" (admins write, members read) shows the
    organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
    commit or error (`web/src/ui/settings/sections/org-skills/`); `agent-platform org skills show|set|clear --org
@@ -178,12 +183,12 @@ commands and MCP servers.
   newest golden ([ADR-093](093-workgroup-vms-follow-the-golden.md)); the failure says so (`guest_outdated`).
 - A task owner without a GitHub connection that reaches the source cannot start sessions in such an organization; the
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
-- Roll-out: hub first (failure reason, audit action, notification kind), then runners, then the goldens.
-- **A device assigned after a rotation of the organization's key** does not receive a setting sealed under an older
-  epoch: the hub returns a device only the events of the epochs it holds (05-runner.md section 2.4), as for every
-  setting of a scope, and such a device starts the organization's sessions without that setting. The remedy is to
-  save the setting again (web or `org skills set`): it is then sealed under the current epoch and reaches every
-  device. Follow-up 8 (below) closes the gap.
+- Roll-out: hub first (failure reason, audit action, notification kind, the device pull of `settings.skills` of
+  every epoch), then runners, then the goldens.
+- After a rotation of the organization's key, a newly assigned device fails the organization's starts
+  (`settings_unreadable`) until an admin saves the skill source again; the admins are notified by the first failure.
+  The device pull's rule that a device gets no event of an epoch before its first held one (05-runner.md section
+  2.4) has this one exception, `settings.skills`.
 
 ## Follow-up: team rules that should become hub gates
 The team's skills carry rules that the platform could enforce instead of trusting every session to follow them. Each
@@ -201,12 +206,11 @@ is a separate change (no issue is opened by this ADR):
    of private repositories, internal host names and internal URLs of the organization before it leaves the platform.
 
 Not a hub gate, but open: 7. **Claude Code's own skill loading** - allowing the `Skill` tool (with
-`disableSkillShellExecution` kept) and reads of the installed set only, with ATK-07 changed to match; then the harness
-block can shrink to the names and descriptions. 8. **Settings across a key rotation** - the client that rotates the
-organization's key seals the newest `settings.skills` of every target again under the new epoch (or the hub returns
-a device the newest one of an older epoch, which the runner keeps as unreadable), so a device assigned later never
-starts without them; this changes the key-delivery rule of every setting (05-runner.md section 2.4) and needs its own
-decision.
+`disableSkillShellExecution` kept) and reads of the installed set only, with ATK-07 changed to match, and the set
+mounted read-only so the session user cannot replace the directory either; then the harness block can shrink to the
+names and descriptions. 8. **Settings across a key rotation** - the client that rotates the
+organization's key seals the newest `settings.skills` of every target again under the new epoch, so a device assigned
+later needs no admin to save the source again (today it fails loudly until one does, section 1).
 
 ## Alternatives considered
 - **Only the skills directory, without the harness text.** Rejected: the sandbox denies the `Skill` tool and reads

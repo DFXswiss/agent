@@ -222,7 +222,9 @@ class Inbox:
                 )
             elif result is not None:
                 for consumer in self.consumers_of(result.kind):
-                    await consumer.handle(self.context, conn, result)
+                    handle = consumer.handle if result.opened else consumer.unopened
+                    if handle is not None:
+                        await handle(self.context, conn, result)
             await save_cursor(conn, item.scope_id, item.scope_seq)
         if not isinstance(result, _Rejected):
             self.remember(cast(dict[str, Any], item.event)["header"]["id"])
@@ -336,7 +338,7 @@ class Inbox:
             raise _Held
         if key is None:
             self.line(f"key_missing scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")
-            return None
+            return self._unopened(item, header, org=org, scope=scope)
         author_sig = run.book.author_sig(org, cast(int, header["lh"]), str(header["author"]))
         try:
             body = parse_json(open_event(key, item.event, b64u_decode(author_sig)))
@@ -353,6 +355,23 @@ class Inbox:
             header=header,
             body=body,
             sealed=cast(dict[str, object], item.event),
+        )
+
+    def _unopened(self, item: _Item, header: dict[str, object], *, org: str, scope: str) -> VerifiedEvent | None:
+        """An event of an epoch this device holds no key of: None (only the cursor moves), unless a consumer of its kind
+        names `unopened` (`dispatch`) - then the event with its verified header and sealed form and no body."""
+        if not any(consumer.unopened is not None for consumer in self.consumers_of(str(header["kind"]))):
+            return None
+        return VerifiedEvent(
+            org_id=org,
+            scope=scope,
+            scope_id=item.scope_id,
+            scope_seq=item.scope_seq,
+            received_at=item.received_at,
+            header=header,
+            body={},
+            sealed=cast(dict[str, object], item.event),
+            opened=False,
         )
 
     # --- loop --------------------------------------------------------------------------------------------------

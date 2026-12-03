@@ -5,7 +5,7 @@ The newest verified `settings.skills` event per organization and target is kept 
 workgroup's override when it names a source, else the organization's source, else none; a stored event that no longer
 opens or parses is `Unreadable`, never "no source". The inbox consumer refuses an event whose target is outside the
 contract and keeps every other one, also one whose body is outside the contract (audited: it is unreadable at the
-start, the older setting does not stay in force).
+start, the older setting does not stay in force) and one this device cannot open (an epoch before its assignment).
 """
 
 from __future__ import annotations
@@ -86,9 +86,15 @@ def test_a_stored_event_that_does_not_open_or_parse_is_unreadable(
     run(store_dsn, work, monkeypatch)
 
 
-def verified(body: object, ref: object = ORG) -> Any:
+def verified(body: object, ref: object = ORG, opened: bool = True) -> Any:
     return SimpleNamespace(
-        org_id=ORG, header={"ref": ref}, body=body, event_id=event_id(9), scope_seq=9, sealed={"body": body}
+        org_id=ORG,
+        header={"ref": ref},
+        body=body,
+        event_id=event_id(9),
+        scope_seq=9,
+        sealed={"body": body},
+        opened=opened,
     )
 
 
@@ -96,19 +102,22 @@ REJECTED = ("reject", ("setting", "settings_invalid"))
 
 
 @pytest.mark.parametrize(
-    ("body", "ref", "expected"),
+    ("body", "ref", "opened", "expected"),
     [
-        ({"source": SOURCE}, ORG, [("keep", ORG)]),
-        ({"source": None}, WG, [("keep", WG)]),
+        ({"source": SOURCE}, ORG, True, [("keep", ORG)]),
+        ({"source": None}, WG, True, [("keep", WG)]),
         # the newest setting of its target, outside the contract: audited and kept, so it is unreadable at the start
-        ({"source": "x"}, ORG, [REJECTED, ("keep", ORG)]),
-        ({"source": SOURCE}, "", [REJECTED]),
-        ({"source": SOURCE}, None, [REJECTED]),
-        ({"source": "x"}, "not-a-uuid", [REJECTED]),
+        ({"source": "x"}, ORG, True, [REJECTED, ("keep", ORG)]),
+        ({"source": SOURCE}, "", True, [REJECTED]),
+        ({"source": SOURCE}, None, True, [REJECTED]),
+        ({"source": "x"}, "not-a-uuid", True, [REJECTED]),
+        # an event of an epoch this device holds no key of (assigned after a key rotation): kept as it came, unopened
+        ({}, ORG, False, [("keep", ORG)]),
+        ({}, "not-a-uuid", False, [REJECTED]),
     ],
 )
 def test_the_consumer_keeps_every_event_of_a_valid_target_and_audits_a_body_outside_the_contract(
-    monkeypatch: pytest.MonkeyPatch, body: object, ref: object, expected: list[tuple[str, object]]
+    monkeypatch: pytest.MonkeyPatch, body: object, ref: object, opened: bool, expected: list[tuple[str, object]]
 ) -> None:
     calls: list[tuple[str, object]] = []
 
@@ -122,6 +131,7 @@ def test_the_consumer_keeps_every_event_of_a_valid_target_and_audits_a_body_outs
     monkeypatch.setattr(settings, "keep", keep_event)
     monkeypatch.setattr(consumers, "_reject", reject)
     monkeypatch.setattr(consumers, "_author_sig", lambda _context, _event: "sig")
-    asyncio.run(consumers.keep_skills(object(), object(), verified(body, ref)))  # type: ignore[arg-type]
+    asyncio.run(consumers.keep_skills(object(), object(), verified(body, ref, opened)))  # type: ignore[arg-type]
     assert calls == expected
-    assert consumers.CONSUMERS[0].kinds == frozenset({"settings.skills"})
+    consumer = consumers.CONSUMERS[0]
+    assert (consumer.kinds, consumer.unopened) == (frozenset({"settings.skills"}), consumers.keep_skills)
