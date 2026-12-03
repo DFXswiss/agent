@@ -314,7 +314,13 @@ describe('edits drawn once', () => {
     const edits = editedFiles(items);
     expect([...edits]).toEqual([fileA.key, fileB.key, several.key]);
     const shown = groupFiles(withoutFileCalls(items), (entry) => edits.has(entry.key));
-    expect(shown.map((entry) => entry.kind)).toEqual(['session.file', 'session.file', 'session.file', 'session.file', FILE_GROUP]);
+    expect(shown.map((entry) => entry.kind)).toEqual([
+      'session.file',
+      'session.file',
+      'session.file',
+      'session.file',
+      FILE_GROUP,
+    ]);
     expect(shown.slice(0, 2)).toEqual([fileA, fileB]);
     expect(editedFiles([])).toEqual(new Set());
   });
