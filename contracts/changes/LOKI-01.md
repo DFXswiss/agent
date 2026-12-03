@@ -18,6 +18,6 @@ Outbox action `loki.read` (detail `{operation_id, owner_id, range_seconds, limit
 a label value or a log line).
 
 ## Guest
-Change file `src/agent_guest/contract_changes/LOKI-01.json` (ADR-491; guest version 0.33.0 on this base): the contracts
-the guest bundles change (the operation type). An older guest refuses the type locally (`unknown_type`), as with
+The guest change `LOKI-01` (`src/agent_guest/contract_changes/LOKI-01.json`, ADR-491; the version is derived from the
+change files): the contracts the guest bundles change (the operation type). An older guest refuses the type locally (`unknown_type`), as with
 `dfx.debug` (0.13.0).
