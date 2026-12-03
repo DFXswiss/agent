@@ -311,15 +311,41 @@ def test_a_revoked_state_is_journaled_when_a_remote_pairing_replaced_it(tmp_path
     home.revoked_state({"agent_id": "a4", "key_store": "file"})  # no pending pairing (e.g. a Disconnect)
     assert not home.state_file.exists()
     home.replace_state("a5", None)  # nothing paired and no reason: nothing to journal
+    home.replace_state("a5", "again")
+    home.replace_state("a5", "again")  # once
     lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
     assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
         ("a1", "a2", "new key"),
         ("a2", "a3", PARALLEL_REASON),
         ("a3", None, REVOKED_REASON),
-        (None, "a4", "new laptop"),
+        ("a3", "a4", "new laptop"),
         ("a4", None, REVOKED_REASON),
+        ("a4", "a5", "again"),
     ]
     assert home.replaced_here() == frozenset({"a1", "a2", "a3", "a4"})
+
+
+@pytest.mark.parametrize(
+    "journal",
+    [
+        None,  # a first pairing on this computer, also of a session (`pair --session`)
+        "",
+        "{damaged\n",
+        '["a list"]\n',
+        '{"replaced": "a1", "agent_id": "a2", "reason": "new key"}\n',  # its successor is journaled already
+        '{"replaced": null, "agent_id": null, "reason": "revoked"}\n',  # a revoked damaged state names nobody
+    ],
+)
+def test_a_pairing_without_a_revoked_state_before_it_journals_nothing(tmp_path: Path, journal: str | None) -> None:
+    """`Home.replace_state` with a reason but nothing paired (ADR-082 section 9.14) journals only after a line of
+    `revoked_state` that names no new agent: never a replacement that did not happen."""
+    home = Home(tmp_path / "state", "security", False)
+    if journal is not None:
+        home.ensure_dir()
+        home.replacements_file.write_text(journal)
+    home.replace_state("s1", "a session pairing")
+    after = home.replacements_file.read_text() if home.replacements_file.exists() else None
+    assert after == journal
 
 
 def test_a_log_held_back_leaves_nobody_replaced() -> None:

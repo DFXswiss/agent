@@ -266,14 +266,16 @@ class Home:
         stored pairing here only when another one completed on this computer while it waited (a parallel `pair` or
         `register`): the person has confirmed it in the browser by then and the hub has replaced the stored agent
         already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`. Nothing paired
-        here any more although a replacement was asked for with a reason (a command met `key_revoked` after the person
-        confirmed and `revoked_state` deleted the old state): the reason is journaled all the same, once."""
+        here any more although a replacement was asked for with a reason, and the newest line is the one `revoked_state`
+        wrote without a new agent (a command met `key_revoked` after the person confirmed): the reason is journaled all
+        the same, once, naming that revoked agent. A first pairing (also of a session) journals nothing."""
         try:
             previous = self.load()
         except PlatformError as error:
             if error.code == "not_paired":
-                if reason is not None and agent_id not in self._journaled():
-                    self.note_replacement({}, agent_id, reason)
+                revoked = self._revoked_without_successor()
+                if reason is not None and revoked is not None:
+                    self.note_replacement({"agent_id": revoked}, agent_id, reason)
                 return
             previous = {}  # damaged: its keys cannot be named
         self.note_replacement(previous, agent_id, PARALLEL_REASON if reason is None else reason)
@@ -300,9 +302,21 @@ class Home:
             self.note_replacement(previous, str(pending.get("pairing_id")), text)
         self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
-    def _journaled(self) -> frozenset[str]:
-        """The new agents named in `replacements.jsonl` (a line that does not parse names nobody)."""
-        return self._journal_field("agent_id")
+    def _revoked_without_successor(self) -> str | None:
+        """The agent of the newest line of `replacements.jsonl` when `revoked_state` wrote it without a new agent;
+        otherwise (no journal, a line that does not parse, a line with a new agent) None."""
+        try:
+            lines = self.replacements_file.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return None
+        try:
+            entry = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            return None
+        if not isinstance(entry, dict) or entry.get("agent_id") is not None:
+            return None
+        replaced = entry.get("replaced")
+        return replaced if isinstance(replaced, str) else None
 
     def note_replacement(self, previous: Mapping[str, Any], agent_id: str | None, reason: str) -> None:
         """One line in `replacements.jsonl` (`0600`; `delete` never removes it): the replaced agent (null for a damaged

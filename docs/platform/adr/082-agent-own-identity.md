@@ -359,7 +359,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       before that pairing stores its state) journals the deletion of the revoked state first (`Home.revoked_state`):
       with the new agent and the reason `pending.json` keeps when a remote pairing is pending, else with a fixed
       reason; a loopback pairing asked for with a reason that then finds nothing to replace journals its reason when
-      it stores its state, once. So neither the line nor the reason is lost, and the keys this computer deleted name
+      it stores its state, once, naming the revoked agent of that line - a first pairing (also of a session), with no
+      such line before it, journals nothing, since it replaces nobody. So neither the line nor the reason is lost, and the keys this computer deleted name
       the agent for the automatic re-sign - which still needs the hub's `replaced`, so a Disconnect re-signs nothing.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
