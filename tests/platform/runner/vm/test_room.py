@@ -4,6 +4,7 @@ per VM and no fixed need per session: the measured use of its sessions decides).
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -303,6 +304,24 @@ def test_a_vm_under_memory_pressure_takes_no_new_session(pressure: tuple[float, 
     found = room.judge(measured(2, 1.0, pressure=pressure), cpus=4, load_max=0.85)
     assert found.fits is fits
     assert found.fields().get("pressure_pct") == (None if pressure is None else f"{pressure[0]:.2f}")
+
+
+def test_a_partial_set_of_pressure_values_is_no_reading() -> None:
+    """Only all four PSI values (`some`/`full`, `avg10`/`avg60`) are a reading; part of them counts as no PSI, like an
+    older guest: the memory alone decides and the log names no pressure."""
+    full = measured(2, 1.0, pressure=(5.0, 1.0))
+    memory = full.memory
+    assert memory is not None
+    for partial_memory in (
+        replace(memory, psi_some_avg10=None),
+        replace(memory, psi_some_avg60=None),
+        replace(memory, psi_full_avg10=None),
+        replace(memory, psi_full_avg60=None),
+    ):
+        judged = room.judge(replace(full, memory=partial_memory), cpus=4, load_max=0.85)
+        assert (judged.fits, judged.stalled, judged.pressure) == (True, False, None), partial_memory
+        assert "pressure_pct" not in judged.fields()
+    assert room.judge(full, cpus=4, load_max=0.85).fits is False
 
 
 @pytest.mark.parametrize(

@@ -18,8 +18,8 @@ ever refused for room, `subagents.limits`, and none starts on a VM without its r
   memory. A new task also finds no room on a VM that uses more than `SWAP_USED_MIB` of its swap (zram, ADR-364
   addendum 1 point 4): reclaim in the background moves cold pages there without stalls, so `MemAvailable` rises while
   part of the work sits in swap - swap is a net, not room. Those pages stay until their process ends, so swap bars new
-  tasks only, not a resume and not the monitoring state. A guest that sends no pressure or swap values (an older one)
-  is judged by the memory alone.
+  tasks only, not a resume and not the light of the monitoring. A guest that sends no pressure or swap values (an
+  older one), or only part of the four PSI values, is judged by the memory alone.
 - CPU: the VM's 1-minute load plus the share of the largest task (the load per open session times its sessions - the
   guest reports no CPU rate per session, so the load is shared evenly), per vCPU of the VM's **own** vCPUs
   (`runner.vm.cpus`), at most `VM_LOAD_MAX_PERCENT` (default 85 %). The finding of 2026-11-27 - 11 sessions, load 4.3
@@ -159,13 +159,25 @@ def reserve_bytes(total: int) -> int:
     return max(int(total * RESERVE_FRACTION), RESERVE_MIB * MIB)
 
 
-def stalls(metrics: GuestMetrics) -> bool:
-    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`); False without values."""
+def psi(metrics: GuestMetrics) -> tuple[float, float] | None:
+    """`(some avg60, full avg60)` of the VM's memory pressure when the guest sent all four PSI values; None otherwise -
+    a partial set is no reading, as from a guest or kernel without PSI (module docstring)."""
     memory = metrics.memory
     if memory is None:
+        return None
+    values = (memory.psi_some_avg10, memory.psi_some_avg60, memory.psi_full_avg10, memory.psi_full_avg60)
+    if any(value is None for value in values):
+        return None
+    return memory.psi_some_avg60 or 0.0, memory.psi_full_avg60 or 0.0
+
+
+def stalls(metrics: GuestMetrics) -> bool:
+    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`); False without values."""
+    found = psi(metrics)
+    if found is None:
         return False
-    some, full = memory.psi_some_avg60, memory.psi_full_avg60
-    return (some is not None and some > PRESSURE_SOME_THRESHOLD) or (full is not None and full > 0)
+    some, full = found
+    return some > PRESSURE_SOME_THRESHOLD or full > 0
 
 
 def swapping(metrics: GuestMetrics) -> bool:
@@ -219,7 +231,8 @@ def judge(
     load, after = (metrics.load1 + held_load) / vcpus, (metrics.load1 + held_load + share) / vcpus
     reserve = reserve_bytes(total)
     fits = available - need >= reserve and after <= load_max and not pressured(metrics)
-    pressure = None if metrics.memory is None else metrics.memory.psi_some_avg60
+    found = psi(metrics)
+    pressure = None if found is None else found[0]
     return Room(fits, available // MIB, need // MIB, load, after, pending, reserve // MIB, pressure, stalls(metrics))
 
 

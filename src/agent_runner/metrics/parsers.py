@@ -310,12 +310,6 @@ def _count(value: object) -> int:
     return value
 
 
-def _percent(value: object) -> float:
-    if not isinstance(value, int | float) or isinstance(value, bool) or not 0 <= value <= 100:
-        raise ProbeError("guest")
-    return float(value)
-
-
 def _session(item: object) -> GuestSession:
     if not isinstance(item, dict):
         raise ProbeError("guest")
