@@ -1979,7 +1979,8 @@
    "/$defs/view_filters/properties/fields/maxProperties": "answer",
    "/$defs/view_filters/properties/labels/maxItems": "answer",
    "/$defs/view_filters/properties/orgs/maxItems": "answer",
-   "/$defs/view_filters/properties/workgroups/maxItems": "answer"
+   "/$defs/view_filters/properties/workgroups/maxItems": "answer",
+   "/$defs/view_task_number/maximum": "integer"
   },
   "contracts/guest/error.response.json": {
    "/properties/detail/properties/pointers/maxItems": "answer"

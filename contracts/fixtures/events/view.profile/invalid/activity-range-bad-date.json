@@ -1,0 +1,15 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "list",
+  "filters": {
+    "activity": {
+      "to": "2026-13-01"
+    }
+  },
+  "columns": [],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  }
+}

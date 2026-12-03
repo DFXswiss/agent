@@ -38,7 +38,9 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     least one key), `mine`, `search` (1-200 characters). Optional grouping (ADR-455 section 5a): `group_by`
     (`view_group_by`: `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<field ID>`) and `collapsed` (at
     most 200 `view_group_key`s: a status or urgency code, a UUID or `none`). `view_filters` also takes `title` (the
-    title column's filter, 1-200 characters) and `not_unique` (`true` only: tasks whose unique value is held twice);
+    title column's filter, 1-200 characters), `not_unique` (`true` only: tasks whose unique value is held twice) and
+    three ranges, each with at least one key and both bounds included: `number` (`view_number_range {min?, max?}`,
+    task numbers 1 to 2^53 - 1), `created` and `activity` (`view_date_range {from?, to?}`, days `YYYY-MM-DD`);
     `titles` maps a column key to the name the table shows (1-60 characters, at most 100 entries).
 
 ## Links between tasks
@@ -52,7 +54,7 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     pair of every kind (`relates` reads the same both ways, mutual `blocks`/`duplicates` contradict); a task
     holds at most 1000 links (`413 quota_exceeded`, `detail.quota.scope` gains `task` in `common.json`).
   - `GET /v1/tasks/{task}/links` (`task:read`, read resource `task.links`): `api/task-links.{request,response}.json`,
-    answer `{links}` (oldest first, only links whose other task the caller reads, at most 1000).
+    answer `{links}` (newest first: `created_at`, then `link_id`, both descending; only links whose other task the caller reads, at most 1000).
   - `DELETE /v1/tasks/{task}/links/{link}` (rights `task:read`, `task:write`: read on the path's task, write on
     either task of the link):
     `api/task-link-delete.{request,response}.json`, answer `{link_id}`.

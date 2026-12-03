@@ -878,10 +878,56 @@
       "minProperties": 1,
       "additionalProperties": false
     },
+    "view_task_number": {
+      "type": "integer",
+      "description": "a bound of the task number range (ADR-455 section 5): the number of a task in its organization",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "view_number_range": {
+      "type": "object",
+      "description": "a task number range (ADR-455 section 5): min and/or max, both included",
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/view_task_number"
+        },
+        "max": {
+          "$ref": "#/$defs/view_task_number"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "view_date_range": {
+      "type": "object",
+      "description": "a range of calendar days (ADR-455 section 5): from and/or to, both included, in the time zone of the reader",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/ticket_date"
+        },
+        "to": {
+          "$ref": "#/$defs/ticket_date"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
     "view_filters": {
       "type": "object",
       "description": "the filters of the dashboard kept in a view (ADR-455 section 6); every filter is optional, an absent filter does not narrow",
       "properties": {
+        "number": {
+          "$ref": "#/$defs/view_number_range",
+          "description": "only the tasks whose number lies in the range"
+        },
+        "created": {
+          "$ref": "#/$defs/view_date_range",
+          "description": "only the tasks created on a day of the range"
+        },
+        "activity": {
+          "$ref": "#/$defs/view_date_range",
+          "description": "only the tasks whose last activity lies on a day of the range"
+        },
         "orgs": {
           "type": "array",
           "items": {

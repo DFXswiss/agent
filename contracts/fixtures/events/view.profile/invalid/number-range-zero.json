@@ -1,0 +1,15 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "list",
+  "filters": {
+    "number": {
+      "min": 0
+    }
+  },
+  "columns": [],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  }
+}
