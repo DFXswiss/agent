@@ -20,7 +20,7 @@ it. Without `--base` two more checks run:
   branch enters that merge as its working tree is: a commit of it built with an index of its own, which no ref names
   (`snapshot`).
 - Develop's own history (`history`): the newest `HISTORY` first-parent commits of `origin/develop` since its change
-  files began that touch the guest's contracts or the change files, each against the one before - a squash merge as
+  files began that touch the guest's contracts or the change files, each against its first parent - a squash merge as
   well as a merge commit. A change that reached develop without its change file (develop moved between a pull
   request's last check and its merge) then fails every check for as long as it is in that window, as the former stored
   digest failed every later tree, until a change file repairs it: `--record <NAME> --covers <commit>` names the commit
@@ -180,12 +180,13 @@ def merge_base(root: Path, ref: str = BASE_REF) -> str:
 
 def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     """The findings of develop's own newest `HISTORY` first-parent commits since its change files began that touch the
-    guest's contracts or the change files, each against the one before (module docstring); a commit `covered` names
+    guest's contracts or the change files, each against its first parent (module docstring); a commit `covered` names
     (the change files of the branch) or a change file of develop's tip names is repaired, so a branch that began
     before a repair passes without merging develop. The watched files are those the guest contracts of develop's tip
-    reference: between two consecutive commits of that list they do not change, so each tree is read once (a file
-    only an older commit's contracts referenced is not watched). When develop's tip cannot be read, those of the tree
-    `root` name them: a branch that repairs develop; when neither can be read, that is the one finding."""
+    reference (a commit that changed only a file older contracts referenced is not listed); each commit is compared
+    with its own first parent, not with the commit listed before it, so such an unlisted commit never counts as part
+    of the next one. When develop's tip cannot be read, the guest contracts of the tree `root` name the watched files:
+    a branch that repairs develop; when neither can be read, that is the one finding."""
     tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
     began = git(
         root, "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", f"{LEDGER.as_posix()}/base.json"
@@ -199,8 +200,8 @@ def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
         own = read_contracts(root)
         if isinstance(own, str):
             return [
-                f"develop {tip[:12]}: {newest} - this tree cannot be read either: if it has that from develop, "
-                "develop is repaired first"
+                f"develop {tip[:12]}: {newest} - this tree cannot be read either: if this tree inherited it from "
+                "develop, repair develop first"
             ]
         newest = own
     watched = sorted({*(f"contracts/{name}" for name in WHOLE), *(key.split("#")[0] for key in newest)})
@@ -209,17 +210,20 @@ def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     commits = listed.decode().split()[::-1]
     if not commits:
         return []
+    parents = git(root, "rev-parse", *(f"{commit}^1" for commit in commits)).decode().split()
+    trees: dict[str, Path] = {}  # a parent is mostly the commit listed before it: each tree is read once
     findings: list[str] = []
-    before = base_tree(root, f"{commits[0]}^1", scratch / "history" / "start")
-    for commit in commits:
-        after = base_tree(root, commit, scratch / "history" / commit)
-        if commit not in covered:
-            findings += [
-                f"develop {commit[:12]}: {line} - a change that repairs it names the commit: "
-                f'`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers {commit}`'
-                for line in check(before, after)
-            ]
-        before = after
+    for commit, parent in zip(commits, parents, strict=True):
+        if commit in covered:
+            continue
+        for rev in (parent, commit):
+            if rev not in trees:
+                trees[rev] = base_tree(root, rev, scratch / "history" / rev)
+        findings += [
+            f"develop {commit[:12]}: {line} - a change that repairs it names the commit: "
+            f'`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers {commit}`'
+            for line in check(trees[parent], trees[commit])
+        ]
     return findings
 
 
@@ -383,18 +387,9 @@ def check(base_root: Path, head_root: Path) -> list[str]:
     if isinstance(new, str):
         return [*findings, new]
     old = read_contracts(base_root)
-    if isinstance(old, str):
-        # the base cannot be read and the head can: the head repairs it, and the parts cannot be compared
-        if not added:
-            findings.append(
-                "The base's guest contracts cannot be read and this tree's can: a repair moves the guest version, run "
-                '`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers <the commit of '
-                f"develop that broke them>`. The base: {old}"
-            )
-        changed: list[str] = []
-        listed = set()
-    else:
-        changed = changed_parts(old, new)
+    # a base that cannot be read and a head that can: the head repairs it; its parts cannot be compared, so only its
+    # change file is asked for (develop's history asks it to name the commit that broke develop)
+    changed = [f"the base cannot be read: {old}"] if isinstance(old, str) else changed_parts(old, new)
     if changed and not added:
         findings.append(
             f"The contracts the guest validates against changed ({', '.join(changed)}) but no change file was added, "
@@ -404,7 +399,7 @@ def check(base_root: Path, head_root: Path) -> list[str]:
             "the change) and give the new fields only to guests with it (agent_runner.subagents.guest_features."
             'Change("<NAME>")).'
         )
-    elif added and set(changed) != listed:
+    elif added and not isinstance(old, str) and set(changed) != listed:
         findings.append(
             f"The added change files ({', '.join(sorted(added))}) list {sorted(listed)} but the changed parts are "
             f"{changed}: run `python scripts/guest_version.py --record <NAME>` again."
