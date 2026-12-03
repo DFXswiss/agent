@@ -3,8 +3,9 @@
 // markers, indents, colours and bold, `claude-text.ts` – is compared with the reference written from the real program
 // (`claude-code-look.txt`), so the look cannot drift again: the header, a prompt, an answer, a run of tool calls folded,
 // opened and in the detailed transcript, a hook denial, a file change with its diff, a new file, the end of a turn, an
-// interrupted call, Claude Code's own subagent call, a subagent's answer, a failed session, a guest error, the meta lines of the detailed transcript, a queued
-// instruction, the spinner, the input and the status line below it; and the platform's own items in the forms the
+// interrupted call, Claude Code's own subagent call, a subagent's answer, a failed session and the cause of a failed
+// start, a guest error, the meta lines of the detailed transcript, a queued instruction (also one the hub marks as not
+// delivered), the spinner, the input and the status line below it; and the platform's own items in the forms the
 // ADR-105 addendum records for them – an operation and its end, a work VM job and state, a test run, the browser, the
 // dedicated Mac, a run of file changes, a local session's text message, a session state, the waiting card, the model
 // access notice and the start of a session.
@@ -135,8 +136,8 @@ function conversation(t: TaskWorld): EventEntry[] {
   ];
 }
 
-/** The task page on the tab "Claude Code" with the reference conversation. */
-async function lookPage(state: 'idle' | 'working' = 'idle') {
+/** The task page on the tab "Claude Code" with the reference conversation; `undelivered` marks the queued prompt. */
+async function lookPage(state: 'idle' | 'working' = 'idle', undelivered: string | null = null) {
   const t = await taskWorld();
   const main = sessionRow(t, {
     state,
@@ -167,6 +168,7 @@ async function lookPage(state: 'idle' | 'working' = 'idle') {
         session_id: MAIN,
         device_id: null,
         state: 'waiting',
+        ...(undelivered !== null && { undelivered: { since: at('12:06:10'), reason: undelivered } }),
       },
     ],
     withdrawals: [],
@@ -295,6 +297,28 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     expect(shown(failed, events)).toBe(
       expected('failed').replace('SESSION_FAILED', createI18n('en').error('oom').title),
     );
+  });
+
+  it('draws the cause of a failed start below the failure and the mark of a queued message not delivered', async () => {
+    const { t, events } = await lookPage('idle', 'device_offline');
+    const start = verified(
+      t,
+      'session.status',
+      {
+        state: 'failed',
+        reason: 'sandbox_failed',
+        details: { guest_error: 'quota_exceeded', guest_status: 409, step: 'create_session' },
+      },
+      { session: MAIN, ts: at('12:01:09') },
+    );
+    act(() => putEvents(t.store, t.wg, [start]));
+    const failed = items('session.status').filter((item) => item.querySelector('[data-state="failed"]') !== null);
+    expect(failed).toHaveLength(2);
+    expect(shown(failed[1]!, [...events, start])).toBe(
+      expected('failed start').replace('SESSION_FAILED', createI18n('en').error('sandbox_failed').title),
+    );
+    const queued = within(screen.getByTestId('chat.queue')).getByTestId('chat.queue.item');
+    expect(shown(queued, events)).toBe(expected('queued undelivered'));
   });
 });
 

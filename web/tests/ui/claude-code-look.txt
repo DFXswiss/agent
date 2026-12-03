@@ -127,6 +127,10 @@
 ## failed
 {error|●} {error|Session failed: SESSION_FAILED}
 
+## failed start
+{error|●} {error|Session failed: SESSION_FAILED}
+{inactive|  ⎿  }{error|The VM refused the session request (HTTP 409 quota_exceeded).}
+
 ## guest error
 {warning|●} {warning|Session error: An access with a wrong session key was refused.}
 
@@ -141,6 +145,11 @@
 ## queued
 {bar,bg=userMessageBackground|❯ Third instruction}
 {inactive|  ⎿  Queued · You · Waiting · }{permission|Withdraw}
+
+## queued undelivered
+{bar,bg=userMessageBackground|❯ Third instruction}
+{inactive|  ⎿  Queued · You · Waiting · }{permission|Withdraw}
+     {warning|Not delivered to the AI for over 5 minutes: the session's device is offline.}
 
 ## spinner
 {claude|✻ Working… }{inactive|({elapsed})}
