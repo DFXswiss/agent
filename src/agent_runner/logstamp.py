@@ -13,8 +13,11 @@ itself writes to the stream (a traceback of a crash) is left as it is.
 loop's thread, and a write to a stream whose disk or reader is slow held the whole daemon
 (`runner.loop stalled at=logstamp.py:48`, 2026-12-03). `write` hands the text to the thread and returns at once;
 `flush` asks for nothing (the thread flushes after every batch). At most `MAX_PENDING` texts wait; beyond, a text is
-dropped and the next batch reports `runner.log dropped count=<n>`. `close` writes what waits (bounded by its time).
-A daemon that cannot start one more thread writes directly, as before.
+dropped and the next batch reports `runner.log dropped count=<n>`. `close` writes what waits (within `CLOSE_S`) and
+ends the thread; it runs when the daemon ends and from the exit watchdog before it ends the process
+(`lifecycle.ExitWatchdog`). A text written after `close`, or while no writer thread runs (a daemon that cannot start
+one more thread, HOT-61), is written directly, as before. What a process killed from outside (`SIGKILL`) had not
+written yet is lost; before, at most the line being written.
 """
 
 from __future__ import annotations
@@ -63,17 +66,20 @@ class Stamped:
 
 
 MAX_PENDING = 100_000
-CLOSE_S = 5.0
+CLOSE_S = 2.0
+"""How long `close` writes what waits: well inside the exit watchdog's grace (`lifecycle.EXIT_GRACE_S`)."""
 _END = None
 
 
 class Background:
     """A text stream that writes to `target` in a thread of its own (module docstring)."""
 
-    def __init__(self, target: TextIO, *, max_pending: int = MAX_PENDING) -> None:
+    def __init__(self, target: TextIO, *, max_pending: int = MAX_PENDING, clock: Callable[[], float] = time.monotonic):
         self.target = target
+        self.clock = clock
         self.pending: queue.Queue[str | None] = queue.Queue(max_pending)
         self.dropped = 0
+        self.closing = False
         self._lock = threading.Lock()
         self.thread: threading.Thread | None = threading.Thread(target=self._run, name="daemon-log", daemon=True)
         try:
@@ -82,7 +88,8 @@ class Background:
             self.thread = None
 
     def write(self, text: str) -> int:
-        if self.thread is None:
+        if self.thread is None or self.closing or not self.thread.is_alive():
+            # no writer thread (any more): written here, never queued where nobody reads
             self.target.write(text)
             self.target.flush()
             return len(text)
@@ -97,16 +104,17 @@ class Background:
         """Nothing to wait for: the thread flushes after every batch (module docstring)."""
 
     def _batch(self, first: str) -> tuple[str, bool]:
+        """`first` and every text waiting behind it, with the count of the dropped ones; whether the end came."""
         parts, ended = [first], False
-        while True:
+        while not ended:
             try:
                 item = self.pending.get_nowait()
             except queue.Empty:
                 break
             if item is _END:
                 ended = True
-                break
-            parts.append(item)
+            else:
+                parts.append(item)
         with self._lock:
             dropped, self.dropped = self.dropped, 0
         if dropped:
@@ -114,23 +122,25 @@ class Background:
         return "".join(parts), ended
 
     def _run(self) -> None:
-        while True:
+        ended = False
+        while not ended:
             item = self.pending.get()
             if item is _END:
                 return
             text, ended = self._batch(item)
-            with contextlib.suppress(OSError, ValueError):  # a stream that is gone: nothing else to tell it to
+            with contextlib.suppress(Exception):  # a stream that is gone or fails: the thread goes on
                 self.target.write(text)
                 self.target.flush()
-            if ended:
-                return
 
     def close(self, timeout: float = CLOSE_S) -> None:
-        """Write what waits, at most `timeout` seconds, and end the thread."""
+        """Write what waits and end the thread, both within `timeout` seconds; from now on every text is written
+        directly. The exit watchdog calls it too, before it ends the process."""
         if self.thread is None:
             return
+        deadline = self.clock() + timeout
+        self.closing = True
         try:
             self.pending.put(_END, timeout=timeout)
         except queue.Full:
             return
-        self.thread.join(timeout)
+        self.thread.join(max(0.0, deadline - self.clock()))

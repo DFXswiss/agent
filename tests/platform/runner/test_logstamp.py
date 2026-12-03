@@ -42,51 +42,90 @@ def test_a_line_written_in_parts_gets_one_stamp() -> None:
 
 
 class Slow(io.StringIO):
-    """A stream whose writes wait for `gate` (a slow disk or reader of the daemon log)."""
+    """A stream whose writes wait for `gate` (a slow disk or reader of the daemon log); `entered` is set once a write
+    waits."""
 
     def __init__(self) -> None:
         super().__init__()
         self.gate = threading.Event()
+        self.entered = threading.Event()
         self.writes = 0
 
     def write(self, text: str) -> int:
         self.writes += 1
-        self.gate.wait(10)
+        self.entered.set()
+        assert self.gate.wait(10)
         return super().write(text)
 
 
+def held(target: Slow, out: Background) -> None:
+    """The thread took a first text and waits in the stream's write."""
+    out.write("first\n")
+    assert target.entered.wait(5)
+
+
+@pytest.mark.timing
 def test_a_slow_log_never_holds_the_writer() -> None:
-    """2026-12-03 (`runner.loop stalled at=logstamp.py:48`): the event loop's writes return at once; the thread writes
-    them in order and flushes, `close` writes what waits."""
+    """2026-12-03 (`runner.loop stalled at=logstamp.py:48`): a write returns at once while the stream waits."""
     target = Slow()
     out = Background(target)
-    log = Stamped(out, wall=lambda: WALL)  # type: ignore[arg-type]
+    held(target, out)
     started = time.monotonic()
     for n in range(50):
-        log.write(f"runner.test line={n}\n")
-        log.flush()
+        out.write(f"line {n}\n")
+        out.flush()
     assert time.monotonic() - started < 1  # nothing waited for the stream
     target.gate.set()
     out.close()
-    lines = target.getvalue().splitlines()
-    assert lines == [f"ts=2026-12-01T11:25:03.127Z runner.test line={n}" for n in range(50)]
-    assert target.writes < 50  # written in batches
+
+
+def test_the_end_behind_waiting_lines_writes_them_in_one_batch() -> None:
+    """The end taken while lines wait (`_batch`): they are written in order, in one write, then the thread ends; a
+    later text is written directly."""
+    target = Slow()
+    out = Background(target)
+    log = Stamped(out, wall=lambda: WALL)  # type: ignore[arg-type]
+    held(target, out)
+    for n in range(3):
+        log.write(f"runner.test line={n}\n")
+    closing = threading.Thread(target=out.close)
+    closing.start()
+    while out.pending.qsize() < 4:  # the three lines and the end
+        time.sleep(0.001)
+    target.gate.set()
+    closing.join(5)
     assert out.thread is not None
     assert not out.thread.is_alive()
-    out.close()  # again: nothing to do
+    stamped = [f"ts=2026-12-01T11:25:03.127Z runner.test line={n}" for n in range(3)]
+    assert target.getvalue().splitlines() == ["first", *stamped]
+    assert target.writes == 2
+    out.write("after\n")
+    assert target.getvalue().endswith("after\n")
+    out.close()  # again: the thread has ended, nothing waits
+
+
+def test_the_end_of_an_idle_writer() -> None:
+    """The end taken by a thread that waits for the next text (`_run`)."""
+    target = io.StringIO()
+    out = Background(target)
+    out.write("one\n")
+    while out.pending.qsize():
+        time.sleep(0.001)
+    out.close()
+    assert out.thread is not None
+    assert not out.thread.is_alive()
+    assert target.getvalue() == "one\n"
 
 
 def test_a_full_queue_drops_and_counts() -> None:
     target = Slow()
     out = Background(target, max_pending=2)
-    for n in range(6):
-        out.write(f"line {n}\n")
+    held(target, out)
+    for n in range(5):
+        out.write(f"line {n}\n")  # two wait, three are dropped
     target.gate.set()
     out.close()
-    text = target.getvalue()
-    assert text.startswith("line 0\n")
-    assert "runner.log dropped count=" in text
-    assert text.count("line ") + int(text.split("dropped count=")[1].split()[0]) == 6
+    assert target.getvalue() == "first\nline 0\nline 1\nrunner.log dropped count=3\n"
 
 
 def test_without_a_thread_the_log_is_written_directly(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,27 +141,49 @@ def test_without_a_thread_the_log_is_written_directly(monkeypatch: pytest.Monkey
     out.close()
 
 
-def test_a_closed_stream_ends_nothing() -> None:
-    target = io.StringIO()
-    target.close()
+class Failing(io.StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed = 0
+
+    def write(self, text: str) -> int:
+        if not self.failed:
+            self.failed += 1
+            raise RuntimeError("stream broke")
+        return super().write(text)
+
+
+def test_a_failing_stream_never_ends_the_writer() -> None:
+    target = Failing()
     out = Background(target)
-    out.write("runner.test lost\n")
+    out.write("lost\n")
+    while out.pending.qsize() or not target.failed:
+        time.sleep(0.001)
+    out.write("kept\n")
     out.close()
-    assert out.thread is not None
-    assert not out.thread.is_alive()
+    assert target.getvalue() == "kept\n"
 
 
 def test_close_gives_up_on_a_full_queue() -> None:
+    """`close` waits at most its time for room for the end; from then on a text is written directly."""
     target = Slow()
     out = Background(target, max_pending=1)
-    out.write("a\n")  # taken by the thread, which waits in the write
-    deadline = time.monotonic() + 5
-    while out.pending.qsize() and time.monotonic() < deadline:
-        time.sleep(0.01)
+    held(target, out)
     out.write("b\n")  # waits in the queue: it is full
+    started = time.monotonic()
     out.close(timeout=0.05)  # no room for the end within the time
+    assert time.monotonic() - started < 2
     target.gate.set()
-    out.close()
+    out.write("c\n")  # closing: written directly
+    while out.pending.qsize():
+        time.sleep(0.001)
+    deadline = time.monotonic() + 5
+    while "b\n" not in target.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert sorted(target.getvalue().splitlines()) == ["b", "c", "first"]
+    out.close()  # now there is room for the end: the thread ends
+    assert out.thread is not None
+    assert not out.thread.is_alive()
 
 
 def test_the_stamp_is_rfc3339_utc_with_milliseconds() -> None:

@@ -245,9 +245,11 @@ def test_a_journal_page_and_the_flush_never_deadlock(store_dsn: str) -> None:
     """2026-12-03 (`DeadlockDetected` of the journal reader and of `usage_merge`): both run in transactions that write
     their outbox items at their end, so the outbox lock no longer orders their row locks. A journal page of a VM with
     many sessions locks their pending rows in the order of its records; the flush locked the due rows in the order of
-    their first delta. Here the page holds the row of `first` and then needs the row of `second`, while the flush,
-    which takes `second` (the older delta) first, would wait for `first`: the old flush deadlocked with the page. The
-    flush passes over a row a page holds and writes it at its next tick."""
+    their first delta. Here the page holds the row of `first`; the flush runs beside it and, ordered by first delta,
+    takes `second` first. Once the flush ended or waits for a lock, the page asks for `second`. With the old flush
+    (`FOR UPDATE OF p`) the flush holds `second` and waits for `first` while the page waits for `second`: PostgreSQL
+    ends one of them with `DeadlockDetected`, and this test fails. The flush passes over a row a page holds and writes
+    it at its next tick, so both end."""
 
     async def body(env: Env) -> None:
         written: list[str] = []
@@ -268,15 +270,30 @@ def test_a_journal_page_and_the_flush_never_deadlock(store_dsn: str) -> None:
         wall.value = START + merge.WINDOW_S
         delta = {"delta": {"requests": 1}, "model": OPUS, "access_origin": "platform"}
         key = env.sync.storage_key
+        backends: list[int] = []
+
+        async def flush_now() -> int:
+            async with env.pool.connection() as conn, conn.transaction(), outbox.deferred(conn, key):
+                backends.append(conn.info.backend_pid)
+                return await merge.flush(conn, fake)
+
+        async def waits_for_a_lock() -> bool:
+            async with env.pool.connection() as conn:
+                cur = await conn.execute(
+                    "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = %s", (backends[0],)
+                )
+                row = await cur.fetchone()
+            return bool(row and row[0])
+
         async with env.pool.connection() as page, page.transaction(), outbox.deferred(page, key):
             await merge.add(page, fake, {**delta, "session_id": first})  # the page holds `first`
-
-            async def flush_now() -> int:
-                async with env.pool.connection() as conn, conn.transaction(), outbox.deferred(conn, key):
-                    return await merge.flush(conn, fake)
-
-            assert await asyncio.wait_for(flush_now(), 5) == 1  # `second` written, `first` passed over
-            await merge.add(page, fake, {**delta, "session_id": second})  # the page goes on: no deadlock
+            flushing = asyncio.ensure_future(flush_now())
+            for _ in range(500):  # until the flush ended or waits for the page (the old query)
+                await asyncio.sleep(0.01)
+                if flushing.done() or (backends and await waits_for_a_lock()):
+                    break
+            await merge.add(page, fake, {**delta, "session_id": second})  # the page goes on
+        assert await asyncio.wait_for(flushing, 10) == 1  # `second` written, `first` passed over
         # the page wrote the old row of `first` (another model) before it started a new window; the flush wrote `second`
         assert written == [first, second]
         async with env.pool.connection() as conn, conn.transaction():
