@@ -118,6 +118,8 @@ def test_a_new_pairing_on_the_same_computer_orphans_nothing(real: RealHub) -> No
     assert {(item["status"], item["code"], item["next"]) for item in before} == {
         ("unverifiable", "author_not_writer", REPAIR)
     }
+    status = run_ok(carol.tool, "github", "status")
+    assert (status["status"], status["code"], status["next"]) == ("unverifiable", "author_not_writer", REPAIR)
     # nothing is written over a primary record the replaced agent wrote (its kept fields would be lost)
     account = account_of(carol)
     try:

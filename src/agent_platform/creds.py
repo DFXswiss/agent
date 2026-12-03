@@ -299,7 +299,9 @@ def github_status(account: Account) -> dict[str, Any]:
     try:
         return {"status": "connected", **open_record(account, "github", record)}
     except Unverifiable as error:
-        return {"status": "unverifiable", "code": error.code}
+        # the rotation of `CK` as `next` only when a replaced agent of the user wrote it (ADR-082 section 9.14)
+        hint = Resigner(account).hint(record) if error.code == "author_not_writer" else {}
+        return {"status": "unverifiable", "code": error.code, **hint}
 
 
 def token_input(text: str) -> str:

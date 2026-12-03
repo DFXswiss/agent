@@ -41,6 +41,7 @@ import {
   reading,
   sections,
   type SubscriptionRow,
+  unloaded,
   type Usage,
   usage,
 } from './subscriptions';
@@ -225,9 +226,13 @@ function fileByName(history: History, name: string, end: number): FileSample | n
   return null;
 }
 
-/** Every row of the page as it was measured before `end`: with its newest measurement (module comment). */
+/** Every row of the page as it was measured before `end`: with its newest measurement (module comment). A record the
+ *  browser could not load now keeps its reading but no use, as on the page (`unloaded`, ADR-082 section 9.14). */
 export function rowsAt(history: History, rows: readonly SubscriptionRow[], end: number): SubscriptionRow[] {
-  return rows.map((row) => measured(row, sampleOf(history, row, end)));
+  return rows.map((row) => {
+    const found = measured(row, sampleOf(history, row, end));
+    return unloaded(row) ? { ...found, usage: null, fableUsage: null, fableWindows: null } : found;
+  });
 }
 
 /** The lines (`lineOf`) with a subscription measured in the step `[start, end)` or at most `STALE_MS` before its end:

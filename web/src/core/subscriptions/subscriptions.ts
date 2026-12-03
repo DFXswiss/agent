@@ -391,6 +391,11 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
  *  no count of the provider and never offered to a session (the runner refuses it before it caches it). */
 export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'unverifiable';
 
+/** A record the browser could not load now (`unloadedRow`): no verdict, and what the hub says about its use counts
+ *  nowhere - on the page and in the history of "net free" (`history.ts`). */
+export const unloaded = (row: SubscriptionRow): boolean =>
+  row.source === 'record' && row.status !== 'unverifiable' && row.code !== null;
+
 /**
  * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its 5 hours, week and week of Fable
  * (2026-12-02: the week of Fable is a cap inside the week) as its one window, and its state – exhausted when the
