@@ -1232,7 +1232,9 @@ connected <date>". Admins connect one (`github.connect` with `org_id` to a devic
 seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
 `PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. One whose newest
 version a revoked agent wrote (its header's author, ADR-082 §9.14) stays listed and says "not verifiable
-(author_not_writer)": the devices refuse it, so no task offers it, until an admin reconnects it. The workgroup
+(author_not_writer)": the devices refuse it, so no task, workgroup default or organization default offers it (a
+default it already is can be cleared, and the workgroup settings and the task's GitHub account say the same), until an
+admin reconnects it. The workgroup
 settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
 "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab
@@ -1299,7 +1301,9 @@ announced `subscriptions` – no device choice – and continue as the relay of 
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, the operator
 pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
-not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
+not verify). A record that does not verify says "Nicht prüfbar" with its code and the error catalog's text of it and
+offers only "Remove"; one whose author the logs do not name while a log of the user's organizations or the platform
+log is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082 §9.14). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
 further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 

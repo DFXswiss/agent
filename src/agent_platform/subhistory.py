@@ -6,7 +6,8 @@ range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 
 the step that holds now) and computes, as the web does, per step, category and provider the mean of the one figure of
 the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of
 its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week of Fable -, 0 %
-while the hub's state counts it as not usable; one without a measurement and an unreadable one count in no total). The
+while the hub's state counts it as not usable; one without a measurement, an unreadable one and one whose record does
+not verify - `unverifiable`, ADR-082 section 9.14 - count in no total). The
 categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View
 only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step with its newest
 measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one before the range);
@@ -248,6 +249,8 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
     rows = []
     for entry in entries:
+        if entry.get("status") == "unverifiable":
+            continue  # counts in no total, whatever the hub measured of it (ADR-082 section 9.14, ADR-091 section 1)
         name = _record_name(entry)
         rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
     pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
