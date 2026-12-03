@@ -1,0 +1,211 @@
+"""`scripts/new_migration.py`: create, convert and restamp migrations with IDs (ADR-504 section 2).
+
+The tool works on a small repository in `tmp_path` with the two series of this repository; the base branch is a
+function given to `main`, and `git_base_files` is tested once on a real git repository.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+NOW = datetime(2026, 12, 3, 10, 15, 30, tzinfo=UTC)
+ID = 20261203101530
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("new_migration", REPO_ROOT / "scripts" / "new_migration.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+TOOL = _script()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    (tmp_path / ".agent").mkdir()
+    (tmp_path / ".agent" / "migrations.json").write_text(
+        json.dumps({"series": [{"name": "runner", "dir": "runner/m"}, {"name": "hub", "dir": "hub/m"}]}),
+        encoding="utf-8",
+    )
+    for directory in ("runner/m", "hub/m"):
+        (tmp_path / directory).mkdir(parents=True)
+        (tmp_path / directory / "0001_base.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    return tmp_path
+
+
+def _base(names: dict[str, set[str]]) -> Callable[[Path, str, str], set[str]]:
+    def files(_root: Path, base: str, directory: str) -> set[str]:
+        assert base == "origin/develop"
+        return names.get(directory, set())
+
+    return files
+
+
+ON_BASE = _base({"runner/m": {"0001_base.sql"}, "hub/m": {"0001_base.sql"}})
+
+
+def _run(repo: Path, argv: list[str], now: datetime = NOW, base: Callable[..., set[str]] = ON_BASE) -> int:
+    result: int = TOOL.main(argv, root=repo, base_files=base, now=lambda: now)
+    return result
+
+
+def _names(repo: Path, directory: str) -> list[str]:
+    return sorted(path.name for path in (repo / directory).glob("*.sql"))
+
+
+def test_create_writes_the_header_and_requirements(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run(repo, ["hub", "task_links", "--purpose", "links between tasks", "--requires", "0001_base"]) == 0
+    target = repo / "hub" / "m" / f"{ID}_task_links.sql"
+    assert target.read_text(encoding="utf-8") == (
+        f"-- {ID}_task_links: links between tasks\n-- requires: 0001_base\n"
+    )
+    assert capsys.readouterr().out == f"hub/m/{ID}_task_links.sql\n"
+
+
+def test_ids_are_unique_across_series_and_follow_the_newest(repo: Path) -> None:
+    assert _run(repo, ["hub", "a", "--purpose", "a"]) == 0
+    # the same second in the other series, and a clock that is behind: one above the highest ID of every series
+    assert _run(repo, ["runner", "b", "--purpose", "b"]) == 0
+    assert _run(repo, ["runner", "c", "--purpose", "c"], now=NOW - timedelta(days=1)) == 0
+    assert _names(repo, "hub/m") == ["0001_base.sql", f"{ID}_a.sql"]
+    assert _names(repo, "runner/m") == ["0001_base.sql", f"{ID + 1}_b.sql", f"{ID + 2}_c.sql"]
+    # the ID is the UTC time, whatever the zone of the clock
+    zurich = datetime(2026, 12, 4, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))
+    assert _run(repo, ["hub", "d", "--purpose", "d"], now=zurich) == 0
+    assert "20261204000000_d.sql" in _names(repo, "hub/m")
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["other", "x", "--purpose", "p"], "unknown series other; declared: hub, runner"),
+        (["hub", "Bad", "--purpose", "p"], "the name must be 1 to 64 of a-z, 0-9 and _"),
+        (["hub", "x" * 65, "--purpose", "p"], "the name must be 1 to 64 of a-z, 0-9 and _"),
+        (["hub", "x", "--purpose", " "], "the purpose is one non-empty line"),
+        (["hub", "x", "--purpose", "a\nb"], "the purpose is one non-empty line"),
+        (["hub", "x", "--purpose", "p", "--requires", "0009_missing"], "the series would break the rule requires"),
+    ],
+)
+def test_create_refuses(repo: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str) -> None:
+    assert _run(repo, argv) == 1
+    assert capsys.readouterr().err.startswith(f"new_migration: {message}")
+    assert _names(repo, "hub/m") == ["0001_base.sql"]
+
+
+def test_a_missing_declaration_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run(tmp_path, ["hub", "x", "--purpose", "p"]) == 1
+    assert capsys.readouterr().err == "new_migration: .agent/migrations.json is missing or malformed\n"
+
+
+def test_convert_keeps_the_bytes_and_the_order(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runner = repo / "runner" / "m"
+    (runner / "0002_second.sql").write_bytes(b"SELECT 2;\n")
+    (runner / "0003_third.sql").write_bytes(b"SELECT 3;\n")
+    (repo / "hub" / "m" / f"{ID + 9}_hub_id.sql").write_text("SELECT 9;\n", encoding="utf-8")
+    assert _run(repo, ["--convert", str(runner / "0003_third.sql"), str(runner / "0002_second.sql")]) == 0
+    assert _names(repo, "runner/m") == ["0001_base.sql", f"{ID + 10}_second.sql", f"{ID + 11}_third.sql"]
+    assert (runner / f"{ID + 10}_second.sql").read_bytes() == b"SELECT 2;\n"
+    assert capsys.readouterr().out == (
+        f"runner/m/0002_second.sql -> runner/m/{ID + 10}_second.sql\n"
+        f"runner/m/0003_third.sql -> runner/m/{ID + 11}_third.sql\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        (["runner/m/0001_base.sql"], "0001_base.sql is on origin/develop; a migration of the base is never renamed"),
+        (["runner/m/0002_x.sql", "hub/m/0002_y.sql"], "the files must belong to one series"),
+        (["runner/m/0009_none.sql"], "0009_none.sql does not exist"),
+        (["elsewhere/0002_x.sql"], "0002_x.sql is not in the directory of a declared series"),
+        ([f"runner/m/{ID}_done.sql"], f"{ID}_done.sql already has an ID"),
+        (["runner/m/0002_x.sql"], "the series would break the rule gap: 0003_y"),
+    ],
+)
+def test_convert_refuses(repo: Path, capsys: pytest.CaptureFixture[str], files: list[str], message: str) -> None:
+    (repo / "runner" / "m" / "0002_x.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    (repo / "runner" / "m" / "0003_y.sql").write_text("SELECT 3;\n", encoding="utf-8")
+    (repo / "runner" / "m" / f"{ID}_done.sql").write_text("SELECT 4;\n", encoding="utf-8")
+    (repo / "hub" / "m" / "0002_y.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    (repo / "elsewhere").mkdir()
+    (repo / "elsewhere" / "0002_x.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    assert _run(repo, ["--convert", *(str(repo / name) for name in files)]) == 1
+    assert capsys.readouterr().err == f"new_migration: {message}\n"
+
+
+def test_restamp_moves_the_migration_and_the_later_ones_of_the_branch(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = repo / "runner" / "m"
+    (runner / f"{ID}_merged.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    (runner / f"{ID - 3}_older_own.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    (runner / f"{ID + 1}_mine.sql").write_text("SELECT 3;\n", encoding="utf-8")
+    (runner / f"{ID + 2}_builds_on_mine.sql").write_text(f"-- requires: {ID + 1}_mine\nSELECT 4;\n", encoding="utf-8")
+    base = _base({"runner/m": {"0001_base.sql", f"{ID}_merged.sql"}})
+    assert _run(repo, ["--restamp", str(runner / f"{ID + 1}_mine.sql")], now=NOW, base=base) == 1
+    # the requirement names the old stem: the caller updates references; restamp refuses a series that would break
+    assert "the series would break the rule requires" in capsys.readouterr().err
+    (runner / f"{ID + 2}_builds_on_mine.sql").write_text("SELECT 4;\n", encoding="utf-8")
+    assert _run(repo, ["--restamp", str(runner / f"{ID + 1}_mine.sql")], now=NOW, base=base) == 0
+    assert _names(repo, "runner/m") == [
+        "0001_base.sql",
+        f"{ID - 3}_older_own.sql",
+        f"{ID}_merged.sql",
+        f"{ID + 3}_mine.sql",
+        f"{ID + 4}_builds_on_mine.sql",
+    ]
+    assert capsys.readouterr().out.splitlines()[0] == f"runner/m/{ID + 1}_mine.sql -> runner/m/{ID + 3}_mine.sql"
+
+
+def test_restamp_refuses_a_numbered_migration_and_a_file_of_the_base(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = repo / "runner" / "m"
+    (runner / "0002_numbered.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    assert _run(repo, ["--restamp", str(runner / "0002_numbered.sql")]) == 1
+    assert capsys.readouterr().err == "new_migration: 0002_numbered.sql has no ID; convert it first\n"
+    assert _run(repo, ["--restamp", str(runner / "0001_base.sql")]) == 1
+    assert "is on origin/develop" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["hub"],
+        ["hub", "x", "--convert", "a.sql"],
+        ["--convert", "a.sql", "--restamp", "b.sql"],
+    ],
+)
+def test_exactly_one_mode(repo: Path, argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        _run(repo, argv)
+    assert caught.value.code == 2
+
+
+def test_git_base_files_reads_the_tree_of_a_ref(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "0001_a.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    git("add", "m")
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base")
+    (tmp_path / "m" / "0002_b.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    assert TOOL.git_base_files(tmp_path, "main", "m") == {"0001_a.sql"}
+    with pytest.raises(TOOL.ToolError, match="cannot read m on nowhere"):
+        TOOL.git_base_files(tmp_path, "nowhere", "m")

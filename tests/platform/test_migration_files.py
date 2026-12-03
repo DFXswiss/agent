@@ -1,0 +1,161 @@
+"""The migration file rules of hub and runner (ADR-504 sections 1 and 3, `agent_hub.db.migration_files`).
+
+The runner may not import the hub, so it carries the same module as a byte-for-byte copy; the first test keeps both
+equal, and every other test runs on both modules.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from importlib import resources
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from agent_hub.db import migration_files as hub_module
+from agent_runner.store import migration_files as runner_module
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ID = 20261203101530
+
+
+def test_the_runner_carries_a_byte_for_byte_copy() -> None:
+    assert Path(runner_module.__file__).read_bytes() == Path(hub_module.__file__).read_bytes()
+
+
+@pytest.fixture(params=[hub_module, runner_module], ids=["hub", "runner"])
+def mf(request: pytest.FixtureRequest) -> ModuleType:
+    module: ModuleType = request.param
+    return module
+
+
+def _write(directory: Path, files: dict[str, str | bytes]) -> Path:
+    directory.mkdir(exist_ok=True)
+    for name, text in files.items():
+        data = text if isinstance(text, bytes) else text.encode("utf-8")
+        (directory / name).write_bytes(data)
+    return directory
+
+
+def _refused(mf: ModuleType, directory: Path) -> tuple[str, str]:
+    with pytest.raises(mf.MigrationFileError) as caught:
+        mf.load(directory)
+    return caught.value.rule, caught.value.name
+
+
+def test_numbers_and_ids_load_in_version_order(mf: ModuleType, tmp_path: Path) -> None:
+    directory = _write(
+        tmp_path / "m",
+        {
+            f"{ID}_late.sql": "-- requires: 0002_b\nSELECT 1;\n",
+            "0002_b.sql": "SELECT 2;\n",
+            "0001_a.sql": "SELECT 1;\n",
+            "README.md": "not a migration",
+            f"{ID - 1}_early.sql": "SELECT 3;\n",
+        },
+    )
+    files = mf.load(directory)
+    assert [item.stem for item in files] == ["0001_a", "0002_b", f"{ID - 1}_early", f"{ID}_late"]
+    assert [item.is_id for item in files] == [False, False, True, True]
+    assert files[-1].requires == ("0002_b",)
+    assert files[0].checksum == hashlib.sha256(b"SELECT 1;\n").hexdigest()
+    assert files[0].text == "SELECT 1;\n"
+
+
+def test_an_empty_directory_is_an_empty_series(mf: ModuleType, tmp_path: Path) -> None:
+    assert mf.load(_write(tmp_path / "m", {})) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "1_a.sql",
+        "0002-a.sql",
+        "0002_A.sql",
+        "0002_.sql",
+        "0000_zero.sql",
+        "00000000000001_a.sql",
+        "02026120310153_a.sql",
+        "202612031015300_a.sql",
+        f"0001_{'a' * 65}.sql",
+    ],
+)
+def test_a_bad_name_is_refused(mf: ModuleType, tmp_path: Path, name: str) -> None:
+    assert _refused(mf, _write(tmp_path / "m", {name: "SELECT 1;"})) == (mf.RULE_NAME, name)
+
+
+def test_text_that_is_not_utf8_is_refused(mf: ModuleType, tmp_path: Path) -> None:
+    directory = _write(tmp_path / "m", {"0001_a.sql": b"-- caf\xe9\n"})
+    assert _refused(mf, directory) == (mf.RULE_ENCODING, "0001_a.sql")
+
+
+@pytest.mark.parametrize(
+    ("files", "rule", "name"),
+    [
+        (["0001_a.sql", "0001_b.sql"], "duplicate", "0001_b"),
+        (["0001_a.sql", f"{ID}_x.sql", f"{ID}_y.sql"], "duplicate", f"{ID}_y"),
+        (["0001_a.sql", "0003_c.sql"], "gap", "0003_c"),
+        (["0002_b.sql"], "gap", "0002_b"),
+        ([f"{ID}_x.sql", "0002_b.sql"], "gap", "0002_b"),
+    ],
+)
+def test_the_series_rules(mf: ModuleType, tmp_path: Path, files: list[str], rule: str, name: str) -> None:
+    assert _refused(mf, _write(tmp_path / "m", dict.fromkeys(files, "SELECT 1;"))) == (rule, name)
+    assert {mf.RULE_DUPLICATE, mf.RULE_GAP} == {"duplicate", "gap"}
+
+
+def test_ids_alone_are_a_series(mf: ModuleType, tmp_path: Path) -> None:
+    files = mf.load(_write(tmp_path / "m", {f"{ID}_x.sql": "SELECT 1;", f"{ID + 7}_y.sql": "SELECT 1;"}))
+    assert [item.version for item in files] == [ID, ID + 7]
+
+
+@pytest.mark.parametrize("required", ["0009_missing", f"{ID + 1}_newer", f"{ID}_self"])
+def test_a_requirement_must_exist_and_be_older(mf: ModuleType, tmp_path: Path, required: str) -> None:
+    directory = _write(
+        tmp_path / "m",
+        {
+            "0001_a.sql": "SELECT 1;",
+            f"{ID}_self.sql": f"-- requires: {required}\nSELECT 1;",
+            f"{ID + 1}_newer.sql": "SELECT 1;",
+        },
+    )
+    assert _refused(mf, directory) == (mf.RULE_REQUIRES, f"{ID}_self")
+
+
+def test_requirements_are_read_from_the_header_only(mf: ModuleType) -> None:
+    text = (
+        "\n-- 20261203101530_x: what it does\n"
+        "--requires: 0001_a\n"
+        "  -- requires:   0002_b  \n"
+        "-- requires:\n"
+        "-- a comment\n\n"
+        "SELECT 1;\n"
+        "-- requires: 0003_c\n"
+    )
+    assert mf.requirements(text) == ("0001_a", "0002_b")
+    assert mf.requirements("") == ()
+
+
+def test_read_file_and_check_series(mf: ModuleType) -> None:
+    item = mf.read_file(f"{ID}_x.sql", b"SELECT 1;")
+    assert item == mf.MigrationFile(ID, "x", "SELECT 1;", hashlib.sha256(b"SELECT 1;").hexdigest())
+    first = mf.read_file("0001_a.sql", b"")
+    assert mf.check_series([item, first]) == [first, item]
+
+
+def test_stems_versions_and_errors(mf: ModuleType) -> None:
+    assert mf.FIRST_ID == 10**13
+    assert mf.version_text(7) == "0007"
+    assert mf.version_text(ID) == str(ID)
+    assert mf.stem_of(70, "task_consumption") == "0070_task_consumption"
+    assert mf.stem_of(ID, "x") == f"{ID}_x"
+    assert mf.MigrationFile(ID, "x", "", "").stem == f"{ID}_x"
+    assert str(mf.MigrationFileError("gap", "0002_b")) == "gap: 0002_b"
+
+
+def test_the_packaged_series_load_from_their_resources(mf: ModuleType) -> None:
+    hub = mf.load(resources.files("agent_hub.db").joinpath("migrations"))
+    runner = mf.load(REPO_ROOT / "src" / "agent_runner" / "store" / "migrations")
+    assert hub[0].stem == "0001_hub"
+    assert runner[0].stem == "0001_runner"
