@@ -1007,7 +1007,8 @@ A run whose own last event still says running while its operation is `failed` wi
 cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
 An ended test run and an ended `workvm.run` job offer their memory timeline (JOB-TIMELINE, 08-monitoring.md
-§4.1): a button opens it below the card and only then reads it (`GET /v1/monitoring/job`, rights of the session's
+§4.1) on their chat card, the one place of the session page that offers it (the work VM panel shows the same runs
+without it, §12.3b): a button opens it below the card and only then reads it (`GET /v1/monitoring/job`, rights of the session's
 workgroup): the peak, a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's
 MemAvailable, of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0. A job
 without a timeline yet (it reaches the hub a few seconds after the end) gets a note and the task tabs' "Reload".

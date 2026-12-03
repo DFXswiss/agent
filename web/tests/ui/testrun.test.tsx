@@ -625,8 +625,8 @@ describe('work VM panel with test runs', () => {
     expect(items[0]).toHaveAttribute('data-run', `tr-${String(PANEL_TESTS + 1).padStart(12, '0')}`);
     expect(within(items[0]!).getByTestId('log.open')).toBeInTheDocument();
     expect(within(items[1]!).queryByTestId('log.open')).toBeNull();
-    // every ended run offers its memory timeline
-    expect(within(items[1]!).getByTestId('job.memory.open')).toHaveTextContent('Memory timeline');
+    // the memory timeline is offered on the chat card only: the panel shows the same runs on the same page
+    expect(within(tests).queryByTestId('job.memory.open')).toBeNull();
     const jobs = screen.getByTestId('workvm.panel.runs') as HTMLDetailsElement;
     // the job list exists only while open (ADR-086 section 1)
     act(() => {
@@ -634,6 +634,7 @@ describe('work VM panel with test runs', () => {
       jobs.dispatchEvent(new Event('toggle'));
     });
     expect(within(jobs).getAllByTestId('log.open')).toHaveLength(1);
+    expect(within(jobs).queryByTestId('job.memory.open')).toBeNull();
     fireEvent.click(within(items[0]!).getByTestId('log.open'));
     await waitFor(() => expect(screen.getByTestId('log.viewer')).toHaveAttribute('data-status', 'failed'));
     // the manifest names run REF, the event another run: refused

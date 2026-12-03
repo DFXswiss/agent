@@ -1,7 +1,8 @@
 // Chat item `workvm.run` (13-work-vm.md sections 8 and 10): a job of the session's work VM – kind, command, a state
 // badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed monospace block ("show all" opens it) and, when the
 // output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`); an ended job offers its
-// memory timeline (JOB-TIMELINE, `OpenJobMemory`). The timeline keeps
+// memory timeline (JOB-TIMELINE, `OpenJobMemory`; on the chat card only, not in the work VM panel's list of the same
+// jobs). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body
 // that does not follow the contract is a neutral row with a code, never content.
 import type { ReactNode } from 'react';
@@ -67,8 +68,21 @@ export function ResourcesLine({ resources }: { readonly resources: WorkvmResourc
   );
 }
 
-/** A job with its state and output; `log` is the button of its full log (or null). */
-export function RunView({ run, at, log }: { readonly run: WorkvmRun; readonly at: number; readonly log: ReactNode }) {
+/**
+ * A job with its state and output; `log` is the button of its full log (or null), `memory` its memory timeline (only
+ * the chat item passes it: the work VM panel shows the same jobs on the same page, 06-web.md section 12.3b).
+ */
+export function RunView({
+  run,
+  at,
+  log,
+  memory = null,
+}: {
+  readonly run: WorkvmRun;
+  readonly at: number;
+  readonly log: ReactNode;
+  readonly memory?: ReactNode;
+}) {
   const { t, locale } = useI18n();
   const seconds = useSeconds();
   const failed = run.state !== 'running' && (run.state !== 'exited' || run.exit_code !== 0);
@@ -127,7 +141,7 @@ export function RunView({ run, at, log }: { readonly run: WorkvmRun; readonly at
         </details>
       )}
       {log}
-      {run.state !== 'running' && <OpenJobMemory id={run.job_id} />}
+      {run.state !== 'running' && memory}
     </div>
   );
 }
@@ -140,7 +154,7 @@ function Run({ item }: ChatItemProps) {
   const ref = run.log ?? null;
   const log =
     ref === null ? null : <EventLog seq={seq} body={body} runId={run.job_id} log={ref} label={t('workvm.run.log')} />;
-  return <RunView run={run} at={at} log={log} />;
+  return <RunView run={run} at={at} log={log} memory={<OpenJobMemory id={run.job_id} />} />;
 }
 
 export const chatItem: ChatItem = { kind: 'workvm.run', Component: Run };

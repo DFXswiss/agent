@@ -4,7 +4,8 @@
 // whose operation the hub ended with `device_failed` while its own event still says running is shown cancelled because
 // the device failed, `shownRun`, ADR-087 section 5), the
 // output tail in a collapsed block, "Open log" for the complete encrypted output (`ui/logs`) and, for an ended run,
-// "Memory timeline" read on demand (`ui/screens/monitoring/JobMemory.tsx`). The timeline keeps
+// "Memory timeline" read on demand (`ui/screens/monitoring/JobMemory.tsx`; on the chat card only, not in the work VM
+// panel's list of the same runs). The timeline keeps
 // only the latest event of a run (`core/chat/workvm.ts` `latestRuns`). A body that does not follow the contract is a
 // neutral row with a code, never content.
 import type { ReactNode } from 'react';
@@ -50,8 +51,21 @@ export function useSummaryText(): (summary: TestSummary | null) => string | null
   };
 }
 
-/** A test run with its result; `log` is the button of its log (or null). */
-export function TestRunView({ run, at, log }: { readonly run: TestRun; readonly at: number; readonly log: ReactNode }) {
+/**
+ * A test run with its result; `log` is the button of its log (or null), `memory` its memory timeline (only the chat
+ * item passes it: the work VM panel shows the same runs on the same page, 06-web.md section 12.3b).
+ */
+export function TestRunView({
+  run,
+  at,
+  log,
+  memory = null,
+}: {
+  readonly run: TestRun;
+  readonly at: number;
+  readonly log: ReactNode;
+  readonly memory?: ReactNode;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const seconds = useSeconds();
@@ -124,7 +138,7 @@ export function TestRunView({ run, at, log }: { readonly run: TestRun; readonly 
         </details>
       )}
       {log}
-      {run.state !== 'running' && <OpenJobMemory id={run.run_id} />}
+      {run.state !== 'running' && memory}
     </div>
   );
 }
@@ -138,7 +152,7 @@ function Item({ item }: ChatItemProps) {
     run.log === null ? null : (
       <EventLog seq={seq} body={body} runId={run.run_id} log={run.log} label={t('testrun.log')} />
     );
-  return <TestRunView run={run} at={at} log={log} />;
+  return <TestRunView run={run} at={at} log={log} memory={<OpenJobMemory id={run.run_id} />} />;
 }
 
 export const chatItem: ChatItem = { kind: 'test.run', Component: Item };
