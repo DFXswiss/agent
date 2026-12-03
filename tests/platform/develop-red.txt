@@ -1,0 +1,7 @@
+contracts/test_ctr02.py::test_guest_endpoints_match_the_specification
+test_agent_person_parity.py::test_no_direct_comparison_of_a_signed_author_with_a_person
+test_docs.py::test_adrs_are_numbered_uniquely_and_carry_their_index_lines
+test_fixed_limits.py::test_every_bound_is_listed_with_a_reason
+test_key_model.py::test_concordance_covers_the_whole_concept
+test_skeleton.py::test_every_area_package_is_listed[agent_hub]
+test_skeleton.py::test_every_area_package_is_listed[agent_runner]

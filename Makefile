@@ -104,11 +104,10 @@ platform-contracts:
 
 # The repository-wide consistency suites (contracts, registries, monitoring assets, documents, hygiene, legacy files)
 # without a database or a VM: the required A38 job `platform-consistency` (.github/a38.json). The tests develop fails
-# today are left out by tests/platform/develop-red.args, a list that may only shrink (tests/platform/test_develop_red.py).
+# today are strict expected failures (tests/platform/develop-red.txt, a list that may only shrink).
 CONSISTENCY_TESTS = $(TOP_TESTS) tests/platform/contracts tests/platform/monitoring
 platform-consistency:
-	$(PYTHON) -m pytest $(PYTEST_ARGS) -n $(PLATFORM_TEST_WORKERS) -m "not linux and not live" $(CONSISTENCY_TESTS) \
-		@tests/platform/develop-red.args
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -n $(PLATFORM_TEST_WORKERS) -m "not linux and not live" $(CONSISTENCY_TESTS)
 
 platform-ci-linux:
 	scripts/guest-ci.sh

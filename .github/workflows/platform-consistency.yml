@@ -1,8 +1,8 @@
 # Platform consistency suites of every pull request to develop: the top-level tests of tests/platform, the contracts
 # and the monitoring assets (`make platform-consistency`), without a database or a VM. It is the required A38 job
 # `platform-consistency` of .github/a38.json, so every local CI report (`agent a38 run`) runs it on the head it
-# reports. tests/platform/develop-red.args leaves out the tests develop fails today; that list may only shrink
-# (tests/platform/test_develop_red.py).
+# reports. The tests develop fails today are strict expected failures (tests/platform/develop-red.txt); that list may
+# only shrink (tests/platform/test_develop_red.py).
 name: platform-consistency
 
 on:
