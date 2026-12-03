@@ -2,8 +2,8 @@
 05-runner.md section 3.2).
 
 An own device (kind `org`) builds no golden and keeps no warm VM as long as nobody starts a VM session there: it may
-never get one - a Mac of 32 GB kept a pool VM of 8 GiB and a golden of 20 GiB for nothing. A platform device keeps building at once (`maintain`) and keeps its pool (ADR-009
-addendum).
+never get one - a Mac of 32 GB kept a pool VM of 8 GiB and a golden of 20 GiB for nothing. A platform device keeps
+building at once (`maintain`) and keeps its pool (ADR-009 addendum).
 
 - The demand is the marker `<runner home>/golden-wanted` (0600, `vm.demand`). The runner writes it when a session needs
   a new VM and no golden is ready (`OnDemand.want`, from `VmManager.ensure_vm`): the session fails `capacity_exhausted`

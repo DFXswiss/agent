@@ -181,8 +181,9 @@ icon on the desktop.
 Hub first: the migration ends the live local sessions with their reason, and the old routes are gone (an old bridge's
 calls are refused, an old `local start` creates nothing). Then the web client (no local-session input any more; with
 the old web an attempt to write to a local session is refused by the hub). Then the agent tool: a new release on the
-person's Mac, then `window install`, which ends what the local session left there. The runner (its records and sync
-codes no longer know the local session or the typing ban) and the guest (E-52: the hook accepts text typed into the
+person's Mac, then `window install`, which ends what the local session left there. The runner (its sync codes drop the
+local-session errors `input_forbidden`, `session_ended` and `session_local`, its records add the failure reason
+`local_session_removed`) and the guest (E-52: the hook accepts text typed into the
 pane as a turn without author, `agent_guest/prompts.py`, `delivery.py`, `policy.py`; a new guest contract version) go
 out with the next runner release and the next guest golden; until then an old guest still refuses typed text, which
 breaks nothing.
