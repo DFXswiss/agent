@@ -2,7 +2,8 @@
 // ID or a path. `VIEW_PATTERNS` mirrors the contract's `patterns` as data (core does not import the UI; a test compares
 // both with the contract and with the routes of `ui/screens/*/routes.tsx`): a pattern is a route of the router, with
 // `#<tab>` for a tab of the task page or the session detail (`?tab=`; an absent or unknown tab is the first tab listed,
-// as the tab bar resolves it). Every other location – the start redirect, the not-found page – is `other`.
+// as the tab bar resolves it). Every other location – the landing page, the way into the app, the not-found page – is
+// `other`.
 
 export const VIEW_PATTERNS = {
   home: ['/o/:org'],
@@ -14,6 +15,7 @@ export const VIEW_PATTERNS = {
   'task.sessions': ['/o/:org/t/:task#sessions'],
   'task.pulls': ['/o/:org/t/:task#pulls'],
   'task.operations': ['/o/:org/t/:task#operations'],
+  'task.consumption': ['/o/:org/t/:task#consumption'],
   'task.charges': ['/o/:org/t/:task#charges'],
   'task.whiteboard': ['/o/:org/t/:task#whiteboard'],
   'task.audit': ['/o/:org/t/:task#audit'],
@@ -34,6 +36,7 @@ export const VIEW_PATTERNS = {
   audit: ['/o/:org/audit'],
   settings: ['/settings', '/subscriptions', '/subscriptions/usage'],
   'platform-invites': ['/platform/invites'],
+  'platform-fleet': ['/platform/fleet'],
   security: ['/security'],
   invite: ['/invite'],
   login: ['/login'],
@@ -41,7 +44,7 @@ export const VIEW_PATTERNS = {
   connect: ['/connect'],
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
   // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task
-  other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task', '/orchestrator'],
+  other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task', '/orchestrator', '/app'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ViewName = keyof typeof VIEW_PATTERNS;

@@ -354,7 +354,7 @@ def test_without_a_signing_key_the_keeper_never_merges(store_dsn: str, start_git
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
         assert repo(github).refs["refs/heads/feature"] == head
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, keyed=False)  # the acting user's record holds no key
 
 
 def test_a_signing_key_that_does_not_open_is_no_key(store_dsn: str, start_github: Any, tmp_path: Path) -> None:

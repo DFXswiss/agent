@@ -66,7 +66,10 @@ def scenario(store_dsn: str, tmp_path: Path, answers: dict[str, Any], body: Call
 )
 def test_the_pre_check(store_dsn: str, tmp_path: Path, answers: dict[str, Any], code: str) -> None:
     async def body(r: R10) -> None:
-        assert refused(await r.run(await r.session(), "github.merge", MERGE)) == code
+        op = await r.run(await r.session(), "github.merge", MERGE)
+        if any(status >= 500 for status, _ in answers.values()):
+            op = await r.ok.gave_up(op)  # GitHub failed: held first (HOT-52)
+        assert refused(op) == code
 
     scenario(store_dsn, tmp_path, answers, body)
 

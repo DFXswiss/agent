@@ -41,7 +41,7 @@ from agent_runner.prompts.resume import desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions import records
-from agent_runner.sessions.events import fail
+from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import ATTRIBUTE as SERVICE_ATTRIBUTE
 from agent_runner.sessions.service import SessionService
@@ -150,7 +150,7 @@ async def _end(context: Any, env: Any, sid: str, reason: str, waited: int | None
         row = await cur.fetchone()
         moved = None
         if row is not None and row[0] == "agent_starting":
-            moved = await fail(conn, env.outbox, sid, reason, at=env.at())
+            moved = await fail(conn, env.outbox, sid, reason, at=env.at(), report_restore=reports_restore(env))
     if moved is not None:
         after = "" if waited is None else f" waited_s={waited}"
         env.line(f"agent_start_timeout session_id={sid}{after} reason={reason}")

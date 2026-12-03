@@ -4,6 +4,9 @@
 - `api(desired)`: the hub accepts `runtime` items and the billing fields of `usage` items (`billing.api >= 1`). An older
   hub has no `billing` section; the runner then sends neither (the hub would refuse them).
 - `active(desired)`: a price list is in force.
+- `reservations(desired)`: the hub records the reserved capacity of every device's runtime items for the USD
+  equivalent (`billing.api >= 2`, ADR-477 section 7): the meter runs on every device kind, also while no price list is
+  in force, and its items name the VM's capacity.
 - `exhausted(desired, org_id)`: the organization's credit is used up (only while active; an org the hub does not list
   is not exhausted).
 - `origin(conn, session)`: whose model access a session uses (AUD-04 W10): `platform` (the platform key; also a
@@ -27,9 +30,21 @@ def section(desired: Mapping[str, Any] | None) -> Mapping[str, Any]:
     return found if isinstance(found, Mapping) else {}
 
 
-def api(desired: Mapping[str, Any] | None) -> bool:
+RESERVATIONS_API = 2
+
+
+def level(desired: Mapping[str, Any] | None) -> int:
+    """The hub's billing interface version; 0 without one."""
     value = section(desired).get("api")
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 0
+
+
+def api(desired: Mapping[str, Any] | None) -> bool:
+    return level(desired) >= 1
+
+
+def reservations(desired: Mapping[str, Any] | None) -> bool:
+    return level(desired) >= RESERVATIONS_API
 
 
 def active(desired: Mapping[str, Any] | None) -> bool:

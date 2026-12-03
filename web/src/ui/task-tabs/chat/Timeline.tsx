@@ -7,6 +7,7 @@
 // rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, "Show earlier items" adds `PAGE`, at
 // most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
 // latest item" scrolls to and focuses the last row.
+import '../../../core/i18n/lazy/chat-list';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';

@@ -51,10 +51,17 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   limit= percent=` once above 70 % (again after falling below 60 %). A task that fails with `EMFILE`/`ENFILE` (also as
   a cause) logs `task_failed … errno=EMFILE` and `runner.alert open_files_exhausted task= errno= reason=
   too_many_open_files open= limit=`. No code of the daemon waits with `select()` (kqueue, `poll`, asyncio).
+- Threads of the daemon (`agent_runner.threads`; on 2026-12-02 a pool that kept every thread reached macOS's 16 384
+  threads per process and no subprocess, so no work VM, could start any more): the thread pool for file work
+  (`bulkio.GrowingPool`) starts a thread only when none waits and ends a thread after 30 s without a step. Task
+  `threads-watch`: every 30 s the count of the process's threads (`/proc/self/task`, `proc_pidinfo` on macOS),
+  `runner.alert threads_high threads= threshold=2048` once above 2048 (again after falling below 1536); the metrics
+  task exports it as `agent_runner_process_threads`. A task that fails because no thread could be started (also as a
+  cause) logs `task_failed … reason=threads_exhausted` and `runner.alert threads_exhausted task= threads=`.
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
-  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
+  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
   writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
@@ -65,8 +72,28 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   that runs longer than 60 s before each failure); `runner.alert task_recovered` ends it after the window of that
   rule without failure (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
   the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
-  (`exit_watchdog`), so the service manager can always restart it: normally within the 10 s below, at the latest
-  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s. The passes of the tasks `workvm`, `workvm_health`,
+  (`ExitWatchdog`, its thread started before the event loop, so it needs no new thread when it is armed), so the
+  service manager can always restart it: normally within the 10 s below, at the latest
+  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s.
+  Task `self-check` (`agent_runner.selfcheck`): every 15 s the daemon starts a thread, opens a pipe and starts
+  `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread` while the
+  process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
+  limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
+  `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
+  `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
+  after three passing rounds in a row). When a limit of the process itself (`threads`, `open_files`) is
+  still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
+  stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
+  {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor
+  restart_requested`; when closing the event loop then fails for want of a thread, `runner.loop_close_failed` and the
+  code stays 75); launchd's `KeepAlive` starts a new process. At most three such restarts within an hour; one more
+  writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
+  every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
+  (`threads_in_system`, `open_files_in_system`, `processes`) and any other failure only raise the alarm and never
+  restart the daemon (HOT-59). The restart counts once it is stored; one whose record failed (`runner.selfcheck
+  save_failed`) still happens but is not counted by the next daemon. When the daemon fails after it decided to end,
+  its exit watchdog stays armed. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a
@@ -90,7 +117,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
 Output: one line per fact with fixed prefixes (`runner.status …`), JSON with `--json`; never secrets, tokens or
-decrypted content (repository rule). Exit codes: 0 ok, 1 failure, 2 usage.
+decrypted content (repository rule). Exit codes: 0 ok, 1 failure, 2 usage; `run` also 75 (`EX_TEMPFAIL`): the daemon
+ended itself for a restart (`self-check`, §1.1).
 
 ### 1.3 Configuration (`AGENT_RUNNER_*`, fail-closed)
 
@@ -138,6 +166,7 @@ CPU and disk.
 | `CLAUDE_TOKEN_URL` | `https://platform.claude.com/v1/oauth/token` | token endpoint of the renewal of further subscriptions (§10.6, ADR-092); loopback `http` only in test mode |
 | `CLAUDE_OAUTH_CLIENT_ID` | `9d1c250a-e61b-44d9-88ed-5944d1962f5e` | client ID of that renewal (the pinned Claude Code's) |
 | `LOGIN_AUTOMATION` | `on` for platform devices (platform install profile), `off` for org devices | `on` enables §11.3 (needs the `login` extra; the platform install profile includes it) |
+| `GUEST_OPERATOR_ROOT` | `on` for platform devices (platform install profile), `off` for org devices and before enrollment | ADR-465 section 6 and its addendum: `on` gives the Lima default user - the runner account - root in every guest VM of the device; `off` keeps the restricted rule of §3.1. Handed to every start of a guest VM as the Lima parameter `AGENT_GUEST_OPERATOR_ROOT` (§3.2); the guest writes the root rule only for exactly `on` (anything else, or no parameter, is restricted). `service install --profile platform|org` writes `on`/`off`; an explicit value wins, which is how an organisation's device admin switches it on (`runbooks/runner-installation.md` §3a). Not `TEST_MODE`; session users get no sudo either way |
 | `LOGIN_SANDBOX` | `vm` | where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology) |
 | `GOLDEN_TEMPLATE` | `images/golden.yaml` of the checkout | the build also reads `images/`, `src/agent_guest/` and `contracts/` next to the template; missing → `golden_source_missing` (KOR-03) |
 | `TEST_MODE` | `0` | allows loopback HTTP and double upstreams; MUST be `0` in production (doctor warns) |
@@ -353,6 +382,22 @@ the next run, which fetches and verifies the organization's log; the devices and
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
 there (`keys_pending`).
 
+### 2.5b Platform key **(new, ADR-470)**
+
+Reconcile step 35 (`platformkey.reconcile`), on a certified platform device only: `GET /v1/device/platform-key` (page by
+page), the certificates verified under `AGENT_RUNNER_PLATFORM_ROOT_KEY`; the device's own wraps of the platform key
+are taken from the root or a platform device the verified platform log certifies now, with key confirmation against
+the certificate, and stored as scope `platform` (nil scope ID, source `platform`); every user's `CK` sealed for an
+epoch it holds is taken only from a platform device the verified platform log certifies now and stored as scope `cred` with source
+`platform`, its wrapper and the wrapper's certification (`wrapped_by`, `wrapper_seq`); first, every such `CK` whose
+wrapper certification the verified log no longer holds valid (also after a new certification of the same device) is
+dropped (`runner.platform_key dropped user=… epoch=… code=wrapper_decertified`) and never sealed again. Then the newest usable epoch (04-crypto.md §4.15) is wrapped for the platform devices the hub lists as
+missing (keys from the verified platform log) and every user `CK` the device holds from its own source (a wrap or a
+package, never one taken through the platform key) is sealed for it
+(`POST /v1/device/platform-key/wraps`, at most 200 per run, each slot once per daemon; refused wraps are isolated by
+halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
+verified platform log (§2.6). A device of an organization never runs the step.
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
@@ -382,9 +427,15 @@ point 9).
   `noexec,nosuid,nodev` (fstab); systemd units `agent-guest-control.service` and `agent-guest-api.service`
   (enabled); a boot-time unit `agent-guest-harden.service` (runs **every boot**, after cloud-init, because Lima
   re-runs cloud-init on every clone and writes the default user's sudo rule) replaces that rule by the image's own
-  (`/etc/sudoers.d/90-agent-guest`: the Lima default user - the runner account on the host, the only member of
-  `agent-ctl` - has root, in production goldens too; ADR-465 section 6) and consumes the control token (below).
-  Session users have no sudo rule; nftables, the peer/UID checks, the turn check and TEST_MODE are unchanged.
+  (`/etc/sudoers.d/90-agent-guest` for the Lima default user - the runner account on the host, the only member of
+  `agent-ctl`) and consumes the control token (below). The rule is a property of the device, not of the golden
+  (ADR-465 section 6 and its addendum): the runner hands every start the Lima parameter `AGENT_GUEST_OPERATOR_ROOT`
+  from its setting `GUEST_OPERATOR_ROOT` (§1.3; `on` by default only on platform devices); for exactly `on` the unit
+  writes `sudoers-operator-root.in` (root), for anything else - `off`, an unknown value, no parameter - `sudoers.in`
+  (only `systemctl restart` of `agent-guest-control` and `agent-guest-api`, plus Lima's two reads `cat
+  /mnt/lima-cidata/param.env` and `tail -n 20 /var/log/cloud-init-output.log`, HOT-34). Fail closed: on a boot that is
+  not `on` a full grant of an earlier boot is removed before anything can fail. Session users have no sudo rule in
+  either case; nftables, the peer/UID checks, the turn check and TEST_MODE (its own grant, ADR-036) are unchanged.
 - Build: `agent-runner image build` → `limactl create --name=golden-build-<hex>` + `start` → provisioning →
   `exec_libs` computation (`ldd` of `/opt/claude/claude` and of the Python interpreter + `_ctypes`; realpaths,
   sorted, unique) stored in `/opt/agent-guest/exec-paths.json` → Landlock ABI probe stored in
@@ -406,7 +457,15 @@ point 9).
   <name>` (APFS clone, ~0.04 s) → `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <name>` (token 32 random bytes b64u passed as a
   Lima param before boot; `agent-guest-harden.service` writes it to `/etc/agent-guest/control-token` (root 0600) at
   boot; only the hash stored in `runner.vm.control_token_hash`, the token itself kept in memory and in
-  `$AGENT_RUNNER_HOME/vm/<vm_id>.token` 0600; the param is removed from the instance config after first use)
+  `$AGENT_RUNNER_HOME/vm/<vm_id>.token` 0600; the param is removed from the instance config after first use; the same
+  start and every restart of the VM also set `.param.AGENT_GUEST_OPERATOR_ROOT="on|off"` (§3.1) when the instance's
+  `lima.yaml` declares that parameter - Lima refuses to start an instance with a parameter its template does not use,
+  so a VM of an older golden starts as before; the value is no secret and stays in `lima.yaml`; a pool VM whose
+  `lima.yaml` holds another value than the device's setting now - or a value that cannot be read - is never
+  assigned (the hot path deletes it and goes on) and is deleted at the next refill like one of another size, so a
+  device switched off never hands out a warm VM that booted with the operator's root; a start whose `lima.yaml`
+  cannot be read (`vm_config_unreadable`) or whose instance lookup fails fails instead of going ahead without the
+  parameter, while an instance that no longer exists is still reported by the start itself (HOT-38))
   → sandbox self-test §4.5 (pool fill only) → `GET /v1/health` until `state:"unassigned"` (poll 100 ms,
   timeout 30 s).
 - Assignment (hot path): pick a pool VM → `POST /v1/assign {vm_id, org_id, wg_id}` → `runner.vm` row
@@ -1205,6 +1264,10 @@ A platform operator takes a profile of a platform process without a shell in the
   160 KiB) in the answer, because the command line reads every response in one hub answer of at most 8 MiB and a
   sealed full chunk is about 291 000 characters; a larger profile is `too_large` before it is sent. Checking and
   compressing run in a worker thread of the runner, never on its event loop.
+- **No sudo in the VM.** The capture of a guest process runs in the guest's control process itself (root, the
+  control socket and its token); it does not use the Lima default user's sudo, so it works the same on a device
+  with the operator's root (`GUEST_OPERATOR_ROOT=on`) and on one without it, which has no sudo rule for py-spy either
+  (ADR-465 addendum).
 - **Pinned binaries.** The guest image installs the binary of the pinned py-spy wheel (`images/versions.json`
   `py_spy*`, sha256) to `/opt/agent-guest/bin/py-spy` (root, 0700). On a platform device `agent-runner service install
   --profile platform` (root) installs the pinned macOS wheel's binary, the root-owned wrapper
@@ -1319,6 +1382,16 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
+- Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
+  over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
+  (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
+  driver (`modes.drivers.wake`) does the same: a waiting instruction is handed over first, and a wake that must wait
+  stays in `runner.mode_driver.wake_ref` (migration `0064_mode_wake`) for a later pass. The acceptance of a prompt
+  the runner wrote itself (`runner.platform_prompt`: a keeper notice, a continuation, a mode's wake with the cause
+  `mode`) moves the session to `working`
+  with the reason `platform_prompt`, which the hub does not count as a delivered prompt of a person. A delivery row
+  still `pending` is never adopted as `accepted` from the hub's `delivered_prompt_event_ids` (this device never handed
+  it over); a hand-over whose row ended meanwhile is logged (`not_handed`).
 - Device restart (HOT-25): a main session still `working` or `idle` in a VM whose row is `stopped` (the VM
   reconciliation found the instance stopped after the restart, so no agent process of it runs) becomes `suspended`
   with the reason `device_restart` (a `working` one through `idle`, the only way the hub's state machine leads to
@@ -1384,7 +1457,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
-  waits for a place - separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
+  waits for a place - and ends a thread after 30 s without a step; separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
@@ -1410,8 +1483,25 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
   `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
-  `context_unavailable`, `version_incompatible`, `restore_failed`). A checkpoint whose restored agent failed inside
-  its start window is not used again on this device.
+  `context_unavailable`, `version_incompatible`, `restore_failed`). A start from a checkpoint that failed
+  (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
+  itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
+  it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
+  such failures it is never used again (a start refused before it got a VM does not count as the previous start). The
+  hub keeps the rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
+  `0073_context_start_failures`); as the previous start it skips only a session refused for lack of capacity before
+  it worked (`capacity_exhausted`, as for `resume_from`), so a start that failed otherwise before its restore may let
+  the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
+  (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
+  `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
+  waiting for a final checkpoint and without a checkpoint the hub holds or an older one - unless its cache holds a
+  checkpoint of the session itself or of its source that the hub does not hold (upload pending or refused) and, when
+  the device has the refused one as well, that is newer than it: that one is restored. Every `restore_failed` adds the line to take the workspace
+  from the task's branch. `note` stays within the 4096 characters of the guest contract (the list of
+  rebuildable directories and pending repositories is shortened). A failed start names its cause in the log line and
+  in the `details` of its `session.status` event (the guest call, error code and status, the request fields a
+  `400 request_invalid` names, the checkpoint it restored); a refusal that names fields outside the initial prompt is
+  not taken for an older guest without the sender line.
 - Restore after a device failure (ADR-087 §3.5): a session the device state names in `failovers {session_id,
   from_session, cancelled_runs}` with `from_session` = its `resume_from` does not wait for the final checkpoint of
   `from_session` (the failed device never sends it); it restores the newest of the cache and the desired entry's
@@ -2133,7 +2223,9 @@ Pipeline for every `request_operation`:
    operation uses; the model access is the session's, chosen at its start, its consumption carried by the
    organisation (KONZEPT A15); `mailbox` and the login kinds serve only that user's own device requests.
    **Held instead of rejected (KOR-25, ADR-066).** If the check of a `github.*` type fails with `github_not_connected` (no
-   usable connection of the acting user), the operation is not rejected but held locally before registration: state stays `received`,
+   usable connection of the acting user, on a device that may receive that user's credential key: `credentials.cache.eligible`,
+   or a platform device the verified platform log certifies while the platform key can bring the key, i.e. a certified platform device is a `cred` reader of that user and seals its key, ADR-470, judged again after bringing the logs up to the hub's heads, `github.identity.waiting_helps`; on any other device the connection can never arrive and the check fails at once with `identity_unavailable`, not
+   held, naming the cause and the repair, ADR-082 section 9.1), the operation is not rejected but held locally before registration: state stays `received`,
    marked held with the reason and `until` = receipt + 15 min. The runner writes one `session.status`
    `{state:"waiting", waiting_for:"github_connection", operation_id, operation_type, repo?, for_user, until}`
    (`03-api.md` §10; `for_user` = the acting user), which the web shows to that person as a card in the task's chat
@@ -2162,7 +2254,9 @@ Pipeline for every `request_operation`:
    version (`held_credential`): the pre-check asks GitHub again only when a new version arrives. A fourth held
    operation of a session is rejected at once with a fixed text saying that the person is already being asked.
    `github.request_connection` has no other check: its pre-check asks `GET /user` once; held while the acting user is not
-   connected or the token is refused, else answered with `{login}` from the credential. The session's context and the harness state the owner's GitHub connection
+   connected (on a device that may receive the connection, `github.identity.waiting_helps`, also a certified platform
+   device while the platform key can bring the key, ADR-470; on any other device
+   `identity_unavailable` at once) or the token is refused, else answered with `{login}` from the credential. The session's context and the harness state the owner's GitHub connection
    (connected as `<login>` / not connected) and the rule: if the task needs GitHub, request the operation even
    without a connection; the platform obtains the connection from the user; do not explain what is missing and do
    not offer workarounds.
@@ -2211,7 +2305,7 @@ Pipeline for every `request_operation`:
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs` |
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree SHA-1 computed locally in git object format) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48) |
-| `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → one plain tar → `files/import?…&replace=true` → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
+| `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule. Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`; MCP status `duplicate`) → else `POST /repos/{r}/pulls` |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
@@ -2422,6 +2516,8 @@ Settings of an own device's runner (plist `EnvironmentVariables`): `HOME=~/.loca
 manifest's `HUB_URL` and `PLATFORM_ROOT_KEY`, no `MEMORY_RESERVE_MIB` (§1.3.1) and no pool setting (the warm pool is 1
 like on every device, §3.2), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
+No `GUEST_OPERATOR_ROOT`: an own device is an org device, so the operator's root in its guest VMs is off (§1.3,
+ADR-465 addendum); the package offers no way to change a setting, and an update writes the plist again.
 
 A verified `remove` of the device in every org whose log it holds is persisted as `device_removed` (§2.2 step 4,
 `assignments/teardown.py`; `status` prints `removed`); the maintenance daemon then removes the installation by itself.

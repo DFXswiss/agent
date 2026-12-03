@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -241,7 +242,7 @@ async def list_tasks(
 ) -> dict[str, Any]:
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    if order is not None and order not in (*read.ORDERS, read.URGENCY):
+    if order is not None and order not in (*read.ORDERS, read.URGENCY, *consumption.ORDERS):
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
     user = cast(UUID, principal.principal_id)
@@ -250,6 +251,7 @@ async def list_tasks(
         "before": before,
         "limit": count,
         "order": order or "created",
+        "now": context.clock(),
         "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation),
     }
     return await asyncio.to_thread(_list, context, user, path_id(wg), **options)

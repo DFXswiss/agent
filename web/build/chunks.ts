@@ -23,10 +23,11 @@ const APP = /^src\//;
  * notifications", which the screens load lazily: in the screens chunk the bundler would turn their
  * lazy import into one of the chunk itself, which the integrity loader cannot place and refuses. The push code
  * (`src/core/push/`) is loaded lazily by the shell of the first load as well (only in a browser with the push worker)
- * and must not pull the screens chunk with it.
+ * and must not pull the screens chunk with it. The public landing page (06-web.md section 2.4a) and its texts are the
+ * first thing an anonymous visitor loads after the first load: a chunk of their own, without the screens of the app.
  */
 const LAZY_PARTS =
-  /^src\/(?:ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|browser\/|settings\/sections\/(?:mailboxes|push)\/(?!index\.tsx$))|core\/push\/)/;
+  /^src\/(?:ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|browser\/|settings\/sections\/(?:mailboxes|push)\/(?!index\.tsx$)|screens\/landing\/(?!routes\.tsx$))|core\/(?:push\/|i18n\/lazy\/landing\.))/;
 
 /** Path of a module relative to `web` with `/` separators; '' for a virtual module or one outside `web`. */
 export function fromWebDir(web: string, id: string): string {

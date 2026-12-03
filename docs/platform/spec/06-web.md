@@ -116,7 +116,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 
 | Route | Screen | Right |
 |---|---|---|
-| `/` | redirect: unauthenticated → `/login`; else the landing org (last used, else first not private) → `/o/:org` | – |
+| `/` | public landing page (§2.4a): presents the platform, "Sign in" top right → `/login`; on an unlocked browser "Open app" → where `/app` leads | anon |
+| `/app` | the way into the app: unauthenticated → `/login`; else the landing org (last used, else first not private) → `/o/:org`, without org `/settings` | – |
 | `/invite` (code in fragment `#…`) | invitation (§3.1), with the inviter's personal message of the package; with agent pairing parameters after the code: new account through the user's agent (`11-agent-access.md` §5.2), with the agent's request message (`t`) in the agent block | anon |
 | `/connect` (pairing in fragment `#…`) | confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote | anon → user |
 | `/login` | login and unlock (§3.4) | anon |
@@ -142,11 +143,47 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
+| `/platform/fleet` | every platform and org device with its VMs and the memory inside them (§7.6) | platform:admin |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
 
 The fragment of `/invite#<code>` is read once, then removed with `history.replaceState` so it does not remain in
 history; it is never sent to the hub, logged or stored.
+
+Every way into the app that used to name `/` names `/app`: the sign-in without `next`, "to my account" of an
+invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
+of the app's header while unlocked (anonymous: `/`) and the start URL of the installed app (§10.6).
+
+### 2.4a Landing page
+
+The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZEPT.md#a-23)).
+
+- **Look.** In the look of dfx.swiss: navy page (`dfx-navy #0a3055`), a deeper navy footer and bands (`dfx-deep
+  #072440`), panels `dfx-panel #0f3a63`, Inter; the DFX accent red `#f5516c` only for large text (4.0:1 on navy) and
+  marks, a darker red `#d42f4c` under white button text (4.8:1). The page has no app shell: its own sticky header with
+  the DFX logo in white letters and the word "Agent" on the left, anchors to the sections from `md`, and the button top
+  right; its own footer.
+- **Button.** "Sign in" → `/login` (after the sign-in `/app`); on an unlocked browser "Open app" → the landing org, else
+  `/settings` – the target of `/app`. The page never redirects: an unlocked browser stays on it until the button is used.
+  The same button stands in the hero and in the closing band.
+- **Sections, in this order.** Hero (title, lead, the button and "How it works") · how it works (passkey sign-in, a
+  task per request, decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
+  browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
+  execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
+  devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
+  VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
+  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown; each piece
+  of information is shown once (§12.3b): the hero names no single feature, the execution devices are named once in
+  security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in
+  the closing band.
+- **Footer.** As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
+  Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG. The
+  legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
+  written here.
+- **Drawings.** Own SVG drawings inline (hero: a main agent, its subagents and the checked line of the platform; line
+  icons of the features), decorative (`aria-hidden`); no mark other than DFX's.
+- **Weight.** The page and its texts (area `landing`, `core/i18n/lazy/landing.ts`) are a chunk of their own
+  (`build/chunks.ts`), loaded after the first load, without the screens chunk; nothing of a user is read before sign-in.
 
 ### 2.5 Internationalisation and messages
 
@@ -510,7 +547,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
-  quota – continues at 14:05") and needs nobody (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
+  waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
+  and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
@@ -703,7 +742,11 @@ has no agent and counts as "No agent started"), then per status and per urgency
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
+the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
+(ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
+highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
+keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
+memory never measured, never 0, which comes last). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
 route's organization.
 
@@ -800,6 +843,12 @@ the task keeps working.
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
+- **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
+  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
+  charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
+  measured - as a link to the tab Consumption
+  (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
+  `forbidden` or `not_found`, any other failure an alert with "Reload").
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
@@ -809,6 +858,47 @@ the task keeps working.
   organisation, repository) as "–", as the panel shows them on the other tabs; the section of the pull requests appears,
   and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+
+### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
+
+What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
+when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
+and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+
+- **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
+  section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
+  resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each
+  with its amount, a quantity without a price named "without a price – not in the total", the VM time held, and what
+  the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
+  dedicated Macs and work VMs without a counter are not measured); then AI
+  tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
+  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged; the real
+  charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the last two from their sealed
+  `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
+  `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
+  peak, GiB-hours), each "not measured" when it never was; the time of the last measurement. The measured CPU and
+  memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
+  section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
+  tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
+  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
+  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
+  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
+  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. While it is open the
+  tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event
+  store keeps them before everything else; when the store drops some all the same, a line says so
+  (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload" and a resync read anew. A count
+  whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads
+  right.
+- **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
+  what no model was reported for.
+- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
+  newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
+  the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
+  tokens, comparison value, charges, CPU and memory per session; measured runtime, CPU and memory per work VM; per
+  test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
+  job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
+
+The tab "Costs" stays the page of the charges (per session the token and runtime charges, per person).
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
@@ -875,7 +965,11 @@ the task keeps working.
 - **Queue (KOR-46, ADR-083 §3)**, above the composer for every reader: `GET /v1/tasks/{task}/queue`, reloaded when
   the task's prompts, sessions or the task change. "N instructions waiting" (none: nothing shown), the waiting prompts
   in event order with the sender's name ("you", "<name> (through their agent)") and their state: waiting, "waiting
-  for the device" (the session's device is offline) or "being withdrawn". Writers see **Withdraw** on their own
+  for the device" (the session's device is offline) or "being withdrawn". A prompt the hub marks `undelivered` (still
+  waiting 5 minutes after it was received) gets a line "Not delivered to the AI for over 5 minutes: <reason>" - the
+  device is offline, the session holds its instructions on purpose (a model-quota wait, a credit or budget stop),
+  another turn of the session is still running, the session is paused and has not been resumed, the session is still
+  starting, its device has not delivered it, or the session is stopping. Writers see **Withdraw** on their own
   waiting prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`; `peer_outdated` reads "the device has to be
   updated first"). The prompt bubble shows the outcome of a withdrawal: "Withdrawn", "Being withdrawn" or "Could
   not be withdrawn: it had already reached the AI".
@@ -1209,6 +1303,43 @@ reconnects the stream. "Create organization" (non-private genesis with a new def
 every user; such an org cannot use platform devices until the operator grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
 
+### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
+
+Shown to platform admins: users whose verified platform log grants the role `operator` or `inviter` (the switch
+`open_platform_invites` grants nothing here); the header link "Devices and VMs" sits next to the platform invitations.
+Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
+(`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
+
+- Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
+  label where the admin reads the device's org, else the runner's hardware name, else the ID), kind, state other than
+  active, online/offline, reachable, capacity-low badge, version, uptime, last seen, CPU as cores used of the CPUs
+  present, memory and disk as used of present, network (rate between two reads, else totals), the owning org of an
+  org device or the orgs a platform device serves.
+- Per device its VMs in groups, each a disclosure open while it has VMs: agent VMs, reserve / pool, work VMs, CI VMs
+  (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Per VM: ID, state, size (vCPU / RAM /
+  disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
+  sessions or, for a work VM, its session ID.
+- Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
+  "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),
+  the reserve, the memory
+  pressure (PSI `some` / `full` over 60 s), the processes ended for lack of memory and whether swap is set up; the host
+  footprint only as an extra, labelled "Host (VM process)". A VM without these values says "Memory in the VM not
+  measured". Above the list a warning counts the VMs whose sample is not stale and has an alarm (below the reserve,
+  memory pressure, a process ended).
+- Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
+  one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
+- Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
+  itself: for every org of the admin (`GET /v1/me`) it verifies the log and pulls the org scope's `org.profile`,
+  `wg.profile`, `member.profile`, `member.name` and `device.profile` events once. An org the admin is not a member of
+  is its ID with "private" or "Team"; the private org of a member the admin knows from a shared org reads
+  "Private – <name>" (the hub names the founder of a private org). No task, no title and no text of another org is
+  read.
+- Every cut of the hub (ADR-086 §2) is said: a note for `devices_truncated`, `vms_truncated` and `orgs_truncated` (an
+  org the hub did not describe shows as a team with its ID), and "… and more" under a device's orgs for
+  `org_ids_truncated`.
+- Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
+  visible); values older than 60 s are greyed with their age, counted every second in their own cells.
+
 ## 8. Integrations and settings
 
 ### 8.0 Rights profiles and merge rules (KOR-51, ADR-094)
@@ -1306,7 +1437,7 @@ English.
   `login_automation_failed`.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
-  (`AppSession.landingOrg`; also the target of `/`). The sections of the active org ("Model access of the
+  (`AppSession.landingOrg`; also the target of `/app`). The sections of the active org ("Model access of the
   organization", "Credit and usage") name it and let the user choose another in place (it becomes the active and the
   last used one); without any org they say so instead of loading. No section waits for an org that never comes.
 - **My own subscription** (section `quotas`, titled "Quotas" before KOR-68: the user's own subscription, the same in
@@ -1381,6 +1512,10 @@ stored credentials (§8.2) shows the record with its length.
   only a hint; the state shown is always the hub's list.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
+- "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or
+  disconnected had joined for the user (`unconfirmed` over the verified logs), each by its verified name; "Confirm"
+  opens a dialog that names the org again, and only its confirm button appends the user's `trust` entry. Until then
+  the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
   most 200 rendered, "Load more" with the hub's cursor).
@@ -1392,7 +1527,10 @@ stored credentials (§8.2) shows the record with its length.
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts).
+  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
+  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
+  memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
+  with a memory alarm in a sample that is not stale, also while their device is closed.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
@@ -1485,7 +1623,7 @@ how to compare the build hash with the published one; that execution devices pro
 ### 10.6 Installable app and push notifications
 
 - The website can be installed on a phone and on a desktop (request of 2026-12-02). The build writes
-  `manifest.webmanifest` (name, start URL `/`, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
+  `manifest.webmanifest` (name, start URL `/app` – the way into the app, §2.4 –, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
   (192, 512, a maskable 512 and the 180 px Apple touch icon) and the service worker `sw.js` next to `index.html`; all of
   them are listed in `build-manifest.json`. `index.html` links the manifest and the Apple touch icon and carries the
   meta lines of an installed app. The hub delivers the manifest and the worker revalidated (`no-cache`) and the icons
@@ -1590,7 +1728,10 @@ default workgroup (#334), the start page overview (#335) and the tab "Details" (
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
 and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
-HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
+`npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
+(its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
+and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
@@ -1610,6 +1751,9 @@ stay dark.
 Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
 The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
 Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
+The public landing page (§2.4a) has the `dfx` scale of its own: `navy #0a3055`, `deep #072440`, `panel #0f3a63`,
+`line #1f4c78`, `accent #f5516c` (large text and marks only) and `button #d42f4c` / `button-hover #b92640` under white
+text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
 Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and

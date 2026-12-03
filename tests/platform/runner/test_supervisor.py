@@ -19,6 +19,7 @@ from agent_runner.registry import ShutdownHook, TaskSpec
 from agent_runner.supervisor import (
     BACKOFF_BASE_S,
     BACKOFF_CAP_S,
+    EXIT_RESTART,
     RESTART_LIMIT,
     RESTART_WINDOW_S,
     STOP_TIMEOUT_S,
@@ -169,6 +170,48 @@ def test_a_task_out_of_descriptors_is_named_and_raises_the_alarm() -> None:
         "runner.alert open_files_exhausted task=workvm_health errno=EMFILE reason=too_many_open_files open="
     )
     assert f"limit={resource.getrlimit(resource.RLIMIT_NOFILE)[0]}" in alerts[0]
+    assert "secret" not in log.getvalue()
+
+
+def test_a_task_that_cannot_start_a_thread_is_named_and_raises_the_alarm() -> None:
+    """2026-12-02: at the system's limit of threads every subprocess failed with `can't start new thread`. A task that
+    fails so (as the cause of another error, then directly) names it in `task_failed` and writes one `runner.alert
+    threads_exhausted` per failure with the process's thread count; another failure writes none."""
+    clock = Clock()
+    calls = {"n": 0}
+    stop: list[Callable[[], None]] = []
+
+    async def starved(_ctx: object) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            try:
+                raise RuntimeError("can't start new thread")
+            except RuntimeError as exc:
+                raise Boom("secret detail") from exc
+        if calls["n"] == 2:
+            raise RuntimeError("can't start new thread")
+        if calls["n"] == 3:
+            raise RuntimeError("secret other failure")
+        stop[0]()
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("workvm_health", starved)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    lines = log.getvalue().splitlines()
+    failed = [line for line in lines if line.startswith("runner.supervisor task_failed name=workvm_health")]
+    assert len(failed) == 3
+    assert failed[0].startswith(
+        "runner.supervisor task_failed name=workvm_health error=Boom reason=threads_exhausted at="
+    )
+    assert failed[1].startswith(
+        "runner.supervisor task_failed name=workvm_health error=RuntimeError reason=threads_exhausted at="
+    )
+    assert "reason=" not in failed[2]
+    alerts = [line for line in lines if line.startswith("runner.alert threads_exhausted")]
+    assert len(alerts) == 2
+    assert all(line.startswith("runner.alert threads_exhausted task=workvm_health threads=") for line in alerts)
+    assert all(int(line.rsplit("=", 1)[1]) >= 1 for line in alerts)
     assert "secret" not in log.getvalue()
 
 
@@ -722,3 +765,46 @@ def test_default_log_is_stderr(capsys: pytest.CaptureFixture[str]) -> None:
     sup = Supervisor([TaskSpec("t", task)], clock=time.monotonic, sleep=asyncio.sleep, install_signals=False)
     assert asyncio.run(sup.run(Ctx())) == 0
     assert "runner.supervisor started tasks=1" in capsys.readouterr().err
+
+
+def test_restart_stops_gracefully_and_returns_75() -> None:
+    """The daemon's check of itself found that the process can no longer start threads: the stop runs its hooks and
+    cancels the tasks like SIGTERM, and the exit code asks the service manager for a new process. A second request,
+    or one before the run, changes nothing."""
+    assert EXIT_RESTART == 75
+    clock = Clock()
+    ctx = Ctx()
+
+    async def hook(c: Ctx) -> None:
+        c.events.append("hook")
+
+    async def task(_c: Ctx) -> None:
+        sup.restart("threads")
+        sup.restart("open_files")
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("self-check", task)], clock, hooks=[ShutdownHook("flush", hook)])
+    sup.restart("threads")  # not running yet: ignored
+    assert asyncio.run(sup.run(ctx)) == EXIT_RESTART
+    assert ctx.events == ["hook"]
+    lines = log.getvalue().splitlines()
+    assert lines[1:4] == [
+        "runner.supervisor restart_requested reason=threads",
+        "runner.supervisor stop_requested",
+        "runner.supervisor stopped",
+    ]
+    assert "open_files" not in log.getvalue()
+
+
+def test_sigterm_after_a_restart_request_keeps_its_code() -> None:
+    """A stop that began with SIGTERM is not turned into a restart; one that began as a restart stays one."""
+    clock = Clock()
+
+    async def task(_c: Ctx) -> None:
+        sup.request_stop()
+        sup.restart("threads")
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("t", task)], clock)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    assert "restart_requested" not in log.getvalue()

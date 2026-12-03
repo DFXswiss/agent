@@ -34,7 +34,10 @@ default user keeps sudo.
   *Addendum 2026-12-02 ([ADR-465](465-operator-profiles.md) section 6):* every golden, production included, now
   gives the Lima default user root through the image's own rule (`/etc/sudoers.d/90-agent-guest`). The TEST_MODE
   grant of this decision stays exactly as it is and no longer adds anything; TEST_MODE is not used for the operator's
-  root.
+  root. *Second addendum 2026-12-02 (ADR-465 addendum):* the image's rule gives root only where the runner hands the
+  guest `AGENT_GUEST_OPERATOR_ROOT=on` (runner setting `GUEST_OPERATOR_ROOT`, on by default on platform devices);
+  elsewhere it is again the restricted rule, so this TEST_MODE grant adds root there as before. Both are independent:
+  the parameter never writes or removes the TEST_MODE grant, and TEST_MODE never chooses the rule.
 - The E2E orchestrator's test hooks (`orchestrator/guestvm.py`, `routes/sessions_vm.py`, `routes/hooks.py`) use
   `limactl shell <vm> sudo -n …` on VMs with the run prefix only; they are reachable only through the run's control API
   (bearer token), never from the hub, the browser or a session.

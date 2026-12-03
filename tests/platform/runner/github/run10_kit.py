@@ -21,6 +21,8 @@ import httpx
 from agent_guest import files
 from agent_guest.state import Session
 from agent_runner.credentials.cache import _store
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.github import signing
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -36,13 +38,22 @@ from ..reconcile.rig import Rig, standard_world
 from .conftest import PUBLIC, REPO, TOKEN, seed
 
 BINARY = bytes(range(256))
+USER_SEED = bytes(range(32))
+"""The signing seed of the acting user's record `octo-user` (FIX-03; not a secret: a test value)."""
 STATUS = {"path_invalid": 400, "request_invalid": 400, "not_found": 404, "state_conflict": 409, "size_exceeded": 413}
+
+
+def user_signing_key(seed_bytes: bytes = USER_SEED) -> dict[str, Any]:
+    """The signing key of a GitHub record (`signing_key` of the body)."""
+    return {"alg": "ssh-ed25519", "seed": b64u_encode(seed_bytes), "public": signing.public_line(seed_bytes, "agent")}
 
 
 def world() -> dict[str, Any]:
     """The RUN-09 world; `main` of `octo-org/hello` has three more files: `run.sh` (100755), `logo.bin` (binary) and
-    `link` (a symbolic link to `README.md`)."""
+    `link` (a symbolic link to `README.md`); `octo-user` has the signing key `USER_SEED` registered (FIX-03: commits
+    are signed)."""
     data = copy.deepcopy(seed())
+    data["users"][0]["ssh_signing_keys"] = [signing.public_line(USER_SEED, "agent")]
     main = data["repositories"][0]["branches"][0]
     main["commits"].append(
         {
@@ -68,6 +79,9 @@ class FilesGuest(OpGuest):
     import_answer: dict[str, Any] | None = None
     # Sizes of the pieces of every streamed import (a list per import; bytes bodies are not streamed).
     import_chunks: list[list[int]] = field(default_factory=list)
+    changes: list[tuple[str, str]] = field(default_factory=list)
+    """The imports of changes (HOT-52 stage 4)."""
+    takes_changes: bool = True
 
     def session(self, sid: str) -> Session:
         work = self.root / sid / "work"
@@ -85,8 +99,11 @@ class FilesGuest(OpGuest):
         *,
         replace: bool = False,
         size: int | None = None,
+        changes: bool = False,
     ) -> dict[str, Any]:
         self._call("import_files", (sid, directory, replace))
+        if changes:
+            self.changes.append((sid, directory))
         self.imports.append((sid, directory, replace))
         if self.import_answer is not None:
             return self.import_answer
@@ -103,6 +120,10 @@ class FilesGuest(OpGuest):
             assert size == body.tell(), (size, body.tell())
         body.seek(0)
         try:
+            if changes:
+                if not self.takes_changes:
+                    raise GuestRefused("files_import", 400, "request_invalid")  # a guest without HOT-52-import-changes
+                return files.import_changes(self.session(sid), directory, body)
             return files.import_tar(self.session(sid), directory, body, replace=replace)
         except files.FilesError as error:
             raise GuestRefused("files_import", STATUS[error.code], error.code) from None
@@ -203,9 +224,12 @@ def run10(
     token: str = TOKEN,
     private: bool = False,
     extra: Mapping[str, Any] | None = None,
+    keyed: bool = True,
 ) -> None:
     """The org of the rig is a team organization unless `private` (ADR-113: company accounts act only there).
-    `extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
+    `extra`: more fields of the acting user's GitHub record; `keyed`: the record holds the signing key `USER_SEED`
+    (FIX-03), False for a person connected without one."""
+    extra = {**({"signing_key": user_signing_key()} if keyed else {}), **(extra or {})}
     guest = guest or FilesGuest(root=root / "guest")
 
     async def main() -> None:

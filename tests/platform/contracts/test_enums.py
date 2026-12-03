@@ -151,7 +151,7 @@ SPEC_AUDIT_FIXED = (
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
     "log": "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
-    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke",
+    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust",
     # 02-data-model.md section 2.4.1
     "session": "requested vm_assigning vm_ready sandbox_ready agent_starting prompt_delivering working idle suspended"
     " resuming stopping stopped failed",
@@ -190,6 +190,8 @@ DECIDED_AUDIT = (
 )
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
+# ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
+ADR477_AUDIT = "consumption.price_added"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.
@@ -203,6 +205,8 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 """Rights profiles (ADR-094): own profiles of an org or a workgroup, the profile of a task."""
 # ADR-096 (KOR-56): the support release
 KOR56_AUDIT = "support.people support.write support.name"
+# ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
+ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
@@ -250,7 +254,7 @@ SPEC_ATTENTION = {
         " vm_set_aside"  # HOT-34
         " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents"),
+    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).

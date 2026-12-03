@@ -1,0 +1,11 @@
+{
+  "currency": "USD",
+  "prices": [],
+  "in_force": {
+    "vcpu": null,
+    "memory": null,
+    "disk": null,
+    "egress": null,
+    "mac": null
+  }
+}

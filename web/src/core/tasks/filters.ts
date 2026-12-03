@@ -42,15 +42,28 @@ export type Overview = (typeof OVERVIEWS)[number];
  */
 export const byOverview = (key: string | null): boolean => parseFilter(key).overview != null;
 
-/** The orders of a task list: latest activity (the default), newest creation, most urgent first. */
-export const ORDERS = ['activity', 'created', 'urgency'] as const;
+/** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list
+ * carries them as `consumption`. */
+export const FIGURE_ORDERS = ['tokens', 'value', 'core_time', 'memory_peak', 'runtime', 'equivalent'] as const;
+
+/** The orders of a task list: latest activity (the default), newest creation, most urgent first, or a consumption
+ * figure. */
+export const ORDERS = ['activity', 'created', 'urgency', ...FIGURE_ORDERS] as const;
 export type Order = (typeof ORDERS)[number];
 
-/** The order of a list key (latest activity when it names none). */
+/** The order of a list key (latest activity when it names none or an unknown one). */
 export const orderOf = (key: string | null): Order => {
   const order = parseFilter(key).order;
-  return order === 'created' || order === 'urgency' ? order : 'activity';
+  return (ORDERS as readonly string[]).includes(order ?? '') ? (order as Order) : 'activity';
 };
+
+/** A consumption figure of a row (-1 when it carries none or it was never measured, so it comes last, as the hub
+ * orders it). */
+export function figureOf(row: TaskRow, figure: string): number {
+  const figures = row.consumption;
+  const value = typeof figures === 'object' && figures !== null ? (figures as Record<string, unknown>)[figure] : null;
+  return typeof value === 'number' ? value : -1;
+}
 
 /** "No person", "no topic". */
 export const NONE = 'none';
@@ -111,6 +124,10 @@ const URGENCY_RANK: Readonly<Record<string, number>> = { low: 0, normal: 1, high
  * order of each list, so the merge of several lists keeps it.
  */
 export function comesAfter(order: Order, a: TaskRow, b: TaskRow): boolean {
+  if ((FIGURE_ORDERS as readonly string[]).includes(order)) {
+    const delta = figureOf(a, order) - figureOf(b, order);
+    return delta < 0 || (delta === 0 && a.task_id < b.task_id);
+  }
   const time = (row: TaskRow) => Date.parse(order === 'created' ? row.created_at : row.last_activity_at);
   const rank = (row: TaskRow) => URGENCY_RANK[row.urgency ?? 'normal'] ?? 1;
   const byRank = order === 'urgency' ? rank(a) - rank(b) : 0;

@@ -32,7 +32,11 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
 - A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
   (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
-  answer; `answer_for(db, vm_id, answer)` applies both older forms the guest of the VM needs.
+  answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
+  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `WAITING` knows no
+  `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
+  answers such a guest's call early with it. `answer_for(db, vm_id, answer)` applies every older form the guest of the
+  VM needs.
 """
 
 from __future__ import annotations
@@ -70,6 +74,11 @@ a moment after an interrupt before it types a held prompt and drops, without a r
 pause suspended: only such a guest gets the next prompt of a working session at once (`prompts.deliver`, 2026-12-02)."""
 
 
+def without_waiting(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer without `waiting`, for a guest before `WAITING` (module docstring)."""
+    return {key: value for key, value in answer.items() if key != "waiting"}
+
+
 def older_code(code: Any) -> Any:
     """The code an older guest knows (module docstring); any other value as it is."""
     return OLDER_CODES.get(code, code) if isinstance(code, str) else code
@@ -95,14 +104,33 @@ def without_resources(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `VERIFICATION` accepts: its result without the list `commits`
+    (of `github.push`; the count `commits` of `github.rebase` stays) and without `written`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = {
+            key: value
+            for key, value in result.items()
+            if key != "written" and not (key == "commits" and isinstance(value, list))
+        }
+    return out
+
+
 async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
-    `without_resources` before `RESOURCES`)."""
+    `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
+    `WAITING`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
+    if not await current_guest(db_or_conn, vm_id, WAITING):
+        out = without_waiting(out)
+    if not await current_guest(db_or_conn, vm_id, VERIFICATION):
+        out = without_verification(out)
     return out
 
 
@@ -122,6 +150,13 @@ class Change:
 
 Feature = tuple[int, int, int] | Change
 """What a gate asks of a guest: at least a version (one of `VERSION_GATES`) or a named change."""
+
+VERIFICATION = Change("FIX-03")
+"""The guest change that knows GitHub's verification in the results of `github.push` (`commits`) and `github.rebase`
+(`written`), and `github.list_commits` (FIX-03)."""
+
+WAITING = Change("HOT-52-waiting")
+"""The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = (

@@ -1,6 +1,7 @@
 // U-WEB-billing (KOR-31): the section "Credit and usage", the credit badge in the header and the task tab "Costs".
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { BillingSection, section } from '../../src/ui/settings/sections/billing';
@@ -68,6 +69,133 @@ describe('credit and usage', () => {
     };
     fireEvent.click(screen.getByTestId('billing.reload'));
     expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
+  });
+});
+
+describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
+  const entry = {
+    price_id: 1,
+    resource: 'vcpu',
+    unit: 'vcpu_hour',
+    price_usd: '0.02290217',
+    source: {
+      provider: 'Google Cloud',
+      product: 'Compute Engine E2 custom machine type, on-demand',
+      region: 'Iowa (us-central1)',
+      url: 'https://cloud.google.com/compute/vm-instance-pricing',
+    },
+    read_on: '2026-12-02',
+    valid_from: '2026-12-02T00:00:00.000Z',
+    created_at: '2026-12-02T00:00:00.000Z',
+  };
+  const inForce = { vcpu: 1, memory: null, disk: null, egress: null, mac: null };
+
+  it('shows every price with its source to an admin, nothing to others, and a failure', async () => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
+    // a later vCPU price that is not in force yet
+    const next = { ...entry, price_id: 6, price_usd: '0.03', valid_from: '2026-12-20T00:00:00.000Z' };
+    let answer: () => unknown = () => ({ currency: 'USD', prices: [next, entry], in_force: inForce });
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => answer());
+    setActiveOrg(t.store, t.org);
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    const list = await screen.findByTestId('billing.market.prices');
+    expect(list).toHaveTextContent(
+      'vCPU: 0.02290217 USD per vCPU-hour – Google Cloud, Compute Engine E2 custom machine type, on-demand, Iowa' +
+        ' (us-central1), read on 2026-12-02',
+    );
+    expect(list).toHaveTextContent('(in force) price list');
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((row) => row.dataset.price)).toEqual(['6', '1']);
+    expect(rows[0]).toHaveTextContent('vCPU: 0.03 USD per vCPU-hour');
+    expect(rows[0]).not.toHaveTextContent('(in force)');
+    const link = within(list).getAllByRole('link')[1]!;
+    expect(link).toHaveAttribute('href', 'https://cloud.google.com/compute/vm-instance-pricing');
+    expect(link).toHaveAccessibleName(/^vCPU price list of Google Cloud, valid from /);
+    expect(screen.getByTestId('billing.market.missing')).toHaveTextContent(
+      'Without a price (shown as "without a price", not in the total): Memory, Disk, Network egress, Dedicated Mac',
+    );
+    const again = async () => {
+      cleanup();
+      mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+      await screen.findByTestId('billing.balance');
+      await act(async () => undefined);
+    };
+    // a member who is no admin: the hub answers not_found and nothing is shown
+    answer = () => {
+      throw new HubError('not_found', 404);
+    };
+    await again();
+    expect(screen.queryByTestId('billing.market')).toBeNull();
+    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+    // a malformed answer and an empty list
+    answer = () => ({ prices: 'x' });
+    await again();
+    expect(await screen.findByTestId('billing.market.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    answer = () => ({ currency: 'USD', prices: [], in_force: { ...inForce, vcpu: null } });
+    await again();
+    expect(await screen.findByTestId('billing.market.empty')).toBeVisible();
+    // an answer that arrives after the section closed changes nothing
+    let late: () => void = () => undefined;
+    answer = () =>
+      new Promise((resolve) => {
+        late = () => resolve({ currency: 'USD', prices: [entry], in_force: inForce });
+      });
+    await again();
+    cleanup();
+    await act(async () => late());
+    expect(screen.queryByTestId('billing.market')).toBeNull();
+    answer = () =>
+      new Promise((_resolve, reject) => {
+        late = () => reject(new HubError('unavailable', 503));
+      });
+    await again();
+    cleanup();
+    await act(async () => late());
+    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+  });
+
+  it('reads the prices again with "Reload" and keeps them when a re-read fails', async () => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
+    let answer: () => unknown = () => {
+      throw new HubError('unavailable', 503);
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => answer());
+    setActiveOrg(t.store, t.org);
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    expect(await screen.findByTestId('billing.market.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    // the failure passed and a price was added: "Reload" shows it
+    answer = () => ({ currency: 'USD', prices: [entry], in_force: inForce });
+    fireEvent.click(screen.getByTestId('billing.reload'));
+    expect(await screen.findByTestId('billing.market.prices')).toHaveTextContent('vCPU: 0.02290217 USD');
+    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+    // a re-read that fails keeps the list shown
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    fireEvent.click(screen.getByTestId('billing.reload'));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/market-prices`)).toHaveLength(3));
+    await act(async () => undefined);
+    expect(screen.getByTestId('billing.market.prices')).toBeVisible();
+    expect(screen.queryByTestId('billing.market.load-failed')).toBeNull();
+  });
+
+  it('refuses every malformed entry', () => {
+    const body = (prices: unknown[], extra: Record<string, unknown> = {}) => ({ prices, in_force: inForce, ...extra });
+    expect(marketPrices(body([entry]))?.prices[0]).toMatchObject({ priceId: 1, url: entry.source.url });
+    for (const value of [
+      null,
+      { prices: [], in_force: null },
+      body([{ ...entry, price_id: 0 }]),
+      body([{ ...entry, source: null }]),
+      body([{ ...entry, unit: '' }]),
+      body([{ ...entry, source: { ...entry.source, url: 'http://x' } }]),
+      body([{ ...entry, source: { ...entry.source, region: 3 } }]),
+      body([entry], { in_force: { vcpu: 'x' } }),
+      body([entry], { in_force: { vcpu: 1.5 } }),
+    ])
+      expect(marketPrices(value)).toBeNull();
   });
 });
 

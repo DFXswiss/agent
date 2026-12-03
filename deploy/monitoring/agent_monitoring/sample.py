@@ -5,7 +5,8 @@
 The snapshot has one device, a running VM with a working and an ended session, a pool VM whose probe failed, a
 stopped VM, four work VM slots and one subscription that cannot be measured, so every metric of the table of
 08-monitoring.md section 3 (with the ADR-042 name of the slot total and a daily model spend) has at least one series.
-`--capacity-low` leaves no VM slot free (`agent_runner_device_capacity_low 1`). The file is written like the runner
+`--capacity-low` leaves no VM slot free (`agent_runner_device_capacity_low 1`) and puts the running VM below its memory
+reserve (`agent_runner_vm_memory_alarm 1`). The file is written like the runner
 writes it (`write_atomic`: temp file, mode 0644, `rename`), once, or `--count` times every `--interval` seconds with a
 fresh timestamp and growing counters.
 """
@@ -22,10 +23,12 @@ from pathlib import Path
 from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.memory import VmMemory, judge
 from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.quota.need import Need
+from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
@@ -75,6 +78,13 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_workvm_start_clone_seconds_total": 12.25 + 12.0 * step,
             "agent_runner_workvm_start_boot_seconds_total": 30.0 + 25.0 * step,
             "agent_runner_workvm_start_ready_seconds_total": 4.125 + 4.0 * step,
+            "agent_runner_workvm_step_failures_total": 0,
+            # every reason of the daemon's check of itself, none refused
+            **{
+                f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
+                for reason in SELF_CHECK_REASONS
+            },
+            **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0 for reason in SELF_CHECK_REASONS},
             # every placement reason and room check result (HOT-32): sessions in a VM with room, one full VM
             **{
                 f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7 + step, "new_vm": 2}.get(reason, 0)
@@ -85,6 +95,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
                 for result in counters.ROOM_RESULTS
             },
         },
+        threads=180 + step,
     )
     running = VmEntry(
         vm_id=RUNNING_VM,
@@ -100,9 +111,27 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_rx_bytes=1000 + 4096 * step,
         net_tx_bytes=2000 + 2048 * step,
         sessions={"working": 1, "stopped": 1},
+        # the memory inside the VM (08-monitoring.md section 1.1): enough reserve, or with `capacity_low` below its
+        # reserve and alarmed (the alert `agent-runner-vm-memory`)
+        memory=judge(
+            VmMemory(
+                total_bytes=8 * GIB,
+                available_bytes=(GIB // 2) if capacity_low else 3 * GIB,
+                free_bytes=GIB // 4,
+                swap_total_bytes=0,
+                psi_some_avg10=0.0,
+                psi_some_avg60=0.0,
+                psi_full_avg10=0.0,
+                psi_full_avg60=0.0,
+                oom_kills=0,
+            ),
+            oom_recent=False,
+        ),
         guest_services={"control": GuestService(60_000_000 + 1000 * step, 30), "api": GuestService(30_000_000, 6)},
     )
-    pool = replace(running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={}, guest_services={})
+    pool = replace(
+        running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={}, memory=None, guest_services={}
+    )
     stopped = replace(
         running,
         vm_id=STOPPED_VM,
@@ -115,6 +144,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_rx_bytes=None,
         net_tx_bytes=None,
         sessions={},
+        memory=None,
     )
     values: dict[str, int | None] = {
         "cpu_usage_usec": 2_500_000,

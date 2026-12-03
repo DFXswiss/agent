@@ -10,6 +10,8 @@
   (`agent_hub.scheduler.waiting`, ADR-075 section 7; at most `WAITING_MAX` workgroups, `truncated: true` when cut);
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
+- `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
+  only (`agent_hub.platform.fleet`);
 - `POST /v1/invites/lookup` (anon): lookup of platform and org invitations (`agent_hub.invites.lookup`).
 
 The request bodies are closed (`extra="forbid"`, strict types): an unknown field or a wrong type is
@@ -38,7 +40,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.notifications.rules import Notification, publish_rows
-from agent_hub.platform import enrollments, invites
+from agent_hub.platform import enrollments, fleet, invites
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.stream.publish import Audience, close_keys, publish
@@ -210,6 +212,14 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
     user = user_of(principal)
     await in_transaction(context, lambda c: invites.revoke(c, user, id, now))
     return {}
+
+
+@router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
+async def get_fleet(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    now = context.clock()
+    user = user_of(principal)
+    online = context.config.device_online_seconds
+    return await in_transaction(context, lambda c: fleet.fleet(c, user, now, online))
 
 
 @router.post("/v1/invites/lookup", auth="anon", right="anon")

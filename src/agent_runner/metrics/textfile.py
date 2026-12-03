@@ -7,13 +7,16 @@ writes it like the infrastructure's textfile scripts: a temp file `.agent_runner
 the collector never reads half a file) in the same directory, the complete body in one write, mode 0644, `rename`.
 
 Labels are IDs or fixed values only (`vm`, `wg`, `session`, `state`, `direction`, the placement counters' `reason` and
-`result`, HOT-32): no names, e-mails or other personal data. A VM
+`result`, HOT-32, the memory series' `kind`, `level` and `window`): no names, e-mails or other personal data. A VM
 without a workgroup (pool) has an empty `wg`. Series of a session exist while it has not ended and for 15 min after
 (`session.RETENTION_S`); a value that was not measured is left out rather than reported as 0.
 
 The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runner_device_vm_slots_total` of the table:
 `_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
 it (decisions/RUN-15.md).
+
+The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
+measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes.
 
 The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
 `agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
@@ -43,6 +46,12 @@ section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_
 `ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45);
 whether the network boundary of the work VMs holds, `agent_runner_workvm_boundary_ok` (1/0, HOT-57).
 
+Memory inside the VMs (08-monitoring.md section 1.1; workgroup VMs `kind="agent"`, work VMs `kind="work"`, only
+those whose memory was read): `agent_runner_vm_guest_memory_{available,total,reserve}_bytes`,
+`agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_pressure_percent{level,window}` (PSI `some`/`full`,
+`10s`/`60s`), `agent_runner_vm_oom_kills_total`, `agent_runner_vm_memory_state{state}` and
+`agent_runner_vm_memory_alarm`, which the alert `agent-runner-vm-memory` watches.
+
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
@@ -68,6 +77,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent_runner.metrics.counters import DEVICE_COUNTERS, SESSION_COUNTERS
+from agent_runner.metrics.memory import STATES as MEMORY_STATES
 from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
 from agent_runner.model.operator import STATES as OPERATOR_STATES
 from agent_runner.model.operator import Summary
@@ -198,6 +208,12 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
         device.vms_broken,
     )
+    if device.threads is not None:
+        single(
+            "agent_runner_process_threads",
+            "Threads of the runner daemon process (alert above 2048; macOS refuses more than 16384).",
+            device.threads,
+        )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
         metric.add(counter.labels, device.counters[counter.key])
@@ -316,7 +332,7 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         "probe_ok": _gauge("agent_runner_vm_probe_ok", "1 when the guest of a VM that should run answered."),
         "state": _gauge("agent_runner_vm_state", "1 for the current state of the VM."),
         "cpu": _gauge("agent_runner_vm_cpu_ratio", "CPU of the VM in cores."),
-        "mem": _gauge("agent_runner_vm_memory_bytes", "Host memory of the VM (VZ and hostagent resident)."),
+        "mem": _gauge("agent_runner_vm_memory_bytes", "Host memory of the VM (VZ and hostagent physical footprint)."),
         "mem_limit": _gauge("agent_runner_vm_memory_limit_bytes", "Memory configured for the VM."),
         "disk": _gauge("agent_runner_vm_disk_used_bytes", "Allocated bytes of the VM disk file."),
         "disk_limit": _gauge("agent_runner_vm_disk_limit_bytes", "Size of the VM disk."),
@@ -394,6 +410,55 @@ def _operator(summary: Summary) -> list[Metric]:
     return [files, sessions, age]
 
 
+MEMORY_KINDS = (("agent", "vms"), ("work", "workvms"))
+
+
+def _vm_memory(snapshot: Snapshot) -> list[Metric]:
+    """Memory inside every workgroup VM (`kind="agent"`) and work VM (`kind="work"`) whose memory was read
+    (08-monitoring.md section 1.1): what is available, the reserve, PSI, OOM kills, swap, the light and the alarm the
+    alert rule `agent-runner-vm-memory` watches."""
+    gauges = {
+        "available": _gauge("agent_runner_vm_guest_memory_available_bytes", "MemAvailable inside the VM."),
+        "total": _gauge("agent_runner_vm_guest_memory_total_bytes", "MemTotal inside the VM."),
+        "reserve": _gauge("agent_runner_vm_guest_memory_reserve_bytes", "RAM the VM always keeps free (placement)."),
+        "swap": _gauge("agent_runner_vm_guest_swap_total_bytes", "Swap set up inside the VM (0: none)."),
+        "pressure": _gauge(
+            "agent_runner_vm_memory_pressure_percent", "Memory pressure inside the VM (PSI, percent of wall time)."
+        ),
+        "oom": Metric(
+            "agent_runner_vm_oom_kills_total", "counter", "Processes the VM's kernel ended for lack of memory."
+        ),
+        "state": _gauge("agent_runner_vm_memory_state", "1 for the current memory light of the VM (ok, tight, full)."),
+        "alarm": _gauge(
+            "agent_runner_vm_memory_alarm", "1 while the VM is below its reserve, under pressure or lost a process."
+        ),
+    }
+    for kind, attribute in MEMORY_KINDS:
+        for entry in getattr(snapshot, attribute):
+            judged = entry.memory
+            if judged is None:
+                continue
+            entity = entry.vm_id if kind == "agent" else entry.workvm_id
+            labels: Labels = (("vm", entity), ("kind", kind))
+            memory = judged.memory
+            gauges["available"].add(labels, memory.available_bytes)
+            gauges["total"].add(labels, memory.total_bytes)
+            gauges["reserve"].add(labels, judged.reserve_bytes)
+            gauges["swap"].add(labels, memory.swap_total_bytes)
+            for level, window, value in (
+                ("some", "10s", memory.psi_some_avg10),
+                ("some", "60s", memory.psi_some_avg60),
+                ("full", "10s", memory.psi_full_avg10),
+                ("full", "60s", memory.psi_full_avg60),
+            ):
+                gauges["pressure"].add((*labels, ("level", level), ("window", window)), value)
+            gauges["oom"].add(labels, memory.oom_kills)
+            for state in MEMORY_STATES:
+                gauges["state"].add((*labels, ("state", state)), state == judged.state)
+            gauges["alarm"].add(labels, bool(judged.alarms))
+    return list(gauges.values())
+
+
 def _unmeasurable(entries: Sequence[tuple[str, float, Need]], wall: float) -> list[Metric]:
     """The subscriptions this device measures that cannot be measured (`quota.need.Watch`)."""
     metric = _gauge(
@@ -421,6 +486,7 @@ def metrics_of(
         *_github(snapshot),
         *_workvm_slots(snapshot),
         *_vms(snapshot),
+        *_vm_memory(snapshot),
         *_sessions(snapshot),
     ]
     if operator is not None:

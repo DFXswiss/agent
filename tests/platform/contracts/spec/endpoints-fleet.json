@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the platform overview of every device and VM for platform admins (03-api.md section 4.11, 08-monitoring.md section 6.2, 06-web.md section 7.6).",
+  "rights": [
+    "platform:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/platform/fleet",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

@@ -28,13 +28,31 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    (refused by the hub, gone, refused by the verification, or not opening - e.g. while the wrap of the organization's
    `cred` epoch has not reached this device), **holds** the operation (`github_not_connected`): it never falls through
    to H's personal account or the operator's;
-6. H's own primary record (`acting.opened`, fetched on demand);
-7. the operator's account (never in a private organization): the newest company record (header time) of the
+6. **signing first** (FIX-03, `_preferred`): for a write of a task's branch (`PREFERRING`: commit, push, rebase,
+   branch, pull request, merge base; not the keeper's round, which names no `repo`) that names a `repo`, when H's
+   primary record does not sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a
+   signing key whose token is that account's), the first
+   record H may act with (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may
+   write the repository (`keyed_writer`, `may_write`: `GET /repos/{repo}` answers and leaves the push to the token as
+   the write types read it, `fork.may_push`, and the account check passes; the cached records first, the owners'
+   lists at the hub only when none qualifies), so a commit of the task is signed and never silently unsigned;
+7. H's own primary record (`acting.opened`, fetched on demand);
+8. the operator's account (never in a private organization): the newest company record (header time) of the
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
-Nothing usable is `github_not_connected` (held). A hub that cannot be reached while a record is needed is
-`upstream_error` (a pre-check is not retried; the session may ask again).
+Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
+to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
+logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - a
+certified platform device is a `cred` reader of H and seals it, ADR-470; judged again
+on logs brought up to the hub's heads when the local copy says no; a refresh that fails or halts leaves the old answer,
+held). On any other device H's connection never arrives, whatever H connects: that is `identity_unavailable` at once
+(`NOT_READER`, not held), naming the causes and their repairs (no member here, no own workgroup access - also for an
+admin, whose inherited read does not count -, ADR-060 admission without own join, a join by an agent that was
+disconnected or replaced since and whose organization the person has not confirmed by name, `org catch-up --trust`,
+ADR-082 section 9.1 as amended). `github.request_connection` answers the same way (`precheck.verified_connection`). A
+hub that cannot be reached while a record is needed is `upstream_error` (a pre-check is not retried; the session may ask
+again).
 
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
@@ -61,15 +79,20 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import acting, identities
+from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
-from agent_runner.github import ops, selection
+from agent_runner.crypto.log.platform import CERTIFIED
+from agent_runner.crypto.log.wraps import cred_readers
+from agent_runner.github import fork, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.reconcile import logs, state, wire
+from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
 
 FORBIDDEN = (
     "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
@@ -80,6 +103,17 @@ FORBIDDEN = (
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
+NOT_READER = (
+    "Your own GitHub connection can never reach this device: the verified membership logs do not make it a reader of"
+    " your credentials, so waiting does not help. The causes and their repair: you are no member of an organization"
+    " this device serves; you have no own access to a workgroup it serves (an admin's inherited read does not count,"
+    " also not your own as an admin: give yourself or ask an admin for explicit access); an admin admitted you"
+    " without your own join (join again with your own invitation); the agent that joined an organization for you was"
+    " replaced or disconnected and you have not confirmed that organization since (confirm it by name with"
+    ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
+    " agents > Organizations to confirm; the catch-up then gives this device your credentials). Until then a company"
+    " account enabled for this workgroup can act (`github.list_identities`)."
+)
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
 
@@ -99,6 +133,8 @@ class Resolved:
     """The record's version (the key of the account check)."""
     account: object = None
     """The GitHub account ID the primary record names (`user_id`; `primary` only)."""
+    keyed: bool = False
+    """The primary record holds a signing key itself (`primary` only, FIX-03)."""
 
     def data(self) -> dict[str, Any]:
         return {
@@ -112,6 +148,12 @@ class Resolved:
 
 CURRENT: ContextVar[Resolved] = ContextVar("github_identity")
 """The identity resolved for the pre-check that is running (`resolved`)."""
+KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
+"""The acting user's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
+KEY_MISSING = (
+    "The GitHub connection of the person who gave this instruction exists, but this device has not received that"
+    " person's credential key yet; the operation waits for it and continues by itself once the key arrives."
+)
 
 
 class Held(Exception):
@@ -124,6 +166,52 @@ def not_connected() -> CheckFailed:
 
 def forbidden() -> CheckFailed:
     return CheckFailed("identity_forbidden", message=FORBIDDEN)
+
+
+def not_reader() -> CheckFailed:
+    return CheckFailed("identity_unavailable", message=NOT_READER)
+
+
+async def waiting_helps(context: Any, user: str) -> bool:
+    """H's connection may still reach this device (`receives`: a `cred` reader of H, or a certified platform device
+    while the platform key can bring H's key), judged again on logs brought up to the hub's heads when the local copy
+    says no (H's join or agent may not have arrived here yet); a refresh that fails or halts keeps the operation
+    waiting as before (module docstring)."""
+    return receives(context, user) or not await _refreshed(context) or receives(context, user)
+
+
+def receives(context: Any, user: str) -> bool:
+    """This device may receive H's `CK`: a `cred` reader of H in the verified logs (`cache.eligible`), or - on a
+    platform device the verified platform log certifies now (ADR-470) - while a platform device the verified platform
+    log certifies now is a `cred` reader of H in the acting organizations: it holds H's current key and seals every new
+    epoch for the platform key (`platformkey.sync`). Nothing else seals for the platform key yet (ADR-470 section 6 b),
+    and a key of H this device received earlier proves nothing about the epoch H's record needs, so without such a
+    reader H's key never arrives here and the person must repair the membership (`NOT_READER`)."""
+    if cache.eligible(context, user):
+        return True
+    book = book_for(context)
+    platform = book.platform_state
+    if book.org_device or not book.certified or platform is None:
+        return False
+    orgs = book.acting_orgs()
+    states = [log.state for org in orgs if (log := book.log(org)) is not None]
+    excluded = {device for org in orgs for device in book.excluded(org)}
+    return any(platform.status(device) == CERTIFIED for device in cred_readers(states, user, excluded))
+
+
+async def _refreshed(context: Any) -> bool:
+    """The desired state and the logs up to the hub's heads (the steps of `quota.subscription`'s refresh)."""
+    sync = runtime(context)
+    if sync is None:  # not enrolled: no hub to ask, the operation keeps waiting
+        return False
+    run = Run(context=context, sync=sync, book=book_for(context))
+    try:
+        await state.fetch_state(run)
+        if run.halted is None:
+            await logs.sync_logs(run)
+    except (HubRefusal, HubTransportError, wire.ResponseInvalid):
+        return False
+    return run.halted is None
 
 
 def operator_org(context: Any) -> str | None:
@@ -227,20 +315,23 @@ async def _default(
 
 
 async def primary(context: Any, operation: Any) -> Resolved | None:
-    """The acting user's own primary record when it opens with a token."""
+    """The acting user's own primary record when it opens with a token. A record this device cannot open for want of
+    the user's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d)."""
     try:
         async with acting.opened(context, operation, "github") as body:
             if not valid_token(body):
                 return None
-            account = body.get("user_id")
-    except (CredentialUnavailable, HubRefusal):
+            account, key = body.get("user_id"), isinstance(body.get("signing_key"), dict)
+    except (CredentialUnavailable, HubRefusal) as unavailable:
+        if isinstance(unavailable, CredentialUnavailable) and unavailable.reason == "key_missing":
+            KEY_ABSENT.set(True)
         return None
     async with store_session(context.pool) as conn:
         record_id = await acting.primary_record_id(conn, operation)
         version = await acting.cached_version(conn, operation, "github")
     if record_id is None or version is None:  # purged in between
         return None
-    return Resolved(record_id, operation.actor_id, USER, True, OWN, operation.actor_id, version, account)
+    return Resolved(record_id, operation.actor_id, USER, True, OWN, operation.actor_id, version, account, key)
 
 
 async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user: str) -> Resolved | None:
@@ -255,6 +346,177 @@ async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user:
             source = await usable_in(context, book, item, user=user, session=request.session)
             return Resolved(item.id, item.owner, item.owner_kind, False, source or OPERATOR, user, item.version)
     return None
+
+
+@dataclass(frozen=True)
+class Keyed:
+    """A record holding a signing key that the acting user may use (`keyed`, FIX-03)."""
+
+    found: Identity
+    source: str | None
+    """Why the acting user may act with it (`usable`, with the workgroup's enablement); None: it only lends its key to
+    commits of its own GitHub account (FIX-02, the owner is checked, not the record's enablement)."""
+    account: int
+    login: str
+
+    def data(self, user: str) -> dict[str, Any]:
+        """The pre-check data that opens the record (`Resolved.data`)."""
+        return Resolved(self.found.id, self.found.owner, self.found.owner_kind, False, "", user).data()
+
+
+def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[str]:
+    """The owners whose records may sign for the acting user (FIX-02): the user, the task's organization and the
+    operator's organization while the user may use their records (`usable`; never in a private organization)."""
+    owners = [user]
+    for owner in dict.fromkeys(item for item in (org_id, operator_org(context)) if item is not None):
+        if usable(context, book, owner, ORG, user=user, org_id=org_id, enabled=True) is not None:
+            owners.append(owner)
+    return owners
+
+
+async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False) -> list[Keyed]:
+    """Every cached record of a `signer_owners` owner that opens with a valid token and login, holds a signing key and
+    is no copy of the operator's token (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
+    list is read at the hub first (`identities.sync_owner`), so a record added at the hub since the cache was filled
+    is found; else only an owner with nothing cached is listed (`identities.known`)."""
+    user = str(operation.actor_id)
+    owners = signer_owners(context, book, user, session.org_id)
+    for owner in owners:
+        if listed:
+            await identities.sync_owner(context, owner)  # a failing list is logged; the cache is looked at all the same
+        else:
+            await identities.known(context, owner)
+    async with store_session(context.pool) as conn:
+        records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
+    out: list[Keyed] = []
+    for found in records:
+        try:
+            async with acting.opened_identity(context, operation, found) as body:
+                named = people.login_of(body)
+                key = isinstance(body.get("signing_key"), dict) and valid_token(body)
+                copy = body.get("source") == "operator"
+        except CredentialUnavailable:
+            continue
+        if named is None or not key or copy:
+            continue
+        source = await usable_in(context, book, found, user=user, session=session)
+        out.append(Keyed(found, source, named[0], named[1]))
+    return out
+
+
+async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, through_fork: bool = False) -> bool:
+    """The token is the record's account at GitHub (`check_account`, asked once per record version) and `GET
+    /repos/{repo}` with it answers and leaves the push to it (`fork.may_push`, as the write types read it). With
+    `through_fork` a write through the identity's fork counts as well, as the write types decide it (`fork.route`,
+    HOT-33: `repo_read_only` when neither is possible). The answers are kept by the client's response cache (HOT-52:
+    asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
+    data = item.data(str(operation.actor_id))
+    try:
+        await check_account(context, operation, data, item.found.version)
+        async with ops.identity_client(context, operation, data) as client:
+            answer = ops.obj((await client.request("GET", f"/repos/{repo}")).data)
+            if not through_fork:
+                return fork.may_push(answer)  # only an explicit `push` false is no
+            await fork.route(client, repo, answer)
+            return True
+    except (CheckFailed, ops.NotConnected, GitHubError):
+        return False
+
+
+async def signs_for(context: Any, operation: Any, item: Keyed, account: object) -> bool:
+    """The keyed record lends its key to commits of GitHub account `account`: it names that account and its token is
+    that account's at GitHub (`check_account`), as `commit.account_signer` requires (FIX-02)."""
+    if item.account != account:
+        return False
+    try:
+        await check_account(context, operation, item.data(str(operation.actor_id)), item.found.version)
+    except CheckFailed:
+        return False
+    return True
+
+
+SCANS: ContextVar[dict[tuple[str, bool], Keyed | None] | None] = ContextVar("github_keyed_writers", default=None)
+"""The writers `keyed_writer` found in the running pre-check, by repository and `through_fork` (`resolved` opens it):
+the resolution's preference and a refusal's next step scan once."""
+
+
+async def keyed_writer(
+    context: Any,
+    operation: Any,
+    session: Any,
+    book: OrgBook,
+    repo: str,
+    *,
+    skip: str | None = None,
+    through_fork: bool = False,
+) -> Keyed | None:
+    """The first record the acting user may act with (`own` or `task_org`; the operator's account only stands in for
+    a person without an own account) that holds a signing key and may write `repo` (`may_write`, with `through_fork`
+    also through its fork); `skip`: a record ID left out. In a pre-check the first answer for `repo` is kept (`SCANS`)
+    and reused whenever it is not the record left out."""
+    key = (repo, through_fork)
+    scans = SCANS.get()
+    if scans is not None and key in scans:
+        kept = scans[key]
+        if kept is None or kept.found.id != skip:
+            return kept
+    found = None
+    for listed in (False, True):  # the cached records first; the owners' lists at the hub only when none qualifies
+        for item in await keyed(context, operation, session, book, listed=listed):
+            acts = item.source in (OWN, TASK_ORG) and item.found.id != skip
+            if acts and await may_write(context, operation, item, repo, through_fork=through_fork):
+                found = item
+                break
+        if found is not None:
+            break
+    if scans is not None and skip is None:
+        scans[key] = found
+    return found
+
+
+async def own_signs(context: Any, operation: Any, session: Any, book: OrgBook, own: Resolved) -> bool:
+    """Commits of the acting user's primary record are signed: the record holds a key, or a cached record of the same
+    GitHub account that the user may use does and its token is that account's (`signs_for`, FIX-02)."""
+    if own.keyed:
+        return True
+    for item in await keyed(context, operation, session, book):
+        if await signs_for(context, operation, item, own.account):
+            return True
+    return False
+
+
+PREFERRING = frozenset(
+    {
+        "github.commit",
+        "github.push",
+        "github.rebase",
+        "github.create_branch",
+        "github.create_pull_request",
+        "github.merge_base",
+    }
+)
+"""The types that write a task's branch or open its pull request: they act with the identity that signs the task's
+commits (`_preferred`). Reads and comments keep the order of ADR-078."""
+
+
+async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | None) -> Resolved | None:
+    """FIX-03: without an explicit choice or default, a write of a task's branch (`PREFERRING`) prefers an identity
+    whose commits are signed and that may write the repository - the primary record when it signs, else such a record
+    of the user or of the task's organization (enabled for the workgroup). Only a record that writes the repository
+    itself is taken, never one that writes through its fork: the task's branch and pull request stay where they are.
+    None: none applies (the order goes on as before)."""
+    repo = request.params.get("repo")
+    if request.operation.type not in PREFERRING or not isinstance(repo, str):
+        return None
+    context, operation, session = request.context, request.operation, request.session
+    if own is not None and await own_signs(context, operation, session, book, own):
+        return None
+    found = await keyed_writer(context, operation, session, book, repo)
+    if found is None:
+        return None
+    item = found.found
+    user = str(operation.actor_id)
+    return Resolved(item.id, item.owner, item.owner_kind, False, str(found.source), user, item.version)
 
 
 async def resolve(request: PrecheckRequest) -> Resolved:
@@ -279,9 +541,14 @@ async def resolve(request: PrecheckRequest) -> Resolved:
                 return found
     except Held:
         raise not_connected() from None
-    found = await primary(context, operation) or await _operator(context, book, request, user)
+    KEY_ABSENT.set(False)
+    own = await primary(context, operation)
+    found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
     if found is None:
-        raise not_connected()
+        # waiting helps only a device that may receive H's credential key; any other never receives H's connection
+        if not await waiting_helps(context, user):
+            raise not_reader()
+        raise CheckFailed("github_not_connected", message=KEY_MISSING) if KEY_ABSENT.get() else not_connected()
     return found
 
 
@@ -327,16 +594,20 @@ def resolved(check: Check) -> Check:
 
     @functools.wraps(check)
     async def run(request: PrecheckRequest) -> PrecheckResult:
+        scans = SCANS.set({})  # one scan for keyed writers per pre-check (FIX-03)
         try:
-            found = await resolve(request)
-        except HubTransportError:
-            raise CheckFailed("upstream_error", message=HUB_FAILED) from None
-        await check_account(request.context, request.operation, found.data(), found.version)
-        token = CURRENT.set(found)
-        try:
-            result = await check(request)
+            try:
+                found = await resolve(request)
+            except HubTransportError:
+                raise CheckFailed("upstream_error", message=HUB_FAILED) from None
+            await check_account(request.context, request.operation, found.data(), found.version)
+            token = CURRENT.set(found)
+            try:
+                result = await check(request)
+            finally:
+                CURRENT.reset(token)
         finally:
-            CURRENT.reset(token)
+            SCANS.reset(scans)
         return PrecheckResult(dedupe=result.dedupe, data={**result.data, **found.data()})
 
     return run
