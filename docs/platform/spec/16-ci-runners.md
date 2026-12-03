@@ -1389,8 +1389,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    from the blobs of the new ID files, once per head. On a base with an ID series, a pull request that cannot be read
    holds the status of every pull request of that base that adds an ID for that poll. A pull request that renames
    migrations next to a duplicate on the base is a repair (ADR-504 §7): `released.txt` of that series is read once per
-   poll and base, and the renames stay `changed` with a repair text until the file lists a release above its seed and
-   the series ends unique and gapless.
+   poll and base. It moves only unreleased files from the duplicate on, with their bytes (an ID file may change only
+   its `-- requires:` lines); a file `released.txt` lists, one before the duplicate or an edited one stays `changed`
+   with the undo text. The other renames stay `changed` with a repair text while the series does not end unique and
+   gapless or the file lists no release above its seed.
 
 Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
 `:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
