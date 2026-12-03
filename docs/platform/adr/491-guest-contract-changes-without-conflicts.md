@@ -92,10 +92,17 @@ that it produces no conflicts."
   what slips through it fails every later pull request's check while it is among develop's newest 30 commits that touch
   the guest's contracts (about a week), and is repaired with one change file that names it. After that window it is
   no longer seen - the price of a bounded check; the history watches the files that develop's tip's guest contracts
-  reference, so a change of a file only older contracts referenced is not seen either. A develop whose guest
-  contracts cannot be read is a finding of every check until it is repaired.
-- A revert on `develop` adds a change file (with no parts, or the parts it restores) instead of deleting one: a change
-  file of the base that was removed fails the check.
+  reference, so a change of a file only older contracts referenced is not seen either.
+- Two pull requests can also cross so that develop's guest contracts cannot be read (one removes a definition the
+  other begins to use). That commit is a finding of every check, and so is every branch that cannot be read either.
+  The pull request that repairs develop is readable against a base that is not: its parts cannot be compared, so the
+  check asks only for a change file, which moves the version and names the commit that broke develop
+  (`--record <NAME> --summary "<one sentence>" --covers <commit>`); after its merge develop's history passes from the
+  broken commit to the repair. Change files that cannot be read arrive only through a merge without the check (every
+  pull request that breaks them fails it), and are repaired the same way, with a change file that names that merge
+  afterwards.
+- A revert on `develop` adds a change file listing exactly the parts it restores (none if it restores none) instead of
+  deleting one: a change file of the base that was removed fails the check.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`
   (the conflict in those two lines is its last), runs `--record <NAME> --summary "<one sentence>"` and turns its gate
   constant into `Change("<NAME>")`; a version gate it kept fails its tests (`VERSION_GATES`).

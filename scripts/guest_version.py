@@ -33,7 +33,11 @@ The check (exit 1 with one line per finding) fails when
 - a file of `contract_changes/` that is on the base was changed or removed: a merged change is never rewritten;
 - the guest version is not above the base's although something changed, or below it;
 - the contracts or versions cannot be compared (a `$ref` to a part that does not exist, a version that is no
-  `<major>.<minor>.<patch>`).
+  `<major>.<minor>.<patch>`);
+- the base's guest contracts cannot be read, the head's can, and no change file was added. Such a base is a develop
+  two pull requests broke (one removed a definition the other began to use): the head repairs it, its parts cannot be
+  compared with the base's, and its change file moves the version and names the commit that broke develop in
+  `covers`, which develop's history reports until then.
 
 `--record NAME` writes `NAME.json` with the changed parts that no other added change file lists (its summary stays
 when `--summary` is left out of a later call, and `--covers` adds to its `covers`). Without git history to compare
@@ -178,20 +182,21 @@ def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     guest's contracts or the change files, each against the one before (module docstring); a commit `covered` names is
     repaired. The watched files are those the guest contracts of develop's tip reference: between two consecutive
     commits of that list they do not change, so each tree is read once (a file only an older commit's contracts
-    referenced is not watched). Develop's tip that cannot be read is a finding of its own."""
+    referenced is not watched). When develop's tip cannot be read, those of the tree `root` name them: a branch that
+    repairs develop; when neither can be read, that is the one finding."""
     tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
     began = git(
         root, "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", f"{LEDGER.as_posix()}/base.json"
     )
     if not began.split():
         return []  # develop keeps the former rule: nothing of its history to check
-    newest = base_tree(root, tip, scratch / "tip")
-    try:
-        referenced = {key.split("#")[0] for key in guest_contracts(newest)}
-    except (LookupError, TypeError, ValueError, RunnerError) as exc:
-        reason = exc.code if isinstance(exc, RunnerError) else f"{type(exc).__name__}: {exc}"
-        return [f"develop {tip[:12]}: its guest contracts cannot be read ({reason}); repair them on develop first"]
-    watched = sorted({*(f"contracts/{name}" for name in WHOLE), *referenced})
+    newest = read_contracts(base_tree(root, tip, scratch / "tip"))
+    if isinstance(newest, str):
+        own = read_contracts(root)
+        if isinstance(own, str):
+            return [f"develop {tip[:12]}: {newest} - this tree cannot be read either: repair develop first"]
+        newest = own
+    watched = sorted({*(f"contracts/{name}" for name in WHOLE), *(key.split("#")[0] for key in newest)})
     span = f"{began.decode().split()[-1]}..{tip}"
     listed = git(root, "rev-list", "--first-parent", f"--max-count={HISTORY}", span, "--", *watched, LEDGER.as_posix())
     commits = listed.decode().split()[::-1]
@@ -285,10 +290,26 @@ def ledger(root: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in directory.iterdir() if path.is_file()}
 
 
-def changed_parts(base_root: Path, head_root: Path) -> list[str]:
-    """The guest contract parts whose canonical JSON differs between the two trees (added and removed ones too)."""
-    old, new = guest_contracts(base_root), guest_contracts(head_root)
+def changed_parts(old: Mapping[str, bytes], new: Mapping[str, bytes]) -> list[str]:
+    """The guest contract parts whose canonical JSON differs between two `guest_contracts` (added and removed ones
+    too)."""
     return sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
+
+
+def unreadable(exc: Exception) -> str:
+    """The finding of a tree whose guest version or contracts cannot be read: a `RunnerError` of `golden.load_source`,
+    or a contract that is no JSON, a `$ref` to a part that does not exist, a version that is no `<n>.<n>.<n>`."""
+    if isinstance(exc, RunnerError):
+        return f"the guest version cannot be read ({exc.code}) from {LEDGER.as_posix()} or __init__.py"
+    return f"the guest contracts or versions cannot be compared: {type(exc).__name__}: {exc}"
+
+
+def read_contracts(root: Path) -> dict[str, bytes] | str:
+    """`guest_contracts(root)`, or the finding why they cannot be read (`unreadable`)."""
+    try:
+        return guest_contracts(root)
+    except (LookupError, TypeError, ValueError, RunnerError) as exc:
+        return unreadable(exc)
 
 
 def read_change(name: str, data: bytes) -> tuple[list[str], list[str], list[str]]:
@@ -326,8 +347,8 @@ def added_changes(base_root: Path, head_root: Path) -> dict[str, bytes]:
 
 def check(base_root: Path, head_root: Path) -> list[str]:
     """The findings of the head against the base (module docstring); empty when it passes."""
-    old, new = ledger(base_root), ledger(head_root)
-    touched = sorted(name for name, data in old.items() if new.get(name) != data)
+    old_files, new_files = ledger(base_root), ledger(head_root)
+    touched = sorted(name for name, data in old_files.items() if new_files.get(name) != data)
     if touched:
         return [
             f"{', '.join(touched)}: a file of {LEDGER.as_posix()} that is on the base is never changed or removed; "
@@ -340,7 +361,7 @@ def check(base_root: Path, head_root: Path) -> list[str]:
     except (OSError, ValueError) as exc:
         return [f"{LEDGER.as_posix()}: {exc}"]
     except RunnerError as exc:
-        return [f"the guest version cannot be read ({exc.code}) from {LEDGER.as_posix()} or __init__.py"]
+        return [unreadable(exc)]
     findings: list[str] = []
     listed: set[str] = set()
     for name, data in sorted(added.items()):
@@ -348,11 +369,25 @@ def check(base_root: Path, head_root: Path) -> list[str]:
         findings.extend(problems)
         listed.update(parts)
     try:
-        changed = changed_parts(base_root, head_root)
         old_number, new_number = numbers(base_version), numbers(head_version)
-    except (LookupError, TypeError, ValueError) as exc:
-        # a contract that is no JSON, a `$ref` to a part that does not exist, a version that is no `<n>.<n>.<n>`
-        return [*findings, f"the guest contracts or versions cannot be compared: {type(exc).__name__}: {exc}"]
+    except ValueError as exc:  # a version that is no `<n>.<n>.<n>`
+        return [*findings, unreadable(exc)]
+    new = read_contracts(head_root)
+    if isinstance(new, str):
+        return [*findings, new]
+    old = read_contracts(base_root)
+    if isinstance(old, str):
+        # the base cannot be read and the head can: the head repairs it, and the parts cannot be compared
+        if not added:
+            findings.append(
+                f"The base's guest contracts cannot be read ({old}) and this tree's can: a repair moves the guest "
+                'version, run `python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers '
+                "<the commit of develop that broke them>`."
+            )
+        changed: list[str] = []
+        listed = set()
+    else:
+        changed = changed_parts(old, new)
     if changed and not added:
         findings.append(
             f"The contracts the guest validates against changed ({', '.join(changed)}) but no change file was added, "
@@ -401,7 +436,11 @@ def record(base_root: Path, head_root: Path, name: str, summary: str | None, rep
             raise ValueError(f"{name}.json has no summary: give --summary")
     kept = [] if earlier is None else read_change(name, earlier)[1]
     covered = {item for data in others.values() for item in read_change("", data)[0]}
-    parts = [key for key in changed_parts(base_root, head_root) if key not in covered]
+    new = read_contracts(head_root)
+    if isinstance(new, str):
+        raise ValueError(f"this tree: {new}")
+    old = read_contracts(base_root)  # a base that cannot be read: this tree repairs it, no parts to compare (`check`)
+    parts = [] if isinstance(old, str) else [key for key in changed_parts(old, new) if key not in covered]
     document = {"summary": summary, "parts": parts}
     if kept or repaired:
         document["covers"] = sorted({*kept, *repaired})
