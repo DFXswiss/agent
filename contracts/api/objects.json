@@ -2443,6 +2443,32 @@
             "waiting_for_device",
             "withdrawing"
           ]
+        },
+        "undelivered": {
+          "type": "object",
+          "description": "present when the prompt is still not delivered 5 minutes after the hub received it (and is not being withdrawn): since when it counts as not delivered and why",
+          "properties": {
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "device_offline",
+                "session_held",
+                "session_working",
+                "session_paused",
+                "session_starting",
+                "not_taken",
+                "session_ending"
+              ]
+            }
+          },
+          "required": [
+            "since",
+            "reason"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
