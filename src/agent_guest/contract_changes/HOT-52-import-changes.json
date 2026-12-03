@@ -1,0 +1,6 @@
+{
+  "summary": "files/import takes changes=true: only the written and deleted files, each checked against the blob the caller expects (HOT-52 stage 4).",
+  "parts": [
+    "contracts/guest/session-files-import.request.json"
+  ]
+}

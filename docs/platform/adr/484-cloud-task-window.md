@@ -5,10 +5,15 @@ merge (the change of [§6 Punkt 7](../KONZEPT.md#k-6-b7) is decided: changed 202
 "Typing into a session's terminal is allowed"); amended 2026-12-02: **the local session of
 [E-47](../KONZEPT.md#e-47) is removed** and this program takes its place (section "The local session is removed");
 [ADR-308](308-local-agent-desktop-launcher.md) is superseded
+Changed 2026-12-03: the text log names every author by the name the web app shows (decision 5), never an agent's
+ID; the first use showed `member 01a23687` above the first prompt, the ID of the paired agent. The agent tool's and
+the web app's readers of names now take a `member.profile` as the own name of the person its `ref` names, as
+ADR-082 defines the self rule (`ref == acting(author)`) and ADR-073 rank 1 now says: an agent with its own identity
+writes its person's name; before, the agent tool filed it under the agent and the web app dropped it.
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. The local session of E-47 (ADR-308) is removed: `window install` ends what of it is left on the computer, and the hub ends its live sessions (migration `0074_local_sessions_removed`).
+- Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. The local session of E-47 (ADR-308) is removed: `window install` ends what of it is left on the computer, and the hub ends its live sessions (migration `0076_local_sessions_removed`).
 
 Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pull request, `adr/README.md`.)
 
@@ -34,7 +39,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    VM with the platform harness, hooks, model gateway, subscriptions, billing, GitHub operations, checkpoints, working
    modes (none on by itself), end and close. The hub cannot tell the task from one created with `task create` (both
    come from the agent tool), and a prompt from the window is the same `prompt` event on the same route as one from
-   the browser: signed by the person, queued by the same queue, and marked `via_agent` by the hub as every prompt of
+   the browser: signed by the person's agent tool on this computer (as itself when the agent has its own identity, else
+   with the person's identity), queued by the same queue, and marked `via_agent` by the hub as every prompt of
    the person's agent tool (see "What this changes"). There is no other path into the session.
 2. **The program.** `window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
    `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once (`--wg`, else the default
@@ -61,7 +67,9 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    the person may read can be opened (the hub's read check, `GET /v1/tasks/{task}`, comes first), also from another
    computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.** `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
-   (waiting up to 10 s per read), prints prompts with their author ("You" or the member's name), Claude's answers,
+   (waiting up to 10 s per read), prints prompts with their author by the name the web app shows (the verified profile names of the org: an agent
+   by the name of its person, for whom it writes; a name an admin gave marked "(provisional)"; a device as `agent.dfx.swiss`; an ID only where no name is known),
+   Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.
    Control characters are removed before printing: a session's output must not act on the person's terminal. Every
@@ -99,8 +107,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 - **The record of a window prompt** ([E-49](../KONZEPT.md#e-49)): the window is the person's agent tool, and the hub
   marks every prompt that comes through the person's agent as `via_agent` (`agent_hub/tasks/service.py`,
   `agent_hub/sessions/prompts.py`): the queue shows it, and the session's sender line says that the hub reports it came
-  through their agent. Author, rights, queue and effect are those of a browser prompt (E-49 allows showing that an
-  action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
+  through their agent. Rights, queue and effect are those of a browser prompt, the author is the person or the
+  person's agent (E-49 allows showing that an action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
   needs a change at the hub, which this decision does not make.
 - **[E-47](../KONZEPT.md#e-47)**'s sentence "Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert"
   holds for §10; for §6 Punkt 7 it is moot since [E-52](../KONZEPT.md#e-52).
@@ -154,7 +162,7 @@ icon on the desktop.
   session are gone. The hub no longer names the starter of a local session to the check of an event (E7): a person's
   `session.output`, `session.tool` or `session.status` is refused (`author_not_writer`), and `POST /v1/events` refuses
   `session.input` as before; the rules of both stay in the log's kind matrix, so the events of ended local sessions
-  stay readable and verifiable in every client. Migration `0074_local_sessions_removed` ends every local session that is
+  stay readable and verifiable in every client. Migration `0076_local_sessions_removed` ends every local session that is
   still live `failed` with the new session failure reason `local_session_removed` (a transition of the hub), fails its
   task with the same reason when that session is its newest main session and nothing else works in it (a prompt then
   starts the task on the platform), and lets `attention.backfill` derive their attention records again. The columns
@@ -178,7 +186,7 @@ icon on the desktop.
 | 6. everything else as for a normal task | the same routes and events as `task create` / `task prompt` | `test_a_prompt_of_the_window_is_the_prompt_of_task_prompt` |
 | 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent`, `test_times_are_the_local_time_of_this_computer`, `test_the_window_names_its_own_install_for_tmux_and_the_directory` |
 | removal: an existing installation ends cleanly | `retire_local_session` | `test_install_ends_what_the_local_session_left`, `test_with_a_real_tmux_install_ends_the_old_local_sessions` |
-| removal: live local sessions end with a reason | migration `0074_local_sessions_removed` | `tests/platform/hub/sessions/test_local_sessions_removed.py` |
+| removal: live local sessions end with a reason | migration `0076_local_sessions_removed` | `tests/platform/hub/sessions/test_local_sessions_removed.py` |
 
 ## Rollout
 Hub first: the migration ends the live local sessions with their reason, and the old routes are gone (an old bridge's
@@ -189,7 +197,8 @@ local-session errors `input_forbidden`, `session_ended` and `session_local`, its
 `local_session_removed`) and the guest (E-52: the hook accepts text typed into the
 pane as a turn without author, `agent_guest/prompts.py`, `delivery.py`, `policy.py`; a new guest contract version) go
 out with the next runner release and the next guest golden; until then an old guest still refuses typed text, which
-breaks nothing.
+breaks nothing. Since 2026-12-03 the web app changes too (its reader of names takes a profile an agent wrote
+for its person): a web deployment.
 
 ## Alternatives considered
 - **Stream the session's terminal into the window** (tmux of the VM attached over a relay): a terminal transfer –

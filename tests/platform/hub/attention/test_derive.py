@@ -271,3 +271,20 @@ def test_a_main_session_waiting_for_model_quota() -> None:
     )
     for category, reason in (derive.QUOTA_CHOICE, derive.QUOTA_WAIT):
         assert reason in derive.CATEGORIES[category][1]
+
+
+def test_an_operation_waiting_for_the_github_quota() -> None:
+    """HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself - "In
+    progress" with the time; a question of the last turn and the model-quota wait come first."""
+    until = datetime(2026, 12, 2, 0, 34, 37, tzinfo=UTC)
+    wait = Attention("working", "github_wait", None, None, until)
+    assert derive.derive(_inputs("working", main_state="working", github_wait_until=until)) == wait
+    assert derive.derive(_inputs("idle", main_state="idle", github_wait_until=until)) == wait
+    model = datetime(2026, 12, 2, 2, 0, tzinfo=UTC)
+    assert derive.derive(_inputs("working", main_state="working", main_wait_until=model, github_wait_until=until)) == (
+        Attention("blocked", "quota_wait", "session", MAIN, model)
+    )
+    assert derive.derive(_inputs("closed", github_wait_until=until)) == Attention("done", "closed")
+    assert derive.derive(_inputs("scheduling", main_id=None, github_wait_until=until)).reason != "github_wait"
+    assert derive.GITHUB_WAIT[1] in derive.CATEGORIES[derive.GITHUB_WAIT[0]][1]
+    assert derive.overview_of(*derive.GITHUB_WAIT) == derive.OVERVIEW_WORKING

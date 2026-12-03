@@ -126,7 +126,7 @@ describe('member screen', () => {
   it('offers no grant when every workgroup is granted, shows refusals and leaves', async () => {
     const { w } = await membersWorld('bob');
     const { ada } = w.others;
-    const { router, app } = mount(w, at('/'), `/o/${w.org}/members`);
+    const { router, app } = mount(w, at('/app'), `/o/${w.org}/members`);
     expect(screen.queryByTestId('members.invite.open')).toBeNull();
     expect(screen.queryByTestId('members.item.grant')).toBeNull();
     fireEvent.click(screen.getByTestId('members.leave'));
@@ -137,7 +137,7 @@ describe('member screen', () => {
     expect(await screen.findByTestId('members.leave-dialog.error')).toHaveAttribute('data-code', 'forbidden');
     w.client.on(`POST /v1/orgs/${w.org}/log`, (body) => w.hub.append(w.me.id, body as never));
     fireEvent.click(screen.getByTestId('members.leave-dialog.confirm'));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app'));
     expect(app.loadMe).toHaveBeenCalled();
     expect(ada).toBeTruthy();
   });

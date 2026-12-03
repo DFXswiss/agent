@@ -35,7 +35,8 @@ PART_A_SHA256 = "df479f1ddc30cc2139b48df49259ecdbd15d2476e4f0e009ddd81a2b32d8a77
 # carry it), the entry waits for the owner's word. Such a number counts for the gapless numbering, must not appear as
 # a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove
 # the number here in the commit that adds its entry.
-PENDING_RULES = frozenset({"E-48"})  # ADR-344, personal harness rules
+# E-48: ADR-344, personal harness rules
+PENDING_RULES = frozenset({"E-48"})
 
 
 def _load_docs_module() -> ModuleType:
