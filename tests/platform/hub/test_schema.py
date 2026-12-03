@@ -30,7 +30,8 @@ R = "real"
 A = "ARRAY"
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
-    "schema_version": [("version", INT), ("name", T), ("checksum", T), ("applied_at", TS)],
+    # `version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)
+    "schema_version": [("version", BI), ("name", T), ("checksum", T), ("applied_at", TS)],
     # 2.1
     "principal": [("id", U), ("kind", T), ("created_at", TS), ("disabled_at", TS)],
     "user_identity": [
