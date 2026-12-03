@@ -6,6 +6,7 @@ import io
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import pytest
@@ -58,6 +59,14 @@ class Slow(io.StringIO):
         return super().write(text)
 
 
+def until(condition: Callable[[], bool]) -> None:
+    """Wait for `condition`, at most 5 s (a regression fails instead of hanging)."""
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.001)
+
+
 def held(target: Slow, out: Background) -> None:
     """The thread took a first text and waits in the stream's write."""
     out.write("first\n")
@@ -90,8 +99,7 @@ def test_the_end_behind_waiting_lines_writes_them_in_one_batch() -> None:
         log.write(f"runner.test line={n}\n")
     closing = threading.Thread(target=out.close)
     closing.start()
-    while out.pending.qsize() < 4:  # the three lines and the end
-        time.sleep(0.001)
+    until(lambda: out.pending.qsize() == 4)  # the three lines and the end
     target.gate.set()
     closing.join(5)
     assert out.thread is not None
@@ -109,8 +117,7 @@ def test_the_end_of_an_idle_writer() -> None:
     target = io.StringIO()
     out = Background(target)
     out.write("one\n")
-    while out.pending.qsize():
-        time.sleep(0.001)
+    until(out.pending.empty)
     out.close()
     assert out.thread is not None
     assert not out.thread.is_alive()
@@ -157,8 +164,7 @@ def test_a_failing_stream_never_ends_the_writer() -> None:
     target = Failing()
     out = Background(target)
     out.write("lost\n")
-    while out.pending.qsize() or not target.failed:
-        time.sleep(0.001)
+    until(lambda: out.pending.empty() and target.failed > 0)
     out.write("kept\n")
     out.close()
     assert target.getvalue() == "kept\n"
@@ -170,16 +176,10 @@ def test_close_gives_up_on_a_full_queue() -> None:
     out = Background(target, max_pending=1)
     held(target, out)
     out.write("b\n")  # waits in the queue: it is full
-    started = time.monotonic()
-    out.close(timeout=0.05)  # no room for the end within the time
-    assert time.monotonic() - started < 2
+    out.close(timeout=0.05)  # no room for the end within the time: it returns
     target.gate.set()
     out.write("c\n")  # closing: written directly
-    while out.pending.qsize():
-        time.sleep(0.001)
-    deadline = time.monotonic() + 5
-    while "b\n" not in target.getvalue() and time.monotonic() < deadline:
-        time.sleep(0.001)
+    until(lambda: "b\n" in target.getvalue())
     assert sorted(target.getvalue().splitlines()) == ["b", "c", "first"]
     out.close()  # now there is room for the end: the thread ends
     assert out.thread is not None

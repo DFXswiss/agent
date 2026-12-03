@@ -246,14 +246,18 @@ class SessionService:
         """The local sessions (of one VM), each read again in a transaction of its own that its change runs in: such a
         transaction locks one session row only. A journal page locks the rows of its sessions in the order of its
         records, so a transaction that locked several of them in another order waited for the page while the page
-        waited for it (the lock-order cycle of 2026-12-03, `model.merge`)."""
+        waited for it (the lock-order cycle of 2026-12-03, `model.merge`). A session that ended, vanished or - for
+        one VM - moved to another VM since the listing is left out."""
         async with self.env.transaction() as conn:
             listed = [session.id for session in await records.listed(conn, vm_id=vm_id)]
         for session_id in listed:
             async with self.env.transaction() as conn:
                 session = await records.get(conn, session_id)
-                if session is not None and session.state not in records.FINAL:
-                    yield conn, session
+                if session is None or session.state in records.FINAL:
+                    continue  # ended or gone meanwhile
+                if vm_id is not None and session.vm_id != vm_id:
+                    continue  # moved to another VM meanwhile (a resume): not this VM's any more
+                yield conn, session
 
     async def vm_unreachable(self, row: VmRow) -> None:
         async for conn, session in self._each(row.id):

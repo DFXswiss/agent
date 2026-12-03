@@ -254,17 +254,21 @@ def test_each_session_in_a_transaction_of_its_own(rig: Rig, monkeypatch: pytest.
     async def body(env: Any) -> None:
         found = await kit(env)
         svc = make_service(found)
-        ids = [await start_one(found, svc, n) for n in range(1, 4)]
+        ids = [await start_one(found, svc, n) for n in range(1, 5)]
         async with env.pool.connection() as conn:
             stale = await records.listed(conn)
+            vm_id = stale[0].vm_id
             await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (ids[1],))
             await conn.execute("DELETE FROM runner.session WHERE id = %s", (ids[2],))
+            await conn.execute("UPDATE runner.session SET vm_id = 'vm-0000beef' WHERE id = %s", (ids[3],))
 
         async def listed(conn: Any, *, vm_id: str | None = None) -> list[Any]:
-            return stale  # read before the two changes
+            return stale  # read before the changes
 
         monkeypatch.setattr(records, "listed", listed)
-        assert [session.id async for _conn, session in svc._each()] == [ids[0]]
+        assert [session.id async for _conn, session in svc._each()] == [ids[0], ids[3]]
+        assert vm_id is not None
+        assert [session.id async for _conn, session in svc._each(vm_id)] == [ids[0]]  # `ids[3]` moved meanwhile
 
     run(rig, body)
 
