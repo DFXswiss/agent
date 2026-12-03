@@ -12,8 +12,9 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   series and nothing is checked.
 - **Check** (`check`): the branch's own changes - merge base to head (`own_changes`) - against the file names of each
   series directory of the base tip, with `migration_numbers.assess` exactly as the status `agent/migrations` does; for
-  ID series with the requirements of the branch's new ID files and the IDs other open pull requests on the same base
-  add (`rivals`, the tie-break of ADR-504 section 1).
+  ID series with the requirements of the branch's new migrations (also of a numbered one it converts) and, when one
+  of them has an ID, the IDs the other open pull requests on the same base add (`rivals`, the tie-break of ADR-504
+  section 1).
 - **Renames in a numbered series** (`Plan.renames`): where a new migration of the branch is `taken`, `duplicate` or
   `gap`, every new well-named migration of the branch in that series is renumbered from the base's free number in its
   own order (version, then name), so a migration that builds on another one still runs after it. Nothing of a numbered
@@ -86,7 +87,7 @@ RENUMBERABLE = frozenset({"taken", "duplicate", "gap"})
 TEXT_MAX = 2 * 1024 * 1024
 NAMED_MAX = 20
 HEADING = "Migration numbers:"
-OTHERS_PAGES = 10
+OTHERS_MAX_PAGES = 10
 """Pages of 100 open pull requests a round reads at most; a base with more fails the round (it is retried)."""
 REQUIRES_LINE = re.compile(rb"^([ \t]*--[ \t]*requires:[ \t]*)(\S+)", re.MULTILINE)
 """A requirement line; only those in a migration's header (its leading comment and empty lines) count, as the loader
@@ -197,7 +198,8 @@ async def rivals(
     """For a branch with new migrations in an ID series: their requirements (one blob each, also of a numbered one the
     keeper converts) and, when one of them has an ID, the IDs the other open pull requests on `base_ref` add (all of
     them, page by page, and their files, through the response cache; an answer that does not fit, or more than
-    `OTHERS_PAGES` pages, fails the round instead of renaming on a partial list); empty otherwise, without a read."""
+    `OTHERS_MAX_PAGES` pages, fails the round instead of renaming on a partial list); empty otherwise, without a
+    read."""
     own = [
         f"{entry.dir}/{name}"
         for entry in series
@@ -211,7 +213,7 @@ async def rivals(
     if not any(_id_name(path) for path in own):
         return Rivals(requires)
     listed = await client.items(
-        f"/repos/{repo}/pulls?state=open&base={quote(base_ref, safe='')}", max_pages=OTHERS_PAGES
+        f"/repos/{repo}/pulls?state=open&base={quote(base_ref, safe='')}", max_pages=OTHERS_MAX_PAGES
     )
     numbers = sorted(
         {

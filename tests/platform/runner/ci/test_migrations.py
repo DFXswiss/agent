@@ -269,8 +269,7 @@ def test_ids_the_lowest_number_keeps_an_id_and_requirements_are_read_once_per_he
             "e" * 40,
             CONTEXT,
             "failure",
-            "not mergeable: runner 0003_numbered.sql is not <id>_<name>.sql (scripts/new_migration.py --convert),"
-            f" use {T1 + 1}",
+            f"not mergeable: runner 0003_numbered.sql is not <id>_<name>.sql (scripts/new_migration.py), use {T1 + 1}",
         ),
     ]
     assert [call for call in reads.calls if call[0] == "blob"] == [("blob", "1" * 40), ("blob", "2" * 40)]

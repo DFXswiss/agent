@@ -380,14 +380,14 @@ def test_a_numbered_or_bad_name_in_an_id_series() -> None:
     )
     assert found.added == (("hub", T3),)
     assert describe(found, (), "develop")[1] == (
-        "not mergeable: runner 0049_late_number.sql is not <id>_<name>.sql (scripts/new_migration.py --convert),"
+        "not mergeable: runner 0049_late_number.sql is not <id>_<name>.sql (scripts/new_migration.py),"
         f" use {T3 + 1} (+1 more)"
     )
     # without any ID anywhere there is no suggestion (only the time of creation makes a first ID), nor beyond 14 digits
     first = assess((RUNNER_IDS,), BASE, [added(RUNNER, "0049_x.sql")])
     assert first.findings == (Finding("runner", "name", "0049_x.sql", None),)
     assert describe(first, (), "develop")[1] == (
-        "not mergeable: runner 0049_x.sql is not <id>_<name>.sql (scripts/new_migration.py --convert)"
+        "not mergeable: runner 0049_x.sql is not <id>_<name>.sql (scripts/new_migration.py)"
     )
     last = assess((RUNNER_IDS,), {"runner": ["99999999999999_last.sql"]}, [added(RUNNER, "0001_x.sql")])
     assert last.findings == (Finding("runner", "name", "0001_x.sql", None),)

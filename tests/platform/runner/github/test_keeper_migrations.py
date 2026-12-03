@@ -553,14 +553,17 @@ def test_rivals_reads_the_requirements_and_the_other_pull_requests() -> None:
         km.rivals(client, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="develop", number=9)
     )
     assert found == km.Rivals({f"db/runner/{T1 + 1}_a.sql": ("0001_a",)}, ((3, (T1 + 1,)),))
-    assert ("/repos/o/r/pulls?state=open&base=develop", km.OTHERS_PAGES) in client.asked  # every page, through items
+    assert (
+        "/repos/o/r/pulls?state=open&base=develop",
+        km.OTHERS_MAX_PAGES,
+    ) in client.asked  # every page, through items
     plan = km.check(ID_SERIES, ORIGIN, head, ID_BASE, found=found, number=9)
     assert plan.renames == ((f"db/runner/{T1 + 1}_a.sql", f"db/runner/{T1 + 2}_a.sql"),)
     # a list that cannot be read fails the round: the keeper never renames on a partial list
     odd: Any = FakeGitHub({"a": text}, {"message": "x"}, {})
     with pytest.raises(GitHubError):
         asyncio.run(km.rivals(odd, "o/r", ID_SERIES, o=ORIGIN, head=head, base=ID_BASE, base_ref="r/1", number=9))
-    assert odd.asked[-1] == ("/repos/o/r/pulls?state=open&base=r%2F1", km.OTHERS_PAGES)  # the base ref is quoted
+    assert odd.asked[-1] == ("/repos/o/r/pulls?state=open&base=r%2F1", km.OTHERS_MAX_PAGES)  # the base ref is quoted
     # only numbered new migrations: their requirements (the keeper converts them), no other pull request
     numbered = {**ORIGIN, "db/runner/0002_n.sql": (MODE, gitobj.blob_sha(text))}
     alone: Any = FakeGitHub({"a": text}, [], {})

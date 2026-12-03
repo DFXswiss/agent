@@ -466,7 +466,7 @@ def _reason(first: Finding, base_ref: str, ids: bool) -> str:
         return f"changes {first.file}, already on {base_ref}"
     if first.code == "name":
         return (
-            f"{first.file} is not <id>_<name>.sql (scripts/new_migration.py --convert)"
+            f"{first.file} is not <id>_<name>.sql (scripts/new_migration.py)"
             if ids
             else f"{first.file} is not NNNN_<name>.sql"
         )
@@ -633,7 +633,8 @@ async def read_requires(
 
 @dataclass
 class Reader:
-    """Assessments of several pull requests with one client: each base's declaration and directories are read once."""
+    """The inputs of the assessments of several pull requests with one client (`inputs`; the caller assesses them with
+    `settle`): each base's declaration and directories are read once."""
 
     client: GitHubClient
     declared: dict[tuple[str, str], tuple[Series, ...]] = field(default_factory=dict)

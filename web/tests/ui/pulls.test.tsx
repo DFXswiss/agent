@@ -375,6 +375,8 @@ describe('row variants', () => {
         { series: 'hub', code: 'requires', file: '20261203130000_y.sql', free: null },
         // a code that has one text keeps it, also with an ID
         { series: 'hub', code: 'gap', file: '0009_z.sql', free: 20261203130003 },
+        // a numbered series keeps its texts for name and duplicate
+        { series: 'hub', code: 'name', file: 'bad.sql', free: 50 },
         // an ID series without a suggestion (no ID exists yet)
         { series: 'hub', code: 'name', file: '0010_y.sql', free: null },
         { series: 'hub', code: 'duplicate', file: '20261203130000_w.sql', free: null },
@@ -398,16 +400,17 @@ describe('row variants', () => {
     const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
     const findings = within(first).getAllByTestId('pulls.migrations.finding');
     expect(findings[0]).toHaveTextContent(
-      'runner: 0066_quota.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py --convert), for example 20261203130001.',
+      'runner: 0066_quota.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one), for example 20261203130001.',
     );
     expect(findings[1]).toHaveTextContent('runner: the ID of 20261203130000_x.sql is not unique');
     expect(findings[1]).toHaveTextContent('for example 20261203130002.');
     expect(findings[2]).toHaveTextContent('hub: 20261203130000_y.sql requires a migration that is missing');
     expect(findings[3]).toHaveTextContent('hub: 0009_z.sql leaves a gap; use 20261203130003.');
-    expect(findings[4]).toHaveTextContent(
-      'hub: 0010_y.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py --convert).',
+    expect(findings[4]).toHaveTextContent('hub: bad.sql is not named NNNN_<name>.sql; use 0050.');
+    expect(findings[5]).toHaveTextContent(
+      'hub: 0010_y.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one).',
     );
-    expect(findings[5]).toHaveTextContent('give it a new ID (scripts/new_migration.py --restamp).');
+    expect(findings[6]).toHaveTextContent('give it a new ID (scripts/new_migration.py --restamp).');
     expect(within(first).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
       '#4 adds runner 20261203130000 as well – the pull request with the lower number keeps the ID',
     );
