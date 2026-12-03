@@ -885,18 +885,18 @@
             "ref": {
               "anyOf": [
                 {
-                  "$ref": "../ops/objects.json#/$defs/ref"
+                  "$ref": "#/$defs/skill_ref"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "null together with repo"
+              "description": "the setting's ref as it came (the rule of settings.skills); null together with repo"
             },
             "manifest": {
               "anyOf": [
                 {
-                  "$ref": "../ops/objects.json#/$defs/rel_path"
+                  "$ref": "#/$defs/skill_manifest_path"
                 },
                 {
                   "type": "null"

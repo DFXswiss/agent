@@ -92,6 +92,12 @@ async def _sleep(_seconds: float) -> None:
 
 @asynccontextmanager
 async def client(hub: Hub) -> AsyncIterator[GitHubClient]:
+    async with client_for(httpx.MockTransport(hub.handle)) as built:
+        yield built
+
+
+@asynccontextmanager
+async def client_for(transport: httpx.MockTransport) -> AsyncIterator[GitHubClient]:
     built = GitHubClient(
         api_url="https://api.github.test",
         web_url="https://github.test",
@@ -99,7 +105,7 @@ async def client(hub: Hub) -> AsyncIterator[GitHubClient]:
         wall=lambda: 0.0,
         sleep=_sleep,
         gate=RateGate(),
-        transport=httpx.MockTransport(hub.handle),
+        transport=transport,
     )
     async with built:
         yield built
@@ -302,6 +308,78 @@ def test_a_load_that_takes_too_long_is_unreachable(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(fetch, "owner_client", slow)
     failure = failed(tmp_path, timeout=0.01)
     assert (failure.code, failure.sha) == ("source_unreachable", None)
+
+
+class SlowHub(Hub):
+    """`Hub` whose every answer takes `delay`, counting the requests running at once."""
+
+    def __init__(self, files: dict[str, bytes], delay: float) -> None:
+        super().__init__(files)
+        self.delay = delay
+        self.blob_paths = {f"{REPO}/git/blobs/{blob_sha(data)}": data for data in self.files.values()}
+        self.running = 0
+        self.most = 0
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            await asyncio.sleep(self.delay if "/git/blobs/" in request.url.path else 0)
+            data = self.blob_paths.get(request.url.path)
+            if data is None:
+                return self.handle(request)
+            self.asked.append(request.url.path)
+            return httpx.Response(200, json={"encoding": "base64", "content": base64.b64encode(data).decode()})
+        finally:
+            self.running -= 1
+
+
+def serve_slow(monkeypatch: pytest.MonkeyPatch, hub: SlowHub) -> None:
+    @asynccontextmanager
+    async def opened(_context: Any, _owner: str) -> AsyncIterator[GitHubClient]:
+        async with client_for(httpx.MockTransport(hub.answer)) as github:
+            yield github
+
+    monkeypatch.setattr(fetch, "owner_client", opened)
+
+
+def largest_set() -> dict[str, bytes]:
+    """`MAX_SKILLS` skills of `MAX_FILES_PER_SKILL` files each."""
+    names = [f"s{index:02d}" for index in range(manifest.MAX_SKILLS)]
+    files = {"skills.json": json.dumps({"version": 1, "skills": names}).encode()}
+    for name in names:
+        files[f"{name}/SKILL.md"] = f"---\nname: {name}\ndescription: d\n---\n".encode()
+        for index in range(manifest.MAX_FILES_PER_SKILL - 1):
+            files[f"{name}/f{index:02d}.md"] = f"{name} {index}\n".encode()
+    return files
+
+
+def test_the_largest_set_is_read_in_parallel_within_one_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 round 11 of #433: 4 096 blobs one after another would outlast every attempt, so a set within the
+    limits failed every start; they are read `BLOB_PARALLEL` at once, and one attempt holds the largest set at about
+    0.5 s per request."""
+    blobs = manifest.MAX_SKILLS * manifest.MAX_FILES_PER_SKILL
+    assert blobs / fetch.BLOB_PARALLEL * 0.5 <= fetch.LOAD_TIMEOUT_S
+    hub = SlowHub(largest_set(), 0.001)
+    serve_slow(monkeypatch, hub)
+    found = load(tmp_path)
+    assert len(found.names) == manifest.MAX_SKILLS
+    assert {len(skill.files) for skill in found.skills} == {manifest.MAX_FILES_PER_SKILL}
+    assert hub.blobs() == blobs + 1  # and the manifest
+    assert hub.most == fetch.BLOB_PARALLEL
+
+
+def test_a_stalled_request_ends_the_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A blob request that does not answer within `REQUEST_TIMEOUT_S` ends the attempt `source_unreachable`, with the
+    pinned commit named, and the other reads are cancelled."""
+    hub = SlowHub(FILES, 5.0)
+    serve_slow(monkeypatch, hub)
+    monkeypatch.setattr(fetch, "REQUEST_TIMEOUT_S", 0.05)
+    failure = failed(tmp_path)
+    assert (failure.code, failure.sha) == ("source_unreachable", SHA)
+    assert hub.running == 0
 
 
 @asynccontextmanager

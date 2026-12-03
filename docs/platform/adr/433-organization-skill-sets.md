@@ -86,8 +86,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      `POST /v1/sessions`. The guest takes that request up to 8 MiB, the largest set next to the largest prompt,
      context and personal rules. A single violation refuses the whole set.
    - **Errors of GitHub.** `404`, `409`, `410`, `422`, `403` (the connection does not reach the repository, the ref or
-     the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape and an
-     attempt over 60 s are `source_unreachable`; `401` is `github_not_connected`. `source_unreachable` is the one
+     the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape, a request
+     over 30 s and an attempt over 300 s are `source_unreachable`. The blobs are read 8 at once, so the largest set the
+     limits allow (4 096 files) fits one attempt at up to about 0.5 s per request; `401` is `github_not_connected`. `source_unreachable` is the one
      passing cause - nothing in the source is wrong - so the start tries again after 5 s and after 20 s more before it
      fails; every other code fails at once, since an admin or the owner must act.
 4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
@@ -196,8 +197,8 @@ skills directory. `settings.workgroup` is written by every writer of a workgroup
 decision for the whole organization. Claude Code plugins would be installed from the session and bring hooks,
 commands and MCP servers. The retry and hold clocks of operations (the transient hold of the operations pipeline, the
 GitHub quota wait `github_wait` of HOT-52) park an operation across turns until a later time; a session start must
-end within its own deadline with a failure reason, so the skills load has its own short clock (`fetch.LOAD_TIMEOUT_S`,
-`RETRY_DELAYS_S`).
+end within its own deadline with a failure reason, so the skills load has its own bounded clock (`fetch.REQUEST_TIMEOUT_S`,
+`LOAD_TIMEOUT_S`, `RETRY_DELAYS_S`).
 
 ## Consequences
 - No existing rule is superseded. Extended: the closed lists of event kinds, session failure reasons, attention

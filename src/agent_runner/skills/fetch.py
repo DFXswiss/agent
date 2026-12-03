@@ -13,19 +13,21 @@
    never changes, and the pin of step 2 already showed that the owner's connection reads it;
 4. else the commit's tree (`GET /repos/{repo}/git/trees/{sha}?recursive=1`; `truncated: true` is `tree_truncated`), the
    manifest's blob, the plan of `manifest.plan` (every limit before a blob is read), every planned blob
-   (`GET /repos/{repo}/git/blobs/{sha}`, its decoded size must be the tree's) and `manifest.check_skill`; the set is
+   (`GET /repos/{repo}/git/blobs/{sha}`, `BLOB_PARALLEL` at once, its decoded size must be the tree's) and
+   `manifest.check_skill`; the set is
    then kept (written to a temporary file and renamed, the least recently used kept sets beyond `CACHE_BYTES` removed;
    keeping is a cache, so a write or trim that fails is a log line through `note`, never a failed start);
 5. a read or kept set passes the guest's own check before it is used (`manifest.fits_guest`).
 
 GitHub's failures: `404`, `409`, `410`, `422` and `403` (the connection does not reach the repository, the ref or the
 manifest does not exist) are `source_not_found`; network errors, `5xx`, rate limits and answers outside their shape
-are `source_unreachable`. Each attempt is bounded by `LOAD_TIMEOUT_S` (`source_unreachable`). `source_unreachable` is
-the one passing failure - nothing in the source is wrong - so the load tries again after each of `RETRY_DELAYS_S`
-(review 1 of #433: a short GitHub outage must not block every start for an admin); every other code, and an outage
-that outlasts the attempts, fails at once. A failure names the commit it was pinned to, when the pin succeeded
-(`Failed.sha`). File work runs outside the event loop's thread
-(`bulkio`, HOT-49). Nothing of a set leaves the device but the session's copy: the hub sees no content.
+are `source_unreachable`. Each request is bounded by `REQUEST_TIMEOUT_S`, so a stalled GitHub ends an attempt soon, and
+each attempt by `LOAD_TIMEOUT_S`, sized for the largest set the limits allow (both `source_unreachable`).
+`source_unreachable` is the one passing failure - nothing in the source is wrong - so the load tries again after each
+of `RETRY_DELAYS_S` (review 1 of #433: a short GitHub outage must not block every start for an admin); every other
+code, and an outage that outlasts the attempts, fails at once. A failure names the commit it was pinned to, when the
+pin succeeded (`Failed.sha`). File work runs outside the event loop's thread (`bulkio`, HOT-49). Nothing of a set
+leaves the device but the session's copy: the hub sees no content.
 """
 
 from __future__ import annotations
@@ -54,7 +56,13 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 DIRECTORY = "skill-sets"
 CACHE_BYTES = 256 * 1024 * 1024
-LOAD_TIMEOUT_S = 60.0
+BLOB_PARALLEL = 8
+"""Blob reads of one load at once (like `github.merge_base.BLOB_PARALLEL`)."""
+REQUEST_TIMEOUT_S = 30.0
+"""One GitHub request of a load; a request that stalls ends the attempt (`source_unreachable`)."""
+LOAD_TIMEOUT_S = 300.0
+"""One attempt: the largest set (`MAX_SKILLS` x `MAX_FILES_PER_SKILL` blobs, `BLOB_PARALLEL` at once) at up to about
+0.5 s per request."""
 Note = Callable[[str], None]
 RETRY_DELAYS_S = (5.0, 20.0)
 """The waits before the second and third attempt after `source_unreachable` (module docstring)."""
@@ -107,9 +115,11 @@ async def owner_client(context: Any, owner_id: str) -> AsyncIterator[GitHubClien
 
 async def _get(github: GitHubClient, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
     try:
-        answer = await github.request("GET", path, params=params)
+        answer = await asyncio.wait_for(github.request("GET", path, params=params), REQUEST_TIMEOUT_S)
     except GitHubError as error:
         raise failure(error) from None
+    except TimeoutError:
+        raise SkillError("source_unreachable") from None
     if not isinstance(answer.data, dict):
         raise SkillError("source_unreachable")
     return answer.data
@@ -172,11 +182,32 @@ async def _take(github: GitHubClient, source: Source, sha: str) -> SkillSet:
     if size > manifest.MAX_MANIFEST_BYTES:
         raise SkillError("size_exceeded")
     dirs = manifest.listed(await blob(github, source, str(entry["sha"]), size))
-    skills = []
-    for planned in manifest.plan(tree, source.manifest, dirs):
-        contents = {path: await blob(github, source, blob_sha, length) for path, blob_sha, length in planned.files}
-        skills.append(manifest.check_skill(planned, contents))
+    plans = manifest.plan(tree, source.manifest, dirs)
+    wanted = [(blob_sha, length) for planned in plans for _path, blob_sha, length in planned.files]
+    found = await _blobs(github, source, wanted)
+    skills, start = [], 0
+    for planned in plans:
+        paths = [path for path, _blob_sha, _length in planned.files]
+        skills.append(manifest.check_skill(planned, dict(zip(paths, found[start : start + len(paths)], strict=True))))
+        start += len(paths)
     return SkillSet(source, sha, tuple(skills))
+
+
+async def _blobs(github: GitHubClient, source: Source, wanted: list[tuple[str, int]]) -> list[bytes]:
+    """The blobs in the order asked, at most `BLOB_PARALLEL` at once; the first failure cancels the others."""
+    limit = asyncio.Semaphore(BLOB_PARALLEL)
+
+    async def one(blob_sha: str, length: int) -> bytes:
+        async with limit:
+            return await blob(github, source, blob_sha, length)
+
+    tasks = [asyncio.ensure_future(one(blob_sha, length)) for blob_sha, length in wanted]
+    try:
+        return list(await asyncio.gather(*tasks))
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def trim(directory: Path, keep_bytes: int) -> int:
