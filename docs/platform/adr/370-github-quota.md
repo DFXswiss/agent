@@ -164,14 +164,14 @@ ended after the reset at 00:34:37 UTC). Three things were missing:
   means.
 - **The overview did not show it.** The runner reports the earliest end of a session's GitHub quota waits to the hub
   (item `session_wait` with `cause: github_quota`, only to a hub with `model_fallback.api` 3; hub migration
-  `0070_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
+  `0071_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
   says "Wartet auf GitHub-Kontingent – weiter um {time}" / "Waiting for GitHub quota – continues at {time}". It counts as
   "In progress": the platform goes on by itself, nobody is asked.
 - **The burst after the reset.** At the reset every held operation checks again at the same moment (reset + 2 s), and
   the keeper starts its rounds at that moment too. A pre-check is not retried, so any GitHub failure of that moment
   (unreachable, a server error) rejected the operation with `upstream_error`. Now a pre-check that failed with
   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`) is held with the reason
-  `github_unavailable` (runner migration `0061_operation_github_wait`) and checked again after 30 s; nobody is asked and
+  `github_unavailable` (runner migration `0063_operation_github_wait`) and checked again after 30 s; nobody is asked and
   no fixed number limits how many wait. The keeper does nothing while any operation waits for GitHub
   (`skipped reason=github_waiting`), so after the reset the steps of persons ask first. A secondary rate limit in the
   burst was already held for the quota (section 4).

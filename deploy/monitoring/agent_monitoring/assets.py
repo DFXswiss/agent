@@ -41,6 +41,7 @@ RULE_UIDS = (
     "agent-runner-workvm-boundary",
     "agent-runner-guest-memory-high",
     "agent-runner-guest-memory-growing",
+    "agent-runner-threads-high",
     "agent-runner-github-quota-low",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

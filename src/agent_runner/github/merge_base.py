@@ -57,7 +57,7 @@ import io
 import os
 import tarfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -520,12 +520,37 @@ async def _contents(
         raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS) from None
 
 
+def line_writer(context: Any) -> Callable[[str], None] | None:
+    """A writer of one line into the daemon's log stream (`context.log`) for a pre-check, which has no session
+    environment (FIX-03, `Progress`); None without one."""
+    stream = getattr(context, "log", None)
+    if stream is None:
+        return None
+
+    def write(text: str) -> None:
+        stream.write(f"{text}\n")
+        stream.flush()
+
+    return write
+
+
 class Progress:
     """Phase lines of one `github.merge_base` in the runner log (`runner.github merge_base_phase ...`): the phase,
-    the milliseconds since the start and a count, so a slow merge shows where its time goes."""
+    the milliseconds since the start and a count, so a slow merge shows where its time goes. A pre-check, which has no
+    session environment, names its operation, its log writer and what it is (`what`; FIX-03: the commit pre-check,
+    `runner.github commit_phase ...`)."""
 
-    def __init__(self, ctx: OperationContext) -> None:
-        self.ctx = ctx
+    def __init__(
+        self,
+        ctx: OperationContext | None = None,
+        *,
+        what: str = "merge_base",
+        operation_id: str = "",
+        log: Callable[[str], None] | None = None,
+    ) -> None:
+        self.log = ctx.env.log if ctx is not None else log
+        self.operation_id = ctx.operation.id if ctx is not None else operation_id
+        self.what = what
         self.started = time.monotonic()
         self.phases: list[str] = []
 
@@ -535,10 +560,11 @@ class Progress:
     def phase(self, name: str, **counts: object) -> None:
         detail = "".join(f" {key}={value}" for key, value in counts.items())
         self.phases.append(f"{name}:{self.elapsed_ms()}")
-        self.ctx.env.log(
-            f"runner.github merge_base_phase operation_id={self.ctx.operation.id} phase={name}"
-            f" elapsed_ms={self.elapsed_ms()}{detail}"
-        )
+        if self.log is not None:
+            self.log(
+                f"runner.github {self.what}_phase operation_id={self.operation_id} phase={name}"
+                f" elapsed_ms={self.elapsed_ms()}{detail}"
+            )
 
 
 async def _upload_hidden(

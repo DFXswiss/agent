@@ -439,7 +439,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib"
             },
             "active": {
               "type": "boolean",

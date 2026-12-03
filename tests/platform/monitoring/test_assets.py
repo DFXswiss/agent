@@ -15,6 +15,7 @@ import pytest
 import yaml
 from agent_monitoring import assets, sample
 
+from agent_runner import threads
 from agent_runner.metrics import textfile
 from agent_runner.model.operator import STATES, Summary
 from agent_runner.quota.need import Need
@@ -174,6 +175,7 @@ SPEC_RULES = {
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
+    "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
     "agent-runner-github-quota-low": "0m",  # HOT-52
 }
 
@@ -338,6 +340,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
+    assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
     assert expr("agent-runner-github-quota-low") == (
         "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
         " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"

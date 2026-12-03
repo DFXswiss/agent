@@ -83,6 +83,9 @@ has no account).
   to − from` (ms) and `runtime_ms ≤ 3 600 000`, `to` at most 300 s after the receive time. Scope: a session of an
   org the device serves (`403 forbidden` otherwise, `404 not_found` for an unknown session). Charged only when the
   pushing device is a platform device. The runner sends it only to a hub whose device state has `billing.api`.
+  From `billing.api` 2 (ADR-477 §7) the item carries the VM's `cpus`, `memory_mib` and `disk_gib` (none for a Mac),
+  the meter runs on every device kind also while no price list is in force, and the hub records every item's reserved
+  capacity in `reservation_counter` for the USD equivalent at market prices; the charge stays as above.
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
   unknown fields). The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
   that name, `own` is free.
@@ -167,6 +170,10 @@ sessions on own access there are never touched.
 - Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until the operator
   adds credit. Own devices with own model access keep working."), price list in force (per Mtok after factor, per VM
   hour), history of credits (the newest 100, with a note when older entries exist), consumption per day and per workgroup. No top-up control.
+  For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
+  price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
+  valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else. The
+  section's "Reload" reads them again; a failed re-read keeps the list shown.
 - Task view: charges per session (tokens, runtime) and total (the sessions are a windowed list `task.charges`, ADR-086
   section 1, newest first, read page by page with "Load more"); a provider-key share without a session is visible in
   the organization's consumption only.

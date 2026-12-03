@@ -6,8 +6,9 @@ sorted by path. A run that needs VMs (a selected spec carries `@needs-vm`) ensur
 an existing instance is used as is; otherwise it is built with `agent-runner image build` under a lock directory
 (`<lock dir>/golden-<sha12>.lock` holding the PID; a lock without a living holder is broken). The cache is a TEST_MODE
 golden (`--test-model-port 9`, the runner in TEST_MODE; same as `tools/wp/golden-cache.sh`): only such a golden honours
-the hook fault switch (E2E-34). The test hooks need the root of the Lima default user, which every golden gives since
-ADR-465 section 6 (a TEST_MODE golden also keeps its own grant, SCN-02, ADR-036). The port is the closed port 9: the
+the hook fault switch (E2E-34) and keeps the root of the Lima default user for the test hooks (SCN-02, ADR-036; the
+image's own rule gives that root only with the runner setting `GUEST_OPERATOR_ROOT=on`, ADR-465 section 6 and its
+addendum; the TEST_MODE grant does not depend on it). The port is the closed port 9: the
 guest reaches the doubles through the tunnel on its loopback (ADR-034).
 
     python -m orchestrator.golden --agent <checkout> --python <agent venv python> --home <scratch> [--lock-dir DIR]

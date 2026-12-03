@@ -45,19 +45,24 @@ with a valid `login` and `user_id` is `identity_unavailable`, and so is a token 
 (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
 each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when a
-signing key of the committer's GitHub account is usable: the committer identity's own, or else (FIX-02,
-`account_signer`) the key of another record of the **same account** the acting user may use - the acting user's
-primary record or a cached own or company record - whose key is registered at that account, so GitHub verifies the
-commit; only without any such key it is `none`. `key` without one is `identity_unavailable`; `none` turns signing off.
-The signer is the record whose key signs. The data keeps author
-and committer as `{name: login, email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing
-choice and the committer identity (`signer`, to open its key at execution); never a token or key.
+(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03):
+with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same
+account** the acting user may use - the acting user's primary record or a cached own or company record - whose key is
+registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
+`identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
+settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
+(`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
+`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
+with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
+fork) - or what a person can do. The
+signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
+<id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
+(`signer`, to open its key at execution); never a token or key.
 
 **Commit of a company account** (ADR-113 section 3): when the author or the committer is a company record (owner an
 organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with a key
 of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
-`identity_forbidden`; without any such key `identity_unavailable`), and the acting
+`identity_forbidden` whatever the workgroup allows; without any such key `identity_unavailable`), and the acting
 user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
 not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
 without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
@@ -67,7 +72,7 @@ follow as above (a named co-author without an own identity stays `identity_unava
 request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
 operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
 `source:"operator"`; only for a person without an own account, never in a private organization) is no company account
-here: its commit follows the rules above as before ADR-113. Any other record of the operator's organization is one.
+here: its commit follows the rules above (signed, FIX-03). Any other record of the operator's organization is one.
 
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
@@ -148,6 +153,17 @@ COMPANY_NO_KEY = (
     "The company account holds no signing key: an admin of the organization connects it again with a signing key."
 )
 OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
+UNSIGNED_POLICY = (
+    'Unsigned commits are not allowed in this workgroup: signing "none" needs the workgroup setting unsigned_commits.'
+)
+USE_SIGNER = (
+    " Next step: commit with github_identity {identity} ({login}), which holds a signing key and may write {repo}."
+)
+KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
+NO_SIGNER = (
+    " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
+    " organization enables a company account with a signing key for this workgroup."
+)
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
     " it, or check the repository out again to drop it."
@@ -481,25 +497,49 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         elif found is None:
             raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
-    signer: dict[str, Any] | None = committer["data"]
-    if not committer["signing"] and params.get("signing") != "none":
+    unsigned = params.get("signing") == "none"
+    allowed = unsigned and request.settings.unsigned_commits
+    signer: dict[str, Any] | None = committer["data"] if committer["signing"] else None
+    if signer is None and not allowed:
         # the committer's own record holds no key: a record of the same account that does signs (FIX-02)
         signer = await account_signer(request, book, resolved, committer["account"])
-    elif not committer["signing"]:
+    if unsigned and not allowed:
+        # FIX-03: an unsigned commit needs the request's `none` and the workgroup's permission; the next step is to
+        # leave `none` out when the committer's commits are signed, else the identity that signs
+        if signer is not None:
+            step = KEEP_SIGNED.format(login=committer["name"])
+        else:
+            step = await _next_step(request, book, committer)
+        raise CheckFailed("identity_forbidden", message=UNSIGNED_POLICY + step)
+    if unsigned:
         signer = None
-    if company and signer is None:  # a company commit is always signed with a key of that account (ADR-113)
-        raise _unavailable(COMPANY_NO_KEY)
-    choice = params.get("signing", "key" if signer is not None else "none")
-    if choice == "key" and signer is None:
-        raise _unavailable(NO_KEY)
+    if signer is None and not unsigned:
+        # FIX-03: never silently unsigned; a company commit is always signed with a key of that account (ADR-113)
+        first = COMPANY_NO_KEY if company else NO_KEY
+        raise _unavailable(first + await _next_step(request, book, committer))
     return {
         "author": {"name": author["name"], "email": author["email"]},
         "committer": {"name": committer["name"], "email": committer["email"]},
         "co_authors": co_authors,
-        "signing": choice,
+        "signing": "none" if signer is None else "key",
         "signer": committer["data"] if signer is None else signer,
         "account": committer["account"],  # the signer's key must belong to it, also at execution (`signing_seed`)
     }
+
+
+async def _next_step(request: PrecheckRequest, book: OrgBook, committer: Mapping[str, Any]) -> str:
+    """The identity to commit with instead (FIX-03): one the acting user may act with that holds a signing key and may
+    write the repository (`identity.keyed_writer`) - one that writes it itself first, else one that writes through
+    its fork (HOT-33, the session names it explicitly) - or what a person can do when there is none."""
+    repo = str(request.params["repo"])
+    context, operation, session = request.context, request.operation, request.session
+    skip = str(committer["data"]["github_identity"])
+    found = await identity.keyed_writer(context, operation, session, book, repo, skip=skip)
+    if found is None:
+        found = await identity.keyed_writer(context, operation, session, book, repo, skip=skip, through_fork=True)
+    if found is None:
+        return NO_SIGNER
+    return USE_SIGNER.format(identity=found.found.id, login=found.login, repo=repo)
 
 
 async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_prep.Prep | None:
@@ -536,9 +576,22 @@ async def _marked(
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
+    """The pre-check (module docstring). FIX-03: its phases are logged as `github.merge_base` logs its own
+    (`merge_base.Progress`: `runner.github commit_phase operation_id= phase=identity|github|export|end
+    elapsed_ms=`), so a commit that stays `received` names where it waited."""
+    log = merge_base.line_writer(request.context)
+    progress = merge_base.Progress(what="commit", operation_id=request.operation.id, log=log)
+    try:
+        return await _check(request, progress)
+    finally:
+        progress.phase("end")
+
+
+async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> PrecheckResult:
     repo, branch = str(request.params["repo"]), str(request.params["branch"])
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
+    progress.phase("identity")
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)
@@ -552,10 +605,12 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
         # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
         # event loop's thread (HOT-52 point 6, `shutil.py rmtree <- github/snapshot.py`)
+        progress.phase("github")
         await bulkio.run(snapshot.sweep, context)
         scratch = await bulkio.run(snapshot.fresh, context, op_id)
         try:
             snap = await _snapshot(request, repo, scratch)
+            progress.phase("export")
             kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
                 found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept))

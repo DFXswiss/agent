@@ -389,6 +389,9 @@ agent-platform task overview [--org <org_id>] [--state working] [--mine] [--sear
 agent-platform task close --task <task_id>
 agent-platform task operations --task <task_id> [--operation <operation_id>]                 # pushes, PRs, results
 agent-platform task charges --task <task_id>                    # its costs per session (tokens, VM runtime), total
+agent-platform task usage --task <task_id>                      # all it consumed: tokens/model, CPU, RAM, runtime, USD equivalent
+agent-platform task overview --order equivalent                 # most expensive first (tokens, value, core_time, memory_peak, runtime)
+agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
 agent-platform session show --session <session_id>
@@ -867,6 +870,29 @@ when it cannot tell. `agents revoke` disconnects an agent for real: the hub refu
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`). What an agent read
 before stays readable for it.
+
+`task usage` is what a task has consumed (ADR-477): `total` over every session (main sessions and subagents) and work
+VM - requests and tokens (`tokens` = input + output + cache read + cache write; thinking beside it), `models` per model
+(`model_id` null: not reported), `charged_micro_usd` (real charges, 0 on a subscription) beside `value_micro_usd` (a
+comparison value with its `value_bases`, never money spent), `runtime_ms` of the sessions, `cpu` (core seconds, mean
+and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never measured - and the breakdown in
+`sessions` and `workvms`; `runtime` adds the work VM and dedicated Mac runtime from their sealed events. `machines`
+lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
+`result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
+`summary` (counts by result, summed waiting and run times, `reserved_core_hours` and `reserved_gib_hours`: a
+reservation, never use; `unmeasured`: the test runs and the work VMs without a measured row - the use inside them is
+not measured). A work VM's wait runs from its request (`requested_at` of its states, before the capacity queue) to
+its creation; a test run was requested `ready_ms` before its start; the run time of a running test run or job grows.
+`equivalent` (in `total` and per session) is the USD equivalent at market prices: `tokens_micro_usd` (the tokens'
+comparison value) plus per resource (`vcpu`, `memory`, `disk`, `mac`) the reserved capacity over the time it was held
+and (`egress`) the GiB the sessions sent in their model requests and their work VMs sent (other traffic of the
+workgroup VMs, dedicated Macs and work VMs without a counter are not measured), each with its `amount_micro_usd`;
+what had no price is in `unpriced_quantity`, named in `unpriced` and left out of `total_micro_usd`. A comparison
+value, never money spent, never the charges. A work VM's runtime ends with its `deleted` or `stopped` state, as in
+the web.
+`market-prices --org` (admins) lists every market price with its source. `task overview --order
+tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first with `consumption` per row
+(`core_time` and `memory_peak` null when never measured, listed last).
 
 Amounts of `billing` and `task charges` are micro-USD. Credit is added by the operator; there is no payment and no
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)

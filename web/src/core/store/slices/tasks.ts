@@ -46,6 +46,9 @@ export interface TaskRow {
   readonly assignee_id?: string | null;
   /** The topic of the task (ADR-107 section 3); null or absent: none. */
   readonly topic_id?: string | null;
+  /** The consumption figures of a row of a list ordered by one of them (ADR-477 section 4); kept when a live frame,
+   * which never carries them, replaces the row. */
+  readonly consumption?: unknown;
   /**
    * The "no PR" mark (contracts/changes/DRAFT-PR.md): from this time on the task list shows "No PR" - ten minutes after
    * the task's first change of a repository without a known pull request, while it has none linked that is open or
@@ -259,10 +262,26 @@ export function staleTask(known: TaskRow | undefined, row: TaskRow): boolean {
   return activity < 0 || (activity === 0 && parseTime(row.state_at) < parseTime(known.state_at));
 }
 
+/** A row without consumption figures keeps those of the stored row (a frame never carries them, ADR-477). */
+function keepFigures(known: TaskRow | undefined, row: TaskRow): TaskRow {
+  return row.consumption === undefined && known?.consumption !== undefined
+    ? { ...row, consumption: known.consumption }
+    : row;
+}
+
+/**
+ * The rows to store: a fresh row (with the stored figures when it carries none); a row older than the stored one only
+ * for its figures - the stored row stays, with the figures of a page ordered by them (a frame overtook the page, but
+ * the page's figures are the hub's order).
+ */
 function withRows(state: TasksState, rows: readonly TaskRow[]): Readonly<Record<string, TaskRow>> {
-  const fresh = rows.filter((row) => !staleTask(state.tasks[row.task_id], row));
-  if (fresh.length === 0) return state.tasks;
-  return { ...state.tasks, ...Object.fromEntries(fresh.map((row) => [row.task_id, row])) };
+  const applied = rows.flatMap((row): TaskRow[] => {
+    const known = state.tasks[row.task_id];
+    if (!staleTask(known, row)) return [keepFigures(known, row)];
+    return row.consumption === undefined ? [] : [{ ...known!, consumption: row.consumption }];
+  });
+  if (applied.length === 0) return state.tasks;
+  return { ...state.tasks, ...Object.fromEntries(applied.map((row) => [row.task_id, row])) };
 }
 
 /** Places a changed task row into every loaded list of its workgroup whose filter it matches (and out of the rest). */
@@ -289,7 +308,11 @@ export function putTasks(store: Store, rows: readonly TaskRow[]): void {
     const tasks = withRows(state, rows);
     if (tasks === state.tasks) return state;
     let lists = state.lists;
-    for (const row of rows) if (tasks[row.task_id] === row) lists = placeInLists(lists, tasks, row);
+    // a row was applied when the stored row changed (it may carry the figures of the row it replaced)
+    for (const row of rows) {
+      const applied = tasks[row.task_id]!;
+      if (applied !== state.tasks[row.task_id]) lists = placeInLists(lists, tasks, applied);
+    }
     return { ...state, tasks, lists };
   });
 }
