@@ -332,7 +332,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
     - **Company GitHub accounts** (owned by an organization, sealed to its devices only) cannot be re-signed by any
       client: no browser and no agent can open them. The devices refuse one whose newest version a revoked agent wrote
       (`agent_runner/credentials/identities._author_key`, unchanged), so `github accounts` lists it with `code`
-      `author_not_writer` and the reconnect into the same record as `next` (`github connect --org --identity`).
+      `author_not_writer` and the reconnect into the same record as `next` (`github connect --org --identity`). The
+      web never offers it to a task, and where it still acts for one (a default, or chosen before) the company screen
+      and the task's GitHub account say "Not verifiable (author_not_writer)" with the admin's reconnect.
     - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record that does not verify
       (no state, no need; one it only cannot load now - the hub, its own keys or a log does not answer - is no verdict: it keeps its reading
       and the hub's need, but what the hub says about its use counts nowhere until it opens): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the

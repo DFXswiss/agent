@@ -658,6 +658,28 @@ describe('the identity of a task', () => {
     expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
   });
 
+  it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
+    const { t, hub } = await taskPage({ github_identity: null });
+    expect(await screen.findByTestId('task.identity.own')).toBeVisible();
+    const [bot, newer] = [await actor('task company bot'), await actor('task company bot 2')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    };
+    t.world.add(bot, newer);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+    act(() => setLog(t.store, t.org, t.world.log!));
+    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
+    expect(await screen.findByTestId('task.identity.unverifiable')).toHaveTextContent(
+      'Not verifiable (author_not_writer)',
+    );
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true');
+  });
+
   it('names company accounts and accounts the browser cannot name', async () => {
     const { t } = await taskPage({ github_identity: COMPANY }, { member: true });
     await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
