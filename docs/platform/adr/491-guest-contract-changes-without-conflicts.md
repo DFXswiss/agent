@@ -60,8 +60,8 @@ that it produces no conflicts."
    finding. The branch enters that merge as its working tree is (a commit built with an index of its own, which no ref
    names; git-ignored files stay out, as they stay out of every commit), so a change file `--record` just wrote counts
    before it is committed. Develop's own history is checked as well: its newest 30 first-parent commits since the
-   change files began that touch the guest's contracts or the change files, each against the one before, whether it
-   is a squash merge or a merge commit. A change that reached develop without its change file - develop moved between
+   change files began that touch the guest's contracts or the change files, each against its own first parent,
+   whether it is a squash merge or a merge commit. A change that reached develop without its change file - develop moved between
    a pull request's last check and its merge - then fails every check while it is in that window, as the former
    digest failed every later tree, until a new change file names the commit (`"covers": [<commit>]`, `--record <NAME>
    --covers <commit>`) and moves the version. Nothing on GitHub runs the platform suite for `develop`, so the checks of
@@ -100,11 +100,13 @@ that it produces no conflicts."
   (`--record <NAME> --summary "<one sentence>" --covers <commit>`); further contract changes of that pull request ride
   on it without their parts being compared. After its merge develop's history passes from the broken commit to the
   repair, also for a branch that began before it: the commits the change files of develop's tip name count as
-  repaired, as for a change that slipped through.
-- Change files that cannot be read (a changed `base.json`, a file whose name `contract_version` refuses) arrive only
-  through a merge without the check: every pull request that breaks them fails it. Their repair changes or removes a
-  file of the base, which the check always refuses, so it too is merged without the check, with a change file that
-  names the breaking merge; a later change file names the repair commit.
+  repaired, as for a change that slipped through. While develop cannot be read, the history watches the files the
+  repair's own contracts reference, so a break in a file the repair stops referencing is not asked to be named; the
+  repair's change file still moves the version.
+- Change files that cannot be read (a `base.json` that is not `{"version": "<major>.<minor>.<patch>"}`, a file whose
+  name `contract_version` refuses) arrive only through a merge without the check: every pull request that breaks them
+  fails it. Their repair changes or removes a file of the base, which the check always refuses, so it too is merged
+  without the check, with a change file that names the breaking merge; a later change file names the repair commit.
 - A revert on `develop` adds a change file listing exactly the parts it restores (none if it restores none) instead of
   deleting one: a change file of the base that was removed fails the check.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`

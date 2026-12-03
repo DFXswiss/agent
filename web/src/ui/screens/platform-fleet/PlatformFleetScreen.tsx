@@ -14,6 +14,7 @@
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
 // the page is visible; values older than 60 s are greyed with their age, counted every second in their own cells.
+import '../../../core/i18n/lazy/vm-memory';
 import { useEffect, useMemo, useState } from 'react';
 import { meOrgs } from '../../../core/account/session';
 import { alarmed } from '../../../core/monitoring/memory';

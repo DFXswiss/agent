@@ -374,7 +374,9 @@ class Delivery:
 
     # -- delivery ---------------------------------------------------------------------------------------------
 
-    def deliver(self, session_id: str, prompt_id: str, text: str) -> bool:
+    def deliver(  # noqa: PLR0911, PLR0912 - one branch and return per outcome of steps 1-4
+        self, session_id: str, prompt_id: str, text: str
+    ) -> bool:
         """Deliver one registered prompt (steps 1-4 of the module text); ``True`` when accepted."""
         if self._used(session_id, prompt_id) is not False:
             return True  # accepted before (the initial prompt, a repeated request) or withdrawn

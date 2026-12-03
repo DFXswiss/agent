@@ -36,6 +36,7 @@ import psycopg
 from agent_hub.attention.derive import (
     BLOCKING_CODES,
     DONE,
+    GITHUB_WAIT,
     OCCASIONS,
     QUESTION_TYPES,
     QUOTA_CHOICE,
@@ -70,8 +71,9 @@ ROW_FIELDS = (
     "updated_at",
     "wait_until",
 )
-QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1]})
-"""The reasons whose rows carry `wait_until` (ADR-081 section 5); every other row leaves the field out."""
+QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1]})
+"""The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52); every other row leaves the
+field out."""
 ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS)
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
@@ -133,7 +135,8 @@ _INPUTS = (
     # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6)
     " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL),"
     # the main session runs on its starter's own computer, which is no device (ADR-308 second revision)
-    " COALESCE(m.local_session, false)"
+    " COALESCE(m.local_session, false),"
+    " s.github_wait_until"
     " FROM hub.task t"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, local_session FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -141,7 +144,11 @@ _INPUTS = (
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
-    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active"
+    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
+    # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
+    # never reports its end, and such a passed time must not hide a later wait of another session)
+    " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
+    " AS github_wait_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -173,11 +180,13 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
     """The inputs of the derivation of a known task."""
     row = cast(
         tuple[Any, ...],
-        connection.execute(_INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES)}).fetchone(),
+        connection.execute(
+            _INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now}
+        ).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
     turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
-    main_local = row[20]
+    main_local, github_wait = row[20:22]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -209,6 +218,9 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         model_consent=bool(consent),
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
         assigned_to=assigned_to,
+        # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
+        # HOT-52 stage 3b), and the operation goes on by itself at that time anyway
+        github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         pulls_open=bool(pulls_open),
         main_local=bool(main_local),
     )

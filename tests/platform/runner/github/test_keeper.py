@@ -24,8 +24,8 @@ from agent_doubles.github.objects import Commit, Signature
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_prep, signing, snapshot, tasks
-from agent_runner.github.client import GitHubError
+from agent_runner.github import keeper, merge_base, merge_prep, ops, pulls, signing, snapshot, tasks
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts.resume import RESUMED
@@ -504,11 +504,13 @@ async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
     (r.guest.work(sid) / "repos" / "octo-org" / "hello" / APP).write_text("x = 2\n")
     committed = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
     assert committed.state == "succeeded", committed.answer
+    assert committed.result is not None
     sha = str(committed.result["commit_sha"])
     assert (await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})).state == "succeeded"
     params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": FORK_SUMMARY}
     made = await r.run(sid, "github.create_pull_request", params)
     assert made.state == "succeeded", made.answer
+    assert made.result is not None
     assert made.result["fork"] == FORK
     await state(r, sid, "idle")
     return sid, Deliverer(r.ok.kit.session_env), keeper.Candidate(sid, REPO, int(made.result["number"]), FORK)
@@ -570,10 +572,10 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
         monkeypatch.setattr(credit, "deferred", lambda *_args: True)
         assert await keeper.keep(deliverer, watched) is None  # told in the first round after the pause
         monkeypatch.undo()
-        monkeypatch.setattr(keeper.merge_base, "_tip", raising_tip)
+        monkeypatch.setattr(merge_base, "_tip", raising_tip)
         assert await keeper.keep(deliverer, watched) is None  # the base cannot be read now: the next round
         monkeypatch.undo()
-        monkeypatch.setattr(keeper.GitHubClient, "low", lambda _self: True)
+        monkeypatch.setattr(GitHubClient, "low", lambda _self: True)
         with pytest.raises(keeper.Skip, match="quota_low"):
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
@@ -582,8 +584,8 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
             head = {"ref": "work", "sha": "a" * 40}
             return {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
 
-        monkeypatch.setattr(keeper.pulls, "read_pull", bad_base)
-        with pytest.raises(type(keeper.ops.invalid())):  # an answer of GitHub that cannot be read
+        monkeypatch.setattr(pulls, "read_pull", bad_base)
+        with pytest.raises(type(ops.invalid())):  # an answer of GitHub that cannot be read
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
         held = repo(github)

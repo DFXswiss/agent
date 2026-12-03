@@ -95,7 +95,9 @@ the session it waits for a later round. Its prompt ID is stable per row (`prompt
 
 **The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
 its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
-steps a person waits for keep the rest. Its requests are counted as `keeper` (`quota.CALLER`); a base tip it already
+steps a person waits for keep the rest; while operations of the pipeline wait for GitHub (its quota, or GitHub that did
+not answer) it does nothing either (`skipped reason=github_waiting`), so after a reset those steps ask first. Its
+requests are counted as `keeper` (`quota.CALLER`); a base tip it already
 acted on and told the session about costs one ref read per round, which GitHub answers with `304` and does not count
 while the ref is unchanged (`quota.ResponseCache`); the contents of a merge come from the base's kept archive when more
 than a few are missing (`merge_base.fill`).
@@ -480,7 +482,8 @@ async def merge_commit(
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
-        body = {"content": base64.b64encode(found.store.read(sha)).decode("ascii"), "encoding": "base64"}
+        content = await bulkio.run(found.store.read, sha)
+        body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
         answer = await client.request("POST", f"/repos/{repo}/git/blobs", body=body)
         if ops.obj(answer.data).get("sha") != sha:
             raise Skip("blob_mismatch")
@@ -924,6 +927,8 @@ async def _client_data(
 async def keep(deliverer: Any, item: Candidate) -> str | None:
     """One candidate (module docstring, "One round"); the outcome acted on, None for nothing new."""
     env: SessionEnv = deliverer.env
+    if _github_waiting(env.context):
+        raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
     async with env.transaction() as conn:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
@@ -1118,6 +1123,14 @@ async def _settled(
     if credit.deferred(env, session):
         return True, None  # never merged over a session that cannot be told: the first round after the pause acts
     return False, None
+
+
+def _github_waiting(context: Any) -> bool:
+    """Operations of the daemon's pipeline wait for GitHub (its quota or an answer, `Pipeline.github_waiting`)."""
+    from agent_runner.operations.pipeline import existing  # noqa: PLC0415 - the pipeline imports this package
+
+    pipeline = existing(context)
+    return pipeline is not None and pipeline.github_waiting()
 
 
 async def _untold_merge(deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull) -> bool:

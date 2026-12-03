@@ -735,10 +735,14 @@
       {
         "hash": "K5NhR6IpLQDne1kkZRKPrQDhAlXGeggAs7wdvi5MeBM",
         "seq": 19
+      },
+      {
+        "hash": "-To6vZYkkNvXOIbs3i5Lo_NL4qQCqkecZOjaVMIEwdA",
+        "seq": 20
       }
     ],
     "log": {
-      "count": 20,
+      "count": 21,
       "name": "agents"
     },
     "projections": [
@@ -3559,6 +3563,193 @@
             "role": "agent"
           },
           {
+            "consented": true,
+            "join_agent": "01a1ee56-5e00-7f4c-bbca-6ca4edecbff6",
+            "joined_seq": 16,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+            "removed_seq": null,
+            "role": "member"
+          },
+          {
+            "consented": true,
+            "joined_seq": 5,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+            "removed_seq": null,
+            "role": "member"
+          },
+          {
+            "consented": true,
+            "gen": 2,
+            "joined_seq": 16,
+            "kind": "agent",
+            "parent": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-7f4c-bbca-6ca4edecbff6",
+            "removed_by_owner": false,
+            "removed_seq": null,
+            "removed_with_user": false,
+            "role": "agent"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 2,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write",
+              "01a1ee56-5e00-7491-bce8-a577fe38314d": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [
+              "01a1ee56-5e00-740b-8803-c7ea5d113b0f"
+            ],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write",
+              "01a1ee56-5e00-7491-bce8-a577fe38314d": "write",
+              "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72": "write",
+              "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3": "write",
+              "01a1ee56-5e00-7f4c-bbca-6ca4edecbff6": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "agent_owed": [
+          {
+            "scope": "wg",
+            "scope_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+            "user": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72"
+          }
+        ],
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "-To6vZYkkNvXOIbs3i5Lo_NL4qQCqkecZOjaVMIEwdA",
+          "seq": 20
+        },
+        "invites": [
+          {
+            "accepted_seq": 16,
+            "invite_id": "8OC_RBiOl7ZjOAnjqWLvWA",
+            "kind": "user",
+            "revoked_seq": null,
+            "seq": 15
+          },
+          {
+            "accepted_seq": 5,
+            "invite_id": "aYveJOc13mwVB0HP8_xJcw",
+            "kind": "user",
+            "revoked_seq": null,
+            "seq": 4
+          },
+          {
+            "accepted_seq": 10,
+            "invite_id": "flzdWnuCCTnO6N82P4Axcg",
+            "kind": "device",
+            "revoked_seq": null,
+            "seq": 9
+          },
+          {
+            "accepted_seq": 3,
+            "invite_id": "hRFILmAH9cc8BoAxyb5goA",
+            "kind": "user",
+            "revoked_seq": null,
+            "seq": 2
+          }
+        ],
+        "members": [
+          {
+            "consented": true,
+            "gen": 2,
+            "joined_seq": 12,
+            "kind": "agent",
+            "parent": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-71ee-aa9b-762968673f87",
+            "removed_by_owner": true,
+            "removed_seq": 17,
+            "removed_with_user": false,
+            "role": "agent"
+          },
+          {
+            "consented": true,
+            "gen": 1,
+            "joined_seq": 6,
+            "kind": "agent",
+            "parent": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-7337-901f-0d813dfeffaf",
+            "removed_by_owner": true,
+            "removed_seq": 11,
+            "removed_with_user": false,
+            "role": "agent"
+          },
+          {
+            "consented": true,
+            "join_agent": "01a1ee56-5e00-7491-bce8-a577fe38314d",
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          },
+          {
+            "consented": true,
+            "joined_seq": 10,
+            "kind": "device",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-740b-8803-c7ea5d113b0f",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "gen": 1,
+            "joined_seq": 0,
+            "kind": "agent",
+            "parent": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-7491-bce8-a577fe38314d",
+            "removed_by_owner": false,
+            "removed_seq": null,
+            "removed_with_user": false,
+            "role": "agent"
+          },
+          {
+            "consented": true,
+            "gen": 1,
+            "joined_seq": 3,
+            "kind": "agent",
+            "parent": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-79e5-9de8-a33cd8e0b918",
+            "removed_by_owner": false,
+            "removed_seq": 13,
+            "removed_with_user": false,
+            "role": "agent"
+          },
+          {
+            "anchor": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
             "consented": true,
             "join_agent": "01a1ee56-5e00-7f4c-bbca-6ca4edecbff6",
             "joined_seq": 16,
@@ -10005,6 +10196,19 @@
           "v": 1
         },
         "sig": "FP_WVZAGd2Fb8LaVM8hfp693A5Tzg9SJ9rLvlZb-aj-bESCHByKCftmXxS7KkJpSjo7mhZA2FTUBgtPxWIBIAg"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "K5NhR6IpLQDne1kkZRKPrQDhAlXGeggAs7wdvi5MeBM",
+          "seq": 20,
+          "subject": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+          "ts": "2026-11-21T12:20:00.000Z",
+          "type": "trust",
+          "v": 1
+        },
+        "sig": "wn797Lj25eMhJQI8CFgs2i4RbKFp4euoOPMiE65zVzqRCYycUiTxUD1kd24JQuI7GQFcJ2Hk7YQpk3W8-j4HCQ"
       }
     ],
     "main": [
