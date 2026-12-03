@@ -622,6 +622,12 @@ async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
         await conn.execute(
             "INSERT INTO runner.operator_origin (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (session_id,)
         )
+        # a session on the pool moved to another entry in place: the access key its next resolution checks is the new
+        # entry's (`model.access.stored_access`; a resolution writes label and key itself)
+        await conn.execute(
+            "UPDATE runner.session SET model_key = %s WHERE id = %s AND model_label = 'operator'",
+            (limits.operator_key(name), session_id),
+        )
 
 
 def delivered(context: Any, session_id: str) -> None:

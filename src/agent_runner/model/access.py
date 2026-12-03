@@ -193,9 +193,9 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
     """`(secret, record version)` of the owner's credential when it opens on this device, `MISSING` when the owner has
     no such record, when the record carries the body of a further subscription (measured only, or shared: never the
     owner's own access) or when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body,
-    the hub or the transport failed while fetching). The version is the cached one before and after opening; when they differ
-    (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway does
-    not hold."""
+    the hub or the transport failed while fetching). The version is the cached one before and after opening; when they
+    differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
+    does not hold."""
     if env.context is None:
         return MISSING
     return await _opened(env, owner, credential_kind)
@@ -600,8 +600,9 @@ async def _remember(env: Any, session_id: str, label: str, key: str | None) -> N
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:
     """`(label, access key)` of the access a resolved session runs on (`model_access` set), None when it is not known.
 
-    Label and key are those the last resolution stored (`_remember`); a binding to the pool names the entry the
-    session is on now (its renewal may have moved it to another one in place). `model_access` alone does not tell the
+    Label and key are those the last resolution stored (`_remember`; a move to another entry of the pool in place by
+    the renewal updates the key, `operator.bind`); a binding to the pool names the entry the session is on now.
+    `model_access` alone does not tell the
     owner's own subscription from the operator's pool (both are `subscription`): for a session resolved before the
     label was stored a binding still names the pool, and a `subscription` without either is unknown."""
     async with store_session(env.context.pool) as conn:

@@ -214,7 +214,8 @@ async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.
     if key.startswith(limits.OPERATOR):
         # the pool with its shared subscriptions read (after a restart it may not have been built yet)
         pool = await operator.refreshed(env.context)
-        other = None if pool is None else pool.choose(exclude=(key[len(limits.OPERATOR) :],), org_id=session.org_id, model=session.model_id)
+        exclude = (key[len(limits.OPERATOR) :],)
+        other = None if pool is None else pool.choose(exclude=exclude, org_id=session.org_id, model=session.model_id)
         if other is not None:
             return None  # step 1: the renewal moves it to another file
     return label, limit

@@ -34,6 +34,7 @@ from .test_operator import token
 MEASURE = {"pool": False, "orgs": []}
 BINDINGS = "SELECT session_id::text, file_name FROM runner.operator_binding"
 LABEL = "SELECT model_label FROM runner.session WHERE id = %s"
+KEY = "SELECT model_key FROM runner.session WHERE id = %s"
 
 
 async def switched(found: FKit) -> list[dict[str, Any]]:
@@ -122,6 +123,36 @@ def test_a_session_on_a_used_up_pool_that_moves_after_a_pause_and_a_restart_repo
             ("operator", "platform", "exhausted", time_text(AT + HOUR))
         ]
         await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
+def test_a_move_within_the_pool_keeps_the_key_of_the_entry_the_session_ran_on_last(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Entry `a` is used up and the renewal moves the running session to `b` in place (no resolution); `b` is used up
+    as well, the session is paused, the daemon restarts and the resume moves it to `platform`: the switch names the
+    release time of `b`, the entry it ran on last."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found, state_="idle")
+        await limits.mark(found.context, Limit(limits.operator_key("a"), EXHAUSTED, AT + HOUR, True, T0))
+        await gateways.refresh(senv, await found.stored(sid))
+        assert found.pool.bindings == {sid: "b"}
+        assert (await found.env.rows(KEY, sid))[0][0] == limits.operator_key("b")
+
+        await limits.mark(found.context, Limit(limits.operator_key("b"), EXHAUSTED, AT + 2 * HOUR, True, T0))
+        await found.state(sid, "suspended")
+        await gateways.refresh_all(senv, set())
+        deliverer = restart(found)
+        found.set_desired(state(entry(1, model_access_pref="auto")))  # the hub lists the session with its preference
+        assert await deliverer.resumer.resume(await found.stored(sid)) == "resumed"
+
+        assert await label(found, sid) == "platform"
+        assert [(d["from_access"], d["to_access"], d["cause"], d["until"]) for d in await switched(found)] == [
+            ("operator", "platform", "exhausted", time_text(AT + 2 * HOUR))
+        ]
 
     run(store_dsn, tmp_path, body, own=False)
 

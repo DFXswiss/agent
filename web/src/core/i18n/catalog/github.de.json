@@ -91,6 +91,6 @@
   "waiting.access.link.authorize_sso": "Für {owner} freigeben",
   "waiting.access.link.new_token": "Token für {owner} erstellen",
   "waiting.access.link.check_access": "Repository bei GitHub öffnen",
-  "source.operator": "Konto des Plattformbetreibers",
+  "source.operator": "Konto von DFX",
   "scopes.none.operator": "Berechtigungen: die des DFX-Kontos."
 }
