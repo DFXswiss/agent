@@ -446,7 +446,8 @@ class Pipeline:
         async with store_session(env.db) as conn:
             current = await workgroup_settings.load(conn, env.storage_key, op.wg_id)
             connected = await identity.available(conn, op, session)
-        needed = op.params.get(TASK_COMMIT_TYPES.get(op.type, ""))
+        field = TASK_COMMIT_TYPES.get(op.type)
+        needed = None if field is None else op.params.get(field)
         commits: set[str] = set()
         if isinstance(needed, str):  # the commit the formal check looks up (a rebase without `expected_sha`: none)
             commits = await results.own_commits(
