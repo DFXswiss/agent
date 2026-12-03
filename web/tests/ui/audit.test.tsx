@@ -179,10 +179,11 @@ describe('audit view', () => {
     });
     mountScreen(w);
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(3);
-    // a row of an older runner without the job, or with a malformed one, offers nothing
+    // the button is a lazy chunk; a row of an older runner without the job, or with a malformed one, offers nothing
+    const open = await within(row(3)).findByTestId('job.memory.open');
     expect(within(row(2)).queryByTestId('job.memory.open')).toBeNull();
     expect(within(row(1)).queryByTestId('job.memory.open')).toBeNull();
-    fireEvent.click(within(row(3)).getByTestId('job.memory.open'));
+    fireEvent.click(open);
     await waitFor(() => expect(within(row(3)).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
     expect(w.client.of('GET /v1/monitoring/job')[0]!.target).toBe('/v1/monitoring/job?id=j-0123456789ab');
   });

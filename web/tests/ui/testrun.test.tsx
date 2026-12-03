@@ -443,10 +443,21 @@ describe('memory timeline of a test run', () => {
   it('is offered for an ended run only and read when it is opened', async () => {
     const w = await logWorld();
     w.t.client.on('GET /v1/monitoring/job', () => timeline());
+    mountItem(w, testItem, 'test.run', testRun());
+    // the button is a lazy chunk (06-web.md section 12.2)
+    const open = await screen.findByTestId('job.memory.open');
+    cleanup();
+    // with the chunk loaded: a running run offers none
     mountItem(w, testItem, 'test.run', testRun({ state: 'running', exit_code: null }));
     expect(screen.queryByTestId('job.memory.open')).toBeNull();
     cleanup();
     mountItem(w, testItem, 'test.run', testRun());
+    expect(screen.getByTestId('job.memory.open')).toHaveTextContent('Memory timeline');
+    expect(open).not.toBeInTheDocument();
+    await openTimeline(w);
+  });
+
+  async function openTimeline(w: LogWorld) {
     const open = screen.getByTestId('job.memory.open');
     expect(open).toHaveTextContent('Memory timeline');
     expect(open).toHaveAttribute('aria-expanded', 'false');
@@ -502,13 +513,13 @@ describe('memory timeline of a test run', () => {
     fireEvent.click(open);
     expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready');
     expect(w.t.client.of('GET /v1/monitoring/job')).toHaveLength(1);
-  });
+  }
 
   it('marks a run killed by the OOM killer and finds the peak in the points', async () => {
     const w = await logWorld();
     w.t.client.on('GET /v1/monitoring/job', () => timeline({ oom_killed: true, oom_kills: 1, peak_bytes: null }));
     mountItem(w, testItem, 'test.run', testRun(), true, 'de');
-    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
     // #385's words for the same kernel event (`vm-memory.alarm.oom`)
     expect(await screen.findByTestId('job.memory.oom')).toHaveTextContent('Prozess wegen Speichermangel beendet');
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('Spitze 3,0 GiB');
@@ -521,7 +532,7 @@ describe('memory timeline of a test run', () => {
       timeline({ peak_bytes: null, oom_kills: null, oom_killed: null, samples: [] }),
     );
     mountItem(w, testItem, 'test.run', testRun());
-    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
     expect(await screen.findByTestId('job.memory.peak')).toHaveTextContent('peak –');
     expect(screen.queryByTestId('job.memory.oom')).toBeNull();
     expect(screen.getAllByTestId('monitoring.chart.empty')).toHaveLength(3);
@@ -543,7 +554,7 @@ describe('memory timeline of a test run', () => {
       }),
     );
     mountItem(w, testItem, 'test.run', testRun());
-    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
     expect(await screen.findByTestId('job.cpu.peak')).toHaveTextContent('peak 1.50 cores');
     const cpu = document.querySelector<HTMLElement>('[data-chart="job-cpu"]')!;
     expect(await within(cpu).findByTestId('uplot')).toHaveTextContent('CPU of the run: Cores used');
@@ -561,7 +572,7 @@ describe('memory timeline of a test run', () => {
       throw new HubError('not_found', 404);
     });
     mountItem(w, testItem, 'test.run', testRun({ state: 'passed', exit_code: 0 }));
-    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
     expect(await screen.findByTestId('job.memory.none')).toHaveTextContent('No memory timeline for this run (yet');
     // the timeline reaches the hub a few seconds after the end: "look again" and reopening read it again
     let answers = 0;
@@ -573,8 +584,8 @@ describe('memory timeline of a test run', () => {
     fireEvent.click(screen.getByTestId('job.memory.retry'));
     await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
     expect(answers).toBe(1);
-    fireEvent.click(screen.getByTestId('job.memory.open'));
-    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
     await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
     expect(answers).toBe(2);
     cleanup();
@@ -582,7 +593,7 @@ describe('memory timeline of a test run', () => {
       throw new HubError('unavailable', 503);
     });
     mountItem(w, testItem, 'test.run', testRun({ run_id: 'tr-00000000000f' }));
-    fireEvent.click(screen.getByTestId('job.memory.open'));
+    fireEvent.click(await screen.findByTestId('job.memory.open'));
     const failed = await screen.findByTestId('job.memory.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     // the monitoring charts' text with the timeline's title and the code

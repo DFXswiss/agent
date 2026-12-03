@@ -2,6 +2,7 @@
 // slice (pages with the time filter, verification) against a scripted signed client.
 import { describe, expect, it } from 'vitest';
 import { NO_FILTERS } from '../../../src/core/monitoring/audit';
+import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
 import { CHARTS, seriesKey, seriesWindow, rangeOf } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
@@ -19,9 +20,7 @@ import {
 import {
   dropSeries,
   frames,
-  jobEntry,
   linkSessions,
-  loadJob,
   loadOverview,
   loadSeries,
   orgMonitoring,

@@ -6,12 +6,13 @@
 // reload still does not list (the hub samples more than the overview shows, e.g. a deleted VM) is not asked for again.
 // A read keeps the samples the previous overview knew (`carryOver`); only the newest of overlapping reads is applied.
 // `session` frames update the VM link. The memory timeline of an ended job (a test run's or a work VM job's) is read
-// only when the user opens it (`loadJob`).
+// into `jobs` only when the user opens it (`loadJob` of `core/monitoring/job.ts`, which loads with the timeline panel,
+// not with the first load of the app: 06-web.md section 12.2).
 import type { TasksContext } from '../../tasks/pull';
 import { sendErrorCode } from '../../tasks/send';
 import { isRecord } from '../../registry';
 import { HubError } from '../../net/signedFetch';
-import { jobTarget, type JobTimeline, parseJobTimeline } from '../../monitoring/job';
+import type { JobTimeline } from '../../monitoring/job';
 import { applySamples, carryOver, frameSamples, lists, type Overview, parseOverview } from '../../monitoring/overview';
 import {
   type ChartData,
@@ -166,34 +167,6 @@ export function dropSeries(store: Store, keys: Iterable<string>): void {
     const kept = Object.entries(state.series).filter(([key]) => !gone.has(key));
     return kept.length === Object.keys(state.series).length ? state : { ...state, series: Object.fromEntries(kept) };
   });
-}
-
-const NO_JOB: JobEntry = { status: 'loading', code: null, timeline: null };
-
-/** The memory timeline entry of job `id` (loading before the first read). */
-export const jobEntry = (state: MonitoringState, id: string): JobEntry => state.jobs[id] ?? NO_JOB;
-
-/**
- * Reads the memory timeline of job `id` (`GET /v1/monitoring/job`) into the slice: a loaded timeline is not read again
- * (the job has ended), a missing one and a failed read are read again on the next call - the runner hands a timeline
- * to the hub a few seconds after the job's end, so "none yet" right after the end is no final answer.
- */
-export async function loadJob(context: MonitoringContext, id: string): Promise<void> {
-  const { store } = context;
-  const generation = store.generation;
-  const put = (entry: JobEntry) =>
-    store.update('monitoring', (state) => ({ ...state, jobs: { ...state.jobs, [id]: entry } }));
-  const previous = store.getState().monitoring.jobs[id];
-  if (previous?.status === 'ready' || previous?.status === 'loading') return;
-  put(NO_JOB);
-  try {
-    const timeline = parseJobTimeline(await context.client.request('GET', jobTarget(id)));
-    if (store.generation === generation) put({ status: 'ready', code: null, timeline });
-  } catch (error) {
-    if (store.generation !== generation) return;
-    const missing = error instanceof HubError && error.code === 'not_found';
-    put({ status: missing ? 'missing' : 'error', code: missing ? null : sendErrorCode(error), timeline: null });
-  }
 }
 
 export interface ChartView {

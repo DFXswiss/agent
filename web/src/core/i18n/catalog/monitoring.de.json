@@ -82,18 +82,5 @@
   "tree.more": "{count} weitere Zeilen – anzeigen",
   "tree.above": "{count} Zeilen darüber – anzeigen",
   "tree.top": "Zurück zum Anfang",
-  "chart.table.cut": "Angezeigt werden die neuesten {shown} von {total} Punkten.",
-  "cpu-state": "CPU: {level}",
-  "cpu-state.tight": "knapp",
-  "cpu-state.full": "voll",
-  "chart.busy": "CPU-Auslastung",
-  "chart.wait": "CPU-Druck",
-  "chart.load": "Last",
-  "metric.cpu_busy_ratio": "Ausgelastet",
-  "metric.cpu_job_busy_ratio": "Ausgelastet vom Job-Limit (vCPUs − 1)",
-  "metric.cpu_psi_some_avg10": "Wartend (10 s)",
-  "metric.cpu_psi_some_total_usec": "Wartend",
-  "metric.load1": "Last (1 min)",
-  "chart.inside": "Arbeitsspeicher in der VM",
-  "metric.guest_mem_total_bytes": "Gesamt"
+  "chart.table.cut": "Angezeigt werden die neuesten {shown} von {total} Punkten."
 }

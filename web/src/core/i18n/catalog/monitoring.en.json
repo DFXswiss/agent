@@ -82,18 +82,5 @@
   "tree.more": "{count} more rows – show",
   "tree.above": "{count} rows above – show",
   "tree.top": "Back to the top",
-  "chart.table.cut": "Showing the newest {shown} of {total} points.",
-  "cpu-state": "CPU: {level}",
-  "cpu-state.tight": "tight",
-  "cpu-state.full": "full",
-  "chart.busy": "CPU busy",
-  "chart.wait": "CPU pressure",
-  "chart.load": "Load",
-  "metric.cpu_busy_ratio": "Busy",
-  "metric.cpu_job_busy_ratio": "Busy of the job limit (vCPUs − 1)",
-  "metric.cpu_psi_some_avg10": "Waiting (10 s)",
-  "metric.cpu_psi_some_total_usec": "Waiting",
-  "metric.load1": "Load (1 min)",
-  "chart.inside": "Memory in the VM",
-  "metric.guest_mem_total_bytes": "Total"
+  "chart.table.cut": "Showing the newest {shown} of {total} points."
 }

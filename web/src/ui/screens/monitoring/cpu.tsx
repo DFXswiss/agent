@@ -8,6 +8,7 @@ import { cpuHealth, type CpuState, type Sampled } from '../../../core/monitoring
 import { useI18n } from '../../i18n';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
+import '../../../core/i18n/lazy/cpu-health';
 import '../../../core/i18n/lazy/vm-memory';
 
 const COLORS: Readonly<Record<CpuState, string>> = {
@@ -19,8 +20,8 @@ const COLORS: Readonly<Record<CpuState, string>> = {
 /** The level's words: `ok` in #385's words of its light, `tight` and `full` in the CPU's own (#385's say "Memory"). */
 const LEVEL: Readonly<Record<CpuState, string>> = {
   ok: 'vm-memory.state.ok',
-  tight: 'monitoring.cpu-state.tight',
-  full: 'monitoring.cpu-state.full',
+  tight: 'cpu-health.state.tight',
+  full: 'cpu-health.state.full',
 };
 
 /** The badge of the CPU state ("CPU: tight"); nothing without a state. */
@@ -33,7 +34,7 @@ export function CpuStateBadge(props: { readonly state: CpuState | null; readonly
       data-testid={`${props.prefix}.cpu-state`}
       data-level={props.state}
     >
-      {t('monitoring.cpu-state', { level: t(LEVEL[props.state]) })}
+      {t('cpu-health.state', { level: t(LEVEL[props.state]) })}
     </span>
   );
 }
@@ -50,26 +51,26 @@ export function CpuValues(props: { readonly item: Sampled; readonly prefix: stri
   if (health === null) return null;
   if (health.probe === 'unavailable')
     return (
-      <Metric label={t('monitoring.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-health`}>
+      <Metric label={t('cpu-health.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-health`}>
         {t('vm-memory.pressure.none')}
       </Metric>
     );
   return (
     <>
       {props.busy && (
-        <Metric label={t('monitoring.metric.cpu_busy_ratio')} testId={`${props.prefix}.cpu-health`}>
+        <Metric label={t('cpu-health.metric.cpu_busy_ratio')} testId={`${props.prefix}.cpu-health`}>
           {orNone(health.busy, units.percent)}
         </Metric>
       )}
       {health.jobBusy !== null && (
-        <Metric label={t('monitoring.metric.cpu_job_busy_ratio')} testId={`${props.prefix}.job-busy`}>
+        <Metric label={t('cpu-health.metric.cpu_job_busy_ratio')} testId={`${props.prefix}.job-busy`}>
           {units.percent(health.jobBusy)}
         </Metric>
       )}
-      <Metric label={t('monitoring.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-wait`}>
+      <Metric label={t('cpu-health.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-wait`}>
         {orNone(health.psiSome, units.psi)}
       </Metric>
-      <Metric label={t('monitoring.metric.load1')} testId={`${props.prefix}.load`}>
+      <Metric label={t('cpu-health.metric.load1')} testId={`${props.prefix}.load`}>
         {orNone(health.load1, units.load)}
       </Metric>
     </>

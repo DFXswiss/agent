@@ -10,8 +10,13 @@
 // missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either. The VM's memory pressure (PSI
 // `some`/`full` avg10, percent 0…100 like the kernel reports it) of every point has its own chart
 // (`jobPressureChartData`).
+//
+// The module loads with the timeline panel (`ui/screens/monitoring/JobMemoryPanel.tsx`), not with the first load of the
+// app (06-web.md section 12.2): `loadJob` reads a timeline into the slice `monitoring` (`jobs`) when the user opens it.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import type { JobEntry, MonitoringContext, MonitoringState } from '../store/slices/monitoring';
+import { sendErrorCode } from '../tasks/send';
 import type { ChartData } from './series';
 
 /**
@@ -86,6 +91,34 @@ export function parseJobTimeline(body: unknown): JobTimeline {
     oom_killed: body.oom_killed,
     samples: body.samples.filter(isJobSample),
   };
+}
+
+const NO_JOB: JobEntry = { status: 'loading', code: null, timeline: null };
+
+/** The memory timeline entry of job `id` (loading before the first read). */
+export const jobEntry = (state: MonitoringState, id: string): JobEntry => state.jobs[id] ?? NO_JOB;
+
+/**
+ * Reads the memory timeline of job `id` (`GET /v1/monitoring/job`) into the slice: a loaded timeline is not read again
+ * (the job has ended), a missing one and a failed read are read again on the next call - the runner hands a timeline
+ * to the hub a few seconds after the job's end, so "none yet" right after the end is no final answer.
+ */
+export async function loadJob(context: MonitoringContext, id: string): Promise<void> {
+  const { store } = context;
+  const generation = store.generation;
+  const put = (entry: JobEntry) =>
+    store.update('monitoring', (state) => ({ ...state, jobs: { ...state.jobs, [id]: entry } }));
+  const previous = store.getState().monitoring.jobs[id];
+  if (previous?.status === 'ready' || previous?.status === 'loading') return;
+  put(NO_JOB);
+  try {
+    const timeline = parseJobTimeline(await context.client.request('GET', jobTarget(id)));
+    if (store.generation === generation) put({ status: 'ready', code: null, timeline });
+  } catch (error) {
+    if (store.generation !== generation) return;
+    const missing = error instanceof HubError && error.code === 'not_found';
+    put({ status: missing ? 'missing' : 'error', code: missing ? null : sendErrorCode(error), timeline: null });
+  }
 }
 
 /** The peak of the job's bytes: the hub's `peak_bytes`, else the largest measured point, null without any. */

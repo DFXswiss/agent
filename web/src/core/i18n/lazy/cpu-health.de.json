@@ -1,0 +1,14 @@
+{
+  "state": "CPU: {level}",
+  "state.tight": "knapp",
+  "state.full": "voll",
+  "chart.busy": "CPU-Auslastung",
+  "chart.wait": "CPU-Druck",
+  "chart.load": "Last",
+  "chart.inside": "Arbeitsspeicher in der VM",
+  "metric.cpu_busy_ratio": "Ausgelastet",
+  "metric.cpu_job_busy_ratio": "Ausgelastet vom Job-Limit (vCPUs − 1)",
+  "metric.cpu_psi_some_avg10": "Wartend (10 s)",
+  "metric.load1": "Last (1 min)",
+  "metric.guest_mem_total_bytes": "Gesamt"
+}

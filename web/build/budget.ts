@@ -12,10 +12,12 @@ import { parseAttributes } from './sri.ts';
  * agent rules every client verifies at sign-in) and to 221 KiB by KOR-48 (the error texts and the navigation entry of the
  * pull-request view) and to 224 KiB by KOR-56 (the support rules every client verifies and the support parts of the
  * background jobs) and to 225 KiB by KOR-74 (the settings entry "Mailboxes" and the mailbox fields of the credential
- * reader; the section's view, core module and texts load on demand); the texts of the orchestrator dialog (KOR-57) stay within it, well below the 300 KiB ceiling of
+ * reader; the section's view, core module and texts load on demand) and to 226 KiB by #384 (the CPU health fields and
+ * CPU state of the monitoring overview's samples and live frames; their texts and the job timeline load on demand); the
+ * texts of the orchestrator dialog (KOR-57) stay within it, well below the 300 KiB ceiling of
  * section 12.2, so every package sees growth of the first load in its own gates. Raise it only with a reason there.
  */
-export const INITIAL_JS_BUDGET = 225 * 1024;
+export const INITIAL_JS_BUDGET = 226 * 1024;
 
 const TAG_RE = /<(script|link)\b([^>]*)>/gi;
 // `import … from "x"`, `import "x"` and `export … from "x"` (also right after a comment) – never `import("x")`
