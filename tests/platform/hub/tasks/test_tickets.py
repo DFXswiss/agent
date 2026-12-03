@@ -10,6 +10,7 @@ import time
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.errors import CryptoError
@@ -25,6 +26,8 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 INITIAL = {"urgency": "normal", "assignee_id": None, "topic_id": None}
+WAIT_S = 120
+"""The bound of a wait for the other threads of a test (generous: a loaded machine is slow, never a reason to fail)."""
 
 
 def _meta(desk: Desk, actor: Actor, task: str, wg: str | None = None) -> Json:
@@ -345,24 +348,32 @@ def test_the_bound_holds_for_concurrent_links(desk: Desk, monkeypatch: pytest.Mo
         except HubError as error:
             results[source] = error.code
 
-    def waiting(connection: Any) -> int:
-        found = connection.execute(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+    def blocked(watcher: Any, holder_pid: int) -> int:
+        """The backends of this database blocked by a lock (PostgreSQL's own view, not a timing guess): the first
+        create waits for the holder, the second one for the holder or for the first one in the queue of the row."""
+        found = watcher.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> %s"
+            " AND cardinality(pg_blocking_pids(pid)) > 0",
+            (holder_pid,),
         ).fetchone()
         return int(found[0])
 
-    workers = [threading.Thread(target=link, args=(source,)) for source in (one, two)]
-    with desk.hub.pool.connection() as holder, desk.hub.pool.connection() as watcher:
+    workers = [threading.Thread(target=link, args=(source,), daemon=True) for source in (one, two)]
+    # the holder and the watcher have connections of their own: the hub's pool is left whole to the two creates
+    options = desk.hub.pool.kwargs
+    with psycopg.connect(**options) as holder, psycopg.connect(**{**options, "autocommit": True}) as watcher:
         with holder.transaction():
             holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (full,))
             for worker in workers:
                 worker.start()
-            deadline = time.monotonic() + 20
-            while waiting(watcher) < 2 and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert waiting(watcher) == 2
+            # a bounded poll of the lock table, with a generous bound for a loaded machine
+            deadline = time.monotonic() + WAIT_S
+            while blocked(watcher, holder.info.backend_pid) < 2 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert blocked(watcher, holder.info.backend_pid) == 2, "both creates wait for the task's row lock"
         for worker in workers:
-            worker.join(timeout=20)
+            worker.join(timeout=WAIT_S)
+    assert not any(worker.is_alive() for worker in workers)
     assert sorted(results.values()) == ["linked", "quota_exceeded"]
     assert desk.rows("SELECT count(*) FROM hub.task_link WHERE to_task_id = %s", full) == [(1,)]
 
