@@ -367,7 +367,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       line nor the reason is lost, no successor is journaled that never completed, and the keys this computer deleted
       name the agent for the automatic re-sign - which still needs the hub's `replaced`, so a Disconnect re-signs
       nothing. `replacements.jsonl` is checked like every file of the state directory (`0600`, owned by the user, no
-      symlink: `state_damaged` otherwise).
+      symlink: `state_damaged` otherwise), and before every step at the hub that cannot be undone - the start of
+      `pair`, `register` and `recover`, the claim of `pair --wait` and of a session's handover, `agents confirm` - so
+      no pairing goes through and then fails to store its state for the line it owes.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.

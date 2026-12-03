@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_platform.errors import PlatformError
+from agent_platform.pairing import guard_existing
 from agent_platform.resign import REPAIR, SKEW, Resigner, left, replaced_agents
 from agent_platform.state import PARALLEL_REASON, REVOKED_REASON, Home
 from agent_runner.crypto.encoding import format_time, parse_time
@@ -325,6 +326,22 @@ def test_a_revoked_state_is_journaled_and_only_the_pairing_that_stores_its_state
     assert home.replaced_here() == frozenset({"a1", "a2", "a4"})
     home.state_file.write_text("{damaged")
     assert home.stored_agent() is None
+
+
+def test_an_unsound_journal_stops_a_pairing_before_the_hub(tmp_path: Path) -> None:
+    """`Home.check_journal` and `pairing.guard_existing`: an unsound `replacements.jsonl` is `state_damaged` before
+    anything reaches the hub, so no pairing goes through without the line it owes."""
+    home = Home(tmp_path / "state", "security", False)
+    home.check_journal()  # no journal: nothing to check
+    assert guard_existing(home, False, None) is None
+    home.note_replacement({"agent_id": "a1"}, "a2", "first")
+    home.check_journal()
+    home.replacements_file.chmod(0o644)
+    with pytest.raises(PlatformError) as checked:
+        home.check_journal()
+    with pytest.raises(PlatformError) as guarded:
+        guard_existing(home, True, "new key")
+    assert (checked.value.code, guarded.value.code) == ("state_damaged", "state_damaged")
 
 
 def test_the_journal_is_checked_like_every_file_of_the_state_directory(tmp_path: Path) -> None:

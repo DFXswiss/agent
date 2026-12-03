@@ -258,6 +258,7 @@ def wait(home: Home, *, return_code: str | None, timeout: int) -> dict[str, Any]
             raise PlatformError("invalid_argument") from None
     if home.load_pending() is None:
         raise PlatformError("no_pending_pairing")
+    home.check_journal()  # before the claim: the state it stores owes a line (ADR-082 section 9.14)
     with _locked(home):
         pending = home.load_pending()
         if pending is None:  # finished by another `--wait` meanwhile

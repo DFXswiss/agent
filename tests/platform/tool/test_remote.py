@@ -168,6 +168,20 @@ def test_wait_polls_until_the_confirmation(tool: Tool, hub: HubFake, monkeypatch
     assert looked[-1] == "confirmed"
 
 
+def test_an_unsound_journal_stops_the_wait_before_the_claim(tool: Tool, hub: HubFake) -> None:
+    user = hub.add_user()
+    start(tool, hub)
+    pairing_id = pending(tool)["pairing_id"]
+    back = hub.confirm_remote(pairing_id, user)
+    journal = tool.home / "replacements.jsonl"
+    journal.write_text("")
+    journal.chmod(0o644)
+    code, refused = wait(tool, "--return-code", back)
+    assert (code, refused["error"]) == (1, "state_damaged")
+    assert (tool.home / "pending.json").exists()  # the pairing waits until the journal is sound again
+    assert not (tool.home / "state.json").exists()
+
+
 def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user()
     (tool.root / "bin" / "security.fail").write_text("")

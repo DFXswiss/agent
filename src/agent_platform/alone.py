@@ -426,6 +426,7 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
     }
 
     alone = not account.me().get("passkeys")
+    account.home.check_journal()  # the line below must be written once the hub has confirmed (ADR-082 section 9.14)
 
     def send() -> dict[str, Any]:
         if alone:  # the account's identity goes to the successor (ADR-082 section 7)

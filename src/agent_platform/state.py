@@ -302,6 +302,13 @@ class Home:
         self.note_replacement(previous, None, REVOKED_REASON)
         self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
+    def check_journal(self) -> None:
+        """`state_damaged` when `replacements.jsonl` exists but is unsound (another mode or owner, a symlink): checked
+        before a step at the hub that cannot be undone - a pairing's start, its claim, `agents confirm` - so no pairing
+        goes through and then fails to store its state for the line it owes (`replace_state`)."""
+        with contextlib.suppress(FileNotFoundError):
+            _check(self.replacements_file, directory=False)
+
     def _journal_lines(self) -> list[str]:
         """The lines of `replacements.jsonl` (none without the directory or the file); the file is checked like every
         file of the state directory (`0600`, owned by the user, no symlink; `state_damaged` otherwise)."""

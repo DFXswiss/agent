@@ -155,9 +155,11 @@ def guard_existing(home: Home, replace: bool, reason: str | None) -> str | None:
     """Before a new pairing (module docstring): `already_paired` (with the agent ID when the state names one) while this
     computer holds a pairing - a `state.json`, also a damaged one - unless `--replace` comes with a `--reason` (one
     line, 1-`REASON_MAX` characters; anything else, also either option alone, is `invalid_argument` `replace_reason`).
+    An unsound `replacements.jsonl` is `state_damaged` here, before anything reaches the hub (`Home.check_journal`).
     Returns the reason to log."""
     if replace != (reason is not None) or (reason is not None and not valid_reason(reason)):
         raise PlatformError("invalid_argument", reason="replace_reason")
+    home.check_journal()
     try:
         state = home.load()
     except PlatformError as error:

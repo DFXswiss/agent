@@ -149,6 +149,7 @@ def handover(home: Home, text: str) -> dict[str, Any]:
     pending = home.load_pending()
     if pending is None or pending.get("kind") != KIND:
         raise PlatformError("no_pending_pairing")
+    home.check_journal()  # before the claim: the state it stores owes a line (ADR-082 section 9.14)
     pairing = _restore(home, pending)
     try:
         if pairing.pairing_id != pairing_id:
