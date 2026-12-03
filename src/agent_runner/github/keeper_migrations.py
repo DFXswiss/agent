@@ -104,6 +104,8 @@ class Plan:
     """Old names of renames in ID series that also name another migration: renamed, their references left alone."""
     requires_after: tuple[Finding, ...] = ()
     """The `requires` findings that remain once the renames are applied, with the new names (the merge note)."""
+    series_of: tuple[tuple[str, str], ...] = ()
+    """`(directory, series name)` of each series: a finding names its series, a rename its path."""
 
 
 @dataclass(frozen=True)
@@ -342,9 +344,12 @@ def check(
     dirs = tuple(entry.dir for entry in series)
     renames = with_ids if held else numbered + with_ids
     after = _requires_after(series, (o, head, base), renames, ambiguous=set(ambiguous), extra=extra, number=number)
+    series_of = tuple((entry.dir, entry.name) for entry in series)
     if held:
-        return Plan(assessment, tuple(with_ids), tuple(held), tuple(numbered), dirs, tuple(ambiguous), after)
-    return Plan(assessment, tuple(renames), dirs=dirs, ambiguous=tuple(ambiguous), requires_after=after)
+        return Plan(assessment, tuple(with_ids), tuple(held), tuple(numbered), dirs, tuple(ambiguous), after, series_of)
+    return Plan(
+        assessment, tuple(renames), dirs=dirs, ambiguous=tuple(ambiguous), requires_after=after, series_of=series_of
+    )
 
 
 def _requires_after(
@@ -509,8 +514,14 @@ def _reason(item: Finding, base_ref: str, ids: bool) -> str:
     }[item.code]
 
 
-def _finding(item: Finding, base_ref: str, targets: Mapping[str, str], held: set[str], ids: bool) -> str:
-    target = targets.get(item.file)
+def _key(path: str, series_of: Mapping[str, str]) -> tuple[str, str]:
+    """`(series, file name)` of a path, as a finding names its file."""
+    directory, _, name = path.rpartition("/")
+    return (series_of.get(directory, ""), name)
+
+
+def _finding(item: Finding, base_ref: str, targets: Mapping[tuple[str, str], str], held: set[str], ids: bool) -> str:
+    target = targets.get((item.series, item.file))
     reason = _reason(item, base_ref, ids)
     if target is not None and not ids and _held(item.file, target, held):
         return f"{item.series} {item.file}: {reason}; give it the number {target[:4]} {ANOTHER_NAME}"
@@ -557,9 +568,10 @@ def note(
     if not findings:
         return ""
     renamed = list(done) if merged else []
-    wanted = () if renamed else (plan.renames + plan.proposed)
+    wanted = plan.proposed if renamed else (plan.renames + plan.proposed)
     held = set(plan.held)
-    targets = {old.rpartition("/")[2]: new.rpartition("/")[2] for old, new in wanted}
+    series_of = dict(plan.series_of)
+    targets = {_key(old, series_of): new.rpartition("/")[2] for old, new in wanted}
     parts = [HEADING]
     if renamed:
         parts.extend(_done(renamed, base_ref))
@@ -578,16 +590,16 @@ def note(
                 f"References to {_named(list(plan.ambiguous))} were left alone because each also names another"
                 " migration; update a reference by hand where it means this branch's migration."
             )
-        moved = {old.rpartition("/")[2] for old, _ in renamed}
-        rest = [item for item in findings if item.file not in moved and item.code != "requires"]
+        moved = {_key(old, series_of) for old, _ in renamed}
+        rest = [item for item in findings if (item.series, item.file) not in moved and item.code != "requires"]
         rest.extend(plan.requires_after)
         if rest:
             parts.append("Still to fix:")
     else:
         rest = list(findings)
         parts.append(f"the new migrations of this branch do not fit {base_ref}:")
-        named = {item.file for item in findings}
-        order = [_pair(old, new, held) for old, new in wanted if old.rpartition("/")[2] not in named]
+        named = {(item.series, item.file) for item in findings}
+        order = [_pair(old, new, held) for old, new in wanted if _key(old, series_of) not in named]
         if order:
             parts.append(f"to keep their order, rename also {_named(order)};")
     if plan.held and merged:

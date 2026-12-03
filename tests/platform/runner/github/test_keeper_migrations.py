@@ -465,6 +465,16 @@ def test_a_numbered_series_next_to_an_id_series_keeps_its_hold() -> None:
     assert plan.ambiguous == ("0002_quota",)
     merged = km.note(plan, "main", merged=True, done=[])
     assert "the platform renamed nothing of a numbered series because 0002_quota also names another migration" in merged
+    # once the runner's conversion is merged, the hub's collision of the same file name is still named, with its number
+    done = km.note(plan, "main", merged=True, done=plan.renames)
+    assert "Still to fix:" in done
+    assert (
+        "hub 0002_quota.sql: 0002 is taken on main; give it the number 0003 and a name no other migration has" in done
+    )
+    assert "runner 0002_quota.sql" not in done.partition("Still to fix:")[2]
+    told = km.note(plan, "main", merged=False)
+    assert "runner 0002_quota.sql: the name is not <id>_<name>.sql" in told
+    assert f"rename it to {S}_quota.sql" in told
 
 
 class FakeGitHub:
