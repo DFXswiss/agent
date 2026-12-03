@@ -24,8 +24,9 @@ the token's scope; `429`/`5xx` and no answer before the deployment is created ar
 token, the account ID or the upload JWT.
 
 **Audit**: every attempt that passed the access check writes `cloudflare.pages` through the outbox (target the token's
-record): the operation, the owner, `kind` (`deploy`, `rollback`), project, branch, commit hash, deployment ID, the
-previous production deployment, the digest of the files, the smoke test and the outcome - never the token or account.
+record): the operation, the owner, `kind` (`deploy`, `rollback`), project, commit hash, deployment ID, the previous
+production deployment, the digest of the files, the smoke test and the outcome - never the token or account (and not
+the branch: the audit chain takes no free text, the commit names the build).
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from agent_runner.cfpages import access, client, files
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import NOT_ENABLED
+from agent_runner.workvm.manager import NOT_ENABLED, WorkVms
 from agent_runner.workvm.service import workvms_for
 
 MAX_MESSAGE = 600
@@ -50,8 +51,8 @@ BUSY = "Cloudflare is not available right now; try again later."
 SLOW = "Cloudflare did not answer in time; try again later."
 BROKEN = "Cloudflare answered with something that is no Pages answer."
 TOKEN = (
-    "Cloudflare refused the task owner's token; it needs the permission Cloudflare Pages: Edit of the account. The owner"
-    " stores a new one with agent-platform credentials set-cloudflare-pages."
+    "Cloudflare refused the task owner's token; it needs the permission Cloudflare Pages: Edit of the account. The"
+    " owner stores a new one with agent-platform credentials set-cloudflare-pages."
 )
 NO_VM = (
     "The session has no running work VM with the files. Build the app in the work VM (workvm_exec), then request the"
@@ -66,8 +67,7 @@ NO_ADDRESS = client.Smoke(None, False, None, 0, None, None)
 def _message(text: str | None, secrets: tuple[str, ...]) -> str:
     found = text or ""
     for secret in secrets:
-        if secret:
-            found = found.replace(secret, "[hidden]")
+        found = found.replace(secret, "[hidden]")
     found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
     return found[:MAX_MESSAGE]
 
@@ -111,7 +111,11 @@ def _probe(plan: files.Plan, missing: set[str], smoke_path: str | None) -> tuple
             raise OperationFailed("params_invalid", message=f"smoke_path {smoke_path} is no deployed file of dir.")
         return asset.path, asset.sha256
     for asset in plan.assets:
-        if asset.key in missing and asset.size <= PROBE_BYTES and files.extension(asset.path).lower() not in ("html", "htm"):
+        if (
+            asset.key in missing
+            and asset.size <= PROBE_BYTES
+            and files.extension(asset.path).lower() not in ("html", "htm")
+        ):
             return asset.path, asset.sha256
     return None
 
@@ -135,16 +139,15 @@ async def _token(ctx: OperationContext) -> access.Token:
     try:
         return await access.token_for(ctx.context, ctx.operation, ctx.session, str(ctx.params["project"]))
     except CheckFailed as refused:
-        raise OperationFailed(refused.code, retryable=refused.code == "hub_unreachable", message=refused.message) from None
+        raise OperationFailed(
+            refused.code, retryable=refused.code == "hub_unreachable", message=refused.message
+        ) from None
 
 
-async def _pack(ctx: OperationContext, scratch: Path, name: str) -> Path | None:
+async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: str) -> Path | None:
     path = ctx.params.get(name)
     if path is None:
         return None
-    workvms = workvms_for(ctx.context)
-    if workvms is None:
-        raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
     out = scratch / f"{name}.tar"
     try:
         await workvms.pack_into(ctx.session, str(path), out)
@@ -155,10 +158,10 @@ async def _pack(ctx: OperationContext, scratch: Path, name: str) -> Path | None:
     return out
 
 
-async def _plan(ctx: OperationContext, scratch: Path) -> files.Plan:
-    dir_tar = await _pack(ctx, scratch, "dir")
+async def _plan(ctx: OperationContext, workvms: WorkVms, scratch: Path) -> files.Plan:
+    dir_tar = await _pack(ctx, workvms, scratch, "dir")
     assert dir_tar is not None  # `dir` is required
-    functions_tar = await _pack(ctx, scratch, "functions")
+    functions_tar = await _pack(ctx, workvms, scratch, "functions")
     try:
         found = await bulkio.run(files.plan, dir_tar, functions_tar)
     except files.Refused as refused:
@@ -199,7 +202,9 @@ def _form(plan: files.Plan, params: Any) -> tuple[dict[str, str], list[tuple[str
         "commit_message": client.commit_message(str(params["commit_message"])),
         "commit_dirty": "false",
     }
-    parts = [(name, plan.specials[name]) for name in ("_headers", "_redirects") if name in plan.specials]
+    parts: list[tuple[str, bytes]] = [
+        (name, plan.specials[name]) for name in ("_headers", "_redirects") if name in plan.specials
+    ]
     if plan.worker_bundle is not None:
         parts.append(("_worker.bundle", plan.worker_bundle))
         if plan.routing_config is not None:
@@ -217,7 +222,6 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
     detail: dict[str, Any] = {
         "kind": "deploy",
         "project": project_name,
-        "branch": str(params["branch"]),
         "commit_hash": str(params["commit_hash"]),
         "deployment_id": None,
         "previous_deployment_id": None,
@@ -226,8 +230,9 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
     }
     created: str | None = None
     try:
-        async with bulkio.scratch_dir(_scratch(ctx)) as scratch:
-            plan = await _plan(ctx, scratch)
+        workvms = _workvms(ctx)
+        async with bulkio.scratch_dir(Path(workvms.deps.scratch)) as scratch:
+            plan = await _plan(ctx, workvms, scratch)
             detail["digest"] = plan.digest
             async with client.Api(token) as api:
                 project = await api.project(project_name)
@@ -246,11 +251,7 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
                 )
             production = params["branch"] == project.production_branch
             address = _address(project, deployment, production)
-            smoke = (
-                await client.smoke(address, probe, ctx.operation.id)
-                if address
-                else NO_ADDRESS
-            )
+            smoke = await client.smoke(address, probe, ctx.operation.id) if address else NO_ADDRESS
     except client.Refused as refused:
         failed = failure(refused, (*token.secrets(),), created=created)
     except httpx.TimeoutException:
@@ -287,7 +288,6 @@ async def rollback(ctx: OperationContext) -> dict[str, Any]:
     detail: dict[str, Any] = {
         "kind": "rollback",
         "project": project_name,
-        "branch": None,
         "commit_hash": None,
         "deployment_id": target,
         "previous_deployment_id": None,
@@ -322,11 +322,12 @@ async def rollback(ctx: OperationContext) -> dict[str, Any]:
     raise failed
 
 
-def _scratch(ctx: OperationContext) -> Path:
+def _workvms(ctx: OperationContext) -> WorkVms:
+    """The device's work VMs, which hold the files; `workvm_unavailable` on a device without them."""
     workvms = workvms_for(ctx.context)
     if workvms is None:
         raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
-    return Path(workvms.deps.scratch)
+    return workvms
 
 
 EXECUTORS: dict[str, Callable[..., Any]] = {

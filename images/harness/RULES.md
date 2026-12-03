@@ -309,19 +309,6 @@ Operation types and parameter examples:
   groupBy, orderBy, limit and offset as the dfx-debug CLI takes them; the server's allowlist decides tables and
   columns. There is no write. Never sign in to the DFX API yourself and never ask for its signature:
   `{"type": "dfx.debug", "params": {"table": "buy_crypto", "select": [{"kind": "aggregate", "column": "id", "aggregate": "count", "as": "n"}], "where": {"kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass"}, "limit": 1}}`
-- `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
-  owner released to this workgroup, only for a project on the owner's list and only in a turn the owner instructed.
-  Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy
-  <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
-  --outfile <functions>/_worker.bundle --output-config-path <functions>/functions-filepath-routing-config.json
-  --output-routes-path <functions>/_routes.json --build-output-directory <dir>` (no token needed); name the branch, the
-  commit hash and its message. The device uploads, waits for Cloudflare and answers the deployment ID, its URL, the
-  production deployment before it (`previous_deployment_id`, the way back) and a smoke test of the real address. Never
-  deploy with wrangler or a token of your own:
-  `{"type": "cloudflare.pages_deploy", "params": {"project": "example-app-prd", "branch": "main", "commit_hash": "0123456789abcdef0123456789abcdef01234567", "commit_message": "Release 1.2.3.", "dir": "deploy/build", "functions": "deploy/functions"}}`
-- `cloudflare.pages_rollback` – let production of a project serve an earlier deployment again, for example the
-  `previous_deployment_id` of a deployment whose smoke test failed:
-  `{"type": "cloudflare.pages_rollback", "params": {"project": "example-app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}}`
 - `mac.request` – a dedicated Mac (a whole Mac mini) for this task, with its purpose (`duration_minutes` 15-10080 and
   `scope` optional); it waits while no Mac is free:
   `{"type": "mac.request", "params": {"purpose": "Build and test the iOS app with Xcode", "duration_minutes": 240}}`
@@ -346,6 +333,19 @@ Operation types and parameter examples:
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
   check that all commits of your pull request are verified:
   `{"type": "github.list_commits", "params": {"repo": "example-org/example-repo", "number": 42}}`
+- `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
+  owner released to this workgroup, only for a project on the owner's list and only in a turn the owner instructed.
+  Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy
+  <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
+  --outfile <functions>/_worker.bundle --output-config-path <functions>/functions-filepath-routing-config.json
+  --output-routes-path <functions>/_routes.json --build-output-directory <dir>` (no token needed); name the branch, the
+  commit hash and its message. The device uploads, waits for Cloudflare and answers the deployment ID, its URL, the
+  production deployment before it (`previous_deployment_id`, the way back) and a smoke test of the real address. Never
+  deploy with wrangler or a token of your own:
+  `{"type": "cloudflare.pages_deploy", "params": {"project": "example-app-prd", "branch": "main", "commit_hash": "0123456789abcdef0123456789abcdef01234567", "commit_message": "Release 1.2.3.", "dir": "deploy/build", "functions": "deploy/functions"}}`
+- `cloudflare.pages_rollback` – let production of a project serve an earlier deployment again, for example the
+  `previous_deployment_id` of a deployment whose smoke test failed:
+  `{"type": "cloudflare.pages_rollback", "params": {"project": "example-app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

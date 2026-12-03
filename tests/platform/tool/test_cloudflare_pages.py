@@ -29,9 +29,8 @@ def stored(tool: Tool) -> dict[str, Any]:
 
 
 def test_the_token_is_stored_from_stdin_with_its_projects_and_release(tool: Tool, hub: HubFake, account: User) -> None:
-    code, answer = tool.run(
-        *SET, "--project", "app-stg", "--project", "app-prd", "--project", "app-prd", "--release", WG, stdin=TOKEN + "\n"
-    )
+    projects = ("--project", "app-stg", "--project", "app-prd", "--project", "app-prd")
+    code, answer = tool.run(*SET, *projects, "--release", WG, stdin=TOKEN + "\n")
     assert code == 0, answer
     assert answer == {
         "ok": True,
@@ -75,9 +74,9 @@ def test_a_first_token_needs_its_projects(tool: Tool, account: User) -> None:
         ((*SET, "--project", "app"), "", "cloudflare_pages"),
         ((*SET, "--project", "app"), "with space", "cloudflare_pages"),
         ((*SET, "--project", "App"), TOKEN, "cloudflare_pages"),
-        ((*SET, "--project", "-app"), TOKEN, "cloudflare_pages"),
-        (("credentials", "set-cloudflare-pages", "--account", "ACCOUNT", "--project", "app"), TOKEN, "cloudflare_pages"),
-        (("credentials", "set-cloudflare-pages", "--account", "0123", "--project", "app"), TOKEN, "cloudflare_pages"),
+        ((*SET, "--project", "app_x"), TOKEN, "cloudflare_pages"),
+        ((*SET[:2], "--account", "ACCOUNT", "--project", "app"), TOKEN, "cloudflare_pages"),
+        ((*SET[:2], "--account", "0123", "--project", "app"), TOKEN, "cloudflare_pages"),
         ((*SET, "--project", "app", "--release", "no-uuid"), TOKEN, None),
     ],
 )

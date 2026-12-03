@@ -138,10 +138,11 @@ def _shown(paths: list[str]) -> str:
 
 def _complete(packed: sync.Packed, name: str) -> None:
     if packed.left_out:
+        shown = _shown(packed.left_out)
         raise Refused(
-            f"The directory {name} in the work VM holds entries that cannot be deployed as they are ({_shown(packed.left_out)}:"
-            " links, special files, .git or git-ignored entries). Copy the files to a plain directory below /workspace"
-            " (for example cp -rL build /workspace/deploy/build) and name that one."
+            f"The directory {name} in the work VM holds entries that cannot be deployed as they are ({shown}: links,"
+            " special files, .git or git-ignored entries). Copy the files to a plain directory below /workspace (for"
+            " example cp -rL build /workspace/deploy/build) and name that one."
         )
 
 
@@ -160,8 +161,10 @@ def _check_wrangler(paths: list[str], name: str) -> None:
 
 def _skipped(path: str) -> bool:
     segments = _segments(path)
-    return segments[-1] in SKIPPED_NAMES or any(segment in SKIPPED_DIRS for segment in segments[:-1]) or (
-        len(segments) > 1 and segments[0] == "functions"
+    return (
+        segments[-1] in SKIPPED_NAMES
+        or any(segment in SKIPPED_DIRS for segment in segments[:-1])
+        or (len(segments) > 1 and segments[0] == "functions")
     )
 
 
@@ -236,7 +239,9 @@ def _functions(packed: sync.Packed, archive: Path) -> tuple[bytes, bytes | None,
 
 def digest_of(packs: dict[str, sync.Packed]) -> str:
     """The SHA-256 of the sorted lines `<name>:<path> NUL <sha256>` (module docstring)."""
-    lines = sorted(f"{name}:{path}\0{sha}\n" for name, packed in packs.items() for path, (_s, sha, _o) in packed.files.items())
+    lines = sorted(
+        f"{name}:{path}\0{sha}\n" for name, packed in packs.items() for path, (_s, sha, _o) in packed.files.items()
+    )
     return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
 
 

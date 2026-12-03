@@ -1957,12 +1957,6 @@
           "$ref": "#/$defs/result_dfx_debug"
         },
         {
-          "$ref": "#/$defs/result_cloudflare_pages_deploy"
-        },
-        {
-          "$ref": "#/$defs/result_cloudflare_pages_rollback"
-        },
-        {
           "$ref": "#/$defs/result_mac_request"
         },
         {
@@ -1976,6 +1970,12 @@
         },
         {
           "$ref": "#/$defs/result_github_list_commits"
+        },
+        {
+          "$ref": "#/$defs/result_cloudflare_pages_deploy"
+        },
+        {
+          "$ref": "#/$defs/result_cloudflare_pages_rollback"
         }
       ],
       "description": "result of any operation type"
@@ -4216,19 +4216,23 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "cloudflare_url": {
-      "type": [
-        "string",
-        "null"
-      ],
       "description": "an https address of a deployment or of the project, null when Cloudflare named none",
-      "pattern": "^https://[!-~]{1,2040}$"
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^https://[!-~]{1,2040}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "workvm_relative_path": {
       "type": "string",
-      "description": "a path below /workspace of the session's work VM, relative: no empty, . or .. segment, no .git segment, no control character or backslash",
+      "description": "a path below /workspace of the session's work VM, relative: no leading /, no control character or backslash; the runner also refuses an empty, . or .. segment and a .git segment (params_invalid)",
       "minLength": 1,
       "maxLength": 1024,
-      "pattern": "^(?!/)(?!(.*/)?\\.\\.?(/|$))(?!(.*/)?\\.[gG][iI][tT](/|$))(?!.*//)(?!.*/$)[^\\u0000-\\u001f\\u007f\\\\]+$"
+      "pattern": "^[^/\u0000-\u001f\u007f\\\\][^\u0000-\u001f\u007f\\\\]{0,1023}$"
     },
     "params_cloudflare_pages_deploy": {
       "type": "object",
@@ -4250,7 +4254,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^[^\u0000]*$"
         },
         "dir": {
           "$ref": "#/$defs/workvm_relative_path"
@@ -4303,12 +4307,16 @@
           "type": "boolean"
         },
         "status": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 100,
-          "maximum": 599
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "attempts": {
           "type": "integer",
@@ -4316,16 +4324,24 @@
           "maximum": 12
         },
         "probe": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 1024
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "matched": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },

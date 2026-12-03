@@ -24,9 +24,10 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from agent_runner.cfpages import access, client, executors
+from agent_runner.cfpages import access, client, executors, files
 from agent_runner.cfpages.executors import deploy, rollback
 from agent_runner.cfpages.op_prechecks import PRECHECKS
+from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.sessions.records import LocalSession
@@ -166,7 +167,14 @@ def test_a_session_deploys_the_build_of_its_work_vm(
             "bytes": sum(len(BUILD[path]) for path in ("index.html", "static/css/main.css", js)),
             "digest": found["digest"],
             "functions": True,
-            "smoke": {"url": f"https://{DOMAIN}", "ok": True, "status": 200, "attempts": 1, "probe": js, "matched": True},
+            "smoke": {
+                "url": f"https://{DOMAIN}",
+                "ok": True,
+                "status": 200,
+                "attempts": 1,
+                "probe": js,
+                "matched": True,
+            },
         }
         env.hub.check("ops/cloudflare.pages_deploy.params.json", PARAMS)
         env.hub.check("ops/cloudflare.pages_deploy.result.json", found)
@@ -207,7 +215,6 @@ def test_a_session_deploys_the_build_of_its_work_vm(
             "owner_id": ALICE,
             "kind": "deploy",
             "project": PROJECT,
-            "branch": "main",
             "commit_hash": COMMIT,
             "deployment_id": DEPLOYMENT,
             "previous_deployment_id": PREVIOUS,
@@ -233,16 +240,23 @@ def test_a_preview_a_digest_a_smoke_path_and_a_build_without_functions(
         assert (preview["environment"], preview["functions"]) == ("preview", False)
         assert preview["address"] == f"https://preview.{PROJECT}.pages.dev"
         assert preview["smoke"]["probe"] == "index.html"
-        assert "_worker.bundle" not in api.deployed[0] and "_routes.json" not in api.deployed[0]
+        assert "_worker.bundle" not in api.deployed[0]
+        assert "_routes.json" not in api.deployed[0]
         digest = preview["digest"]
         again = await deploy(context(env, op_env, {**lean, "digest": digest}))
         assert again["uploaded"] == 0  # Cloudflare holds every asset now: nothing new to upload
         assert again["smoke"]["probe"] is None  # and no file only this deployment serves: `/` alone is checked
         assert "/pages/assets/upload" not in api.api_paths()[-6:]
         other = await _fails(env, op_env, {**lean, "digest": "0" * 64})
-        assert (other.code, other.message) == ("params_invalid", f"The files in the work VM have the digest {digest}, not {'0' * 64}.")
+        assert (other.code, other.message) == (
+            "params_invalid",
+            f"The files in the work VM have the digest {digest}, not {'0' * 64}.",
+        )
         missing = await _fails(env, op_env, {**lean, "smoke_path": "nothing.txt"})
-        assert (missing.code, missing.message) == ("params_invalid", "smoke_path nothing.txt is no deployed file of dir.")
+        assert (missing.code, missing.message) == (
+            "params_invalid",
+            "smoke_path nothing.txt is no deployed file of dir.",
+        )
         api.project = {**api.project, "domains": [f"{PROJECT}.pages.dev"]}  # no custom domain: the subdomain
         assert (await deploy(context(env, op_env, lean)))["address"] == f"https://{PROJECT}.pages.dev"
         api.project = {"name": PROJECT}  # neither: the deployment's own URL; no production branch: a preview
@@ -265,6 +279,28 @@ def test_a_preview_a_digest_a_smoke_path_and_a_build_without_functions(
     run(store_dsn, monkeypatch, tmp_path, body)
 
 
+def test_a_deployment_of_functions_and_redirects_alone(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A directory without assets (only `_redirects` and what is never deployed) and a bundle without its routing
+    config and routes: nothing to check or upload, the deployment carries the bundle and the redirects only."""
+
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+        workvms.dirs["deploy/build"] = {"_redirects": BUILD["_redirects"], ".DS_Store": b"x"}
+        workvms.dirs["deploy/functions"] = {"_worker.bundle": BUNDLE}
+        found = await deploy(context(env, op_env, PARAMS))
+        assert (found["files"], found["uploaded"], found["functions"], found["smoke"]["probe"]) == (0, 0, True, None)
+        (sent,) = api.deployed
+        assert sorted(sent) == ["_redirects", "_worker.bundle", "branch", "commit_dirty", "commit_hash",
+                                "commit_message", "manifest"]  # fmt: skip
+        assert json.loads(sent["manifest"]) == {}
+        assert "/pages/assets/check-missing" not in api.api_paths()
+        assert "/pages/assets/upsert-hashes" not in api.api_paths()
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
 def test_the_smoke_test_reports_a_deployment_that_is_not_live(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -277,7 +313,7 @@ def test_the_smoke_test_reports_a_deployment_that_is_not_live(
             "ok": False,
             "status": 200,
             "attempts": client.SMOKE_ATTEMPTS,
-            "probe": "static/js/main.1a2b.js",
+            "probe": "static/css/main.css",  # the first new file that is no HTML
             "matched": False,
         }
         assert op_env.audits()[-1]["detail"]["smoke"] == "failed"
@@ -299,7 +335,9 @@ def test_the_smoke_test_reports_a_deployment_that_is_not_live(
         # Cloudflare names no address at all
         monkeypatch.setattr(client, "transport", api.transport())
         api.project = {"name": PROJECT}
-        monkeypatch.setattr(api, "_deployment", lambda stage: {"id": DEPLOYMENT, "latest_stage": {"name": stage[0], "status": stage[1]}})
+        monkeypatch.setattr(
+            api, "_deployment", lambda stage: {"id": DEPLOYMENT, "latest_stage": {"name": stage[0], "status": stage[1]}}
+        )
         none = await deploy(context(env, op_env, PARAMS))
         assert (none["address"], none["url"], none["smoke"]) == (None, None, executors.NO_ADDRESS.result())
 
@@ -380,7 +418,7 @@ def test_a_token_that_does_not_open_or_is_unusable_is_refused(
             store(env, token_body(wgs=[WG], **changes))
             await forget(env)
             assert (await _refused(env)).message == access.UNUSABLE, changes
-        store(env, token_body(wgs=[WG], projects="app-prd"))  # a list that is no list is no list of this project
+        store(env, {**token_body(wgs=[WG]), "projects": PROJECT})  # a list that is no list lists no project
         await forget(env)
         assert (await _refused(env)).message == access.NOT_LISTED.format(project=PROJECT)
         store(env, token_body(wgs=[WG]))
@@ -403,17 +441,23 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         assert (nothing.code, nothing.message) == ("not_found", executors.NO_DIR.format(path="deploy/missing"))
         workvms.dirs["deploy/build"]["wrangler.toml"] = b"name = 'app'"
         config = await _fails(env, op_env)
-        assert (config.code, "wrangler configuration (wrangler.toml)" in str(config.message)) == ("params_invalid", True)
+        assert (config.code, "wrangler configuration (wrangler.toml)" in str(config.message)) == (
+            "params_invalid",
+            True,
+        )
         del workvms.dirs["deploy/build"]["wrangler.toml"]
-        original = executors.files.plan
+        original = files.plan
 
         def invalid(*_args: Any) -> Any:
-            raise executors.RunnerError("workvm_sync_invalid", "archive_invalid")
+            raise RunnerError("workvm_sync_invalid", "archive_invalid")
 
-        monkeypatch.setattr(executors.files, "plan", invalid)
+        monkeypatch.setattr(files, "plan", invalid)
         broken = await _fails(env, op_env)
-        assert (broken.code, broken.message) == ("upstream_error", "The work VM answered with a pack that is not valid.")
-        monkeypatch.setattr(executors.files, "plan", original)
+        assert (broken.code, broken.message) == (
+            "upstream_error",
+            "The work VM answered with a pack that is not valid.",
+        )
+        monkeypatch.setattr(files, "plan", original)
         workvms.error = "workvm_not_running"
         stopped = await _fails(env, op_env)
         assert (stopped.code, stopped.message) == ("workvm_unavailable", executors.NO_VM)
@@ -434,9 +478,21 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
 
 REFUSALS: list[tuple[str, tuple[int, Any], str, str, bool]] = [
     # (stage, answer, code, message part, retryable)
-    ("project", (404, {"success": False, "errors": [{"message": "Project not found"}]}), "not_found", "no such Pages project", False),
+    (
+        "project",
+        (404, {"success": False, "errors": [{"message": "Project not found"}]}),
+        "not_found",
+        "no such Pages project",
+        False,
+    ),
     ("upload_token", (404, {"success": False, "errors": []}), "not_found", "no such Pages project", False),
-    ("project", (401, {"success": False, "errors": [{"message": "bad token"}]}), "upstream_error", "Cloudflare Pages: Edit", False),
+    (
+        "project",
+        (401, {"success": False, "errors": [{"message": "bad token"}]}),
+        "upstream_error",
+        "Cloudflare Pages: Edit",
+        False,
+    ),
     ("upload", (403, {"success": False, "errors": []}), "upstream_error", "Cloudflare Pages: Edit", False),
     ("check_missing", (429, {"success": False, "errors": []}), "upstream_error", "not available right now", True),
     ("upsert", (502, b"<html>bad gateway</html>"), "upstream_error", "not available right now", True),
@@ -456,17 +512,15 @@ REFUSALS: list[tuple[str, tuple[int, Any], str, str, bool]] = [
 ]
 
 
-@pytest.mark.parametrize(("stage", "answer", "code", "part", "retryable"), REFUSALS)
+@pytest.mark.parametrize("refusal", REFUSALS, ids=[f"{row[0]}-{row[1][0]}" for row in REFUSALS])
 def test_cloudflare_refusals_reach_the_session_in_plain_words(
     store_dsn: str,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    stage: str,
-    answer: tuple[int, Any],
-    code: str,
-    part: str,
-    retryable: bool,
+    refusal: tuple[str, tuple[int, Any], str, str, bool],
 ) -> None:
+    stage, answer, code, part, retryable = refusal
+
     async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
         store(env, token_body(wgs=[WG]))
         api.answers[stage] = answer
@@ -522,7 +576,14 @@ def test_production_rolls_back_to_an_earlier_deployment(
             "previous_deployment_id": DEPLOYMENT,
             "url": f"https://8f1c2b3a.{PROJECT}.pages.dev",
             "address": f"https://{DOMAIN}",
-            "smoke": {"url": f"https://{DOMAIN}", "ok": True, "status": 200, "attempts": 1, "probe": None, "matched": None},
+            "smoke": {
+                "url": f"https://{DOMAIN}",
+                "ok": True,
+                "status": 200,
+                "attempts": 1,
+                "probe": None,
+                "matched": None,
+            },
         }
         env.hub.check("ops/cloudflare.pages_rollback.params.json", ROLLBACK)
         env.hub.check("ops/cloudflare.pages_rollback.result.json", found)
@@ -538,7 +599,6 @@ def test_production_rolls_back_to_an_earlier_deployment(
                 "owner_id": ALICE,
                 "kind": "rollback",
                 "project": PROJECT,
-                "branch": None,
                 "commit_hash": None,
                 "deployment_id": PREVIOUS,
                 "previous_deployment_id": DEPLOYMENT,
@@ -562,6 +622,12 @@ def test_production_rolls_back_to_an_earlier_deployment(
         monkeypatch.setattr(api, "_deployment", lambda _stage: {"id": PREVIOUS})
         bare = await rollback(context(env, op_env, ROLLBACK))
         assert (bare["address"], bare["smoke"]) == (None, executors.NO_ADDRESS.result())
-        assert [audit["detail"]["result"] for audit in op_env.audits()] == ["ok", "not_found", "timeout", "upstream_error", "ok"]
+        assert [audit["detail"]["result"] for audit in op_env.audits()] == [
+            "ok",
+            "not_found",
+            "timeout",
+            "upstream_error",
+            "ok",
+        ]
 
     run(store_dsn, monkeypatch, tmp_path, body)

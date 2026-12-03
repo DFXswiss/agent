@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/cloudflare.pages.json",
   "title": "audit detail cloudflare.pages",
-  "description": "detail of audit rows with action cloudflare.pages: a session deployed to Cloudflare Pages (kind deploy, operation cloudflare.pages_deploy) or rolled production back (kind rollback, operation cloudflare.pages_rollback) with the task owner's token (ADR-524 section 6); the token's record is target_id (target_kind credential). The operation, the token's owner (who gave the instruction), the project, branch and commit, the deployment, the production deployment before it, the digest of the files, the smoke test and the outcome - never the token or the account. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action cloudflare.pages: a session deployed to Cloudflare Pages (kind deploy, operation cloudflare.pages_deploy) or rolled production back (kind rollback, operation cloudflare.pages_rollback) with the task owner's token (ADR-524 section 6); the token's record is target_id (target_kind credential). The operation, the token's owner (who gave the instruction), the project and commit, the deployment, the production deployment before it, the digest of the files, the smoke test and the outcome - never the token or the account. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "operation_id": {
@@ -21,17 +21,6 @@
     "project": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]{0,57}$"
-    },
-    "branch": {
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
-        },
-        {
-          "type": "null"
-        }
-      ]
     },
     "commit_hash": {
       "anyOf": [
@@ -108,7 +97,6 @@
     "owner_id",
     "kind",
     "project",
-    "branch",
     "commit_hash",
     "deployment_id",
     "previous_deployment_id",

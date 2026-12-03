@@ -219,9 +219,7 @@ class Api:
     async def upsert(self, jwt: str, keys: Sequence[str]) -> None:
         await self._call("upsert", "POST", f"{API}/pages/assets/upsert-hashes", bearer=jwt, json={"hashes": list(keys)})
 
-    async def deploy(
-        self, project: str, fields: Mapping[str, str], files: Sequence[tuple[str, bytes]]
-    ) -> Deployment:
+    async def deploy(self, project: str, fields: Mapping[str, str], files: Sequence[tuple[str, bytes]]) -> Deployment:
         parts = [(name, (name, data, "application/octet-stream")) for name, data in files]
         result = await self._call(
             "deploy", "POST", f"{self._project_path(project)}/deployments", data=dict(fields), files=parts or None
@@ -244,7 +242,9 @@ class Api:
         return found
 
     async def rollback(self, project: str, deployment_id: str) -> Deployment:
-        result = await self._call("rollback", "POST", f"{self._project_path(project)}/deployments/{deployment_id}/rollback")
+        result = await self._call(
+            "rollback", "POST", f"{self._project_path(project)}/deployments/{deployment_id}/rollback"
+        )
         return deployment_of(result, "rollback")
 
 

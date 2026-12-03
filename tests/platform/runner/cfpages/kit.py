@@ -27,7 +27,7 @@ ORG = pid("a/org")
 WG = pid("a/wg/default")
 OTHER_WG = pid("a/wg/one")
 TOKEN = "CFPAGES-token-double-0123456789"
-ACCOUNT = "0123456789abcdef0123456789abcdef"
+ACCOUNT = "fedcba9876543210fedcba9876543210"
 JWT = "header.upload-jwt-double.signature"
 PROJECT = "app-prd"
 DEPLOYMENT = "8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
@@ -99,6 +99,17 @@ class WorkVmsDouble:
         pack(out, self.dirs[root], excluded=self.excluded.get(root))
 
 
+ENDINGS = (
+    ("/check-missing", "check_missing"),
+    ("/assets/upload", "upload"),
+    ("/upsert-hashes", "upsert"),
+    ("/upload-token", "upload_token"),
+    ("/rollback", "rollback"),
+    ("/deployments", "deploy"),
+)
+"""The request stage by the end of its path (a deployment's own path is `status`, any other the project)."""
+
+
 @dataclass
 class Cloudflare:
     """The Cloudflare API as far as the two operations use it, and the real address of the project."""
@@ -142,30 +153,22 @@ class Cloudflare:
             raise self.raises[stage]
         if stage in self.answers:
             status, body = self.answers[stage]
-            return httpx.Response(status, content=body) if isinstance(body, bytes) else httpx.Response(status, json=body)
+            return (
+                httpx.Response(status, content=body) if isinstance(body, bytes) else httpx.Response(status, json=body)
+            )
         jwt = stage in ("check_missing", "upload", "upsert")
         wanted = f"Bearer {JWT if jwt else TOKEN}"
         if request.headers.get("authorization") != wanted:
             return _envelope(403, None, "Authentication error")
-        return getattr(self, "_" + stage)(request)
+        answer: httpx.Response = getattr(self, "_" + stage)(request)
+        return answer
 
     def _stage(self, request: httpx.Request) -> str:
         path = request.url.path
-        if path.endswith("/check-missing"):
-            return "check_missing"
-        if path.endswith("/assets/upload"):
-            return "upload"
-        if path.endswith("/upsert-hashes"):
-            return "upsert"
-        if path.endswith("/upload-token"):
-            return "upload_token"
-        if path.endswith("/rollback"):
-            return "rollback"
-        if path.endswith("/deployments"):
-            return "deploy"
-        if "/deployments/" in path:
-            return "status"
-        return "project"
+        for end, stage in ENDINGS:
+            if path.endswith(end):
+                return stage
+        return "status" if "/deployments/" in path else "project"
 
     def _project(self, request: httpx.Request) -> httpx.Response:
         assert request.url.path == f"/client/v4/accounts/{ACCOUNT}/pages/projects/{PROJECT}"
@@ -237,7 +240,7 @@ def multipart(request: httpx.Request) -> dict[str, Any]:
     boundary = request.headers["content-type"].split("boundary=", 1)[1].encode()
     found: dict[str, Any] = {}
     for part in request.content.split(b"--" + boundary)[1:-1]:
-        head, _sep, body = part.strip(b"\r\n").partition(b"\r\n\r\n")
+        head, _sep, body = part.removeprefix(b"\r\n").removesuffix(b"\r\n").partition(b"\r\n\r\n")
         name = head.split(b'name="', 1)[1].split(b'"', 1)[0].decode()
         found[name] = body if b"filename=" in head else body.decode()
     return found

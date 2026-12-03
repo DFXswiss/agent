@@ -23,7 +23,7 @@ _WORDS = struct.Struct("<16I")
 _OUT = struct.Struct("<8I")
 
 
-def _g(state: list[int], a: int, b: int, c: int, d: int, x: int, y: int) -> None:
+def _g(state: list[int], a: int, b: int, c: int, d: int, x: int, y: int) -> None:  # noqa: PLR0917 - G of the paper
     sa, sb, sc, sd = state[a], state[b], state[c], state[d]
     sa = (sa + sb + x) & MASK
     sd ^= sa
@@ -99,7 +99,7 @@ def reference(data: bytes) -> bytes:
 def _native() -> Callable[[bytes], bytes] | None:
     """`blake3.blake3(data).digest` when the module `blake3` is installed, else None."""
     try:
-        import blake3  # type: ignore[import-not-found]  # noqa: PLC0415 - optional, faster
+        import blake3  # noqa: PLC0415 - optional, faster
     except ImportError:
         return None
     return lambda data: bytes(blake3.blake3(data).digest())

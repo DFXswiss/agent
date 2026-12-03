@@ -792,21 +792,18 @@ class DfxRead(Strict):
     result: Literal["ok", "params_invalid", "limit_exceeded", "switched_off", "upstream_error", "timeout"]
 
 
-_PAGES_ID = Annotated[
-    str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-]
+_PAGES_ID = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
 
 
 class CloudflarePages(Strict):
     """`cloudflare.pages` (ADR-524 section 6): a session deployed to Cloudflare Pages or rolled production back with
-    the task owner's token - project, branch, commit, deployments, digest, smoke test and outcome; never the token or
-    the account."""
+    the task owner's token - project, commit, deployments, digest, smoke test and outcome; never the token or the
+    account."""
 
     operation_id: Uuid7
     owner_id: Uuid7
     kind: Literal["deploy", "rollback"]
     project: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,57}$")]
-    branch: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")] | None
     commit_hash: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
     deployment_id: _PAGES_ID | None
     previous_deployment_id: _PAGES_ID | None

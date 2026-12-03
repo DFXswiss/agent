@@ -599,6 +599,14 @@
   "src/agent_runner/catchup/plan.py": {
    "MAX_WRAPS": "answer"
   },
+  "src/agent_runner/cfpages/executors.py": {
+   "MAX_MESSAGE": "size"
+  },
+  "src/agent_runner/cfpages/files.py": {
+   "MAX_ASSETS": "external",
+   "MAX_ASSET_BYTES": "external",
+   "MAX_SPECIAL_BYTES": "size"
+  },
   "src/agent_runner/ci/area.py": {
    "NUMBER_MAX": "integer"
   },
@@ -1401,6 +1409,9 @@
   "src/agent_hub/log/vectors.py": {
    "main.entries[:20]": "integer"
   },
+  "src/agent_runner/cfpages/files.py": {
+   "blake3.digest(base64.b64encode(data) + extension(path).encode('utf-8')).hex()[:32]": "integer"
+  },
   "src/agent_runner/crypto/agents/vectors.py": {
    "fp[:20]": "integer",
    "sealed[:40]": "size"
@@ -1999,6 +2010,10 @@
    "/properties/scopes/maxItems": "answer",
    "/properties/use/properties/orgs/maxItems": "open"
   },
+  "contracts/credentials/cloudflare_pages.json": {
+   "/properties/projects/maxItems": "answer",
+   "/properties/use/properties/wgs/maxItems": "answer"
+  },
   "contracts/credentials/dfx_debug.json": {
    "/properties/use/properties/wgs/maxItems": "answer"
   },
@@ -2173,6 +2188,8 @@
    "/properties/models/additionalProperties/properties/max_output/maximum": "integer"
   },
   "contracts/ops/objects.json": {
+   "/$defs/cloudflare_smoke/properties/attempts/maximum": "retry",
+   "/$defs/cloudflare_smoke/properties/status/anyOf/0/maximum": "integer",
    "/$defs/dfx_debug_where/oneOf/0/properties/value/anyOf/1/maxItems": "answer",
    "/$defs/dfx_debug_where/oneOf/1/properties/children/maxItems": "answer",
    "/$defs/duration_ms/maximum": "integer",
@@ -2205,6 +2222,8 @@
    "/$defs/params_review_verdict/properties/evidence/maxItems": "size",
    "/$defs/params_test_run/properties/timeout_seconds/maximum": "time",
    "/$defs/result_browser_open/properties/idle_seconds/maximum": "time",
+   "/$defs/result_cloudflare_pages_deploy/properties/files/maximum": "external",
+   "/$defs/result_cloudflare_pages_deploy/properties/uploaded/maximum": "external",
    "/$defs/result_dfx_debug/properties/keys/maxItems": "answer",
    "/$defs/result_dfx_debug/properties/rows/maxItems": "answer",
    "/$defs/result_dfx_debug/properties/rows_total/maximum": "page",
