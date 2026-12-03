@@ -506,6 +506,9 @@ def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None
         "summary_missing",
         "summary_too_long",
         "summary_labels",
+        "section_unknown",
+        "section_repeated",
+        "section_too_long",
         "review_mixed",
         "review_unmarked",
         "local_ci_report_invalid",
@@ -549,3 +552,98 @@ def test_a_pull_request_text_may_mention_reviews() -> None:
 def test_the_review_markers_are_the_guards() -> None:
     assert REVIEW_BEGIN in example(FIRST_RUN)
     assert REVIEW_END in example(SECOND_RUN)
+
+
+# ADR-529: the visible sections `Production impact` and `Depends on` of a pull request text
+
+SUMMARY = "EN:\nThe gate allows two sections.\n\nDE:\nDas Gate erlaubt zwei Abschnitte.\n\n"
+IMPACT = (
+    "## Production impact\n\n- Running processes: none, the gate only reads text.\n- Customers and partners: none.\n"
+    "- Data changes: none.\n- Deploy concerns: the runner restarts.\n- Who has to act after the merge: nobody.\n\n"
+)
+DEPENDS = (
+    "## Depends on / conflicts with\n\n- Companion PRs: DFXswiss/tools#155.\n"
+    "- PRs touching the same files or functions: none.\n- Merge order: any.\n\n"
+)
+DETAILS = "<details>\n<summary>Details</summary>\n\nThe full explanation. It has sentences. Many.\n\n</details>\n"
+
+
+def pulled(text: str, rule: Rule = REPO_RULE) -> list[str]:
+    return [item.code for item in summary(text, rule, pull=True)]
+
+
+def bullets(count: int) -> str:
+    return "".join(f"- Item {number}.\n" for number in range(count))
+
+
+def test_a_pull_request_text_may_show_both_sections_after_its_summary_in_either_order() -> None:
+    assert pulled(SUMMARY + IMPACT + DEPENDS + DETAILS) == []
+    assert pulled(SUMMARY + DEPENDS + IMPACT + DETAILS) == []
+    assert pulled("The gate allows two sections.\n\n" + IMPACT + DEPENDS + DETAILS, TEAM) == []
+    # the headings as people write them: any heading level, emphasis, a colon, the short name, the text on the line
+    assert pulled(SUMMARY + "**Production impact**\n- None.\n### depends on\n- None.\n") == []
+    assert pulled(SUMMARY + "Production impact: none - docs only\n\nDepends on:\n- Nothing.\n" + DETAILS) == []
+    # a comment has no sections: the same text is summary text there, as before
+    assert codes(SUMMARY + IMPACT + DEPENDS + DETAILS, REPO_RULE) == ["summary_too_long"]
+    assert codes("One.\n## Depends on\n- A.\n") == ["summary_too_long"]
+
+
+def test_a_pull_request_text_may_leave_out_either_section() -> None:
+    assert pulled(SUMMARY + IMPACT + DETAILS) == []
+    assert pulled(SUMMARY + DEPENDS + DETAILS) == []
+    assert pulled(SUMMARY + DETAILS) == []
+    assert pulled("EN:\nOne.\nTwo.\nThree.\nFour.\nFive.\n" + IMPACT) == ["summary_too_long"]  # the summary rule stays
+
+
+def test_every_other_visible_section_is_still_refused() -> None:
+    (unknown,) = summary(SUMMARY + IMPACT + "## Notes\nA note.\n" + DETAILS, REPO_RULE, pull=True)
+    assert unknown.code == "section_unknown"
+    assert unknown.text.startswith("The heading Notes is visible after a section, but after the summary a pull")
+    assert "only the sections Production impact and Depends on (ADR-529)" in unknown.text
+    # before the first section a heading is summary text and counts as before
+    assert pulled("EN:\n## Notes\nOne.\nTwo.\nThree.\n" + IMPACT) == []
+    assert pulled("EN:\n## Notes\nOne.\nTwo.\nThree.\nFour.\n" + IMPACT) == ["summary_too_long"]
+    # each section once; `Depends on / conflicts with` is the same section as `Depends on`
+    assert pulled(SUMMARY + IMPACT + DEPENDS + "Production impact: none.\n") == ["section_repeated"]
+    twice = SUMMARY + "## Depends on\n- A.\n## Depends on / conflicts with\n- B.\n"
+    (repeated,) = summary(twice, REPO_RULE, pull=True)
+    assert repeated.text.startswith("The section Depends on is visible more than once")
+    # the labels belong to the summary before the sections, each refusal is named once
+    assert pulled("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\nDE:\nZwei.\n") == ["summary_labels"]
+    # a section is no summary
+    assert pulled(IMPACT + DETAILS, TEAM) == ["summary_missing"]
+    assert pulled(IMPACT + DETAILS + "The summary.\n", TEAM) == ["summary_missing"]
+    # a section ends where a closed <details> starts: visible text after it is summary text, as before
+    assert pulled("One.\n" + IMPACT + DETAILS, TEAM) == []
+    assert pulled("One.\n" + IMPACT + DETAILS + "Two.\n", TEAM) == ["summary_too_long"]
+    assert pulled("One.\n" + IMPACT + DETAILS + "## Notes\n", TEAM) == ["section_unknown"]
+
+
+def test_each_section_shows_at_most_six_sentences_or_lines() -> None:
+    assert text_rules.SECTION_LIMIT == 6
+    assert pulled(SUMMARY + "## Production impact\n" + bullets(6)) == []
+    assert pulled(SUMMARY + "Depends on:\n" + bullets(6)) == []  # a heading line without text counts nothing
+    (long,) = summary(SUMMARY + "## Production impact\n" + bullets(7), REPO_RULE, pull=True)
+    assert long.code == "section_too_long"
+    assert long.text.startswith(
+        "The section Production impact shows 7 sentences or lines outside <details>, but a section may show at most 6"
+    )
+    assert "<details><summary>Details</summary> ... </details>" in long.text
+    # counted like the summary: every sentence, also the text on the heading line
+    assert pulled(SUMMARY + "## Depends on\n- One. Two. Three.\n- Four. Five. Six. Seven.\n") == ["section_too_long"]
+    inline = summary(SUMMARY + "Depends on: One. Two. Three. Four. Five. Six. Seven.\n", REPO_RULE, pull=True)
+    assert inline[0].text.startswith("The section Depends on shows 7 sentences")
+    both = SUMMARY + "## Production impact\n" + bullets(7) + "## Depends on\n" + bullets(8)
+    assert pulled(both) == ["section_too_long", "section_too_long"]
+    # the content of a <details open> is visible and counts; its short <summary> label does not
+    opened = "One.\n## Depends on\n- A.\n<details open>\n<summary>More</summary>\n\nB.\nC.\nD.\nE.\nF.\n"
+    assert pulled(opened + "</details>\n", TEAM) == []
+    assert pulled(opened + "G.\n</details>\n", TEAM) == ["section_too_long"]
+
+
+def test_visible_marks_where_a_closed_details_starts_when_asked() -> None:
+    lines = [line for line in (visible("A.\n<details>\nB.\n</details>\nC.", hidden="|") or "").splitlines() if line]
+    assert lines == ["A.", "|", "C."]
+    assert "|" not in (visible("A.\n<details open>\nB.\n</details>", hidden="|") or "")
+    assert (visible("<details>\n<details>\nx\n</details>\n</details>", hidden="|") or "").count("|") == 1
+    assert "|" not in (visible("A.\n<details>\nB.\n</details>") or "")

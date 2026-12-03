@@ -14,7 +14,9 @@ is refused at once (`summary_missing`). Then:
 2. A pull request text: no review block and no review results (`text_rules.pull_shape`), then the visible rule its
    repository states: the `Visible summary:` line of its `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's
    own order) at the base branch of the pull request (`params.base` of a new one, `base.ref` of an existing one, the
-   default branch when GitHub names none). A file without that line, or no file, leaves the team rule.
+   default branch when GitHub names none). A file without that line, or no file, leaves the team rule. Under either
+   rule the summary may be followed by the visible sections `Production impact` and `Depends on`
+   (`text_rules.sections`, ADR-529).
 
 A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.message`: it is registered as a local
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe

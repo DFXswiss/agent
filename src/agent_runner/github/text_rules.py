@@ -18,6 +18,16 @@ comment; a pull request text is bound by the rule its repository's `CONTRIBUTING
 their own lines.` (`repo_rule`), else by the team rule as well. A repository rule needs the labels `EN:` (first) and
 optionally `DE:`, each on its own line, once, also for one sentence.
 
+**Sections of a pull request text** (ADR-529, `sections`): after its summary a pull request text may show the two
+sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
+and each at most `SECTION_LIMIT` sentences or lines, counted like the summary. A section starts at a line that reads,
+without heading marks and emphasis, as its name, optionally followed by `:` and text (`## Production impact`,
+`**Depends on**`, `Production impact: none - docs only`); it ends at the next section or where a closed `<details>`
+starts. After the first section no other Markdown heading may be visible (`section_unknown`) and no `EN:` / `DE:`
+label (`summary_labels`); other visible text after a closed `<details>` belongs to the summary, as before. Before the
+first section everything is the summary, as before; a section before any summary is refused as a missing summary. A
+comment has no sections.
+
 **Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
 by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
 the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
@@ -49,11 +59,14 @@ CODES = (
     "summary_missing",
     "summary_labels",
     "summary_too_long",
+    "section_unknown",
+    "section_repeated",
+    "section_too_long",
     "review_mixed",
     "review_unmarked",
     "local_ci_report_invalid",
 )
-"""Every reason of a refusal, in the order a refusal names them (ADR-382 section 3)."""
+"""Every reason of a refusal, in the order a refusal names them (ADR-382 section 4, ADR-529)."""
 
 MESSAGE_LIMIT = 1024
 CREATE_PULL = "github.create_pull_request"
@@ -94,6 +107,21 @@ _LIST_MARK = re.compile(r"^\s*\d{1,9}[.)]\s+")
 """The marker of an ordered list item (`1.`, `2)`): no end of a sentence."""
 _ANY_TAG = re.compile(r"<[^>]*>")
 _LABELED = re.compile(r"^(EN|DE):")
+SECTION_LIMIT = 6
+"""The most sentences or lines one section of a pull request text may show (ADR-529): the longest section of the
+template, `Production impact`, has five bullets of one sentence each; one more leaves room for a `none` with its
+reason, and more belongs into `<details>` like a long summary."""
+PRODUCTION_IMPACT = "Production impact"
+DEPENDS_ON = "Depends on"
+_SECTION = re.compile(
+    r"^(?:(?P<impact>production\s+impact)|(?P<depends>depends\s+on(?:\s*/\s*conflicts\s+with)?))"
+    r"\s*(?::(?P<rest>.*))?$",
+    re.IGNORECASE,
+)
+"""The line that starts a section, read without heading marks and emphasis: its name alone, or its name, `:` and the
+section's text on the same line."""
+_HIDDEN = "\x00hidden\x00"
+"""The line `visible` puts where a closed `<details>` starts, so a section ends there."""
 _REPO_RULE = re.compile(
     r"^Visible summary: at most (?P<en>\w+) sentences? of English(?:, then at most (?P<de>\w+) sentences? of German)?,"
     r" labeled `EN:` / `DE:` on their own lines\.",
@@ -232,11 +260,12 @@ def plain(line: str) -> str:
     return _EMPHASIS.sub("", text).strip()
 
 
-def visible(body: str) -> str | None:
+def visible(body: str, *, hidden: str | None = None) -> str | None:
     """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
     shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
-    text (`without_code`), so a tag inside it is no tag."""
+    text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a shown closed `<details>`
+    starts."""
     text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
@@ -258,7 +287,10 @@ def visible(body: str) -> str | None:
             if closing:
                 shown.pop()
             else:
-                shown.append(_OPEN.search(match.group(3)) is not None)
+                opened = _OPEN.search(match.group(3)) is not None
+                if hidden is not None and not opened and all(shown):
+                    kept.append(hidden + "\n")
+                shown.append(opened)
         elif summary and not closing:
             label = match.end()
         start = match.end()
@@ -330,6 +362,33 @@ def _labels(rule: Rule) -> Broken:
     )
 
 
+_SECTIONS = f"after the summary a pull request text may show only the sections {PRODUCTION_IMPACT} and {DEPENDS_ON}"
+
+
+def _unknown(heading: str) -> Broken:
+    return Broken(
+        "section_unknown",
+        f"The heading {heading[:LABEL_LIMIT]} is visible after a section, but {_SECTIONS} (ADR-529); move it and its"
+        " text into <details><summary>Details</summary> ... </details>.",
+    )
+
+
+def _repeated(name: str) -> Broken:
+    return Broken(
+        "section_repeated",
+        f"The section {name} is visible more than once, but {_SECTIONS}, each once (ADR-529); merge them into one.",
+    )
+
+
+def _section_too_long(name: str, count: int) -> Broken:
+    return Broken(
+        "section_too_long",
+        f"The section {name} shows {count} sentences or lines outside <details>, but a section may show at most"
+        f" {SECTION_LIMIT} (ADR-529); keep it short and move the rest into <details><summary>Details</summary> ..."
+        " </details>.",
+    )
+
+
 def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     """The labeled summary: `EN:` first, then English, then optionally `DE:` and German."""
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
@@ -351,13 +410,22 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
 
 def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     """The broken visible rules of `body` under `rule`, empty when it keeps them; `pull`: a pull request text, which
-    needs the labels of a rule that has them also for one sentence (module docstring)."""
-    shown = visible(body)
+    needs the labels of a rule that has them also for one sentence and may show the sections (module docstring)."""
+    shown = visible(body, hidden=_HIDDEN)
     if shown is None:
         return [UNCLOSED]
     lines = [line.strip() for line in shown.splitlines() if line.strip()]
+    if pull:
+        lines, found = sections(lines, rule)
+    else:
+        lines, found = [line for line in lines if line != _HIDDEN], []
     if not lines:
-        return [_missing(rule)]
+        return _once([*found, _missing(rule)])
+    return _once([*found, *_summary(lines, rule, pull=pull)])
+
+
+def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
+    """The broken rules of the summary lines (`summary`)."""
     if sentences(lines) == 1 and _LABELED.match(lines[0]) is None and not (pull and rule.labels):
         return []
     if EN in lines or DE in lines:
@@ -368,6 +436,44 @@ def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     if sentences(lines) > rule.en:
         found.append(_too_long(sentences(lines), rule.en, "English", rule))
     return found
+
+
+def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
+    """The summary lines of a pull request text's visible `lines` (they hold `_HIDDEN` where a closed `<details>`
+    starts) and the broken rules of its sections (module docstring, ADR-529)."""
+    summary_lines: list[str] = []
+    counted: dict[str, int] = {}
+    found: list[Broken] = []
+    current: str | None = None
+    for line in lines:
+        if line == _HIDDEN:
+            current = None
+            continue
+        start = _SECTION.match(plain(line))
+        if start is not None:
+            name = PRODUCTION_IMPACT if start.group("impact") else DEPENDS_ON
+            if not counted and not summary_lines:
+                found.append(_missing(rule))
+            if name in counted:
+                found.append(_repeated(name))
+            rest = (start.group("rest") or "").strip()
+            counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
+            current = name
+        elif counted and _LABELED.match(line):
+            found.append(_labels(rule))
+        elif counted and _HEADING.match(line):
+            found.append(_unknown(plain(line)))
+        elif current is not None:
+            counted[current] += sentences([line])
+        else:
+            summary_lines.append(line)
+    found += [_section_too_long(name, count) for name, count in counted.items() if count > SECTION_LIMIT]
+    return summary_lines, found
+
+
+def _once(found: list[Broken]) -> list[Broken]:
+    """`found` without repeated refusals."""
+    return list(dict.fromkeys(found))
 
 
 def shape(body: str, *, a38_review: bool) -> list[Broken]:

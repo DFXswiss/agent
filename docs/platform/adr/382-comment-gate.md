@@ -1,6 +1,6 @@
 # ADR-382: The platform refuses comments and pull request texts that break the comment rules
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by [ADR-529](529-pull-request-text-sections.md) (2026-12-03): after its summary a pull request text may show the sections `Production impact` and `Depends on`, each at most six sentences or lines (refusals `section_unknown`, `section_repeated`, `section_too_long`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
 - Deviates from DESIGN.md: no
