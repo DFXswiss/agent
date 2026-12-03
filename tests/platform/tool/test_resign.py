@@ -219,9 +219,13 @@ def test_the_hub_must_name_the_agent_revoked_for_being_replaced() -> None:
     log = verified(chain())
     found = resigner(log, reasons={"bot": "revoked", "bot2": "replaced", "bot3": None})
     assert set(found.replaced()) == {v.pid("bot2")}
-    others: list[dict[str, str | None]] = [{"bot": "session_ended"}, {"bot": None}, {}]
+    others: list[dict[str, str | None]] = [{"bot": None}, {}]
     for reasons in others:
         assert v.pid("bot") not in resigner(log, reasons=reasons).replaced(), reasons
+    # an orchestrator agent whose session ended (no decision of the person) that a later pairing replaced in the logs:
+    # the records it wrote are repaired like those of a replaced agent
+    ended = resigner(log, reasons={"bot": "session_ended", "bot2": "replaced", "bot3": None})
+    assert set(ended.replaced()) == {v.pid("bot"), v.pid("bot2")}
 
     def refused(method: str, path: str) -> dict[str, Any]:
         raise PlatformError("hub_unreachable")

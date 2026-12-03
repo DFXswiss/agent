@@ -291,9 +291,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
       A → B → … must end at an agent of U that `revoked_agents` does not name, or at one the hub revoked only because
       its orchestrator session ended (`revoked_reason` `session_ended`: the end of a `pair --session` agent is no
       decision of the person about it, while a "Disconnect" is). The hub must also list A as revoked for
-      being replaced (`GET /v1/me/agents`, `revoked_reason` `replaced`): "Disconnect" and the end of an orchestrator
-      session revoke at the hub first and in the logs later, and a clean-up that has not landed must not let a later
-      pairing make A look replaced; the hub can only narrow the rule (no answer: nobody). The rule is judged only over
+      being replaced, or because A's own orchestrator session ended before a later pairing replaced it in the logs
+      (`GET /v1/me/agents`, `revoked_reason` `replaced` or `session_ended`): a "Disconnect" revokes at the hub first and
+      in the logs later, and a clean-up that has not landed must not let a later pairing make A look replaced; the hub
+      can only narrow the rule (no answer: nobody). The rule is judged only over
       the logs of every org of the user: a log the hub holds back could hide A's revocation, so then nobody counts. A
       replaced in several logs counts only when every chain of successors ends so, so the
       order in which the hub lists the orgs never changes the verdict. A's history ends at the

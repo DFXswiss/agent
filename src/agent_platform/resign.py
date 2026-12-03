@@ -23,10 +23,11 @@ the journal of this computer's replacements that lets the automatic steps act st
   "Disconnect" is). The agent's history ends at the signed `ts` of the earliest entry that replaced it.
 - `Resigner.replaced`: judged only over the logs of every org of the user (`Account.all_user_logs`): a log the hub
   holds back could hide the revocation of the agent, so then nobody counts. Of those, the agents that the hub also
-  lists as revoked for being replaced (`hub_revoked`, `GET /v1/me/agents`, `revoked_reason` `replaced`, as
-  `revoke.cleanup` reads the hub's revocations; one request, only when needed): a "Disconnect" or the end of an
-  orchestrator session revokes at the hub first and in the logs afterwards, and a clean-up that has not landed yet must
-  not make the disconnected agent look replaced. The hub can only narrow this (no answer: nobody). With `only`, just
+  lists as revoked for being replaced, or because their orchestrator session ended - no decision of the person, and the
+  logs show the replacement that followed (`hub_revoked`, `GET /v1/me/agents`, `revoked_reason` `replaced` or
+  `session_ended`, as `revoke.cleanup` reads the hub's revocations; one request, only when needed): a "Disconnect"
+  revokes at the hub first and in the logs afterwards, and a clean-up that has not landed yet must not make the
+  disconnected agent look replaced. The hub can only narrow this (no answer: nobody). With `only`, just
   the agents named there: the automatic steps (`credkey`) pass the agents a pairing on this computer replaced
   (`Home.replaced_here`, whose keys it deleted itself); only the person's own `credentials rotate` re-signs for an
   agent replaced from another computer, whose key may still exist there.
@@ -163,7 +164,9 @@ class Resigner:
             found = {} if logs is None else replaced_agents(logs, self.account.user_id, ended)
             if self.only is not None:
                 found = {agent: item for agent, item in found.items() if agent in self.only}
-            replaced = {agent for agent, why in revocations().items() if why == "replaced"} if found else set()
+            # replaced, or ended with its orchestrator session (no decision of the person) and then replaced in the logs
+            settled = ("replaced", "session_ended")
+            replaced = {agent for agent, why in revocations().items() if why in settled} if found else set()
             self._found = {agent: item for agent, item in found.items() if agent in replaced}
         return self._found
 
