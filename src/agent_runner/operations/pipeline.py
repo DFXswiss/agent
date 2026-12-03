@@ -158,8 +158,9 @@ def _connection_of(op: Operation) -> dict[str, str]:
 
 
 ATTRIBUTE = "operation_pipeline"
-TASK_COMMIT_TYPES = frozenset({"github.push", "github.rebase"})
-"""Types whose formal checks need the commits the task created (`records.task_commits`)."""
+TASK_COMMIT_TYPES = {"github.push": "commit_sha", "github.rebase": "expected_sha"}
+"""Types whose formal checks need the commits the task created (`results.own_commits`), with the parameter naming the
+commit the check looks up."""
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
@@ -445,8 +446,11 @@ class Pipeline:
         async with store_session(env.db) as conn:
             current = await workgroup_settings.load(conn, env.storage_key, op.wg_id)
             connected = await identity.available(conn, op, session)
-            commits = (
-                await records.task_commits(conn, op.task_id, env.storage_key) if op.type in TASK_COMMIT_TYPES else set()
+        needed = op.params.get(TASK_COMMIT_TYPES.get(op.type, ""))
+        commits: set[str] = set()
+        if isinstance(needed, str):  # the commit the formal check looks up (a rebase without `expected_sha`: none)
+            commits = await results.own_commits(
+                env.context, env.db, op.task_id, wg_id=op.wg_id, storage_key=env.storage_key, needed=needed
             )
         request = checks.CheckRequest(
             op_type=op.type,

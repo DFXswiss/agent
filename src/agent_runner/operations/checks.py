@@ -522,7 +522,8 @@ class CheckRequest:
     """A GitHub identity may be available for the acting user on this device (`github.identity.available`); the
     pre-check's resolution decides which one (KOR-47)."""
     task_commits: frozenset[str]
-    """Commit SHAs of the task's succeeded `github.commit` operations."""
+    """Commit SHAs the task created: its succeeded `github.commit` operations and the heads its `github.rebase`
+    operations wrote, also on another device of the workgroup (`results.own_commits`)."""
 
 
 def _pointer(name: str) -> str:

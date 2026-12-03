@@ -21,11 +21,12 @@ contract drops the row like any other field (a path must also have one ordinal p
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from agent_runner.operations.records import Attested
 from agent_runner.queries.rights import FiguresOnly, ReadRefused, ReadScope
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
@@ -238,3 +239,26 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
             :MAX_OPERATIONS
         ],
     )
+
+
+async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:
+    """The task's succeeded operations of `types` with their result event, as the hub registered them (the same
+    `GET /v1/device/tasks/{task}`; `results.task_commits` uses them to attribute the commits a session made on another
+    device). Not a read of a session: no read scope applies, and nothing of it reaches a session. Fail closed - an
+    unreachable hub, a refusal, a task with another ID or a row without the contract's form yield nothing, so the
+    attribution falls back to this device's own operations."""
+    try:
+        answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    except ReadRefused:
+        return []
+    raw = None if answer is None else answer.get("task")
+    operations = None if answer is None else answer.get("operations")
+    if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(operations, list):
+        return []
+    found = []
+    for value in operations[:MAX_OPERATIONS]:
+        row = _operation(value)
+        event = value.get("result_event_id") if row is not None and isinstance(value, Mapping) else None
+        if row is not None and row["state"] == "succeeded" and row["type"] in types and _uuid(event):
+            found.append(Attested(row["id"], row["type"], str(event)))
+    return found
