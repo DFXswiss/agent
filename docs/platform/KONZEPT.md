@@ -1327,6 +1327,36 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
   Überarbeitung mit Fable 5.2 ist offen.
 
+<a id="e-54"></a>
+
+### E-54 – Das lokale Fenster ist der echte Claude-Code-Bildschirm der Cloud-Session
+
+- **Datum:** 2026-12-03
+- **Regel:** Das lokale Fenster von [E-51](#e-51) sieht genau aus wie ein lokal gestartetes Claude Code und bedient
+  sich so, während die Session auf agent.dfx.swiss läuft: `window new`, `window open` und das Programm „DFX Cloud
+  Task“ zeigen live den echten Bildschirm der Hauptsession (ihre tmux-Pane in der VM) über die ganze Fläche des
+  lokalen Terminals, und alle Tasten gehen an die Session, wie [E-52](#e-52) es erlaubt und nach dessen Regeln für
+  Zuordnung und Prüfung (ein getippter Turn handelt für niemanden). Tippen darf nur, wer in den Task schreiben darf;
+  wer ihn nur lesen darf, sieht zu. Schliessen, Ruhezustand oder ein ausgeschalteter Rechner halten die Session nicht
+  an; das Fenster lässt sich jederzeit wieder öffnen, auch für Tasks aus dem Browser und von einem anderen Rechner.
+  Läuft die Hauptsession (noch) nicht, sagt das Fenster das in Worten und schaltet auf den Bildschirm um, sobald er
+  da ist. Der Bildschirm ist eine **Live-Übertragung**: Ende-zu-Ende verschlüsselt zwischen dem Gerät der Session
+  und dem Rechner der Person (der Hub leitet nur verschlüsselte Datensätze weiter), **nie gespeichert** – nicht im
+  Gast, im Runner, im Hub, in Checkpoints, Sicherungen oder im Web. Ereignisgesteuert, nicht im Takt abgefragt; Ziel
+  für die Zeit vom Tastendruck bis zum Echo: typisch unter 300 ms.
+- **Wortlaut:** „Bau das lokale Fenster, das genau wie ein lokal gestartetes Claude Code aussieht und sich so bedient,
+  während die Sitzung auf agent.dfx.swiss läuft“, „Das Fenster zeigt den echten Bildschirm der Hauptsession live über
+  die ganze Fläche. Alle Tasten gehen an die Sitzung, so wie E-52 es erlaubt, nach dessen Regeln für Zuordnung und
+  Prüfung.“ und „Den Bildschirm baust du neu als Live-Übertragung: Ende-zu-Ende verschlüsselt, nie gespeichert. Das
+  Speicherverbot von E-46 bleibt, die Ausnahme hältst du in KONZEPT.md fest.“
+- **Bezug:** **Ausnahme zu [E-46](#e-46)** nur für die Übertragung: Der Bildschirm der Hauptsession darf live an das
+  Fenster ihrer Leser übertragen werden; jede Aufzeichnung und jedes Speichern von Bildschirm- oder
+  Terminalinhalten bleibt verboten, die Session wird weiter in Textform protokolliert. **Ändert [E-51](#e-51):** Das
+  Fenster zeigt statt des Textprotokolls den echten Bildschirm und nimmt statt einer Eingabezeile alle Tasten; das
+  Textprotokoll bleibt als `window log`. Folgt [E-52](#e-52) (Tippen ins Terminal erlaubt) und [E-49](#e-49) (das
+  Fenster ist das Agentenwerkzeug der Person).
+- **Umsetzung:** offen – im Bau (Fortsetzung von [ADR-484](adr/484-cloud-task-window.md)).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
