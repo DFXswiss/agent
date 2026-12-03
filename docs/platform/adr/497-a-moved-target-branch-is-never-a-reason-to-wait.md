@@ -86,8 +86,9 @@ A case is:
    the moving in one part and, in the part right after it (the next clause, or the next piece of the clause after a
    comma, an "and" or a dash), tests or reviews left for later or a bare wait, pause or stop ("develop moved again;
    I pause here", "develop moved again, I'll wait") count the same, as does the reason given after the waiting ("I
-   wait because develop moved"), so neither a `;` nor a missing "so" decides; waiting for something else ("I wait
-   until the test run finishes") is no excuse; a phrase whose negation is bound to the waiting, pausing, stopping or
+   wait because develop moved", "the suite is paused because develop moved"), so neither a `;` nor a missing "so"
+   decides; waiting for something else ("I wait until the test run finishes") and a stop after a report of finished
+   work ("suite green, both reviews posted, develop moved meanwhile, and I stop here") are no excuse; a phrase whose negation is bound to the waiting, pausing, stopping or
    deferring ("never a reason to wait, to pause, to defer", "I did not wait for it", "I do not pause or defer
    anything", "no test was deferred", "ich warte nicht") states the rule and is taken out before the clause is read;
 3. the session waits for nobody and finished nothing: no `human.question`, `human.approval` or `person.request` since
