@@ -622,7 +622,9 @@ def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str
         conn.execute("INSERT INTO runner.inbox_cursor VALUES (%s, 41), (%s, 17)", (org, wg))
     migrate(runner_dsn)
     with psycopg.connect(runner_dsn) as conn:
-        rows = dict(conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall())
+        rows: dict[str, int] = dict(
+            conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall()
+        )
     assert rows == {org: 0, wg: 17}
 
 

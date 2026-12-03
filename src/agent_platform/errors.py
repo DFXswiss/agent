@@ -250,7 +250,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "again."
     ),
     ("local_unavailable", "org_skills"): (
-        "The organization or this workgroup has a skill source (ADR-433, `agent-platform org skills show`): a local "
+        "The organization or this workgroup has a skill source (ADR-433; org skills show names it): a local "
         "session would run without the organization's skills, so it is not started. Create a task on agent.dfx.swiss "
         "(`agent-platform task create`) instead; it gets the skills."
     ),

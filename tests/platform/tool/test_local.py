@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import cli, errors, local, localbridge, localhost
+from agent_platform import cli, errors, local, localbridge, localhost, orgskills
 from agent_platform.errors import PlatformError
 
 ORG = "0190f000-0000-7000-8000-0000000000c1"
@@ -135,7 +135,7 @@ def sealed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     monkeypatch.setattr(local, "seal", seal)
     monkeypatch.setattr(local, "post_event", lambda _account, _event: 1)
-    monkeypatch.setattr(local.orgskills, "used_by", lambda _account, _org, _wg: None)
+    monkeypatch.setattr(orgskills, "used_by", lambda _account, _org, _wg: None)
     return found
 
 
@@ -150,7 +150,7 @@ def test_a_workgroup_with_a_skill_source_starts_no_local_session(
         asked.append((org, wg))
         return {"origin": "org", "status": "unreadable"}
 
-    monkeypatch.setattr(local.orgskills, "used_by", used_by)
+    monkeypatch.setattr(orgskills, "used_by", used_by)
     acc = Account()
     with pytest.raises(PlatformError) as refused:
         local.local_start(acc, Mac(tmp_path).make(), WG, attach=False)  # type: ignore[arg-type]
