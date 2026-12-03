@@ -79,6 +79,18 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(look.field.height).toBeGreaterThanOrEqual(44);
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
   expect(await layoutProblems(page)).toEqual([]);
+  // a line button's touch target reaches down, never up into the line above it (`LINE_BUTTON`)
+  const upward = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="task.terminal"] button')]
+      .filter((button) => button.className.includes('-mb-6'))
+      .map((button) => {
+        const text = document.createRange();
+        text.selectNodeContents(button);
+        return Math.round(text.getBoundingClientRect().top - button.getBoundingClientRect().top);
+      }),
+  );
+  expect(upward.length).toBeGreaterThan(0);
+  expect(upward.every((above) => above <= 1)).toBe(true);
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
 });
 

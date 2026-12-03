@@ -207,8 +207,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   than Claude Code's green and red (`DIFF_ADDED_SIGN`, `DIFF_REMOVED_SIGN`) to reach WCAG AA on its diff backgrounds;
   the Markdown of an answer is styled by `index.css`, which the reference test does not read (it compares the text and
   the inline styles of each item); the secondary colour
-  on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; Claude Code's header line "◐ medium ·
-  /effort" and its tips are left out. The text of a queued message comes from the loaded part of the timeline: while
+  on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; a link in an answer is underlined,
+  since its colour alone would not tell it from the text (WCAG 1.4.1), and a line button's touch target reaches 24
+  pixels below its line (06-web.md section 12); Claude Code's header line "◐ medium · /effort" and its tips are left
+  out. The text of a queued message comes from the loaded part of the timeline: while
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
   edits follow without text between them (`editedFiles`): each edit call is paired with its own file item, the first

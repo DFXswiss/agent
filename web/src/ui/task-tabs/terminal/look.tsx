@@ -25,10 +25,11 @@ export const CLAUDE_LINES = 'claude-lines';
 
 /**
  * A button in the look of its line: no frame, the text's colour, underlined on hover and focus. Its touch target is
- * 44 × 44 CSS pixels (06-web.md section 12): 12 pixels of padding above and below its 20-pixel line, taken back by as
- * much negative margin, so the line keeps its height.
+ * 44 × 44 CSS pixels (06-web.md section 12): 24 pixels of padding below its 20-pixel line, taken back by as much
+ * negative margin, so the line keeps its height. The target never reaches up into the line above (a click on a queued
+ * message's text must not withdraw it); what follows below is drawn over it.
  */
-export const LINE_BUTTON = 'min-w-11 -my-3 py-3 text-left hover:underline focus-visible:underline disabled:opacity-50';
+export const LINE_BUTTON = 'min-w-11 -mb-6 pb-6 text-left hover:underline focus-visible:underline disabled:opacity-50';
 
 export function ClaudeLine({
   children,
