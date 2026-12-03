@@ -24,10 +24,11 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
 - **Renames in an ID series** (ADR-504 section 6): every new numbered migration of the branch that the base does not
   have is converted (its bytes stay, so its checksum stays), and the branch's new ID migrations move with it, after
   it, so the numbered ones still run first. Without a conversion, a new ID migration that is `duplicate` is restamped
-  together with the branch's later ID migrations of the series. Both take consecutive IDs in the branch's order, from
-  the UTC time of the round (`now`) or one above every ID of every series on the base, in the branch and of the other
-  open pull requests it read, whichever is larger - one counter over all ID series, so the IDs stay unique across them;
-  when they would not fit 14 digits nothing is renamed and the findings are named. A new ID is never ambiguous, so
+  together with the branch's later ID migrations of the series. Both take IDs in the branch's order, from the UTC time
+  of the round (`now`) or one above every ID of every series on the base, in the branch and of the other open pull
+  requests that add one of the branch's IDs, whichever is larger, skipping an ID any other open pull request it read
+  has - one counter over all ID series, so the IDs stay unique across them; when they would not fit 14 digits nothing
+  is renamed and the findings are named. A new ID is never ambiguous, so
   these renames are never held; an old name that also names another migration (`Plan.ambiguous`) is renamed all the
   same, and only the references to it are left to the session.
 - A file the base has is never moved; `changed` (a migration of the base was edited), `name` for a file that is not
@@ -279,10 +280,15 @@ def _id_renames(
         for name in _names(entry.dir, set(head) | set(base))
         if (match := ID_FILE_RE.fullmatch(name)) is not None
     }
+    mine = set(assessment.new_ids)
+    sharing = {version for _number, ids in others if set(ids) & mine for version in ids}
     seen = {version for _number, ids in others for version in ids}
-    first = max(now, max([*every, *seen, FIRST_ID - 1]) + 1)
-    counter = itertools.count(first)
+    first = max(now, max([*every, *sharing, FIRST_ID - 1]) + 1)
+    # an ID another open pull request has is skipped, but an unrelated one never moves the start (a far-future ID
+    # typed by hand would otherwise pull every new ID along)
+    counter = (candidate for candidate in itertools.count(first) if candidate not in seen)
     renames: list[tuple[str, str]] = []
+    last = first - 1
     for entry in series:
         if not entry.ids:
             continue
@@ -303,9 +309,10 @@ def _id_renames(
         for name in moving:
             match = ANY_FILE_RE.fullmatch(name)
             assert match is not None  # `FILE_RE` or `ID_FILE_RE` above
-            target = f"{version_text(next(counter))}_{match['name']}.sql"
+            last = next(counter)
+            target = f"{version_text(last)}_{match['name']}.sql"
             renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{target}"))
-    return renames if first + len(renames) - 1 <= LAST_ID else []
+    return renames if last <= LAST_ID else []
 
 
 def check(

@@ -616,12 +616,12 @@ def test_a_suggestion_after_a_merge_lies_above_the_ids_the_keeper_gave() -> None
 
 def test_the_first_new_id_lies_above_every_id_of_the_other_pull_requests() -> None:
     """The keeper sees all open pull requests: a restamp never takes an ID one of them has, also one that shares no ID
-    with the branch (#6); and IDs that would not fit 14 digits are not given at all."""
+    with the branch (#6), but an unrelated far-future ID (#8, a typo) does not pull the new IDs along; and IDs that
+    would not fit 14 digits are not given at all."""
     head = branch(**{"db__runner__20261203000001_a_sql": "A"})
-    others = km.Rivals(others=((5, (20261203000001,)), (6, (20261203101530,))))
-    plan = km.check(
-        ID_SERIES, ORIGIN, head, BASE, found=others, number=7, now=datetime(2026, 12, 3, 10, 15, 30, tzinfo=UTC)
-    )
+    others = km.Rivals(others=((5, (20261203000001,)), (6, (20261203101530,)), (8, (30261203120000,))))
+    at = datetime(2026, 12, 3, 10, 15, 30, tzinfo=UTC)
+    plan = km.check(ID_SERIES, ORIGIN, head, BASE, found=others, number=7, now=at)
     assert plan.renames == (("db/runner/20261203000001_a.sql", "db/runner/20261203101531_a.sql"),)
     far = {**BASE, "db/runner/99999999999999_far.sql": entry("far")}
     full = km.check(ID_SERIES, ORIGIN, branch(db__runner__0002_a_sql="A"), far, now=NOW)
