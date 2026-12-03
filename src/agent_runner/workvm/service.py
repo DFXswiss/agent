@@ -2,7 +2,8 @@
 
 `workvms_for(context)` builds the daemon's `WorkVms` once (None before enrollment and on a device where `agent-runner
 workvm install` did not run: its first slot account is missing). Slots are the accounts `<prefix>wvm00 …`
-(`accounts.slot_accounts`; their number `accounts.slot_count`: the RAM decides, no setting, ADR-059 addendum 4), or
+(`accounts.slot_accounts`; their number `accounts.slot_count`: what the admission admits, the RAM above the reserve
+times the overcommit, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
 (`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
 reserve that every

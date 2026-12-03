@@ -75,9 +75,9 @@ reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_o
 The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the
 allocated RAM) next to it, the light, pressure, OOM kills and swap; the host value only as an extra.
 
-Work VM start waits (owner, 2026-12-03): a work VM start that waited longer than 60 s in the device's capacity queue
-logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=…` (what held it back last: `turn`, `cpu`,
-`memory`, `disk` or `slot`) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
+Work VM start waits (owner, 2026-12-03): a work VM request that waited longer than 60 s in the device's capacity queue
+logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` (what held it back last: `turn`,
+`cpu`, `memory`, `disk` or `slot`; `started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
 with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s. The
 release's operational check reads both (13-work-vm.md §7, runbooks/work-vms.md §4).
 

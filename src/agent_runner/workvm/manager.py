@@ -259,7 +259,8 @@ def not_started(error: RunnerError) -> str:
 @dataclass(frozen=True)
 class Settings:
     slots: int
-    """Slot accounts (isolation units; their number follows the RAM, `accounts.slot_count`), not a limit."""
+    """Slot accounts (isolation units; their number follows what the admission admits, `accounts.slot_count`), not a
+    limit."""
     max_size: str
     idle_seconds: int
     queue_seconds: int
