@@ -114,6 +114,10 @@
   {inactive|Ran }{inactive,b|1}{inactive| shell command · }{error|1 failed}
 {inactive|  ⎿  Interrupted · What should Claude do instead?}
 
+## agent
+{success|●} {b|Agent}(Count lines)
+{inactive|  ⎿  }Counted 2 lines in app.py.
+
 ## subagent
   {text|●} Counted 2 lines.
 

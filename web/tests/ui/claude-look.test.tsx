@@ -3,7 +3,7 @@
 // markers, indents, colours and bold, `claude-text.ts` – is compared with the reference written from the real program
 // (`claude-code-look.txt`), so the look cannot drift again: the header, a prompt, an answer, a run of tool calls folded,
 // opened and in the detailed transcript, a hook denial, a file change with its diff, a new file, the end of a turn, an
-// interrupted call, a subagent, a failed session, a guest error, the meta lines of the detailed transcript, a queued
+// interrupted call, Claude Code's own subagent call, a subagent's answer, a failed session, a guest error, the meta lines of the detailed transcript, a queued
 // instruction, the spinner, the input and the status line below it; and the platform's own items in the forms the
 // ADR-105 addendum records for them – an operation and its end, a work VM job and state, a test run, the browser, the
 // dedicated Mac, a run of file changes, a local session's text message, a session state, the waiting card, the model
@@ -122,6 +122,12 @@ function conversation(t: TaskWorld): EventEntry[] {
     ),
     main('session.output', { text: 'Done.' }, '12:00:20'),
     verified(t, 'prompt', { text: 'Wait a while.' }, { ts: at('12:01:00') }),
+    // Claude Code's own subagent call: drawn on its own, not folded into a run
+    main(
+      'session.tool',
+      tool('Agent', { description: 'Count lines', prompt: 'Count the lines of app.py' }, 'Counted 2 lines in app.py.'),
+      '12:01:02',
+    ),
     main('session.tool', tool('Bash', { command: 'sleep 40' }, 'interrupted', true), '12:01:05'),
     verified(t, 'session.output', { text: 'Counted 2 lines.' }, { session: CHILD, ts: at('12:01:06') }),
     main('session.status', { state: 'failed', reason: 'oom' }, '12:01:07'),
@@ -226,8 +232,10 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     // the input and the line below it
     expect(shown(screen.getByTestId('terminal.input'), events)).toBe(expected('input'));
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status'));
-    // a successful edit is drawn once, as its file change: the hook's tool call of it is not drawn as well
-    expect(items('session.tool')).toHaveLength(0);
+    // a successful edit is drawn once, as its file change: the hook's tool call of it is not drawn as well; the one
+    // tool call on its own is Claude Code's subagent call
+    expect(items('session.tool')).toHaveLength(1);
+    expect(shown(items('session.tool')[0]!, events)).toBe(expected('agent'));
     // a reader has no input; the line below the conversation keeps the way to the detailed transcript
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status reader'));
