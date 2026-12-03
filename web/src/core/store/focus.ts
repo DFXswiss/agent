@@ -48,6 +48,8 @@ export const OTHER_KINDS: readonly string[] = [
   // a text message of the starter of a local session (ADR-308): one per message, like a prompt
   'session.input',
   'session.status',
+  // the organization's skill source (ADR-433): one per admin's change, never in masses
+  'settings.skills',
   'settings.workgroup',
   // the name a person gives a main agent (ADR-095 section 2): one per renaming, never in masses
   'task.agent_name',

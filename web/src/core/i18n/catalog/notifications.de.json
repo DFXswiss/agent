@@ -43,6 +43,7 @@
   "text.operator.platform_access_required": "Organisation {org} wartet auf Zugang zu den Rechnern der Plattform",
   "text.operator.unknown": "Organisation {org} braucht dich",
   "text.device.needed": "Workgroup „{wg}“ in „{org}“ braucht einen Rechner – weise einen zu",
+  "text.skills.failed": "Die Skills von „{org}“ ließen sich für „{task}“ nicht laden ({error}) – prüfe die Quelle",
   "text.model.switched": "Task „{task}“: Modell gewechselt",
   "text.subscription.login": "Ein Abo braucht eine Anmeldung – jetzt anmelden",
   "text.subscription.check": "Ein Abo braucht eine Prüfung für Menschen – jetzt prüfen",

@@ -27,7 +27,7 @@ Unit/integration suites are referenced as `U-<COMP>-<area>`: U-HUB-{auth, passke
 events, tasks, scheduler, operations, credentials, requests, whiteboards, notifications, stream, device-api,
 monitoring, audit, migrate, schema, rights, config, hygiene, legacy-untouched}; U-RUN-{config, identity,
 crypto, store, outbox, inbox, ws, vm, pool, golden, guestlink, sessions, prompts, operations, github,
-credentials, model, quota, login, metrics, service, hygiene, legacy-untouched}; U-GST-{mcp, hooks, policy,
+credentials, model, quota, login, metrics, service, skills, hygiene, legacy-untouched}; U-GST-{mcp, hooks, policy,
 gateway, journal, control, sessions, recorder, transcript, pings, sandbox}; U-DBL-{model, github, mail,
 login}; U-WEB-{crypto, log, sync, stream, ui-*}.
 

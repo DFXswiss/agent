@@ -20,6 +20,7 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   subscriptions: (page) => page.getByTestId('settings.subscriptions.link'),
   'subscription-logins': (page) => page.getByTestId('submanage.add'),
   'personal-rules': (page) => page.getByTestId('rules.section'),
+  'org-skills': (page) => page.getByTestId('skills.org-source'),
   push: (page) => page.locator('[data-testid="push.section"]:not(:has([data-testid="push.devices.loading"]))'),
 };
 
@@ -34,6 +35,7 @@ export const COVERS = [
   'settings:mailboxes',
   'settings:model',
   'settings:model-quotas',
+  'settings:org-skills',
   'settings:passkeys',
   'settings:personal-rules',
   'settings:push',

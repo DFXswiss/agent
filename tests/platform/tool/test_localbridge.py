@@ -25,7 +25,7 @@ import pytest
 from agent_guest import tmux
 from agent_guest import transcript as guest_transcript
 from agent_guest.transcript import cwd_key
-from agent_platform import local, localbridge, localhost, localtranscript
+from agent_platform import local, localbridge, localhost, localtranscript, orgskills
 from agent_platform.errors import PlatformError
 
 ORG = "0190f000-0000-7000-8000-0000000000c1"
@@ -900,6 +900,7 @@ def test_with_a_real_tmux_start_adopt_type_and_stop(
     (short_root / "work").mkdir()
     monkeypatch.setattr(local, "_seal", lambda _account, place, kind, body: {"kind": kind})
     monkeypatch.setattr(local, "_await_working", lambda _account, _local, _session: "working")
+    monkeypatch.setattr(orgskills, "used_by", lambda _account, _org, _wg: None)  # no skill source
     account = type(
         "Account",
         (),

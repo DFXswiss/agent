@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import cli, errors, local, localbridge, localhost
+from agent_platform import cli, errors, local, localbridge, localhost, orgskills
 from agent_platform.errors import PlatformError
 
 ORG = "0190f000-0000-7000-8000-0000000000c1"
@@ -135,7 +135,28 @@ def sealed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     monkeypatch.setattr(local, "seal", seal)
     monkeypatch.setattr(local, "post_event", lambda _account, _event: 1)
+    monkeypatch.setattr(orgskills, "used_by", lambda _account, _org, _wg: None)
     return found
+
+
+def test_a_workgroup_with_a_skill_source_starts_no_local_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-433 section 4: a local session runs the person's own `claude` without the organization's skills, so it is
+    not started where a source applies (also an unreadable one); nothing is registered at the hub."""
+    asked: list[tuple[str, str]] = []
+
+    def used_by(_account: Any, org: str, wg: str) -> dict[str, Any]:
+        asked.append((org, wg))
+        return {"origin": "org", "status": "unreadable"}
+
+    monkeypatch.setattr(orgskills, "used_by", used_by)
+    acc = Account()
+    with pytest.raises(PlatformError) as refused:
+        local.local_start(acc, Mac(tmp_path).make(), WG, attach=False)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields.get("reason")) == ("local_unavailable", "org_skills")
+    assert (asked, acc.posted) == ([(ORG, WG)], [])
+    assert ("local_unavailable", "org_skills") in errors.NEXT_FOR_REASON
 
 
 def test_start_registers_a_local_task_without_device_and_starts_the_bridge(tmp_path: Path) -> None:

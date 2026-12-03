@@ -76,6 +76,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "session.skills",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -821,6 +822,34 @@ class PrMissing(Strict):
     since: Time
 
 
+SkillErrorCode = Literal[
+    "settings_unreadable",
+    "github_not_connected",
+    "source_unreachable",
+    "source_not_found",
+    "tree_truncated",
+    "manifest_invalid",
+    "path_invalid",
+    "symlink",
+    "skill_invalid",
+    "size_exceeded",
+    "guest_outdated",
+]
+"""`skill_error` of `contracts/common.json` (ADR-433 section 5)."""
+
+
+class SessionSkills(Strict):
+    """`session.skills` (ADR-433 section 5): the organization's skill set of one start of a session - the commit it was
+    pinned to, the setting's event ID and the number of skills, or the error; never the source itself."""
+
+    outcome: Literal["loaded", "failed"]
+    origin: Literal["org", "wg"]
+    sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
+    setting: Uuid7 | None
+    skills: Count
+    error: SkillErrorCode | None
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -841,6 +870,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "session.skills": SessionSkills,
 }
 
 
@@ -881,6 +911,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "session.skills",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

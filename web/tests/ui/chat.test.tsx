@@ -193,6 +193,12 @@ describe('chat timeline and items', () => {
         { state: 'failed', reason: 'agent_start_failed', details: { local: 'not_adopted', cause: 'options_mismatch' } },
         { session: MAIN },
       ),
+      verified(
+        t,
+        'session.status',
+        { state: 'skills', outcome: 'loaded', repo: 'a/b', ref: 'main', sha: 'e'.repeat(40), skills: ['x'] },
+        { session: MAIN },
+      ),
       verified(t, 'operation.params', {}, { session: MAIN }),
       verified(t, 'platform.read', { tool: 'x', arguments: {}, result_count: 0 }, { session: MAIN }),
       unverifiable,
@@ -243,6 +249,9 @@ describe('chat timeline and items', () => {
     // a local session the bridge on the person's computer did not take over says so, not "could not start" (ADR-308)
     expect(statuses[5]).toHaveTextContent('The local session was not taken over (options_mismatch).');
     expect(within(statuses[5]!).queryByTestId('chat.status.cause')).toBeNull();
+    // the organization's skills of a start (ADR-433 section 5): source, number and commit
+    expect(statuses[6]).toHaveTextContent(`Organization skills: 1 of a/b @ main, commit ${'e'.repeat(12)}`);
+    expect(statuses[6]).toHaveAttribute('data-state', 'skills');
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

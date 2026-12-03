@@ -125,6 +125,18 @@
       "device_pull": true
     },
     {
+      "kind": "settings.skills",
+      "body": "events/settings.skills.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": true
+    },
+    {
       "kind": "support.info",
       "body": "events/support.info.json",
       "scopes": [

@@ -30,6 +30,7 @@ from agent_platform import (
     modelaccess,
     modes,
     optimize,
+    orgskills,
     ownmac,
     procprofile,
     profiles,
@@ -87,4 +88,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     optimize.register,
     modes.register,
     rules.register,
+    orgskills.register,
 )
