@@ -370,9 +370,12 @@ when the platform names a duplicate ID or a requirement. In every other series t
     without the files the repair moves, and reports no `taken`, `duplicate` or `gap` for them as long as the result
     is gapless and unique. The branch keeper does not renumber the files of a repair branch when the base moves; it
     names a new collision instead, and the session extends the repair.
-  - **Closing sentence of the keeper notice.** Every keeper notice with findings ends today with "never change a
-    migration or a reference to a migration or an ADR that is on develop" (`keeper_migrations.note`). For a repair
-    this sentence is replaced by the repair sentence above, so the notice no longer contradicts the repair.
+  - **Closing sentence of the keeper notice.** Every keeper notice that still names a finding to fix ends today with
+    the sentence "Rename only this branch's own new migrations and the references to them in this branch's own files;
+    never change a migration or a reference to a migration or an ADR that is on develop" (`keeper_migrations.note`).
+    On a repair branch the whole sentence is replaced by one that holds before and after `released.txt` can be
+    trusted: "This branch repairs a duplicate on develop: move only unreleased migrations of the series from the
+    duplicate on, keep the dependency order, and rewrite the references to them, also in lines on develop."
   - **Pull request text**: the duplicate, that no release shipped the renamed files, and the dependencies between
     them, as #495 and #514 did.
   So a repair of develop no longer needs a decision of the owner against a rule of the platform.
@@ -437,9 +440,9 @@ when the platform names a duplicate ID or a requirement. In every other series t
 
 Built in this order, one pull request each: (0) first and on its own, the repair exception for numbered series of
 section 7 (`released.txt` with the numbered files seeded from the release commits so far, harness rules, `changed`
-finding, keeper notice, the notes "Amended by ADR-504 §7" in ADR-027 §5, ADR-386 §1 to §4 and ADR-497 step 4b, with
-tests), because
-develop can break the same way again any night before the switch; (1) loaders, widening, restore by column names,
+finding with the interim repair text, the target numbers of a repair in the check, no keeper renumbering of a repair
+branch, the keeper notice and its closing sentence, the notes "Amended by ADR-504 §7" in ADR-027 §5, ADR-386 §1 to
+§4 and ADR-497 step 4b, with tests), because develop can break the same way again any night before the switch; (1) loaders, widening, restore by column names,
 tests; (2) tool, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
 (1) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch) follows its
 deployment.
