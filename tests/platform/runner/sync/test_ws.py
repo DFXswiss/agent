@@ -50,7 +50,12 @@ def wraps(context, hint):
 async def reconcile(context, hint):
     raise RuntimeError("secret detail")
 
-HANDLERS = {"events": events, "wraps": wraps, "reconcile": reconcile, "hello": hello}
+async def log(context, hint):
+    context.order.append(("slow", hint["seq"]))
+    await context.gate.wait()
+    context.order.append(("slow done", hint["seq"]))
+
+HANDLERS = {"events": events, "wraps": wraps, "reconcile": reconcile, "hello": hello, "log": log}
 """
 
 PROBE_HEARTBEAT = """
@@ -133,6 +138,37 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert "secret detail" not in log
             async with env.pool.connection() as conn:
                 assert await outbox.get_state(conn, outbox.WS_LAST_CONNECT) is not None
+
+    run(body)
+
+
+def test_a_slow_hint_handler_never_holds_the_next_hints(
+    harness: Harness, area_package: Callable[[dict[str, str]], str]
+) -> None:
+    """2026-12-03: handlers that waited for a busy store held the reading of the socket, the hub's buffer overflowed
+    and every hint in it - seven stops among them - became one `reconcile`. Each hint now runs in a task of its own; a
+    handler still running when the daemon stops is cancelled, and when the hub ends the socket the hints it brought
+    are still handled."""
+    package = probe_package(area_package)
+
+    async def body() -> None:
+        async with harness.env(package=package) as env:
+            context: Any = env.context
+            context.order, context.hub, context.gate = [], env.hub, asyncio.Event()
+            task = asyncio.ensure_future(env.sync.ws.run(context.stopping))
+            await until(lambda: len(context.order) == 2)
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":1}')
+            env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + '","scope_seq":6}')
+            await until(lambda: ("events", 6) in context.order)
+            assert context.order[2:] == [("slow", 1), ("events", 6)]  # the second hint did not wait for the first
+            context.gate.set()
+            await until(lambda: ("slow done", 1) in context.order)
+            context.gate.clear()
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":2}')
+            await until(lambda: ("slow", 2) in context.order)
+            context.stopping.set()  # the daemon stops: the waiting handler is cancelled
+            await asyncio.wait_for(task, 10)
+            assert ("slow done", 2) not in context.order
 
     run(body)
 

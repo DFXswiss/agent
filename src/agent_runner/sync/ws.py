@@ -5,7 +5,12 @@ only; the upgrade response and the frames are not response-signed, so nothing re
 through a signed HTTP fetch by the hint handlers.
 
 - After every (re)connect: the `reconcile` connect hooks, then an outbox push (`Pusher.drain`), then the `pull`
-  connect hooks (`sync.extensions`), then hints are dispatched in arrival order (`sync.hints`).
+  connect hooks (`sync.extensions`), then hints are dispatched in arrival order (`sync.hints`), each in a task of its
+  own: the socket is read on while a handler waits (2026-12-03: handlers that waited for a busy store held the reading
+  for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
+  was replaced by one `reconcile`). When the hub ends the socket the hints it brought are still handled; when the
+  daemon stops or a heartbeat fails, the handlers still running are cancelled - what they would have done comes with
+  the reconcile of the next connect.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
@@ -296,8 +301,19 @@ class WsClient:
 
     async def _receive(self, socket: Socket) -> None:
         await self.on_connect()
-        async for message in socket:
-            await dispatch(self.handlers, self.context, message, self.log)
+        running: set[asyncio.Task[bool]] = set()
+        try:
+            async for message in socket:
+                # each hint in a task of its own: a slow handler (a store that waits) never stops the reading, so the
+                # hub's buffer for this socket never overflows (it then drops every hint for one `reconcile`)
+                task = asyncio.ensure_future(dispatch(self.handlers, self.context, message, self.log))
+                running.add(task)
+                task.add_done_callback(running.discard)
+            await asyncio.gather(*running)  # the socket ended: the hints it brought are still handled
+        finally:
+            for task in list(running):
+                task.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
 
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True
