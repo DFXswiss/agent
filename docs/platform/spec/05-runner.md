@@ -1382,7 +1382,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   sessions stood `working` for hours, 2026-12-03), the periodic checkpoint notices it (§6.6): a `working` session whose
   conversation ends with a final answer and did not change between two exports gets the guest's control action
   `end_turn` (a guest that has it), which reports `idle` only when the session waits for input there - quiet for a
-  minute, an empty input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
+  minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
   after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
 - Idle: `idle` for `SESSION_IDLE_SECONDS` → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
@@ -1459,8 +1459,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
   unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
-  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces sealed with `k_ctx` under the workgroup's current epoch
-  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
+  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces
+  sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
+  `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
   the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the

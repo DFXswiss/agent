@@ -12,7 +12,7 @@ resumed sessions stood `working` for hours while their agents waited at the inpu
   `cause` `stage_root_invalid`.
 - `guest/session-control.request.json`: new action `end_turn`. The guest ends a `working` turn (journal `idle`, no key
   into the pane) only when the session waits for input - its conversation ends with a final answer and was quiet for a
-  minute, the pane shows an empty input box and no running turn -, else `409 state_conflict`. An older guest would
+  minute, the pane shows an input box and no running turn -, else `409 state_conflict`. An older guest would
   refuse the action `400 request_invalid`; the runner asks only a guest of this change (`guest_features.END_TURN`).
 - A runner of this change logs the cause (`export_refused error=unavailable cause=...`; `unknown` from an older guest
   or for an error the guest does not name); an older runner reads past it and never sends `end_turn`.

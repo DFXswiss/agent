@@ -26,7 +26,7 @@ coalesced:
    file alone; `_watch_turn`) may wait for input while it counts as working - the end of its turn never arrived. The
    runner asks its guest to end that turn (`_missed_end`, control action `end_turn`, only a guest that has it): the
    guest checks it under the pane's lock - the session is `working` there, its conversation ends with a final answer
-   and was quiet for a minute, the pane shows an empty input box and no running turn - and only then reports `idle`
+   and was quiet for a minute, the pane shows an input box and no running turn - and only then reports `idle`
    itself, without a key into the pane. That `idle` reaches the runner through the journal like every end of a turn,
    so the instructions that wait for the session are delivered. Only this shape of a missed end is noticed: a turn
    whose conversation ends with a prompt or a tool result is left to the watchdogs, and subagents are not

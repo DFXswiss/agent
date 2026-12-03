@@ -136,11 +136,20 @@ def screen(context: ControlContext) -> ScreenPane:
     return created
 
 
+HINT_SCREEN = IDLE_SCREEN.replace(f"{delivery.PROMPT_MARK} ", f'{delivery.PROMPT_MARK} Try "refactor parser.py"')
+
+
+@pytest.mark.parametrize("shown", [IDLE_SCREEN, HINT_SCREEN], ids=["empty-box", "hint-in-box"])
 def test_end_turn_ends_a_turn_that_waits_for_input_without_a_key(
-    context: ControlContext, control_client: ControlClient, screen: ScreenPane, monkeypatch: pytest.MonkeyPatch
+    context: ControlContext,
+    control_client: ControlClient,
+    screen: ScreenPane,
+    monkeypatch: pytest.MonkeyPatch,
+    shown: str,
 ) -> None:
     """2026-12-03: a resumed session stood `working` for hours, its agent idle at the input. The runner asks; the
-    guest ends the turn only when the session waits for input, and types nothing."""
+    guest ends the turn only when the session waits for input, and types nothing. A hint the TUI shows in an empty
+    box (as in `test_delivery.py`) does not hold the end back."""
     waits: list[float] = []
 
     def quiet(session: Any, seconds: float) -> bool:
@@ -148,6 +157,7 @@ def test_end_turn_ends_a_turn_that_waits_for_input_without_a_key(
         return True
 
     monkeypatch.setattr(contexts, "waits_for_input", quiet)
+    screen.screen = shown
     put(context, "working", CLAUDE_ID)
     assert post(control_client, "end_turn") == (200, {})
     assert current(context) == "idle"
@@ -157,7 +167,7 @@ def test_end_turn_ends_a_turn_that_waits_for_input_without_a_key(
     assert post(control_client, "end_turn") == (409, {"error": "state_conflict"})
 
 
-@pytest.mark.parametrize("case", ["written", "busy", "no-input-box", "text-in-box", "pane-gone", "ended-meanwhile"])
+@pytest.mark.parametrize("case", ["written", "busy", "no-input-box", "pane-gone", "ended-meanwhile"])
 def test_end_turn_leaves_a_turn_that_still_runs(
     context: ControlContext,
     control_client: ControlClient,
@@ -173,8 +183,7 @@ def test_end_turn_leaves_a_turn_that_still_runs(
         return case != "written"
 
     monkeypatch.setattr(contexts, "waits_for_input", waits)
-    typed = IDLE_SCREEN.replace(f"{delivery.PROMPT_MARK} ", f"{delivery.PROMPT_MARK} half a prompt")
-    screen.screen = {"busy": BUSY_SCREEN, "no-input-box": "answer only", "text-in-box": typed}.get(case, IDLE_SCREEN)
+    screen.screen = {"busy": BUSY_SCREEN, "no-input-box": "answer only"}.get(case, IDLE_SCREEN)
     if case == "pane-gone":
         screen.error = tmux.TmuxError("gone")
     expected = "idle" if case == "ended-meanwhile" else "working"

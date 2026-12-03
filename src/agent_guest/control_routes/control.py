@@ -106,9 +106,10 @@ def end_turn(context: ControlContext, session_id: str) -> None:
     its checkpoint interval: the Stop hook of that turn may never have come (2026-12-03, resumed sessions stood
     ``working`` for hours). The turn is ended - ``idle`` journaled, nothing typed into the pane - only when, under the
     pane's lock (no delivery types meanwhile), the session is ``working``, its conversation ends with a final answer
-    and was not written for ``END_TURN_QUIET_SECONDS`` (``contexts.waits_for_input``), and the pane shows an empty
-    input box and no running turn (``BUSY_MARK``) - both must hold, so a changed screen of the TUI ends nothing;
-    otherwise ``state_conflict``."""
+    and was not written for ``END_TURN_QUIET_SECONDS`` (``contexts.waits_for_input``), and the pane shows an input
+    box and no running turn (``BUSY_MARK``) - both must hold, so a changed screen of the TUI ends nothing; otherwise
+    ``state_conflict``. Text in the box does not count: the TUI may show a hint in an empty box, nothing is typed
+    here, and a delivery empties the box before it types."""
     if _live(context, session_id) != "working":
         raise StateError("state_conflict")
     manager = delivery.manager(context)
@@ -122,8 +123,8 @@ def end_turn(context: ControlContext, session_id: str) -> None:
             screen = manager.pane.capture(tmux.session_name(session_id))
         except (tmux.TmuxError, OSError, subprocess.SubprocessError):
             raise StateError("state_conflict") from None
-        if delivery.input_box(screen) != "" or BUSY_MARK in screen.lower():
-            raise StateError("state_conflict")  # no empty input box, or a turn still runs: nothing is ended
+        if delivery.input_box(screen) is None or BUSY_MARK in screen.lower():
+            raise StateError("state_conflict")  # no input box, or a turn still runs: nothing is ended
         if not mark_idle(context, session_id, None):
             raise StateError("state_conflict")  # its Stop hook came meanwhile: the turn ended on its own
 
