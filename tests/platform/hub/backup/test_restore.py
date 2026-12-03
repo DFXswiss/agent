@@ -154,6 +154,13 @@ def _set(table: str, column: str, value: object, predicate: Callable[[Json], boo
     return change
 
 
+def _unset(table: str, column: str) -> Change:
+    def change(body: list[Json]) -> None:
+        del find_row(body, table)[column]
+
+    return change
+
+
 def _header(name: str, value: object) -> Change:
     def change(body: list[Json]) -> None:
         body[0][name] = value
@@ -268,6 +275,7 @@ SIGNED_DAMAGE: list[tuple[str, Change, str]] = [
     ("row members", _replace(1, {"table": "principal"}), "file:row"),
     ("unknown table", _replace(1, {"table": "ceremony", "row": {}}), "file:row"),
     ("row columns", _set("principal", "extra", 1), "file:row"),
+    ("row column missing", _unset("principal", "created_at"), "file:row"),  # by name, but every name (ADR-504 §4)
     ("row type", _replace(1, {"table": "principal", "row": []}), "file:row"),
     ("table order", _swap_lines("principal", "device"), "file:order"),
     ("value form", _set("principal", "created_at", "yesterday"), "file:value"),

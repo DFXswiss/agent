@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -139,7 +140,8 @@ def test_a_duplicate_id_in_two_series_is_repaired_by_a_restamp() -> None:
     a, b = 20261203101530, 20261203120000
     ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
     base = {"runner": ["0001_runner.sql", f"{a}_cordon.sql"], "hub": ["0001_hub.sql", f"{a}_links.sql"]}
-    restamp = [renamed(f"{a}_cordon.sql", f"{b}_cordon.sql", changes=3)]  # an ID repair may rewrite requirements
+    # an ID repair may rewrite its `-- requires:` lines
+    restamp = [replace(renamed(f"{a}_cordon.sql", f"{b}_cordon.sql", changes=3), requirements_only=True)]
     trusted = Released({"0001_runner": 48, "0002_x": 49}, 48)
     found = assess(ids, base, restamp, released={"runner": trusted})
     assert (found.findings, found.added, found.repairs) == ((), (("runner", b),), frozenset({"runner"}))
@@ -154,6 +156,70 @@ def test_a_duplicate_id_in_two_series_is_repaired_by_a_restamp() -> None:
     single = {"runner": ["0001_runner.sql", f"{a}_cordon.sql"], "hub": ["0001_hub.sql"]}
     assert assess(ids, single, restamp, released={"runner": trusted}).findings == (
         Finding("runner", "changed", f"{a}_cordon.sql"),
+    )
+
+
+def test_an_id_twice_in_one_series_is_a_duplicate_its_repair_fixes() -> None:
+    """Two merges within one poll can give one series the same ID twice (ADR-504 section 6): files are counted."""
+    a, b = 20261203101530, 20261203101535
+    ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
+    base = {"runner": ["0001_runner.sql"], "hub": ["0001_hub.sql", f"{a}_x.sql", f"{a}_y.sql"]}
+    restamp = [renamed(f"{a}_y.sql", f"{b}_y.sql", HUB)]
+    trusted = Released({"0001_hub": 48, "0002_x": 49}, 48)
+    found = assess(ids, base, restamp, released={"hub": trusted})
+    assert (found.findings, found.repairs) == ((), frozenset({"hub"}))
+    # the restamp that leaves the pair in place is no repair
+    same = [renamed(f"{a}_y.sql", f"{a}_z.sql", HUB)]
+    assert assess(ids, base, same, released={"hub": trusted}).findings[0] == Finding(
+        "hub", "changed", f"{a}_y.sql", repair=REPAIR_RESULT_TEXT
+    )
+
+
+def test_a_repair_moves_no_released_file_and_nothing_before_the_duplicate() -> None:
+    """A file the seed lists is released even while the file cannot be trusted; a file before the duplicate stays."""
+    base = {"runner": ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0003_d.sql"], "hub": ["0001_hub.sql"]}
+    seed = Released({"0001_a": 48, "0002_b": 48}, 48)
+    moves = [
+        renamed("0002_b.sql", "0003_b.sql"),
+        renamed("0003_c.sql", "0002_c.sql"),
+        renamed("0003_d.sql", "0004_d.sql"),
+    ]
+    assert assess(SERIES, base, moves, released={"runner": seed}).findings == (
+        Finding("runner", "changed", "0002_b.sql"),  # released: the undo text, never "the review decides"
+        Finding("runner", "changed", "0003_c.sql", repair=REPAIR_TEXT),
+        Finding("runner", "changed", "0003_d.sql", repair=REPAIR_TEXT),
+    )
+    trusted = Released({"0001_a": 48, "0002_b": 49}, 48)
+    early = {"runner": ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0004_e.sql"], "hub": ["0001_hub.sql"]}
+    shift = [renamed("0003_c.sql", "0005_c.sql"), renamed("0004_d.sql", "0003_d.sql")]
+    found = assess(SERIES, early, shift, released={"runner": trusted}).findings
+    assert found[0] == Finding("runner", "changed", "0003_c.sql")  # 0003 is before the duplicate 0004
+    assert [item.file for item in found if item.code == "changed"] == ["0003_c.sql"]
+
+
+def test_an_id_repair_may_rewrite_requirement_lines_only() -> None:
+    """GitHub's patch of the restamped file: only `-- requires:` lines changed passes, any other line is a change."""
+    assert mn.requirements_only("@@ -1,2 +1,2 @@\n--- requires: 20261203101530_a\n+-- requires: 20261203120000_a\n x")
+    assert not mn.requirements_only("@@ -1 +1 @@\n-SELECT 1;\n+SELECT 2;")
+    assert not mn.requirements_only("")
+    item = {"filename": "d/b.sql", "status": "renamed", "previous_filename": "d/a.sql", "changes": 2}
+    assert mn._change({**item, "patch": "@@ -1 +1 @@\n--- requires: x\n+-- requires: y"}) == Change(
+        "d/b.sql", "renamed", "d/a.sql", None, 2, True
+    )
+    a, b = 20261203101530, 20261203120000
+    ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
+    base = {"runner": ["0001_runner.sql", f"{a}_cordon.sql"], "hub": ["0001_hub.sql", f"{a}_links.sql"]}
+    trusted = Released({"0001_runner": 48, "0002_x": 49}, 48)
+    rewritten = Change(f"{RUNNER.dir}/{b}_cordon.sql", "renamed", f"{RUNNER.dir}/{a}_cordon.sql", "a" * 40, 2, True)
+    edited = Change(f"{RUNNER.dir}/{b}_cordon.sql", "renamed", f"{RUNNER.dir}/{a}_cordon.sql", "a" * 40, 2, False)
+    assert assess(ids, base, [rewritten], released={"runner": trusted}).findings == ()
+    assert assess(ids, base, [edited], released={"runner": trusted}).findings == (
+        Finding("runner", "changed", f"{a}_cordon.sql"),
+    )
+    # a numbered file keeps its bytes (ADR-504 section 7)
+    numbered = Change(f"{RUNNER.dir}/0059_vm_cordon.sql", "renamed", f"{RUNNER.dir}/0058_vm_cordon.sql", None, 2, True)
+    assert assess(SERIES, BASE, [numbered, *REPAIR[1:]], released={"runner": TRUSTED}).findings == (
+        Finding("runner", "changed", "0058_vm_cordon.sql"),
     )
 
 
@@ -317,6 +383,27 @@ def test_the_keeper_renumbers_nothing_on_a_repair_branch() -> None:
     assert km.note(trusted, "develop", merged=False) == ""
 
 
+def test_the_keeper_converts_and_restamps_nothing_in_a_repaired_id_series() -> None:
+    """An ID series with a duplicate ID on the base: the branch restamps the runner's file (the repair) and adds a
+    numbered migration the keeper would convert elsewhere; in the repaired series it renames nothing."""
+    a, b = 20261203101530, 20261203120000
+    ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
+    base = {
+        "db/runner/0001_runner.sql": entry("r"),
+        f"db/runner/{a}_cordon.sql": entry("cordon"),
+        "db/hub/0001_hub.sql": entry("h"),
+        f"db/hub/{a}_links.sql": entry("links"),
+    }
+    head = {k: v for k, v in base.items() if k != f"db/runner/{a}_cordon.sql"}
+    head[f"db/runner/{b}_cordon.sql"] = entry("cordon")
+    head["db/runner/0002_new.sql"] = entry("new")
+    trusted = Released({"0001_runner": 48, "0002_x": 49}, 48)
+    plan = km.check(ids, base, head, base, found=km.Rivals(released={"runner": trusted}), now=None)
+    assert plan.assessment.repairs == frozenset({"runner"})
+    assert plan.renames == ()
+    assert [item.code for item in plan.assessment.findings] == ["name"]  # the numbered file is only named
+
+
 class Blobs:
     """`GET /git/blobs/{sha}` of `merge_base.blob` in memory."""
 
@@ -324,10 +411,48 @@ class Blobs:
         self.blobs = {gitobj.blob_sha(text): text for text in texts}
         self.asked: list[str] = []
 
+    async def items(self, path: str, *, max_pages: int) -> list[Any]:
+        """No other open pull request."""
+        self.asked.append(path)
+        return []
+
     async def request(self, method: str, path: str, params: Any = None) -> Any:
         self.asked.append(path)
         content = self.blobs[path.rpartition("/")[2]]
         return type("Answer", (), {"data": {"encoding": "base64", "content": base64.b64encode(content).decode()}})()
+
+
+def test_rivals_finds_a_restamp_that_rewrote_only_requirement_lines() -> None:
+    """In an ID series the keeper reads both blobs of a rename whose bytes changed: only `-- requires:` lines changed is
+    what the check reads from GitHub's patch, so the keeper's note agrees with the status."""
+    a, b = 20261203101530, 20261203120000
+    ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
+    old, new, other = (
+        b"-- requires:  0001_runner\nSELECT 1;\n",  # the line is rewritten, its requirement stays valid
+        b"-- requires: 0001_runner\nSELECT 1;\n",
+        b"SELECT 2;\n",
+    )
+    base = {
+        "db/runner/0001_runner.sql": entry("r"),
+        f"db/runner/{a}_cordon.sql": (MODE, gitobj.blob_sha(old)),
+        "db/hub/0001_hub.sql": entry("h"),
+        f"db/hub/{a}_links.sql": entry("links"),
+    }
+    head = {k: v for k, v in base.items() if k != f"db/runner/{a}_cordon.sql"}
+    head[f"db/runner/{b}_cordon.sql"] = (MODE, gitobj.blob_sha(new))
+    client: Any = Blobs(old, new, other)
+    found = asyncio.run(km.rivals(client, "o/r", ids, o=base, head=head, base=base, base_ref="develop", number=3))
+    assert found.rewritten == frozenset({f"db/runner/{b}_cordon.sql"})
+    trusted = Released({"0001_runner": 48, "0002_x": 49}, 48)
+    plan = km.check(ids, base, head, base, found=replace(found, released={"runner": trusted}))
+    assert (plan.assessment.findings, plan.renames) == ((), ())
+    # any other change of the bytes is a change
+    head[f"db/runner/{b}_cordon.sql"] = (MODE, gitobj.blob_sha(other))
+    edited = asyncio.run(km.rivals(client, "o/r", ids, o=base, head=head, base=base, base_ref="develop", number=3))
+    assert edited.rewritten == frozenset()
+    assert km.check(ids, base, head, base, found=replace(edited, released={"runner": trusted})).assessment.findings == (
+        Finding("runner", "changed", f"{a}_cordon.sql"),
+    )
 
 
 def test_rivals_reads_released_txt_of_a_repaired_series() -> None:
