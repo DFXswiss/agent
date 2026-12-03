@@ -6,7 +6,8 @@ section 1; the required check of ADR-386 §1 (without making "up to date before 
 check of ADR-386 §2 stay, the check with changed findings (section 6 below). Series that are not switched on keep
 ADR-027 §5 and ADR-386, with one amendment that applies to every series as soon as the owner accepts section 7,
 independent of release A and the switch: migrations on develop that no release shipped may be renamed to repair a
-duplicate number (section 7); ADR-027 §5 and ADR-386 §1 and §4 then get the note "Amended by ADR-504 §7".
+duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
+"Amended by ADR-504 §7".
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -29,16 +30,16 @@ number. ADR-386 tried to catch this before the merge (status `agent/migrations`)
 - 2026-12-02, about 22:52 UTC: runner `0058` three times within a minute (`0058_vm_cordon` #487,
   `0058_golden_guest_changes` #491, `0058_moved_target` #497); no runner of develop started (`migration_invalid`).
   #507 was opened at 23:00 UTC on develop `974a203`, which showed only two of them, and renamed `0058_vm_cordon`; it
-  was out of date when opened. Its session was then stopped by the platform's own rule: the harness rule "never edit,
-  rename or remove a migration that is on the base branch ... restore its exact name and bytes and put the change into
-  a new migration" (`images/harness/RULES.md`, ADR-386 §4) told it to undo the rename, and the rule "never change a
-  reference to a migration or to an ADR that is on the base branch" forbade the reference updates. A new migration
-  cannot remove a duplicate file, so the rules left no way to repair develop; the session had to ask the owner, who
-  decided in the task's chat to rename despite the rule because none of the files was applied anywhere. On
-  2026-12-03, about 06:33 UTC, #510 added `0059_keeper_findings` and `0060_moved_target_turn_start` on top. #514
-  renamed four files - two of them from #510, which were no duplicates but had to move to keep the dependency order -
-  and was merged. The rules protect databases that applied a file; they do not tell an applied file from one that no
-  release shipped.
+  was out of date when opened. Its session was then held up by the platform: the branch keeper's notice for the
+  `changed` finding (ADR-386 §2 and §3, `keeper_migrations`) said that the migration "is on develop already and must
+  not change - undo the change and add a new migration instead", in line with the harness rule "never edit, rename or
+  remove a migration that is on the base branch ... restore its exact name and bytes" (`images/harness/RULES.md`,
+  ADR-386 §4). A new migration cannot remove a duplicate file, so the rules left no way to repair develop; the session
+  asked the owner, who decided in the task's chat to rename despite the rule because none of the files was applied
+  anywhere. On 2026-12-03, about 06:33 UTC, #510 added `0059_keeper_findings` and `0060_moved_target_turn_start` on
+  top. #514 renamed four files - two of them from #510, which were no duplicates but moved with the series - and was
+  merged. The rules protect databases that applied a file; they do not tell an applied file from one that no release
+  shipped.
 - 2026-12-03 morning, right after #514: #470, #385 and #454 merged within 44 seconds; develop had hub `0070` twice
   (`0070_task_consumption`, `0070_context_start_failures` #454) and `0071` twice (`0071_platform_key` #470,
   `0071_sample_vm_values` #385), fixed by #517.
@@ -173,8 +174,9 @@ enumerate them. It uses what makes two histories differ: a pair of migrations `(
 smaller ID but shipped in a later release than `M`. A fresh database runs `L` before `M`; a history runs `M` before
 `L` exactly when it migrated at a boundary between their releases.
 
-- `released.txt` per series lists each ID with the release it shipped in (`20261203101530 48`; the numbered files
-  too, `0057 47`, from step (0) of section 9 on, which also seeds it from the release commits so far). Cutting a release
+- `released.txt` per series lists each stem with the release it shipped in (`20261203101530_task_links 48`; the
+  numbered files too, `0057_keeper_merging 47`, from step (0) of section 9 on, which also seeds it from the release
+  commits so far and records the seed's highest release in its first line, `# seed 47`). Cutting a release
   starts with a pull request to develop that appends the IDs of the release - made by the release script, the only
   writer, so it does not collide - and the release is cut from the develop commit that merged it. Pull requests merged
   while it was open can bring further IDs into that commit, so the release check compares: every ID file of the cut
@@ -265,16 +267,25 @@ other pull request existed or was read, followed by two merges within one poll: 
 develop - the old failure, but now needing the same second instead of the same next number.
 
 The repair of that case is the one exception to "a merged migration is never renamed", and it is one rule for IDs
-and for numbers (section 7 applies it to numbered series): when develop holds two files with the same ID - in one
-series or in two - that is not in `released.txt` (no release shipped it, so no long-lived database applied it), the
-files of that series on develop from the duplicate on that are not released are restamped in a repair pull request
-to consecutive IDs, in an order that keeps every dependency between them (by default merge order; the pull request
-names the dependencies it checked). That may include files of other pull requests merged after the duplicate, as
-#514 moved the files of #510 with numbers. References to the restamped stems - also `-- requires:` headers and lines
-already on develop - are rewritten. A released file is never restamped. The check lets exactly such a repair through
-instead of `changed` (a duplicate on the base, only unreleased files renamed, references rewritten, the result unique
-and ordered by its dependencies as the pull request states them), and `scripts/new-migration --restamp --repair`
-makes it. A test or staging database that already applied an old ID is recreated.
+and for numbers (section 7 applies it to numbered series). It applies when develop holds two files with the same
+version - in one series or in two - and at least one of them is not released. `released.txt` records the stem, not
+only the version (`0057_keeper_merging 47`), so a check can tell which of two files with the same version a release
+shipped.
+- **Which file keeps the version:** the released one, if there is one (as `0064_org_device_enrollment` kept 0064 in
+  #495); otherwise the one the repair pull request names (by default the first merged; #514 kept the second-merged
+  `0058_golden_guest_changes`, which is allowed when the pull request says so). For a pair in two series, the file
+  that does not keep the version is in the other series, and that series is the one repaired.
+- **What moves:** in the repaired series, every unreleased file on develop from the duplicate on, apart from the one
+  that keeps its version, in an order that keeps every dependency between them (by default merge order; the pull
+  request names the dependencies it checked). That may include files of other pull requests merged after the
+  duplicate, as #514 moved the files of #510 with numbers. With IDs they take consecutive IDs greater than every ID of
+  every series on develop and in the open pull requests (as `--restamp` does); with numbers they take the numbers after
+  the kept one, gapless.
+- **References** to the moved stems - also `-- requires:` headers and lines already on develop - are rewritten.
+- A released file is never moved. The check lets exactly such a repair through instead of `changed` (a duplicate on
+  the base, only unreleased files moved, references rewritten, the result unique and, for numbers, gapless; the
+  dependency order is stated by the pull request and checked by the review), and `scripts/new-migration --restamp
+  --repair` makes it. A test or staging database that already applied an old version is recreated.
 
 Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
 the new files of a pull request. So the test suite gets a uniqueness test over all ID series of the repository: it
@@ -329,27 +340,28 @@ when the platform names a duplicate ID or a requirement. In every other series t
   rule of section 6 also holds for numbered series, with "number" for "ID" and "gapless" added.
   - **Released.** A migration is released when a hub release (for the hub series) or a runner release (for the
     runner series) shipped it. The record is `released.txt` of section 4, built in step (0) of section 9 for numbered
-    files as well (`0057 47`): it is seeded from the commits of the releases so far (release 47 was `f7bb5fd`), and
-    from then on the release script writes it when a release is cut (section 4). A release counts from the moment it
-    is cut, not only when it is deployed. The release scripts are not in this repository; the owner adapts them. Until
-    a release cut after step (0) is listed in `released.txt`, the file may lag behind, so the check keeps reporting
-    `changed` for every rename until then and only the review decides; before each cut the IDs or numbers of that
-    release are appended (by the adapted script, or by hand in the release's pull request to develop).
-  - **Repair.** When develop holds two files of one series with the same number, the files of that series on develop
-    from that number on that are not released are renumbered byte-identically into a gapless series, in an order that
-    keeps every dependency between them (by default merge order; the pull request names the dependencies it checked).
-    That may include files of other pull requests merged after the duplicate, as #514 moved `0059_keeper_findings`
-    and `0060_moved_target_turn_start` of #510. The references to the renamed files are rewritten, also in lines that
-    are already on develop (specs, ADRs, code comments). A released migration is never renamed and its references
-    never change; that part of the rules stays.
+    files as well (`0057_keeper_merging 47`): it is seeded from the commits of the releases so far (release 47 was
+    `f7bb5fd`) with the line `# seed 47`, and from then on the release script writes it when a release is cut
+    (section 4). A release counts from the moment it is cut, not only when it is deployed. The release scripts are
+    not in this repository; the owner adapts them. Until a release cut after step (0) is listed in `released.txt`,
+    the file may lag behind; before each cut the stems of that release are appended (by the adapted script, or by hand
+    in the release's pull request to develop).
+  - **Repair.** The rule of section 6, byte-identical, with the numbers after the kept file, gapless: for example the
+    released `0064_org_device_enrollment` keeps 0064 (#495), or #514 kept `0058_golden_guest_changes` and moved
+    `0058_vm_cordon`, `0058_moved_target` and #510's `0059_keeper_findings` and `0060_moved_target_turn_start`. The
+    references to the renamed files are rewritten, also in lines that are already on develop (specs, ADRs, code
+    comments). A released migration is never renamed and its references never change; that part of the rules stays.
   - **Harness rules** (`images/harness/RULES.md`, "Migrations and references in parallel branches"): the rule "never
     edit, rename or remove a migration that is on the base branch", its "restore its exact name and bytes", and the
     rule "never change a reference to a migration ... that is on the base branch" each get this exception.
-  - **Check.** The check of ADR-386 §2 does not report `changed` for exactly such a repair (a duplicate number on the
-    base, only unreleased files renamed byte-identically, a gapless result); the branch keeper's notice no longer
-    tells the session to restore them. Until a release cut after step (0) is listed in `released.txt` (an entry above
-    the seed's highest release), the check keeps reporting `changed`; the pull request then names the release commits
-    it compared with, and the review decides instead of the check.
+  - **Check and keeper notice.** The check of ADR-386 §2 does not report `changed` for exactly such a repair (a
+    duplicate number on the base, only unreleased files renamed byte-identically, a gapless result), and the branch
+    keeper's notice never says "undo the change and add a new migration instead" for it. Until a release cut after
+    step (0) is listed in `released.txt` (an entry above the `# seed` release), the check cannot trust the file, so
+    for a rename next to a duplicate it reports a finding `repair` ("repair of a duplicate: the review decides which
+    files are unreleased") instead of `changed`, and the keeper's notice repeats that sentence; the pull request then
+    names the release commits it compared with, and the review decides. A rename of a migration without a duplicate
+    stays `changed` with the undo notice, as today.
   - **Pull request text**: the duplicate, that no release shipped the renamed files, and the dependencies between
     them, as #495 and #514 did.
   So a repair of develop no longer needs a decision of the owner against a rule of the platform.
@@ -392,11 +404,12 @@ when the platform names a duplicate ID or a requirement. In every other series t
   test of IDs across series (section 6).
 - `agent_runner.github.migration_numbers` (`.agent/migration-ids.json`, findings of section 6, blob reads),
   `agent_runner.ci.migrations`, `agent_runner.github.keeper_migrations` (conversion and restamp by the tie-break).
-- Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, a finding kind
-  `requires` and a field `late` are added. `free` (an integer or null, "the number the file has to take") holds in an
-  ID series a suggested ID for `name` and `duplicate` (greater than every ID of the base, of the pull request and of
-  the other pull requests that share the ID, as the tie-break of section 1 needs) and null for
-  `changed` and `requires`. A strict older client would refuse a 14-digit version or the new kind, so this is not
+- Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, the finding kinds
+  `requires` and `repair` (section 7, from step (0) on) and a field `late` are added. `free` (an integer or null, "the
+  number the file has to take") holds in an ID series a suggested ID for `name` and `duplicate` (greater than every ID
+  of the base, of the pull request and of the other pull requests that share the ID, as the tie-break of section 1
+  needs) and null for `changed`, `requires` and `repair`. A strict older client would refuse a 14-digit version or a
+  new kind, so this is not
   additive: a `contracts/changes/` note, rollout hub and web client first, agent tool with them, runners last; until a
   runner runs A it sends no ID (it has none to send).
 - Web: `web/src/core/pulls/checks.ts` (the strict check of `migration_check`: `MIGRATION_CODES`, `isVersion`, the
@@ -414,7 +427,8 @@ when the platform names a duplicate ID or a requirement. In every other series t
 
 Built in this order, one pull request each: (0) first and on its own, the repair exception for numbered series of
 section 7 (`released.txt` with the numbered files seeded from the release commits so far, harness rules, `changed`
-finding, keeper notice, the notes "Amended by ADR-504 §7" in ADR-027 §5 and ADR-386 §1 and §4, with tests), because
+finding, keeper notice, the notes "Amended by ADR-504 §7" in ADR-027 §5, ADR-386 §1 to §4 and ADR-497 step 4b, with
+tests), because
 develop can break the same way again any night before the switch; (1) loaders, widening, restore by column names,
 tests; (2) tool, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
 (1) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch) follows its
