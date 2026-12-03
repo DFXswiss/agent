@@ -58,6 +58,7 @@ OPERATION_TYPES = frozenset(
         "github.rebase",
         "github.bundle",
         "github.list_commits",
+        "loki.query",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

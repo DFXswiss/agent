@@ -24,7 +24,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
-KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
+KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas", "loki")
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -168,6 +168,22 @@ def valid_dfx_debug(body: dict[str, Any]) -> bool:
     )
 
 
+LOKI_FIELDS = frozenset({"url", "user", "password"})
+LOKI_USER_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+LOKI_PASSWORD_RE = re.compile(r"[ -~]{1,256}")
+
+
+def valid_loki(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/loki.json` (ADR-440 section 2): the Loki login and its release."""
+    return (
+        LOKI_FIELDS <= set(body) <= LOKI_FIELDS | {"use"}
+        and _text(body["url"], API_URL_RE)
+        and _text(body["user"], LOKI_USER_RE)
+        and _text(body["password"], LOKI_PASSWORD_RE)
+        and ("use" not in body or valid_release(body["use"]))
+    )
+
+
 KAS_LOGIN_RE = re.compile(r"[a-z0-9]{1,32}")
 """A KAS login (`contracts/credentials/kas.json`), the name of the account at the mail provider (`w0…`)."""
 
@@ -215,6 +231,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "dfx_debug": valid_dfx_debug,
     "personal_rules": _personal_rules,
     "kas": valid_kas,
+    "loki": valid_loki,
 }
 """The body check of each kind; every other kind is a subscription record."""
 
