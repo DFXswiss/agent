@@ -51,7 +51,8 @@ export interface MigrationCheck {
     readonly series: string;
     readonly code: MigrationCode;
     readonly file: string;
-    /** The number the file has to take, in a series with IDs a suggested ID (null for `changed` and `requires`). */
+    /** The number the file has to take, in a series with IDs a suggested ID (null for `changed` and `requires`, and in
+     * a series with IDs also while no ID exists yet or none fits 14 digits). */
     readonly free: number | null;
   }[];
   /** The new migrations; `late`: the highest ID of the series on the base that a late one applies after. */

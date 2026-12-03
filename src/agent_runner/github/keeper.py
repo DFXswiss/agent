@@ -1,5 +1,6 @@
 """The platform tells open task branches of a conflict with their base and fixes the migration numbers the base took
-(HOT-43, ADR-497; daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
+and, in series that take IDs, the branch's numbered migrations and IDs that are not unique (HOT-43, ADR-497, ADR-504;
+daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
 the branch itself; a moved base alone now changes nothing and tells nobody (step 4a).
 
 Before this, a task found out that its pull request conflicted only when somebody looked, and every round of
@@ -41,14 +42,15 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    The base tip and the branch head are remembered (`Seen`, `quiet_heads`), so the next round costs two ref reads
    until one of them moves - the branch's own later commits may conflict with this base tip, and that conflict is
    told (log `quiet`). A merge of the keeper on an older tip whose notice was never handed over is still handed over
-   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migration numbers the base took and that the
-   keeper can renumber: that branch must change anyway;
+   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migrations the keeper renames - numbers the base
+   took, or in an ID series a numbered migration to convert or an ID to restamp: that branch must change anyway;
 4b. **clean, with findings the keeper renames nothing for** (a changed base migration, a name that is not
-   `NNNN_<name>.sql`, a rename held back): the row and notice `findings` without a merge - the session makes the
-   change itself; the same findings on a later base tip are not told again once their notice reached the session
-   (`findings_told`: the note is stored with the row by `_hand_over`, so also not after a restart of the daemon) and
-   that round is quiet; a round without findings forgets them, so findings that come back are told again. A
-   `findings` notice that could not be handed over is told late unless the branch fixed its findings meanwhile;
+   `NNNN_<name>.sql` in a numbered series, a requirement on a missing or newer migration, a rename held back): the row
+   and notice `findings` without a merge - the session makes the change itself; the same findings on a later base tip
+   are not told again once their notice reached the session (`findings_told`: the note is stored with the row by
+   `_hand_over`, so also not after a restart of the daemon) and that round is quiet; a round without findings forgets
+   them, so findings that come back are told again. A `findings` notice that could not be handed over is told late
+   unless the branch fixed its findings meanwhile;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -85,8 +87,12 @@ only named. In a series the base names in `.agent/migration-ids.json` (ADR-504 s
 the branch's new numbered migrations to IDs and restamps a new ID that is not unique - against the base, the branch or
 an open pull request with a lower number, whose files it reads for that (`keeper_migrations.rivals`) - from the time of
 the round (`SessionEnv.wall`), in the same merge commit; a requirement on a migration that is missing or not older is
-only named. A notice handed over in a later round (step 2) names the collisions again from the trees, or the renames
-from the merge commit message of a merge the keeper made (it carries the note whenever there is one).
+only named. When those reads (the other pull requests and the requirements of the branch's own new migrations) fail,
+the round fails and is tried again - but a conflict is still told, with a migration note that does without them (no
+tie-break and no requirement findings; nothing is renamed in that round). A notice handed over in a later round (step
+2) names the collisions again from the trees (without those reads when they fail, except for a `findings` notice,
+which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
+whenever there is one).
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
@@ -606,7 +612,7 @@ def told_only(
     found: Computed, plan: keeper_migrations.Plan, told: str
 ) -> tuple[str, str | None, list[str], str] | None:
     """Steps 4, 4a and 4b of the module docstring: the outcome of a round that never merges, None when the keeper
-    may merge (the base took migration numbers it renumbers)."""
+    may merge (it renames migrations of the branch: numbers the base took, or IDs it converts or restamps)."""
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts), told
     if not told:
@@ -634,9 +640,14 @@ async def act(
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
     series = await keeper_migrations.declared(client, item.repo, found.b)
-    rivals = await keeper_migrations.rivals(
-        client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
-    )
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if not found.conflicts:
+            raise
+        rivals = keeper_migrations.Rivals()  # a conflict is told now, without the tie-break of the other pull requests
     now = datetime.fromtimestamp(env.wall(), UTC)
     plan = keeper_migrations.check(series, found.o, head, found.b, found=rivals, number=item.number, now=now)
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
@@ -738,16 +749,25 @@ async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
 
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
     """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
-    note its merge commit message carries ("" without one), otherwise from the trees."""
+    note its merge commit message carries ("" without one), otherwise from the trees - without the reads of
+    `keeper_migrations.rivals` (the other pull requests, the requirements of the branch's own new migrations) when
+    they fail, so a conflict or behind notice that waits is still handed over (it renames nothing). A `findings`
+    notice is never named from such a partial read - an empty note would count as fixed - so the error stays and the
+    notice waits for a later round."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
     o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     base = await merge_base.tree_files(client, item.repo, pull.base_sha)
     series = await keeper_migrations.declared(client, item.repo, base)
-    rivals = await keeper_migrations.rivals(
-        client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
-    )
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if row.outcome == FINDINGS:
+            raise
+        rivals = keeper_migrations.Rivals()
     plan = keeper_migrations.check(series, o, head, base, found=rivals, number=item.number)
     return keeper_migrations.note(plan, pull.base_ref, merged=False)
 

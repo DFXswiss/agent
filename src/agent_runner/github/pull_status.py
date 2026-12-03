@@ -41,8 +41,10 @@ with a migration number twice, a gap, an ID that is not unique, a requirement on
 changed migration, with the findings and the number or suggested ID each file has to take, its new migrations (a late
 ID with the ID it applies after), and the other pull requests of this request on the same base that take one of its
 numbers or IDs (a hint; of those that share an ID the one with the lowest number keeps it, `migration_numbers.settle`).
-The reads use the same identity and its response cache; a read that fails leaves `migrations` out for that pull request
-(never the request).
+The tie-break here sees only the pull requests of this request whose reads succeeded; the status `agent/migrations`
+(`agent_runner.ci.migrations`) compares with every open pull request of the base and is what blocks the merge. The reads
+use the same identity and its response cache; a read that fails leaves `migrations` out for that pull request (never the
+request).
 """
 
 from __future__ import annotations

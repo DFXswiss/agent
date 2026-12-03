@@ -21,7 +21,8 @@ from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import Repository
-from agent_runner.github.migration_numbers import CONTEXT, SERIES_PATH, Change, Series, SeriesError
+from agent_runner.github import gitobj
+from agent_runner.github.migration_numbers import CONTEXT, SERIES_PATH, Change, Released, Series, SeriesError
 
 from .kit import REPO, SHA, config
 
@@ -80,6 +81,10 @@ class FakeReads:
         self.calls.append(("blob", sha))
         self._fail("blob")
         return self.blobs[sha]
+
+    async def released(self, repository: Repository, ref: str, directory: str) -> Released:
+        self.calls.append(("released", (ref, directory)))
+        return Released()
 
     async def status(
         self,
@@ -268,8 +273,7 @@ def test_ids_the_lowest_number_keeps_an_id_and_requirements_are_read_once_per_he
             "e" * 40,
             CONTEXT,
             "failure",
-            "not mergeable: runner 0003_numbered.sql is not <id>_<name>.sql (scripts/new_migration.py --convert),"
-            f" use {T1 + 1}",
+            f"not mergeable: runner 0003_numbered.sql is not <id>_<name>.sql (scripts/new_migration.py), use {T1 + 1}",
         ),
     ]
     assert [call for call in reads.calls if call[0] == "blob"] == [("blob", "1" * 40), ("blob", "2" * 40)]
@@ -290,10 +294,37 @@ def test_ids_a_blob_that_cannot_be_read_waits_for_the_next_poll() -> None:
     assert reads.statuses == [(SHA, CONTEXT, "success", f"runner {T3} free on develop")]
 
 
+def test_ids_an_unread_pull_request_holds_the_pull_requests_of_its_base_that_add_an_id() -> None:
+    """#21 and #22 share an ID; while #21 cannot be read, #22 is not judged as if #21 did not exist. #24 adds no ID and
+    #9 no migration: they do not depend on #21 and get their status."""
+    pulls = [
+        Pull(21, SHA, "develop"),
+        Pull(22, NEW, "develop"),
+        Pull(24, "e" * 40, "develop"),
+        Pull(9, OTHER, "develop"),
+    ]
+    for call in ("blob", "changes"):
+        gate, reads, _logs, _failed = _ids_gate()
+        reads.files[9] = (Change("README.md", "modified"),)
+        reads.fail = {call: ["server_error"]}
+        _poll(gate, pulls)
+        assert [(status[0], status[2]) for status in reads.statuses] == [("e" * 40, "failure"), (OTHER, "success")], (
+            call
+        )
+        _poll(gate, pulls)
+        assert [status[2] for status in reads.statuses[2:]] == ["success", "failure"], call
+    # the base's directory cannot be read: nothing that touches it is assessed
+    gate, reads, _logs, _failed = _ids_gate()
+    reads.fail = {"listing": ["server_error"]}
+    _poll(gate, pulls[:2])
+    assert reads.statuses == []
+
+
 def test_the_app_reads_a_blob() -> None:
     double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
     double.installations[11] = Installation({REPO}, {"pull_requests": "read", "contents": "read"})
-    double.blobs[(REPO.lower(), "f" * 40)] = b"-- requires: 0001_a\n"
+    content = b"-- requires: 0001_a\n"
+    double.blobs[(REPO.lower(), gitobj.blob_sha(content))] = content
 
     def handler(request: httpx.Request) -> httpx.Response:
         status, headers, body = double.handle(
@@ -310,6 +341,6 @@ def test_the_app_reads_a_blob() -> None:
     repository = config().repositories[0]
 
     async def main() -> bytes:
-        return await app.blob(repository, "f" * 40)
+        return await app.blob(repository, gitobj.blob_sha(content))
 
     assert asyncio.run(main()) == b"-- requires: 0001_a\n"

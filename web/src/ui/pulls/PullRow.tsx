@@ -72,6 +72,14 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   );
 }
 
+/** The text of a finding: `name` and `duplicate` have their own in an ID series - with a suggested ID, or without one
+ * (`free` null, which a numbered series never sends for them); every other code has one text. */
+const findingText = (code: string, free: number | null): string => {
+  if (code !== 'name' && code !== 'duplicate') return code;
+  if (free === null) return `${code}-id-bare`;
+  return isMigrationId(free) ? `${code}-id` : code;
+};
+
 /** The migration check of an open pull request (HOT-54, ADR-504 section 6): "not mergeable" with the findings, or
  * its new migrations (a late one with the ID it applies after on existing databases), and the other pull requests that
  * take one of its numbers or IDs. A finding with a suggested ID and an overlap on an ID have their own texts. */
@@ -109,7 +117,7 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
           className="break-words text-red-800"
           data-testid="pulls.migrations.finding"
         >
-          {t(`pulls.migrations.finding.${item.code}${isMigrationId(item.free) ? '-id' : ''}`, {
+          {t(`pulls.migrations.finding.${findingText(item.code, item.free)}`, {
             series: item.series,
             file: item.file,
             free: item.free === null ? '' : migrationNumber(item.free),

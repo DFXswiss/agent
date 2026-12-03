@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from agent_doubles.ci.github import CiGitHub, Installation
+from agent_runner.github import gitobj, merge_base
 from agent_runner.github import migration_numbers as mn
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.migration_numbers import (
@@ -245,16 +246,24 @@ def _run(double: CiGitHub, act: Any) -> Any:
     return asyncio.run(main())
 
 
+async def _check(reader: Reader, repo: str, number: int, base_ref: str) -> Assessment | None:
+    """One pull request through `Reader.inputs` and `settle`, as `pull_status` does; None without a declaration."""
+    found = await reader.inputs(repo, number, base_ref)
+    if found is False:
+        return None
+    return mn.settle({number: found if isinstance(found, Inputs) else None})[number]
+
+
 def test_the_reader_assesses_several_pull_requests_and_reads_each_base_once() -> None:
     double = _double()
 
     async def act(client: GitHubClient) -> list[Assessment | None]:
         reader = Reader(client)
         return [
-            await reader.check(REPO, 7, "develop"),
-            await reader.check(REPO, 8, "develop"),
-            await reader.check(REPO, 9, "develop"),
-            await reader.check(REPO, 7, "main"),  # no declaration on main
+            await _check(reader, REPO, 7, "develop"),
+            await _check(reader, REPO, 8, "develop"),
+            await _check(reader, REPO, 9, "develop"),
+            await _check(reader, REPO, 7, "main"),  # no declaration on main
         ]
 
     seven, eight, nine, other = _run(double, act)
@@ -371,12 +380,17 @@ def test_a_numbered_or_bad_name_in_an_id_series() -> None:
     )
     assert found.added == (("hub", T3),)
     assert describe(found, (), "develop")[1] == (
-        "not mergeable: runner 0049_late_number.sql is not <id>_<name>.sql (scripts/new_migration.py --convert),"
+        "not mergeable: runner 0049_late_number.sql is not <id>_<name>.sql (scripts/new_migration.py),"
         f" use {T3 + 1} (+1 more)"
     )
-    # without any ID anywhere the suggestion starts at the first ID
+    # without any ID anywhere there is no suggestion (only the time of creation makes a first ID), nor beyond 14 digits
     first = assess((RUNNER_IDS,), BASE, [added(RUNNER, "0049_x.sql")])
-    assert first.findings == (Finding("runner", "name", "0049_x.sql", 10_000_000_000_000),)
+    assert first.findings == (Finding("runner", "name", "0049_x.sql", None),)
+    assert describe(first, (), "develop")[1] == (
+        "not mergeable: runner 0049_x.sql is not <id>_<name>.sql (scripts/new_migration.py)"
+    )
+    last = assess((RUNNER_IDS,), {"runner": ["99999999999999_last.sql"]}, [added(RUNNER, "0001_x.sql")])
+    assert last.findings == (Finding("runner", "name", "0001_x.sql", None),)
     # a numbered series next to an ID series keeps its numbers
     mixed = assess((RUNNER, HUB_IDS), ID_BASE, [added(RUNNER, "0049_x.sql"), added(HUB, f"{T3}_y.sql")])
     assert (mixed.findings, mixed.free["runner"]) == ((), 49)
@@ -432,7 +446,7 @@ def test_reads_with_ids_at_the_double() -> None:
     double = _double()
     double.files[(REPO, "develop", mn.IDS_PATH)] = b'{"series": ["runner"]}'
     header = b"-- 20261203130000_quota: the quota\n-- requires: 0048_step48\n"
-    sha = "d" * 40
+    sha = gitobj.blob_sha(header)
     double.blobs[(REPO, sha)] = header
     double.pull_files[(REPO, 10)] = [
         {"filename": f"{RUNNER.dir}/{T3}_quota.sql", "status": "added", "sha": sha},
@@ -444,9 +458,9 @@ def test_reads_with_ids_at_the_double() -> None:
         return (
             await mn.read_series(client, REPO, "develop"),
             await reader.inputs(REPO, 10, "develop"),
-            await reader.check(REPO, 10, "develop"),
-            await reader.check(REPO, 9, "develop"),
-            await mn.read_blob(client, REPO, sha),
+            await _check(reader, REPO, 10, "develop"),
+            await _check(reader, REPO, 9, "develop"),
+            await merge_base.blob(client, REPO, sha),
         )
 
     series, inputs, check, nine, blob = _run(double, act)
@@ -468,7 +482,7 @@ def test_reads_with_ids_at_the_double() -> None:
         _run(double, series_of)
 
     async def missing(client: GitHubClient) -> Any:
-        return await mn.read_blob(client, REPO, "e" * 40)
+        return await merge_base.blob(client, REPO, "e" * 40)
 
     with pytest.raises(GitHubError):
         _run(double, missing)

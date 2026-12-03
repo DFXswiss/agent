@@ -47,6 +47,10 @@ What relies on the gapless series today:
 
 ### 1. The numbering stays; collisions are refused at the merge and resolved by the branch (decided 2026-12-02)
 
+Amended by ADR-504 §7: a migration on develop that no release shipped (`released.txt` of the series) may be renamed
+to repair a duplicate number on develop; only unreleased files move, the result is gapless, and a released file is
+never renamed.
+
 The series stay `NNNN_<name>.sql`, gapless from 0001, one per store. Merge order decides the numbers: whoever is merged
 first keeps the number, the other branch takes the next free one before it can be merged. Nobody gives numbers by hand:
 
@@ -82,6 +86,11 @@ Alternatives:
 
 ### 2. The check (built, #386)
 
+Amended by ADR-504 §7: the check reports no `changed` for the byte-identical renames of unreleased files that repair
+a duplicate number of the base, and judges the target numbers of such a repair against the base without the files it
+moves. Until a release cut after the seed is listed in `released.txt`, such a rename stays `changed` with the text
+"repair of a duplicate: the review decides which files are unreleased".
+
 - `.agent/migrations.json` of the base declares the series: `{"series": [{"name": "runner", "dir":
   "src/agent_runner/store/migrations"}, {"name": "hub", "dir": "src/agent_hub/db/migrations"}]}`. It is read from the
   base, so a pull request cannot switch off its own check; a repository without it is not checked.
@@ -114,6 +123,10 @@ Alternatives:
   devices and clients can be updated in any order.
 
 ### 3. The branch keeper renumbers or names the collision (built)
+
+Amended by ADR-504 §7: the keeper renumbers nothing on a branch that repairs a duplicate of the base (it names a new
+collision instead), its notice never says "undo the change" for such a repair, and the notice's closing sentence on
+such a branch says to move only unreleased migrations and to rewrite the references to them, also in lines on develop.
 
 When the keeper (ADR-352 §3) acts on a moved base of a declaring repository, `github.keeper_migrations` checks the
 branch's own changes (merge base to head) against the new base tip with the function of section 2:
@@ -155,6 +168,11 @@ that is not `NNNN_<name>.sql` - there is no merge; the row and notice `findings`
 once over a restart of the daemon), and a notice whose findings the branch fixed by itself is dropped.
 
 ### 4. Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches"; HOT-54 3/3)
+
+Amended by ADR-504 §7: "never edit, rename or remove a migration that is on the base branch", "restore its exact name
+and bytes" and "never change a reference to a migration ... that is on the base branch" each have the exception of the
+repair of a duplicate on develop that the platform names: only unreleased files move, and the references to them are
+rewritten.
 
 The harness tells every session:
 

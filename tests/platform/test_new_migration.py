@@ -248,3 +248,197 @@ def test_git_base_files_reads_the_tree_of_a_ref(tmp_path: Path) -> None:
     assert TOOL.git_base_files(tmp_path, "main", "m") == {"0001_a.sql"}
     with pytest.raises(TOOL.ToolError, match="cannot read m on nowhere"):
         TOOL.git_base_files(tmp_path, "nowhere", "m")
+
+
+# -- --restamp --repair (ADR-504 sections 6 and 7) -------------------------------------------------------------------
+
+
+def _repair(repo: Path, argv: list[str], base: dict[str, set[str]], order: dict[str, int], now: datetime = NOW) -> int:
+    def merge_order(_root: Path, ref: str, _directory: str) -> dict[str, int]:
+        assert ref == "origin/develop"
+        return order
+
+    result: int = TOOL.main(argv, root=repo, base_files=_base(base), base_order=merge_order, now=lambda: now)
+    return result
+
+
+def _write(directory: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (directory / name).write_text(text, encoding="utf-8")
+
+
+def test_repair_of_a_duplicate_number_moves_the_unreleased_files_in_merge_order(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The night of #507/#514: runner 0002 three times; 0002_golden keeps it, 0002_cordon and 0002_moved move with the
+    later 0003 and 0004 in the order the base merged them, to the numbers above the files that stay."""
+    runner = repo / "runner" / "m"
+    files = {
+        "0002_golden.sql": "SELECT 'golden';\n",
+        "0002_cordon.sql": "SELECT 'cordon';\n",
+        "0002_moved.sql": "SELECT 'moved';\n",
+        "0003_findings.sql": "SELECT 'findings';\n",
+        "0004_turn.sql": "-- requires: 0003_findings\nSELECT 'turn';\n",
+    }
+    _write(runner, files)
+    (runner / "released.txt").write_text("# seed 1\n# a comment\n\n0001_base 1\n", encoding="utf-8")
+    on_base = {"runner/m": {"0001_base.sql", *files}}
+    order = {
+        "0001_base.sql": 1,
+        "0002_cordon.sql": 2,
+        "0002_golden.sql": 3,
+        "0002_moved.sql": 4,
+        "0003_findings.sql": 5,
+    }
+    argv = ["--restamp", str(runner / "0002_moved.sql"), str(runner / "0002_cordon.sql"), "--repair"]
+    assert _repair(repo, argv, on_base, order) == 1  # 0004_turn requires 0003_findings, which keeps its bytes
+    assert "the series would break the rule requires" in capsys.readouterr().err
+    (runner / "0004_turn.sql").write_text("SELECT 'turn';\n", encoding="utf-8")
+    assert _repair(repo, argv, on_base, order) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "runner/m/0002_cordon.sql -> runner/m/0003_cordon.sql",
+        "runner/m/0002_moved.sql -> runner/m/0004_moved.sql",
+        "runner/m/0003_findings.sql -> runner/m/0005_findings.sql",
+        "runner/m/0004_turn.sql -> runner/m/0006_turn.sql",
+    ]
+    assert _names(repo, "runner/m") == [
+        "0001_base.sql",
+        "0002_golden.sql",
+        "0003_cordon.sql",
+        "0004_moved.sql",
+        "0005_findings.sql",
+        "0006_turn.sql",
+    ]
+    assert (runner / "0003_cordon.sql").read_text(encoding="utf-8") == files["0002_cordon.sql"]  # bytes kept
+
+
+def test_repair_keeps_released_files_and_moves_the_branchs_own_last(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#495: the released 0002_enrollment keeps 0002, the released 0003 stays; the unreleased ones move above."""
+    runner = repo / "runner" / "m"
+    _write(
+        runner,
+        {
+            "0002_enrollment.sql": "SELECT 1;\n",
+            "0002_queue.sql": "SELECT 2;\n",
+            "0003_released.sql": "SELECT 3;\n",
+            "0004_pr_missing.sql": "SELECT 4;\n",
+            "0005_mine.sql": "SELECT 5;\n",  # the branch's own, not on the base
+        },
+    )
+    (runner / "released.txt").write_text(
+        "# seed 2\n0001_base 1\n0002_enrollment 2\n0003_released 2\n", encoding="utf-8"
+    )
+    on_base = {
+        "runner/m": {
+            "0001_base.sql",
+            "0002_enrollment.sql",
+            "0002_queue.sql",
+            "0003_released.sql",
+            "0004_pr_missing.sql",
+        }
+    }
+    order = {"0004_pr_missing.sql": 1, "0002_queue.sql": 2}
+    assert _repair(repo, ["--restamp", str(runner / "0002_queue.sql"), "--repair"], on_base, order) == 0
+    # 0004_pr_missing, merged before 0002_queue, keeps its number; nothing is renamed onto itself
+    assert capsys.readouterr().out.splitlines() == [
+        "runner/m/0002_queue.sql -> runner/m/0005_queue.sql",
+        "runner/m/0005_mine.sql -> runner/m/0006_mine.sql",
+    ]
+    assert (runner / "0003_released.sql").is_file()
+
+
+def test_repair_of_an_id_shared_by_two_series_restamps_with_the_later_ones(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner, hub = repo / "runner" / "m", repo / "hub" / "m"
+    early = ID - 100
+    _write(hub, {f"{early}_links.sql": "SELECT 'hub';\n"})
+    _write(
+        runner, {f"{early}_links.sql": "SELECT 'runner';\n", f"{early + 5}_later.sql": f"-- requires: {early}_links\n"}
+    )
+    (runner / "released.txt").write_text("# seed 1\n0001_base 1\n", encoding="utf-8")
+    on_base = {
+        "runner/m": {"0001_base.sql", f"{early}_links.sql", f"{early + 5}_later.sql"},
+        "hub/m": {"0001_base.sql", f"{early}_links.sql"},
+    }
+    assert _repair(repo, ["--restamp", str(runner / f"{early}_links.sql"), "--repair"], on_base, {}) == 0
+    assert _names(repo, "runner/m") == ["0001_base.sql", f"{ID}_links.sql", f"{ID + 1}_later.sql"]
+    # a moved ID migration's requirement follows the move
+    assert (runner / f"{ID + 1}_later.sql").read_text(encoding="utf-8") == f"-- requires: {ID}_links\n"
+    assert capsys.readouterr().out.count(" -> ") == 2
+
+
+@pytest.mark.parametrize(
+    ("named", "released", "message"),
+    [
+        (
+            ["0005_own.sql"],
+            "0001_base 1\n",
+            "0005_own.sql is not on origin/develop; --repair moves migrations of the base",
+        ),
+        (["0003_single.sql"], "0001_base 1\n", "0003_single.sql: no other migration on origin/develop has its version"),
+        (["0002_b.sql"], "0001_base 1\n0002_b 2\n", "0002_b.sql is listed in released.txt"),
+        (["0002_b.sql"], "0001_base\n", "released.txt of m has a line that is not <stem> <release>: '0001_base'"),
+        (["0002_b.sql"], None, "released.txt of m cannot be read"),
+        (["0009_gone.sql"], "0001_base 1\n", "0009_gone.sql does not exist"),
+        (["0002_b.sql", f"{ID}_x.sql"], "0001_base 1\n", "the files mix numbered migrations and migrations with IDs"),
+        (["0002_b.sql", "../../hub/m/0001_base.sql"], "0001_base 1\n", "the files must belong to one series"),
+        (["0002_b.sql", "../m/0002_b.sql"], "0001_base 1\n", "a file is named twice"),
+        # 0004_released stays above 0003_single, which moves: the numbers that stay would have a gap
+        (["0002_b.sql"], "0001_base 1\n0004_released 2\n", "the numbers that stay are not 1, 2, ... without a gap"),
+    ],
+)
+def test_repair_refuses(
+    repo: Path, capsys: pytest.CaptureFixture[str], named: list[str], released: str | None, message: str
+) -> None:
+    runner = repo / "runner" / "m"
+    files = {
+        "0002_a.sql": "a",
+        "0002_b.sql": "b",
+        "0003_single.sql": "s",
+        "0004_released.sql": "r",
+        "0005_own.sql": "o",
+    }
+    _write(runner, files)
+    _write(runner, {f"{ID}_x.sql": "x"})
+    (repo / "hub" / "m" / f"{ID}_x.sql").write_text("x", encoding="utf-8")
+    if released is not None:
+        (runner / "released.txt").write_text(released, encoding="utf-8")
+    on_base = {
+        "runner/m": {
+            "0001_base.sql",
+            "0002_a.sql",
+            "0002_b.sql",
+            "0003_single.sql",
+            "0004_released.sql",
+            f"{ID}_x.sql",
+        },
+        "hub/m": {"0001_base.sql", f"{ID}_x.sql"},
+    }
+    argv = ["--restamp", *(str(runner / name) for name in named), "--repair"]
+    assert _repair(repo, argv, on_base, {}) == 1
+    assert capsys.readouterr().err.startswith(f"new_migration: {message}")
+
+
+@pytest.mark.parametrize("argv", [["--repair"], ["--restamp", "a.sql", "b.sql"], ["hub", "x", "--repair"]])
+def test_repair_goes_with_restamp(repo: Path, argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        _run(repo, argv)
+    assert caught.value.code == 2
+
+
+def test_git_merge_order_reads_when_the_base_added_each_file(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "m").mkdir()
+    for name in ("0001_b.sql", "0001_a.sql"):
+        (tmp_path / "m" / name).write_text("SELECT 1;\n", encoding="utf-8")
+        git("add", "m")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", name)
+    assert TOOL.git_merge_order(tmp_path, "main", "m") == {"0001_b.sql": 1, "0001_a.sql": 2}
+    with pytest.raises(TOOL.ToolError, match="cannot read the history of m on nowhere"):
+        TOOL.git_merge_order(tmp_path, "nowhere", "m")

@@ -808,7 +808,7 @@
   },
   "src/agent_runner/github/keeper_migrations.py": {
    "NAMED_MAX": "size",
-   "OTHERS_MAX": "page",
+   "OTHERS_MAX_PAGES": "page",
    "TEXT_MAX": "size"
   },
   "src/agent_runner/github/migration_numbers.py": {
