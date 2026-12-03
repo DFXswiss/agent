@@ -4,11 +4,11 @@ Two databases with the same migrations can hold the columns of a table in anothe
 applied in another order), so the SQL of `src/agent_hub` and `src/agent_runner` - the string literals of the Python
 sources, f-strings with `{}` for their values, and the migration files - has no `INSERT INTO <table>` or `COPY
 <table>` without a column list (`DEFAULT VALUES` names no column), no `TABLE <name>`, no `RETURNING *` and no star in
-a list of columns (`SELECT *`, `SELECT a, <alias>.*`) whose columns a caller would read by position. A `SELECT *` in
-parentheses is a subquery whose outer query names its columns - unless the parentheses follow the column list of an
-`INSERT`, which takes its values by position - and `SELECT * FROM unnest(` yields the arrays the statement passes, in
-their order; any other one is listed in `ALLOWED` with its reason. A string is SQL when it holds an upper-case
-statement keyword or starts with a lower-case one, and then the patterns match in any case.
+a list of columns (`SELECT *`, `SELECT f(a), <alias>.*`; the list is split at its commas outside parentheses) whose
+columns a caller would read by position. A `SELECT *` in parentheses is a subquery whose outer query names its columns
+- unless the parentheses follow the column list of an `INSERT`, which takes its values by position - and `SELECT *
+FROM unnest(` yields the arrays the statement passes, in their order; any other one is listed in `ALLOWED` with its
+reason. A string is SQL when it has the shape of a statement anywhere in it, in any case (`SQL_RE`); prose is not.
 """
 
 from __future__ import annotations
@@ -22,24 +22,30 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = (ROOT / "src" / "agent_hub", ROOT / "src" / "agent_runner")
-SQL_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|COPY|WITH|TABLE)\b")
-LOWER_SQL_RE = re.compile(r"\s*(?:select|insert|update|delete|copy|with|table)\b")
-"""A string is SQL when it holds an upper-case statement keyword or starts with a lower-case one; in it every pattern
-below matches in any case (prose in docstrings is no SQL)."""
 NAME = r"(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])"
-STAR = r"(?:[^;()]*?,\s*)?(?:(?:\w+|\"[^\"]+\")\.)?\*"
-"""A star anywhere in a list of columns, also `<alias>.*` and `"<alias>".*`."""
+TABLE_STATEMENT = (
+    rf"(?:^|[;(]|\b(?:UNION|EXCEPT|INTERSECT)(?:\s+ALL)?)\s*TABLE\s+{NAME}\s*(?:$|[;)]|\b(?:ORDER|LIMIT|UNION)\b)"
+)
+SQL_RE = re.compile(
+    rf"\bSELECT\b[\s\S]*?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+{NAME}\s+SET\b|\bDELETE\s+FROM\b|\bRETURNING\b"
+    rf"|\bCOPY\s+[\s\S]*?\b(?:FROM|TO)\s+(?:STDIN|STDOUT|'|\")|{TABLE_STATEMENT}",
+    re.IGNORECASE,
+)
+"""A string is SQL when it holds the shape of a statement, in any case and anywhere in it (`select ... from`, `insert
+into`, `update <name> set`, `delete from`, `returning`, `copy ... from stdin`, `table <name>`); prose is no SQL."""
 INSERT_RE = re.compile(
     rf"\bINSERT\s+INTO\s+{NAME}(?:\s+AS\s+\w+(?!\w))?\s*(?!\s|\((?!\s*(?:SELECT|WITH|VALUES)\b)|DEFAULT\s+VALUES|AS\s)",
     re.IGNORECASE,
 )
 """An `INSERT INTO <table> [AS <alias>]` that no column list follows (a parenthesized query is no column list)."""
-SELECT_STAR_RE = re.compile(rf"\bSELECT\s+(?:DISTINCT\s+)?{STAR}(?=\s*(?:,|FROM\b))", re.IGNORECASE)
-"""A `SELECT [DISTINCT] ... *` with its list of columns left to the table."""
-RETURNING_STAR_RE = re.compile(rf"\bRETURNING\s+{STAR}", re.IGNORECASE)
-COPY_RE = re.compile(rf"\bCOPY\s+{NAME}\s*(?!\s|\()", re.IGNORECASE)
+LIST_RE = re.compile(r"\b(?:SELECT(?:\s+DISTINCT(?:\s+ON\s*\([^)]*\))?)?|RETURNING)\s+", re.IGNORECASE)
+"""Where a list of columns starts."""
+STAR_RE = re.compile(r"(?:(?:\w+|\"[^\"]+\")\.)?\*")
+"""An item of such a list that is a star: `*`, `<alias>.*` or `"<alias>".*`."""
+FROM_RE = re.compile(r"\bFROM\b", re.IGNORECASE)
+COPY_RE = re.compile(rf"\bCOPY\s+{NAME}\s+(?:FROM|TO)\b", re.IGNORECASE)
 """A `COPY <table>` without a column list (its values follow the table's column order)."""
-TABLE_RE = re.compile(r"(?:^|[;(]|\b(?:UNION|EXCEPT|INTERSECT)(?:\s+ALL)?)\s*TABLE\s+[\w\"{]", re.IGNORECASE)
+TABLE_RE = re.compile(TABLE_STATEMENT, re.IGNORECASE)
 """The statement `TABLE <name>`, a `SELECT *`."""
 UNNEST_RE = re.compile(r"\s*FROM\s+unnest\(", re.IGNORECASE)
 INSERT_COLUMNS_RE = re.compile(r"\bINSERT\s+INTO\b[^;]*\)\s*$", re.IGNORECASE)
@@ -72,23 +78,53 @@ def _sql() -> Iterator[tuple[str, int, str]]:
             yield str(path.relative_to(ROOT)), 1, re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
 
 
+def _items(text: str, start: int) -> tuple[list[str], int]:
+    """The items of the list of columns that starts at `start` (split at the commas outside parentheses) and where it
+    ends: at a `FROM`, a `;` or a `)` outside parentheses, or at the end."""
+    items, depth, begin, index = [], 0, start, start
+    while index < len(text):
+        char = text[index]
+        if depth == 0 and (char == ";" or FROM_RE.match(text, index)):
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        elif char == "," and depth == 0:
+            items.append(text[begin:index].strip())
+            begin = index + 1
+        index += 1
+    items.append(text[begin:index].strip())
+    return items, index
+
+
+def _stars(name: str, text: str) -> Iterator[str]:
+    """The lists of columns with a star item that a caller would read by position (module docstring)."""
+    for match in LIST_RE.finditer(text):
+        items, end = _items(text, match.end())
+        if not any(STAR_RE.fullmatch(item) for item in items):
+            continue
+        if match.group().upper().startswith("RETURNING"):
+            yield "RETURNING *"
+            continue
+        before = text[: match.start()].rstrip()
+        opened = before.endswith("(") and INSERT_COLUMNS_RE.search(before[:-1].rstrip()) is None
+        allowed = any(name == file and snippet in text for file, snippet in ALLOWED)
+        if not (opened or UNNEST_RE.match(text, end) or allowed):
+            yield f"SELECT * outside a subquery ({text[match.start() : match.start() + 40]!r})"
+
+
 def _findings(items: Iterator[tuple[str, int, str]]) -> list[str]:
     found: list[str] = []
     for name, line, text in items:
-        if not (name.endswith(".sql") or SQL_RE.search(text) or LOWER_SQL_RE.match(text)):
+        if not (name.endswith(".sql") or SQL_RE.search(text)):
             continue
         found.extend(f"{name}:{line}: INSERT without a column list" for _ in INSERT_RE.finditer(text))
-        found.extend(f"{name}:{line}: RETURNING *" for _ in RETURNING_STAR_RE.finditer(text))
         found.extend(f"{name}:{line}: COPY without a column list" for _ in COPY_RE.finditer(text))
         found.extend(f"{name}:{line}: TABLE <name>" for _ in TABLE_RE.finditer(text))
-        for match in SELECT_STAR_RE.finditer(text):
-            before = text[: match.start()].rstrip()
-            opened = before.endswith("(") and INSERT_COLUMNS_RE.search(before[:-1].rstrip()) is None
-            subquery = opened or UNNEST_RE.match(text, match.end())
-            if not subquery and not any(name == file and snippet in text for file, snippet in ALLOWED):
-                found.append(
-                    f"{name}:{line}: SELECT * outside a subquery ({text[match.start() : match.start() + 40]!r})"
-                )
+        found.extend(f"{name}:{line}: {star}" for star in _stars(name, text))
     return found
 
 
@@ -132,7 +168,18 @@ def test_every_allowed_select_star_is_still_there() -> None:
         ("SELECT a FROM hub.s UNION ALL TABLE hub.t", True),
         ("CREATE TABLE hub.t (a int)", False),
         ("UPDATE hub.t SET a = 1 RETURNING a, t.*", True),
-        ("we copy the table and insert into the list", False),  # prose: no SQL
+        ("we copy the table and add it to the list", False),  # prose: no SQL
+        ("Table rules: the rows a report selects from the table", False),
+        ("SELECT now(), * FROM hub.t", True),
+        ("SELECT coalesce(x, 0), t.* FROM hub.t t", True),
+        ("UPDATE hub.t SET a = 1 RETURNING f(a), *", True),
+        ("explain select * from hub.t", True),
+        ("{} select * from hub.t", True),
+        ("Select * From hub.t", True),
+        ("SELECT DISTINCT ON (a) * FROM hub.t", True),
+        ("SELECT a * 2 FROM hub.t", False),
+        ("UPDATE hub.t SET a = 1 RETURNING a; SELECT b FROM hub.s", False),
+        ("WITH w AS (UPDATE hub.t SET a = 1 RETURNING a) SELECT count(*) FROM w", False),
         ("x IN (SELECT * FROM hub.s) AND INSERT INTO hub.t (a) VALUES (1)", False),
         ("SELECT * FROM hub.t", True),
         ("SELECT a FROM (SELECT * FROM hub.t) AS x", False),
