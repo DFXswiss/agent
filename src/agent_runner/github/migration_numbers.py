@@ -134,7 +134,8 @@ class Finding:
     code: str
     file: str
     free: int | None = None
-    """The number the file has to take, in an ID series a suggested ID (None for `changed` and `requires`)."""
+    """The number the file has to take, in an ID series a suggested ID (None for `changed` and `requires`, and in an ID
+    series also while no ID exists yet or none fits 14 digits)."""
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,8 @@ class Assessment:
     added: tuple[tuple[str, int], ...] = ()
     """The new migrations of the pull request: (series, number or ID), in order."""
     free: Mapping[str, int] = field(default_factory=dict)
-    """One above the highest number of each numbered series on the base; for an ID series the first suggested ID."""
+    """One above the highest number of each numbered series on the base; for an ID series one above every ID the
+    suggestions start from (the findings carry no suggestion when none is usable)."""
     late: tuple[tuple[str, int, int], ...] = ()
     """New IDs below the highest ID of their series on the base: (series, ID, that highest ID)."""
     ids: frozenset[str] = frozenset()

@@ -26,9 +26,10 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   it, so the numbered ones still run first. Without a conversion, a new ID migration that is `duplicate` is restamped
   together with the branch's later ID migrations of the series. Both take consecutive IDs in the branch's order, from
   the UTC time of the round (`now`) or one above every ID of every series on the base, in the branch and of the other
-  open pull requests that add one of the branch's IDs, whichever is larger - one counter over all ID series, so the IDs
-  stay unique across them. A new ID is never ambiguous, so these renames are never held; an old name that also names
-  another migration (`Plan.ambiguous`) is renamed all the same, and only the references to it are left to the session.
+  open pull requests it read, whichever is larger - one counter over all ID series, so the IDs stay unique across them;
+  when they would not fit 14 digits nothing is renamed and the findings are named. A new ID is never ambiguous, so
+  these renames are never held; an old name that also names another migration (`Plan.ambiguous`) is renamed all the
+  same, and only the references to it are left to the session.
 - A file the base has is never moved; `changed` (a migration of the base was edited), `name` for a file that is not
   `NNNN_<name>.sql` in a numbered series or neither numbered nor `<id>_<name>.sql` in an ID series, and `requires` (a
   requirement on a migration that is missing or not older) are only named - they need the session.
@@ -67,6 +68,7 @@ from agent_runner.github.migration_numbers import (
     FILE_RE,
     ID_FILE_RE,
     IDS_PATH,
+    LAST_ID,
     NEW_STATUSES,
     SERIES_PATH,
     Assessment,
@@ -269,16 +271,17 @@ def _id_renames(
     others: Iterable[tuple[int, Iterable[int]]],
     now: int,
 ) -> list[tuple[str, str]]:
-    """The conversions and restamps of the ID series (module docstring), in series order and the branch's order."""
+    """The conversions and restamps of the ID series (module docstring), in series order and the branch's order; none
+    when the IDs they need would not fit 14 digits (the findings are named instead)."""
     every = {
         int(match["version"])
         for entry in series
         for name in _names(entry.dir, set(head) | set(base))
         if (match := ID_FILE_RE.fullmatch(name)) is not None
     }
-    mine = set(assessment.new_ids)
-    sharing = {version for _number, ids in others if set(ids) & mine for version in ids}
-    counter = itertools.count(max(now, max([*every, *sharing, FIRST_ID - 1]) + 1))
+    seen = {version for _number, ids in others for version in ids}
+    first = max(now, max([*every, *seen, FIRST_ID - 1]) + 1)
+    counter = itertools.count(first)
     renames: list[tuple[str, str]] = []
     for entry in series:
         if not entry.ids:
@@ -302,7 +305,7 @@ def _id_renames(
             assert match is not None  # `FILE_RE` or `ID_FILE_RE` above
             target = f"{version_text(next(counter))}_{match['name']}.sql"
             renames.append((f"{entry.dir}/{name}", f"{entry.dir}/{target}"))
-    return renames
+    return renames if first + len(renames) - 1 <= LAST_ID else []
 
 
 def check(

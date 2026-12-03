@@ -87,8 +87,10 @@ only named. In a series the base names in `.agent/migration-ids.json` (ADR-504 s
 the branch's new numbered migrations to IDs and restamps a new ID that is not unique - against the base, the branch or
 an open pull request with a lower number, whose files it reads for that (`keeper_migrations.rivals`) - from the time of
 the round (`SessionEnv.wall`), in the same merge commit; a requirement on a migration that is missing or not older is
-only named. A notice handed over in a later round (step 2) names the collisions again from the trees, or the renames
-from the merge commit message of a merge the keeper made (it carries the note whenever there is one).
+only named. When those reads fail, the round fails and is tried again - but a conflict is still told, with a migration
+note that does without the other pull requests (nothing is renamed in that round). A notice handed over in a later
+round (step 2) names the collisions again from the trees (without the other pull requests when they cannot be read),
+or the renames from the merge commit message of a merge the keeper made (it carries the note whenever there is one).
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
@@ -745,16 +747,20 @@ async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
 
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
     """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
-    note its merge commit message carries ("" without one), otherwise from the trees."""
+    note its merge commit message carries ("" without one), otherwise from the trees - without the other pull requests
+    when they cannot be read, so a notice that waits is still handed over (it renames nothing)."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
     o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     base = await merge_base.tree_files(client, item.repo, pull.base_sha)
     series = await keeper_migrations.declared(client, item.repo, base)
-    rivals = await keeper_migrations.rivals(
-        client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
-    )
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        rivals = keeper_migrations.Rivals()
     plan = keeper_migrations.check(series, o, head, base, found=rivals, number=item.number)
     return keeper_migrations.note(plan, pull.base_ref, merged=False)
 

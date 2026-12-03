@@ -290,7 +290,7 @@ def test_ids_a_blob_that_cannot_be_read_waits_for_the_next_poll() -> None:
     assert reads.statuses == [(SHA, CONTEXT, "success", f"runner {T3} free on develop")]
 
 
-def test_ids_an_unread_pull_request_holds_every_status_of_its_base() -> None:
+def test_ids_an_unread_pull_request_holds_the_pull_requests_of_its_base_that_add_an_id() -> None:
     """#21 and #22 share an ID; while #21 cannot be read, #22 is not judged as if #21 did not exist. #24 adds no ID and
     #9 no migration: they do not depend on #21 and get their status."""
     pulls = [

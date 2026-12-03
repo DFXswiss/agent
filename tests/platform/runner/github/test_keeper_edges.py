@@ -507,6 +507,13 @@ def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.
     assert "db 0002_mine.sql: the name is not <id>_<name>.sql" in told
     assert "rename it to 20261203101531_mine.sql" in told
 
+    async def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitHubError("server_error", status=502)
+
+    # the other pull requests cannot be read: the waiting notice is still named, without them
+    monkeypatch.setattr(keeper_migrations, "rivals", unreadable)
+    assert run(keeper.recall(client, ITEM, PULL, row)) == told
+
 
 def test_a_conflict_is_told_although_the_other_pull_requests_cannot_be_read(
     stage: Stage, monkeypatch: pytest.MonkeyPatch
