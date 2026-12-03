@@ -86,6 +86,7 @@ agent_runner = ["store/migrations/*.sql", "model/model-catalog.json"]
 agent_platform = ["guide.md"]
 agent_core = ["static/*"]
 agent_hub = ["static/**", "db/migrations/*.sql"]
+agent_guest = ["contract_changes/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

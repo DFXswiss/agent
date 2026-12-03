@@ -249,6 +249,33 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(created.canRead(device, 'wg', String(orgwide.entries[5]!.body.wg)), true, 'org device reads a later one');
     same(orgwide.states[6]!.orgAssigned(device), false, 'org assignment ended');
     same(orgwide.states[6]!.assigned(device, String(orgwide.entries[1]!.body.wg)), true, 'explicit stays');
+    // ADR-471 (E-50): a certified platform device joins the organization by itself, until an admin takes it out
+    const joined = await ctx.log({ ...data.platform_join, founder: data.founder });
+    same(
+      joined.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.platform_join.heads,
+      'platform join heads',
+    );
+    same(
+      joined.states.map((s) => s.projection()),
+      data.platform_join.projections,
+      'platform join projections',
+    );
+    same(
+      joined.states.map((s, i) =>
+        Object.fromEntries(Object.keys(data.platform_join.device_wgs[i]).map((dev) => [dev, s.deviceWgs(dev)])),
+      ),
+      data.platform_join.device_wgs,
+      'platform join device workgroups',
+    );
+    const joinBody = joined.entries[2]!.body;
+    same(verify.platformJoin(joined.states[1]!, joinBody), true, 'joins by itself');
+    same(verify.platformJoin(joined.states[2]!, joinBody), false, 'not while it is assigned');
+    same(verify.platformJoin(joined.states[8]!, joinBody), true, 'again after an admin took it out');
+    same(joined.entries[9]!.body.by, joinBody.device, 'joined again by itself');
+    same(joined.states[9]!.member(String(joinBody.device)), joined.states[8]!.member(String(joinBody.device)), 'same');
+    same(verify.platformJoin(joined.states[11]!, joinBody), false, 'never after an admin assigned it');
+    same(joined.states[3]!.orgAssigned(String(joinBody.device)), true, 'joined device assigned to the org');
     for (const item of data.extends) await checkExtends(item.head, ctx.entries(item));
     for (const item of data.excluded) {
       const state = (await ctx.platform(item))!;

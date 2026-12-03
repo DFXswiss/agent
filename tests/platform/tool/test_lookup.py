@@ -19,7 +19,7 @@ from .hubfake import HubFake, User
 from .test_tasks import default_wg
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-GUIDE = REPO_ROOT / "docs" / "platform" / "agents.md"
+GUIDE = REPO_ROOT / "src" / "agent_platform" / "guide.md"
 START_LIMIT = 3500
 
 

@@ -153,6 +153,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
+    # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
+    # and work VM - kept after the rollups, so a restore keeps it too
+    TableRule("usage_model_counter", SESSION_ROWS),
+    TableRule("metric_total", SESSION_ROWS),
+    # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
+    TableRule("reservation_counter", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -165,6 +171,8 @@ RULES: tuple[TableRule, ...] = (
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
+    # the browsers of the org's users that get push notifications (ADR-456)
+    TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,
     # the per-device DFX keys of the org (envelope ciphertext only) and the cost waiting for a key's booking
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
@@ -175,6 +183,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dfx_key_cost", ORG_ROWS),
     TableRule("usage_daily", ORG_ROWS),
     TableRule("price_list", ALL_ROWS, append_only=True),
+    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every export like the price
+    # list; the migration seeds the first entries, which the exported ones replace
+    TableRule("market_price", ALL_ROWS, append_only=True, seeded=True),
     TableRule("fx_rate", ALL_ROWS, append_only=True),
     TableRule("credit_account", ORG_ROWS),
     TableRule("credit_entry", ORG_ROWS, append_only=True),
@@ -212,6 +223,10 @@ EXCLUDED: Mapping[str, str] = {
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "ui_health_daily": "anonymous hub-wide counters of the web clients (ADR-086 section 5): no org's data",
+    "push_key": (
+        "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
+        " every app subscribes again with it at its next start"
+    ),
 }
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
@@ -320,6 +335,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "bytea": (lambda value: isinstance(value, bytes | memoryview), lambda value: b64u_encode(bytes(value))),
     "jsonb": (lambda _value: True, _same),
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
+    # the folded CPU and memory integrals of `metric_total` (ADR-477)
+    "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     "ARRAY": (_is_texts, _same),
 }
 
@@ -406,6 +423,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "bytea": _bytea,
     "jsonb": Jsonb,
     "real": _real,
+    "double precision": _real,
     "ARRAY": _texts,
 }
 

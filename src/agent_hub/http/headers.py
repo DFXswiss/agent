@@ -16,8 +16,11 @@ from agent_hub.errors import INTERNAL_ERROR, error_bytes
 LOG = logging.getLogger("agent_hub.http")
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    "font-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'"
+    "font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; "
+    "frame-ancestors 'none'"
 )
+"""`manifest-src` and `worker-src` admit only the web app manifest and the push-only service worker of the build
+(06-web.md section 10.6): with `default-src 'none'` the browser would refuse the manifest."""
 SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"content-security-policy", CSP.encode("ascii")),
     (b"x-content-type-options", b"nosniff"),

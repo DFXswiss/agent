@@ -289,8 +289,23 @@ describe('merge criteria and separate duties (ADR-094)', () => {
       { merge_criteria: { verdict_profile: 1 } },
       { merge_criteria: { checks_green: 1 } },
       { separate_duties: 'yes' },
+      { unsigned_commits: 'yes' },
     ]) {
       expect(checkBody({ ...base, ...bad })).toBeNull();
     }
+  });
+});
+
+describe('unsigned commits (FIX-03)', () => {
+  const BASE = { repositories: '', protectedBranches: '', prDraftDefault: true };
+
+  it('keeps a stored permission through the form and writes nothing while it is off', () => {
+    const settings = { ...DEFAULTS, unsigned_commits: true };
+    expect(checkBody(settings)).toEqual(settings);
+    expect(checkBody({ ...DEFAULTS, unsigned_commits: false })).toEqual({ ...DEFAULTS, unsigned_commits: false });
+    expect(toInput(settings).unsignedCommits).toBe(true);
+    expect(parseSettings(toInput(settings))).toEqual({ ok: true, settings });
+    expect(parseSettings({ ...BASE, unsignedCommits: false })).toEqual({ ok: true, settings: DEFAULTS });
+    expect(toInput(DEFAULTS).unsignedCommits).toBe(false);
   });
 });

@@ -1,14 +1,17 @@
 // The accessible data table of a chart (06-web.md section 9.1): one row per bucket, newest first (repository rule),
 // times as `HH:MM:SS.mmm` (section 12.4), values with units, "–" for a bucket without data. The scrolling box is a
-// named region that keyboard users reach.
+// named region that keyboard users reach. With a preview (`ChartPreview`) the time of a foreseen point carries the
+// preview's mark and the time of now its label (`pointTime`), so the table says which values are foreseen.
 //
 // Bounded (ADR-086 section 1): every range asks for at most `TABLE_ROWS` buckets (its length divided by its step,
 // `core/monitoring/series.ts`), so the table stays a real table; points beyond that (a hub answering with more, up to
-// its 20 000) are not rendered and the table says how many it shows.
+// its 20 000) are not rendered and the table says how many it shows. The points of a preview come on top of that bound
+// (ADR-091 section 3d: now and at most one per reset or release of the next 7 days).
 import { useMemo } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { RANGES } from '../../core/monitoring/series';
 import { useI18n } from '../i18n';
+import { pointKind, pointTime } from './preview';
 import type { ChartProps } from './types';
 
 /** The most buckets a range asks for. */
@@ -17,13 +20,16 @@ export const TABLE_ROWS = Math.max(...RANGES.map((range) => Math.ceil(range.seco
 export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
   const { t, locale } = useI18n();
   const { x } = props.data;
+  const { preview } = props;
   const rows = useMemo(() => {
+    // the bound counts the measured buckets: the points of a preview come on top of them
+    const most = TABLE_ROWS + x.filter((seconds) => pointKind(seconds, preview) !== 'measured').length;
     const newest: { seconds: number; index: number }[] = [];
-    for (let index = x.length - 1; index >= 0 && newest.length < TABLE_ROWS; index -= 1) {
+    for (let index = x.length - 1; index >= 0 && newest.length < most; index -= 1) {
       newest.push({ seconds: x[index]!, index });
     }
     return newest;
-  }, [x]);
+  }, [x, preview]);
   return (
     <div
       className="max-h-64 overflow-auto"
@@ -57,9 +63,14 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
         </thead>
         <tbody>
           {rows.map(({ seconds, index }) => (
-            <tr key={seconds} className="border-t border-gray-100" data-testid="monitoring.chart.table.row">
+            <tr
+              key={seconds}
+              className="border-t border-gray-100"
+              data-testid="monitoring.chart.table.row"
+              data-kind={pointKind(seconds, props.preview)}
+            >
               <th scope="row" className="px-2 py-1 font-normal tabular-nums">
-                {props.formatTime(seconds)}
+                {pointTime(seconds, props.preview, props.formatTime(seconds))}
               </th>
               {props.data.series.map((series) => {
                 const value = series.values[index]!;

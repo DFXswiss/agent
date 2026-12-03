@@ -3,7 +3,8 @@
 // workgroup and, when the hub sends it, per person (ADR-083) (`GET /v1/orgs/{org}/billing`). There is no payment and
 // no top-up: the operator adds credit. The lists are small by construction (ADR-086 section 1): the price list in
 // force, the newest 100 credit entries (a note says when older ones exist), 30 days, one row per workgroup of the
-// organization and one per person.
+// organization and one per person. An admin also sees the market price list of the USD equivalent with the source of
+// every price (ADR-477 section 7, `GET /v1/orgs/{org}/market-prices`; the operator's list, small by construction).
 import { useCallback, useEffect, useState } from 'react';
 import {
   formatRuntime,
@@ -12,6 +13,10 @@ import {
   type Consumption,
   type OrgBilling,
 } from '../../../../core/billing/billing';
+import { loadMarketPrices, type MarketPrices } from '../../../../core/consumption/prices';
+import { parseTime } from '../../../../core/encoding/time';
+import { formatEventTime, localTimeZone } from '../../../../core/i18n';
+import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useStore } from '../../../hooks/useStore';
@@ -128,6 +133,97 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
   );
 }
 
+/**
+ * The market prices of the USD equivalent (ADR-477 section 7), each with its source, for an admin of the organization:
+ * the hub answers `not_found` to anyone else, and then nothing is shown. Read again with the section's "Reload"
+ * (`round`); a failed re-read keeps the list shown.
+ */
+function MarketPriceList({ org, round }: { readonly org: string; readonly round: number }) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const reason = useReason();
+  const now = useNow(false);
+  const [read, setRead] = useState<{
+    readonly org: string;
+    readonly value: MarketPrices | null;
+    readonly error: string | null;
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadMarketPrices(app.tasks, org).then(
+      (value) => live && setRead({ org, value, error: null }),
+      (error: unknown) =>
+        live &&
+        setRead((last) =>
+          last !== null && last.org === org && last.value !== null
+            ? last
+            : { org, value: null, error: requestErrorCode(error) },
+        ),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, round]);
+  if (read === null || read.org !== org || read.error === 'not_found') return null;
+  if (read.value === null)
+    return (
+      <p role="alert" data-testid="billing.market.load-failed" data-code={read.error}>
+        {t('billing.market.load-failed', { reason: reason(read.error!) })}
+      </p>
+    );
+  const { prices, inForce } = read.value;
+  // a time as the rest of the client shows one (the day only when it is not today)
+  const since = (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now });
+  const missing = Object.entries(inForce)
+    .filter(([, id]) => id === null)
+    .map(([resource]) => t(`billing.market.resource.${resource}`));
+  return (
+    <section data-testid="billing.market">
+      <h3 className="font-semibold">{t('billing.market.title')}</h3>
+      <p className="text-sm text-gray-600">{t('billing.market.intro')}</p>
+      {prices.length === 0 ? (
+        <p data-testid="billing.market.empty">{t('billing.market.empty')}</p>
+      ) : (
+        <ul data-testid="billing.market.prices" className="flex flex-col gap-1 text-sm">
+          {prices.map((price) => (
+            <li key={price.priceId} data-price={price.priceId}>
+              {t('billing.market.row', {
+                resource: t(`billing.market.resource.${price.resource}`),
+                price: price.priceUsd,
+                unit: t(`billing.market.unit.${price.unit}`),
+                provider: price.provider,
+                product: price.product,
+                region: price.region,
+                readOn: price.readOn,
+                validFrom: since(price.validFrom),
+                current: inForce[price.resource] === price.priceId ? t('billing.market.current') : '',
+              })}{' '}
+              <a
+                className="text-blue-800 underline"
+                href={price.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                aria-label={t('billing.market.source.label', {
+                  resource: t(`billing.market.resource.${price.resource}`),
+                  provider: price.provider,
+                  validFrom: since(price.validFrom),
+                })}
+              >
+                {t('billing.market.source')}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {missing.length > 0 && (
+        <p className="text-sm" data-testid="billing.market.missing">
+          {t('billing.market.missing', { resources: missing.join(', ') })}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function BillingSection() {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -145,9 +241,12 @@ export function BillingSection() {
     );
   }, [app, org]);
   useEffect(load, [load]);
+  // the market prices read again with every "Reload" (a newly added price, a failure that passed)
+  const [round, setRound] = useState(0);
   const reload = () => {
     setLoadError(null);
     load();
+    setRound((n) => n + 1);
   };
   return (
     <div className="flex flex-col gap-3" data-testid="billing.section">
@@ -161,6 +260,7 @@ export function BillingSection() {
         <p data-testid="billing.loading">{t('billing.loading')}</p>
       )}
       {billing !== null && <Details billing={billing} org={org!} />}
+      {org !== null && <MarketPriceList org={org} round={round} />}
       <button
         type="button"
         className="min-h-11 self-start rounded border border-gray-400 px-4"

@@ -36,7 +36,9 @@ task (the per-task prompt lock of `agent_hub.tasks.service`, then the task row):
 - otherwise the device decides, because only it knows whether the guest has the prompt: a device that has not
   announced the feature `prompt.withdraw` is `409 peer_outdated` (`detail.devices`); else the request is stored, the
   device gets the hint `reconcile` and finds the prompt in `prompt_queue.withdrawn` of `GET /v1/device/state`; it
-  reports `session.prompt_withdrawn` (`agent_hub.sessions.outbox`) or delivers the prompt (`too_late`).
+  reports `session.prompt_withdrawn` (`agent_hub.sessions.outbox`) or delivers the prompt (`too_late`). The first
+  prompt waiting for a `working` main session is already at its guest (the runner hands it over at once, ADR-083
+  section 3, amendment of 2026-12-02): its withdrawal ends `too_late`; the prompts behind it can be withdrawn.
 
 The answer is `{state}`; the audit row `prompt.withdraw {state}` names the author and the prompt event, and the
 `session` frame of the holding session tells the browsers to read the queue again.

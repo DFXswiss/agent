@@ -414,6 +414,25 @@ class Estate:
                 (self.session, now),
             ),
             (
+                "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
+                " VALUES (%s, 'claude-opus-5-5', 2, 100, 5000)",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
+                " cpu_seconds, cpu_core_seconds, cpu_peak, mem_seconds, mem_byte_seconds, mem_peak_bytes, first_at,"
+                " last_at, net_tx_last) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048,"
+                " %s, %s, 4096 FROM hub.session WHERE id = %s",
+                (now, now, self.session),
+            ),
+            (
+                # the capacity a VM reserved for the session at the market price of the migration, and the session's
+                # egress (ADR-477 section 7)
+                "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
+                (self.session, self.session, str(self.session)),
+            ),
+            (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
                 " VALUES (%s, 'five_hour', 42.5, %s, %s, %s)",
                 (writer.id, now + timedelta(hours=5), now, device.id),
@@ -480,6 +499,20 @@ class Estate:
             (
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
+            ),
+            # a browser of the writer that gets push notifications (ADR-456)
+            (
+                "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
+                " updated_at) VALUES (%s, %s, %s, 'apple', %s, %s, 'de', %s, %s)",
+                (
+                    new_id(),
+                    writer.id,
+                    f"https://web.push.apple.com/{new_id()}",
+                    b"\x04" + secrets.token_bytes(64),
+                    secrets.token_bytes(16),
+                    now,
+                    now,
+                ),
             ),
             # model access with fallback (KOR-50): a limit, a snapshot, an issuer, a key and its waiting cost
             (

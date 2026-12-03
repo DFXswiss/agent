@@ -283,6 +283,9 @@
    "max_total": "setting",
    "subagent_limits": "setting"
   },
+  "src/agent_hub/consumption/read.py": {
+   "ROWS_MAX": "answer"
+  },
   "src/agent_hub/contexts/routes.py": {
    "LIST_MAX": "page",
    "MAX_EPOCH": "integer"
@@ -482,6 +485,12 @@
   "src/agent_hub/platform/routes.py": {
    "DEFAULT_LOG_LIMIT": "page",
    "MAX_LOG_ENTRIES": "page"
+  },
+  "src/agent_hub/push/webpush.py": {
+   "MAX_BODY": "external",
+   "MAX_ENDPOINT": "size",
+   "MAX_HOST": "external",
+   "MAX_PAYLOAD": "external"
   },
   "src/agent_hub/requests/store.py": {
    "MAX_ENVELOPE_CT_CHARS": "size",
@@ -821,6 +830,10 @@
    "MAX_TEXT": "size",
    "MAX_TITLE": "size",
    "PATCH_LIMIT": "page"
+  },
+  "src/agent_runner/github/push.py": {
+   "MAX_BROUGHT": "answer",
+   "MAX_PULL_COMMITS": "external"
   },
   "src/agent_runner/github/rebase.py": {
    "MAX_BLOB_READS": "answer",
@@ -1555,6 +1568,9 @@
   "contracts/api/main-agents.response.json": {
    "/properties/items/maxItems": "page"
   },
+  "contracts/api/push-subscriptions-list.response.json": {
+   "/properties/subscriptions/maxItems": "open"
+  },
   "contracts/api/me-agents-confirm.request.json": {
    "/properties/batches/items/properties/entries/maxItems": "answer",
    "/properties/batches/items/properties/wraps/maxItems": "answer",
@@ -1758,6 +1774,12 @@
   "contracts/api/task-charges.response.json": {
    "/properties/people/maxItems": "answer",
    "/properties/sessions/maxItems": "answer"
+  },
+  "contracts/api/task-consumption.response.json": {
+   "/properties/models/maxItems": "answer",
+   "/properties/sessions/maxItems": "answer",
+   "/properties/total/properties/value_bases/maxItems": "structure",
+   "/properties/workvms/maxItems": "answer"
   },
   "contracts/api/task-contexts.response.json": {
    "/properties/contexts/items/properties/chunks/maximum": "integer",
@@ -2130,6 +2152,9 @@
    "/$defs/result_dfx_debug/properties/rows/maxItems": "answer",
    "/$defs/result_dfx_debug/properties/rows_total/maximum": "page",
    "/$defs/result_github_get_checks/properties/check_runs/maxItems": "page",
+   "/$defs/result_github_list_commits/properties/commits/maxItems": "external",
+   "/$defs/result_github_push/properties/commits/maxItems": "answer",
+   "/$defs/result_github_rebase/properties/written/maxItems": "answer",
    "/$defs/workvm_need/properties/cpus/maximum": "integer",
    "/$defs/workvm_need/properties/disk_gib/anyOf/0/maximum": "integer",
    "/$defs/workvm_need/properties/memory_mib/maximum": "integer",

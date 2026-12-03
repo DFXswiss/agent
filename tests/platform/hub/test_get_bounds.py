@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
         " steps plus the newest sample before the span (SUB-HISTORY)"
     ),
     "/v1/me/mailboxes": "capped:100",
+    "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
+    "/v1/push/key": ONE,
     "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
@@ -123,6 +125,8 @@ BOUNDS: dict[str, str] = {
         " the org"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
+    # ADR-477 section 7: the operator adds entries one by one with their source
+    "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",
@@ -139,6 +143,8 @@ BOUNDS: dict[str, str] = {
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",
+    # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
+    "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",

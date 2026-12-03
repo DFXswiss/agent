@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+
 from agent_runner import failplace
 from agent_runner.errors import RunnerError
 
@@ -117,6 +119,17 @@ def test_a_guarded_pass_without_alarm_reports_what_it_caught() -> None:
 
     assert asyncio.run(scenario()) == (True, False)
     assert lines == []  # a failure the pass caught was logged by the pass itself
+
+
+def test_a_failure_to_start_a_thread_is_named_in_every_failure_line() -> None:
+    """2026-12-02: `step_failed ... error=RuntimeError` hid that the process had run out of threads."""
+    assert failplace.describe(RuntimeError("can't start new thread")) == (
+        "error=RuntimeError reason=threads_exhausted at=-"
+    )
+    wrapped = OSError(errno.ENOMEM, "Cannot allocate memory")
+    wrapped.__cause__ = RuntimeError("can't start new thread")
+    assert failplace.describe(wrapped) == "error=OSError errno=ENOMEM reason=threads_exhausted at=-"
+    assert failplace.describe(RuntimeError("other")) == "error=RuntimeError at=-"
 
 
 def test_an_exception_without_traceback_and_the_frame_limit() -> None:
