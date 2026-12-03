@@ -168,6 +168,32 @@ def test_a_set_that_cannot_be_kept_still_starts_the_session(
     assert asyncio.run(fetch.load(context(tmp_path), "owner", SOURCE, delays=())).sha == SHA
 
 
+def test_a_failed_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 round 8 of #433: `trim` counts only `*.json`, so a temporary file a failed write left would never be
+    removed; `_keep` deletes it before the error goes on."""
+    directory = tmp_path / "kept"
+
+    class Full:
+        def __enter__(self) -> Full:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def write(self, _text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+    def full(handle: int, *_args: object, **_kwargs: object) -> Full:
+        os.close(handle)
+        return Full()
+
+    monkeypatch.setattr(os, "fdopen", full)
+    skill_set = SimpleNamespace(to_json=lambda: "{}")
+    with pytest.raises(OSError, match="No space"):
+        fetch._keep(directory, "set.json", skill_set)  # type: ignore[arg-type]
+    assert list(directory.iterdir()) == []
+
+
 def test_the_kept_name_ignores_the_case_of_the_repository() -> None:
     upper = Source("Example-Org/Team-Skills", "main", "skills.json")
     assert fetch.kept_name(upper, SHA) == fetch.kept_name(SOURCE, SHA)

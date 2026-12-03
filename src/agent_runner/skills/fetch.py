@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import hashlib
 import os
 import tempfile
@@ -193,9 +194,15 @@ def trim(directory: Path, keep_bytes: int) -> int:
 def _keep(directory: Path, name: str, found: SkillSet) -> None:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=directory, prefix=".kept-")
-    with os.fdopen(handle, "w", encoding="utf-8") as out:
-        out.write(found.to_json())
-    os.replace(temporary, directory / name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(found.to_json())
+        os.replace(temporary, directory / name)
+    except BaseException:
+        # a failed write (a full disk) leaves no partial file, which `trim` would never count or remove
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
     trim(directory, CACHE_BYTES)
 
 
