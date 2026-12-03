@@ -215,12 +215,16 @@ accepted this reading with the addendum; one setting turns it (point 3).
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
    `all`, a user ID, `none`) and always sends `for` (point 1). A process analysis (ADR-097) lists with `all`.
-6. **Clients.** CLI: `task list`, `task overview` (the dashboard, ADR-108), `status --attention`, `status --overview`
-   and `pr list` take `--assignee all|<id>|me|none`;
-   without it the hub's agent default applies (point 3) and the answer names it. `--mine` (owner) stays a filter of
-   its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
-   "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
-   presets the person to the creator.
+6. **Clients.** CLI: `task list` and `task overview` (the dashboard, ADR-108) already take `--assignee <id>|me|none`;
+   that option gains `all` and is added to `status --attention`, `status --overview` and `pr list` (no second option).
+   Without it the hub's agent default applies (point 3) and the answer names it. `--mine` (owner) stays a filter of
+   its own, and so does its web counterpart, the checkbox `tasks.filter.mine` of the task overview. Web: the task
+   lists, the overview, the start page and the pull-request list show the person filter with "Everyone", "Me",
+   "Nobody" and the members; without a choice they show the stored view (point 8). That filter is the existing person
+   select of `TicketFilters` (`web/src/ui/screens/tasks/TicketFilters.tsx`, today "any", "none" and the members),
+   extended by "Me"; the workgroup filter is the existing `tasks.filter.wg` of the task overview
+   (`web/src/ui/screens/tasks/OverviewScreen.tsx`), extended to several workgroups. Both are reused on the start page
+   and the pull-request list, no second control is added. The capture form presets the person to the creator.
 7. **Existing tasks.** Migration `0074_task_assignee_owner` (the next free number of the hub series on develop
    `5718208`, 2026-12-03; the implementing pull request takes the number that is free at its time and renames the
    file when the platform reports a conflict; it also adds the two columns of point 8 and the link columns of point
@@ -246,25 +250,28 @@ accepted this reading with the addendum; one setting turns it (point 3).
    argument `pr list` answers the open pull requests of the default of point 3 (an agent: its person's) across every
    organization of the user (`--state open|all`, default `open`). For each it gives the number and repository, title,
    draft or ready, the task with its state and status, the assignee, and the time of the last push. It needs one hub
-   request per organization for up to 200 open pull requests (further pages beyond that) and no GitHub request:
+   request per readable workgroup, sent at the same time, for up to 200 open pull requests each (further pages beyond
+   that), and no device or GitHub request:
    - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a sealed
      body `{title, draft, head, head_sha}`; merged or closed is the existing `outcome`/`outcome_at`
      (`0058_task_completion`). It also gains, in clear like every time at the hub, `pushed_at` (time of the last push
      to the head branch), `facts_at` (time of the operation the facts come from), `facts_op_id` (that operation's ID)
-     and `facts_session_id` (the session whose operation wrote them). The runner writes them with
-     `POST /v1/device/pr-links/facts {session_id, epoch, tag, facts, facts_at, facts_op_id, pushed_at?}` after each
-     succeeded operation of the platform that changes them: `github.create_pull_request`,
-     `github.update_pull_request`, `github.push`, `github.rebase` and a merge commit pushed to the head branch. Since
-     `facts` is one body that each write replaces and these operations know only part of it, the runner then reads the
-     pull request once from GitHub (title, draft, head, head SHA; one read per platform operation, never per listed
-     pull request) and always writes the whole body; while that read fails the item stays in the journal and is tried
-     again. `pushed_at` is set by `github.push`, `github.rebase` and a pushed merge commit, and by
-     `github.create_pull_request` as well, because the branch is usually pushed before the pull request and its link
-     exist: there it is the end of the newest succeeded push of the task to that head branch in the runner's journal,
-     else the time of the head commit from the GitHub read. `facts_at`, and `pushed_at` except at
-     `github.create_pull_request`, are the end of the operation as the runner journaled it; neither is ever the hub's
-     time of arrival. The runner works
-     through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after a restart.
+     and `facts_session_id` (the session whose operation wrote them). The runner writes them with the existing
+     `POST /v1/device/pr-links` (`PrLinkRequest`), which gains the optional fields `facts`, `facts_at`, `facts_op_id`
+     and `pushed_at` (no new route): a request for a link that exists already keeps the link as it is and applies only
+     these fields, a request without them registers a link as today. `POST /v1/device/pr-outcomes` keeps reporting
+     merged or closed. The runner sends such a request after each succeeded operation of the platform that changes
+     them: `github.create_pull_request`, `github.update_pull_request`, `github.push`, `github.rebase` and a merge
+     commit pushed to the head branch. Since `facts` is one body that each write replaces and these operations know
+     only part of it, the runner then reads the pull request once from GitHub (title, draft, head, head SHA; one read
+     per platform operation, never per listed pull request) and always writes the whole body; while that read fails
+     the item stays in the journal and is tried again. `pushed_at` is set by `github.push`, `github.rebase` and a
+     pushed merge commit, and by `github.create_pull_request` as well, because the branch is usually pushed before the
+     pull request and its link exist: there it is the end of the newest succeeded push of the task to that head branch
+     in the runner's journal, else the time of the head commit from the GitHub read. `facts_at`, and `pushed_at`
+     except at `github.create_pull_request`, are the end of the operation as the runner journaled it; neither is ever
+     the hub's time of arrival. The runner works through its own operation journal exactly as for the links
+     (`contexts/prlinks.py`): once, also after a restart.
      The hub orders writes by `(facts_at, facts_op_id)` (UUIDv7, so two operations ending in the same millisecond
      still have an order): it stores a write that is newer than the stored one, and answers an older or equal one
      `200` with `"replayed": true` without changing anything, so the runner takes it as done and a replay of the
@@ -285,15 +292,16 @@ accepted this reading with the addendum; one setting turns it (point 3).
      Implementations `seal_pr_facts`/`open_pr_facts` in `agent_hub.crypto.context` and its runner copy and
      `sealPrFacts`/`openPrFacts` in `web/src/core/crypto/context.ts`, with vectors `pr_link_facts` and `pr_facts_*`
      negatives in `contracts/vectors/context.json`.
-   - **Reading.** `GET /v1/orgs/{org}/pr-links` (new, `org:member`) lists the links of every workgroup of the
-     organization the caller reads, joined with `hub.task` (`task_id`, number, state, status, `assignee_id`). It takes
-     the filters `assignee` (point 3), `wg`, `state` (`open`, the default: `outcome` null; `all`: every link) and
-     `order` (`pushed`, the default:
-     last push first, links without `pushed_at` last; `created`). Pages hold up to 200 rows. The client opens `sealed`
-     and `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
-     belongs to which person. Only a link a device registered gets an `outcome` (`0058_task_completion`); a link a
-     person made with `pr link` has none, so with `state=open` it is answered with `"outcome_known": false` and the
-     CLI shows its state as unknown (read with `--status`) instead of open.
+   - **Reading.** The existing `GET /v1/workgroups/{wg}/pr-links` (`wg:read`, no new route) answers each link with
+     `facts`, `pushed_at` and the joined task of point 4 (`task_id`, number, state, status, `assignee_id`). Besides
+     `assignee` (point 4) it gains the filters `state` (`open`, the default: `outcome` null; `all`: every link) and
+     `order` (`pushed`, the default: last push first, links without `pushed_at` last; `created`). Pages hold up to 200
+     rows. `pr list` asks every readable workgroup of the user's organizations at once and merges the answers by the
+     same order. The client opens `sealed` and `facts` locally with the keys it holds; the assignee is a user, so no
+     client has to know which agent account belongs to which person. Only a link a device registered gets an
+     `outcome` (`0058_task_completion`); a link a person made with `pr link` has none, so with `state=open` it is
+     answered with `"outcome_known": false` and the CLI shows its state as unknown (read with `--status`) instead of
+     open.
    - **Live state on request.** The fresh GitHub state (mergeable, checks, a push made outside the platform) is read
      through a device only with `--status` (today's default, which makes the list slow, becomes the choice); `pr show`
      keeps it by default. The existing `--no-status` stays accepted and changes nothing (it is the default now); the
@@ -304,9 +312,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
      shows the live state it reads through a device and writes nothing back; the stored facts change only through the
      runner's writes.
    - **Limit.** A push or edit made on GitHub directly, not through the platform, appears only with `--status`.
-   - **Evidence.** A hub test with 500 links in 20 workgroups: one query with an index on `(wg_id, pushed_at DESC)`,
-     answered in under one second. A CLI test answers `pr list` from one recorded hub answer per organization and
-     fails on any device or GitHub request. The goal of the owner: the whole command in under 10 seconds.
+   - **Evidence.** A hub test with 500 links in 20 workgroups: one indexed query per workgroup (index on
+     `(wg_id, pushed_at DESC)`), all 20 answered in under one second together. A CLI test answers `pr list` from one
+     recorded hub answer per workgroup and fails on any device or GitHub request. The goal of the owner: the whole
+     command in under 10 seconds.
 
 ### Consequences
 - Agents and the CLI see their person's work first; the work of others needs one explicit choice (`--assignee all`).
