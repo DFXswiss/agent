@@ -23,5 +23,5 @@ jobs:
         with:
           python-version: "3.12"
       # login: mypy also checks the tests of the login automation, which import playwright (as platform-runner.yml)
-      - run: python3 -m pip install -e ".[platform,platform-test,login]"
+      - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
       - run: make PYTHON=python3 platform-lint platform-types
