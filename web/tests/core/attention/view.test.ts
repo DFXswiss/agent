@@ -60,6 +60,14 @@ describe('reasons and actions', () => {
       key: 'attention.reason.quota_choice.at',
       params: { time: '14:05' },
     });
+    // HOT-52: an operation waits for the GitHub account's quota and goes on by itself at that time
+    expect(reasonText('working', { reason: 'github_wait', wait_until: until }, options)).toEqual({
+      key: 'attention.reason.github_wait.at',
+      params: { time: '14:05' },
+    });
+    expect(reasonText('working', { reason: 'github_wait', wait_until: null }, options).key).toBe(
+      'attention.reason.github_wait',
+    );
     // without a time, without the field, another reason, or a timed reason in the wrong category
     expect(reasonText('blocked', { reason: 'quota_wait', wait_until: null }, options)).toEqual({
       key: 'attention.reason.quota_wait',

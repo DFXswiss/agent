@@ -89,7 +89,10 @@ def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any
         r.ok.env.context.github_options = GitHubOptions(transport=known_user(mock(**answers)))
         sid = await r.session()
         workspace(r, sid)
-        assert refused(await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})) == code
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        if any(status >= 500 for status, _ in answers.values()):
+            op = await r.ok.gave_up(op)  # GitHub failed: held first (HOT-52)
+        assert refused(op) == code
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 
@@ -126,7 +129,10 @@ def test_a_remembered_commit_that_github_cannot_place(
             known = merge_prep.Known(merge_prep.digest(files.items()), commit, branch)
             await merge_prep.remember(conn, sid, "repos/octo-org/hello", known)
             await conn.commit()
-        assert refused(await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})) == code
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        if compare[0] >= 500:
+            op = await r.ok.gave_up(op)  # GitHub failed: held first (HOT-52)
+        assert refused(op) == code
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

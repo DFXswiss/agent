@@ -134,7 +134,7 @@ test('a new user joins an org with role, workgroups, both signatures and self-wr
   expect(log.state.wgAccess(erin, extra)).toBe('read');
   expect(log.state.wgAccess(erin, log.state.defaultWg)).toBe('write');
   // the org is the default context: a reload lands there after the sign-in
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${org}$`));
   // erin's own wraps of the package keys (a second browser can unlock)

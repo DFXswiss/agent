@@ -37,6 +37,18 @@ export default {
         },
         // Red, amber, green, purple, and indigo stay at Tailwind defaults: DFX status colours (#16a34a,
         // #eab308, #dc2626) already match them. DFX accent red #f5516c fails AA as text and under white text.
+        // The public landing page in the look of dfx.swiss (06-web.md sections 2.4a and 12.3a): navy page, deeper
+        // navy footer, the accent red only for large text (4.0:1 on navy), and a darker red under white button text
+        // (4.8:1).
+        dfx: {
+          navy: '#0a3055',
+          deep: '#072440',
+          panel: '#0f3a63',
+          line: '#1f4c78',
+          accent: '#f5516c',
+          button: '#d42f4c',
+          'button-hover': '#b92640',
+        },
       },
       fontFamily: {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Arial', 'sans-serif'],
