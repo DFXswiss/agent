@@ -848,7 +848,10 @@ the look of Claude Code started locally.
   not for a local session) and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
   everyone. The spinner's time counts from the start of the running turn (`turnSince`: a waiting or withdrawn prompt
   does not restart it). The lines between the conversation and the input (start, spinner, model access, queued
-  messages) take at most 40 % of the height and scroll on their own (`claude.above-input`).
+  messages) take at most 40 % of the height and scroll on their own (`claude.above-input`), a labelled region a
+  keyboard reaches, so it scrolls also without a control in it; as a focusable element it is at least 44 pixels high
+  (section 12), so while it holds only the spinner line the input stands 4 pixels lower than on Claude Code's line
+  grid (ADR-105 addendum, "Still different").
 - **Start and work:** above the input, where Claude Code has its spinner: until the main session works, and after its
   start failed, the start as lines (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason
   with its action, the steps; the catalog error and "Retry" for writers); while it works `✻ Working… (12s)`

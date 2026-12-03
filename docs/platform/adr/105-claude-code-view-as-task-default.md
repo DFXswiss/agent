@@ -163,7 +163,8 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   turn's last answer and before the next prompt's first answer counts to the next turn: the timeline cannot tell it
   from that turn's start, and Claude Code ends a turn with an answer. While the session works the spinner line, counted from the start of the running turn, stands above
   the input; the lines above the input take at most 40 % of the height and scroll on their own, so a long queued
-  prompt never pushes the input out of view. Below the input the status line names the permission mode the platform
+  prompt never pushes the input out of view, in a labelled region a keyboard reaches (at least 44 pixels high, a touch
+  target). Below the input the status line names the permission mode the platform
   runs Claude Code in ("⏵⏵ don't ask on", `agent_guest/driver.py`), "esc to interrupt" and "ctrl+o to expand".
 - **Languages:** Claude Code's own words stay English in both languages, as the program shows them everywhere; the
   platform's own words follow the reader's language (`claude.de.json`: a run of file changes, a hook decision; the
@@ -209,7 +210,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   the inline styles of each item); the secondary colour
   on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; a link in an answer is underlined,
   since its colour alone would not tell it from the text (WCAG 1.4.1), and a line button's touch target reaches 12
-  pixels above and below its line (06-web.md section 12), under a prompt bar drawn over it; Claude Code's header line "◐ medium · /effort" and its tips are left
+  pixels above and below its line (06-web.md section 12), under a prompt bar drawn over it; the area above the input
+  is a labelled region a keyboard reaches, so it scrolls also without a control in it, and as such a touch target at
+  least 44 pixels high: while it holds only the spinner line, the input stands 4 pixels lower than Claude Code's line
+  grid would put it; Claude Code's header line "◐ medium · /effort" and its tips are left
   out. The text of a queued message comes from the loaded part of the timeline: while
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
