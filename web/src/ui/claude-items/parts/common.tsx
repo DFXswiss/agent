@@ -70,7 +70,7 @@ export function FoldedLines({
             className={LINE_BUTTON}
             style={{ color: CLAUDE.inactive }}
             onClick={() => setOpen(true)}
-            data-testid={`${testId}.more`}
+            data-testid={`${testId}.expand`}
           >
             {t(`claude.more.${plural(locale, hidden)}`, { count: formatNumber(hidden, locale) })}
           </button>

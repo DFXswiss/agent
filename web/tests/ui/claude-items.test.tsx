@@ -15,6 +15,7 @@ import { setGithub } from '../../src/core/store/slices/github';
 import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
 import { putQueue } from '../../src/core/store/slices/queue';
 import { putSession, putTasks } from '../../src/core/store/slices/tasks';
+import { FoldedLines } from '../../src/ui/claude-items/parts/common';
 import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
 import { claudeItems } from '../../src/ui/registries/chat-items';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
@@ -427,7 +428,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[2]!).getByTestId('chat.workvm.run.tail')).toBeInTheDocument();
     // the output folds after three lines, as Claude Code folds it, and opens on a click
     expect(within(runs[2]!).getByTestId('chat.workvm.run.text')).toHaveTextContent('a b c');
-    fireEvent.click(within(runs[2]!).getByTestId('chat.workvm.run.text.more'));
+    fireEvent.click(within(runs[2]!).getByTestId('chat.workvm.run.text.expand'));
     expect(within(runs[2]!).getByTestId('chat.workvm.run.text')).toHaveTextContent('a b c d e');
     // output of white space only is no output, as Claude Code shows it
     expect(within(runs[3]!).getByTestId('chat.workvm.run.no-output')).toBeInTheDocument();
@@ -1105,6 +1106,16 @@ describe('every branch of the renderers, rendered on their own', () => {
     expect(hooks[0]).not.toHaveTextContent('·');
     expect(hooks[1]).toHaveTextContent('Stop hook: allow ·');
     expect(screen.getByText('plain').style.color).toBe('');
+  });
+
+  it('gives the fold of a long output and the clip of a long text controls of their own', async () => {
+    const long = 'x'.repeat(CLIP_CHARS);
+    await show(<FoldedLines lines={[long, long, long, 'd', 'e']} testId="probe" />);
+    // the clip of the first three lines offers "Show more", the fold "… +2 lines", each with its own test ID
+    expect(screen.getByTestId('probe.more')).toBeInTheDocument();
+    expect(screen.getByTestId('probe.expand')).toHaveTextContent('… +2 lines (ctrl+o to expand)');
+    fireEvent.click(screen.getByTestId('probe.expand'));
+    expect(screen.queryByTestId('probe.expand')).toBeNull();
   });
 
   it('draws a diff with a gap between its hunks, an earlier start that did start and the end of an unknown operation', async () => {
