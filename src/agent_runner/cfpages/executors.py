@@ -1,0 +1,335 @@
+"""Executors of `cloudflare.pages_deploy` and `cloudflare.pages_rollback` (ADR-524 sections 4 to 6; 05-runner.md
+section 12.4; `<area>/executors.py:EXECUTORS`).
+
+The device deploys itself - the token never reaches a session or a VM: the task owner's released token
+(`access.token_for`, checked again here) opens on the device for this one operation.
+
+**Deploy**: the runner packs `dir` (and `functions`) of the session's work VM (`WorkVms.pack_into`), checks the files
+(`files.plan`: complete, no wrangler configuration, limits; `digest` when the session named one), reads the project
+(its production branch and the current production deployment, `previous_deployment_id`: the way back), uploads the
+assets Cloudflare does not hold yet, creates the deployment with branch, commit hash and commit message, waits until
+Cloudflare has deployed it and runs the smoke test against the real address: a production deployment at the project's
+first custom domain (else `<subdomain>`), a preview at its branch alias (else its own URL). The probe is `smoke_path`
+when the session names a deployed file, else the first file (sorted, no HTML, at most `PROBE_BYTES`) that Cloudflare did
+not hold before - a file only this deployment serves; without one only `/` is checked. A failed smoke test does not
+fail the operation: the deployment exists, the answer says so and names the way back.
+
+**Rollback**: `POST .../deployments/{id}/rollback` - production serves that earlier deployment again; the smoke test
+checks `/` at the real address.
+
+Failures reach the session in plain words (E-05): files that cannot be deployed and Cloudflare's `400` are
+`params_invalid`; an unknown project or deployment `not_found`; a refused token (`401`, `403`) `upstream_error` naming
+the token's scope; `429`/`5xx` and no answer before the deployment is created are retryable (`upstream_error`,
+`timeout`), never after it: a retry would deploy twice. A message passes only as printable ASCII, bounded, without the
+token, the account ID or the upload JWT.
+
+**Audit**: every attempt that passed the access check writes `cloudflare.pages` through the outbox (target the token's
+record): the operation, the owner, `kind` (`deploy`, `rollback`), project, branch, commit hash, deployment ID, the
+previous production deployment, the digest of the files, the smoke test and the outcome - never the token or account.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from agent_runner import bulkio
+from agent_runner.cfpages import access, client, files
+from agent_runner.errors import RunnerError
+from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
+from agent_runner.workvm.jobs import WorkVmError
+from agent_runner.workvm.manager import NOT_ENABLED
+from agent_runner.workvm.service import workvms_for
+
+MAX_MESSAGE = 600
+PROBE_BYTES = 5 * 1024 * 1024
+BUSY = "Cloudflare is not available right now; try again later."
+SLOW = "Cloudflare did not answer in time; try again later."
+BROKEN = "Cloudflare answered with something that is no Pages answer."
+TOKEN = (
+    "Cloudflare refused the task owner's token; it needs the permission Cloudflare Pages: Edit of the account. The owner"
+    " stores a new one with agent-platform credentials set-cloudflare-pages."
+)
+NO_VM = (
+    "The session has no running work VM with the files. Build the app in the work VM (workvm_exec), then request the"
+    " deployment again."
+)
+NO_DIR = "The work VM could not pack {path}: name a directory below /workspace that exists."
+AFTER = " The deployment {deployment} was created; check it before deploying again."
+NO_ADDRESS = client.Smoke(None, False, None, 0, None, None)
+"""The smoke test when Cloudflare named no address at all."""
+
+
+def _message(text: str | None, secrets: tuple[str, ...]) -> str:
+    found = text or ""
+    for secret in secrets:
+        if secret:
+            found = found.replace(secret, "[hidden]")
+    found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
+    return found[:MAX_MESSAGE]
+
+
+def failure(refused: client.Refused, secrets: tuple[str, ...], *, created: str | None = None) -> OperationFailed:
+    """The failure of a refusal (module docstring); `created` names a deployment that exists already (no retry)."""
+    said = _message(refused.message, secrets)
+    after = AFTER.format(deployment=created) if created else ""
+    if refused.status == 429 or refused.status >= 500:
+        return OperationFailed("upstream_error", retryable=created is None, message=BUSY + after)
+    if refused.status in (401, 403):
+        return OperationFailed("upstream_error", message=TOKEN + after)
+    if refused.status == 404 and refused.stage in ("project", "upload_token"):
+        return OperationFailed("not_found", message="Cloudflare knows no such Pages project in the owner's account.")
+    if refused.status == 404 and refused.stage == "rollback":
+        return OperationFailed("not_found", message="Cloudflare knows no such deployment of the project.")
+    if refused.status == 400:
+        text = f"Cloudflare refused it: {said.rstrip('.')}." if said else "Cloudflare refused it."
+        return OperationFailed("params_invalid", message=text + after)
+    return OperationFailed("upstream_error", message=BROKEN + after)
+
+
+def _address(project: client.Project, deployment: client.Deployment, production: bool) -> str | None:
+    """The real address of the smoke test (module docstring)."""
+    if production:
+        custom = [domain for domain in project.domains if not domain.endswith(".pages.dev")]
+        if custom:
+            return f"https://{custom[0]}"
+        if project.subdomain:
+            return f"https://{project.subdomain}"
+    elif deployment.aliases:
+        return deployment.aliases[0]
+    return deployment.url
+
+
+def _probe(plan: files.Plan, missing: set[str], smoke_path: str | None) -> tuple[str, str] | None:
+    by_path = {asset.path: asset for asset in plan.assets}
+    if smoke_path is not None:
+        asset = by_path.get(smoke_path.lstrip("/"))
+        if asset is None:
+            raise OperationFailed("params_invalid", message=f"smoke_path {smoke_path} is no deployed file of dir.")
+        return asset.path, asset.sha256
+    for asset in plan.assets:
+        if asset.key in missing and asset.size <= PROBE_BYTES and files.extension(asset.path).lower() not in ("html", "htm"):
+            return asset.path, asset.sha256
+    return None
+
+
+async def _audit(ctx: OperationContext, token: access.Token, detail: dict[str, Any], outcome: str) -> None:
+    op, env = ctx.operation, ctx.env
+    row = {
+        "action": "cloudflare.pages",
+        "result": "ok" if outcome == "ok" else "failed",
+        "task_id": op.task_id,
+        "session_id": op.session_id,
+        "target_kind": "credential",
+        "target_id": token.record_id,
+        "detail": {"operation_id": op.id, "owner_id": token.owner_id, **detail, "result": outcome},
+    }
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", row)
+
+
+async def _token(ctx: OperationContext) -> access.Token:
+    try:
+        return await access.token_for(ctx.context, ctx.operation, ctx.session, str(ctx.params["project"]))
+    except CheckFailed as refused:
+        raise OperationFailed(refused.code, retryable=refused.code == "hub_unreachable", message=refused.message) from None
+
+
+async def _pack(ctx: OperationContext, scratch: Path, name: str) -> Path | None:
+    path = ctx.params.get(name)
+    if path is None:
+        return None
+    workvms = workvms_for(ctx.context)
+    if workvms is None:
+        raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
+    out = scratch / f"{name}.tar"
+    try:
+        await workvms.pack_into(ctx.session, str(path), out)
+    except WorkVmError as error:
+        if error.code == "workvm_not_running":
+            raise OperationFailed("workvm_unavailable", message=NO_VM) from None
+        raise OperationFailed("not_found", message=NO_DIR.format(path=path)) from None
+    return out
+
+
+async def _plan(ctx: OperationContext, scratch: Path) -> files.Plan:
+    dir_tar = await _pack(ctx, scratch, "dir")
+    assert dir_tar is not None  # `dir` is required
+    functions_tar = await _pack(ctx, scratch, "functions")
+    try:
+        found = await bulkio.run(files.plan, dir_tar, functions_tar)
+    except files.Refused as refused:
+        raise OperationFailed("params_invalid", message=refused.message) from None
+    except RunnerError:
+        raise OperationFailed("upstream_error", message="The work VM answered with a pack that is not valid.") from None
+    wanted = ctx.params.get("digest")
+    if wanted is not None and wanted != found.digest:
+        raise OperationFailed(
+            "params_invalid", message=f"The files in the work VM have the digest {found.digest}, not {wanted}."
+        )
+    return found
+
+
+async def _upload(api: client.Api, plan: files.Plan, project: str) -> set[str]:
+    """Upload what Cloudflare does not hold (module docstring of `client`); the keys that were missing."""
+    jwt = await api.upload_token(project)
+    keys = sorted({asset.key for asset in plan.assets})
+    missing = await api.missing(jwt, keys) if keys else set()
+    first = {asset.key: asset for asset in reversed(plan.assets)}
+    wanted = [(key, first[key].size) for key in keys if key in missing]
+    for bucket in client.buckets(wanted):
+        uploads = [
+            client.Upload(key, first[key].content_type, await bulkio.run(files.read_asset, plan, first[key]))
+            for key in bucket
+        ]
+        await api.upload(jwt, uploads)
+    if keys:
+        await api.upsert(jwt, keys)
+    return missing
+
+
+def _form(plan: files.Plan, params: Any) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
+    fields = {
+        "manifest": client.manifest({asset.path: asset.key for asset in plan.assets}),
+        "branch": str(params["branch"]),
+        "commit_hash": str(params["commit_hash"]),
+        "commit_message": client.commit_message(str(params["commit_message"])),
+        "commit_dirty": "false",
+    }
+    parts = [(name, plan.specials[name]) for name in ("_headers", "_redirects") if name in plan.specials]
+    if plan.worker_bundle is not None:
+        parts.append(("_worker.bundle", plan.worker_bundle))
+        if plan.routing_config is not None:
+            parts.append(("functions-filepath-routing-config.json", plan.routing_config))
+        routes = plan.specials.get("_routes.json", plan.routes_generated)
+        if routes is not None:
+            parts.append(("_routes.json", routes))
+    return fields, parts
+
+
+async def deploy(ctx: OperationContext) -> dict[str, Any]:
+    token = await _token(ctx)
+    params = ctx.params
+    project_name = str(params["project"])
+    detail: dict[str, Any] = {
+        "kind": "deploy",
+        "project": project_name,
+        "branch": str(params["branch"]),
+        "commit_hash": str(params["commit_hash"]),
+        "deployment_id": None,
+        "previous_deployment_id": None,
+        "digest": None,
+        "smoke": None,
+    }
+    created: str | None = None
+    try:
+        async with bulkio.scratch_dir(_scratch(ctx)) as scratch:
+            plan = await _plan(ctx, scratch)
+            detail["digest"] = plan.digest
+            async with client.Api(token) as api:
+                project = await api.project(project_name)
+                detail["previous_deployment_id"] = project.canonical_id
+                missing = await _upload(api, plan, project_name)
+                probe = _probe(plan, missing, params.get("smoke_path"))
+                fields, parts = _form(plan, params)
+                deployment = await api.deploy(project_name, fields, parts)
+                created = detail["deployment_id"] = deployment.id
+                deployment = await api.settled(project_name, deployment)
+            if deployment.stage != "deploy" or deployment.status != "success":
+                raise OperationFailed(
+                    "upstream_error",
+                    message=f"Cloudflare did not finish the deployment {deployment.id} (stage {deployment.stage},"
+                    f" {deployment.status}); it serves the previous deployment.",
+                )
+            production = params["branch"] == project.production_branch
+            address = _address(project, deployment, production)
+            smoke = (
+                await client.smoke(address, probe, ctx.operation.id)
+                if address
+                else NO_ADDRESS
+            )
+    except client.Refused as refused:
+        failed = failure(refused, (*token.secrets(),), created=created)
+    except httpx.TimeoutException:
+        failed = OperationFailed("timeout", retryable=created is None, message=SLOW)
+    except httpx.TransportError:
+        failed = OperationFailed("upstream_error", retryable=created is None, message=BUSY)
+    except OperationFailed as broken:
+        failed = broken
+    else:
+        detail["smoke"] = "ok" if smoke.ok else "failed"
+        await _audit(ctx, token, detail, "ok")
+        return {
+            "project": project_name,
+            "branch": str(params["branch"]),
+            "environment": "production" if production else "preview",
+            "deployment_id": deployment.id,
+            "url": deployment.url,
+            "address": address,
+            "previous_deployment_id": project.canonical_id,
+            "files": len(plan.assets),
+            "uploaded": sum(1 for asset in plan.assets if asset.key in missing),
+            "bytes": plan.bytes,
+            "digest": plan.digest,
+            "functions": plan.worker_bundle is not None,
+            "smoke": smoke.result(),
+        }
+    await _audit(ctx, token, detail, failed.code)
+    raise failed
+
+
+async def rollback(ctx: OperationContext) -> dict[str, Any]:
+    token = await _token(ctx)
+    project_name, target = str(ctx.params["project"]), str(ctx.params["deployment_id"])
+    detail: dict[str, Any] = {
+        "kind": "rollback",
+        "project": project_name,
+        "branch": None,
+        "commit_hash": None,
+        "deployment_id": target,
+        "previous_deployment_id": None,
+        "digest": None,
+        "smoke": None,
+    }
+    try:
+        async with client.Api(token) as api:
+            project = await api.project(project_name)
+            detail["previous_deployment_id"] = project.canonical_id
+            deployment = await api.rollback(project_name, target)
+        address = _address(project, deployment, True)
+        smoke = await client.smoke(address, None, ctx.operation.id) if address else NO_ADDRESS
+    except client.Refused as refused:
+        failed = failure(refused, (*token.secrets(),))
+    except httpx.TimeoutException:
+        failed = OperationFailed("timeout", retryable=True, message=SLOW)
+    except httpx.TransportError:
+        failed = OperationFailed("upstream_error", retryable=True, message=BUSY)
+    else:
+        detail["smoke"] = "ok" if smoke.ok else "failed"
+        await _audit(ctx, token, detail, "ok")
+        return {
+            "project": project_name,
+            "deployment_id": deployment.id,
+            "previous_deployment_id": project.canonical_id,
+            "url": deployment.url,
+            "address": address,
+            "smoke": smoke.result(),
+        }
+    await _audit(ctx, token, detail, failed.code)
+    raise failed
+
+
+def _scratch(ctx: OperationContext) -> Path:
+    workvms = workvms_for(ctx.context)
+    if workvms is None:
+        raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
+    return Path(workvms.deps.scratch)
+
+
+EXECUTORS: dict[str, Callable[..., Any]] = {
+    "cloudflare.pages_deploy": deploy,
+    "cloudflare.pages_rollback": rollback,
+}

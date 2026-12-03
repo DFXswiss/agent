@@ -231,6 +231,18 @@
       "dedupe": false
     },
     {
+      "type": "cloudflare.pages_deploy",
+      "params": "ops/cloudflare.pages_deploy.params.json",
+      "result": "ops/cloudflare.pages_deploy.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "cloudflare.pages_rollback",
+      "params": "ops/cloudflare.pages_rollback.params.json",
+      "result": "ops/cloudflare.pages_rollback.result.json",
+      "dedupe": false
+    },
+    {
       "type": "mac.request",
       "params": "ops/mac.request.params.json",
       "result": "ops/mac.request.result.json",

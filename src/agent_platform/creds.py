@@ -12,6 +12,10 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
+- `credentials set-cloudflare-pages`: the Cloudflare API token for Pages deployments (ADR-524): the token from stdin
+  (never on the command line), `--account`, `--project <name>` and `--release <wg>` (both repeatable; without them
+  the stored list and release stay). The list shows the projects and the released workgroups, never the token or the
+  account.
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
 - `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
@@ -60,6 +64,7 @@ from agent_platform.credentials import (
     read_record,
     revocable,
     valid_body,
+    valid_cloudflare_pages,
     valid_dfx_debug,
     valid_kas,
     valid_mailbox,
@@ -100,6 +105,9 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         return {"characters": len(body["text"])}
     if kind == "kas":
         return {"login": body["login"]}
+    if kind == "cloudflare_pages":
+        # never the token, and not the account either (ADR-524 section 2)
+        return {"projects": list(body["projects"]), "wgs": list(body.get("use", {"wgs": []})["wgs"])}
     return {}
 
 
@@ -266,6 +274,51 @@ def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
     return {**result, "kind": DFX_DEBUG, "wgs": wgs}
 
 
+CLOUDFLARE_PAGES = "cloudflare_pages"
+
+
+def _keep_pages(wgs: list[str]) -> Any:
+    """The guard of `set_cloudflare_pages`: a new version keeps the stored project list when no `--project` names one
+    and the stored release when no `--release` does; without any list it is refused before anything is written."""
+
+    def keep(body: Mapping[str, Any], _record: object, current: Mapping[str, Any] | None) -> None:
+        new = cast(dict[str, Any], body)
+        if current is not None:
+            if "projects" in current:
+                new.setdefault("projects", current["projects"])
+            if not wgs and "use" in current:
+                new.setdefault("use", current["use"])
+        if "projects" not in new:
+            raise PlatformError("invalid_argument", reason="cloudflare_pages_projects")
+        if not valid_cloudflare_pages(new):
+            raise PlatformError("invalid_argument", reason="cloudflare_pages")
+
+    return keep
+
+
+def set_cloudflare_pages(account: Account, args: Any, text: str) -> dict[str, Any]:
+    """`credentials set-cloudflare-pages` (ADR-524 section 2): the API token of a Cloudflare account for Pages
+    deployments. The token comes from standard input only, never from the command line; `--account` is the account ID,
+    `--project` (repeatable) the list of projects the platform may deploy to, `--release` (repeatable) the workgroups.
+    Without `--project` the stored list stays, without `--release` the stored release. The answer names the projects
+    and workgroups, never the token or the account."""
+    wgs = _releases(args.release)
+    projects = sorted(set(args.project or []))
+    body: dict[str, Any] = {"api_token": text.strip(), "account_id": args.account.strip()}
+    if projects:
+        body["projects"] = projects
+    if wgs:
+        body["use"] = {"wgs": wgs}
+    try:
+        if not valid_cloudflare_pages({**body, "projects": projects or ["x"]}):
+            raise PlatformError("invalid_argument", reason="cloudflare_pages")
+        result = put_record(account, CLOUDFLARE_PAGES, body, _keep_pages(wgs))
+        shown = {"projects": list(body["projects"]), "wgs": list(body.get("use", {"wgs": []})["wgs"])}
+    finally:
+        body.clear()
+    return {**result, "kind": CLOUDFLARE_PAGES, **shown}
+
+
 # --- device flows ---
 
 
@@ -421,6 +474,10 @@ def _dfx_release_command(account: Account, args: Any, context: Context) -> dict[
     return release_dfx_debug(account, args)
 
 
+def _pages_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return set_cloudflare_pages(account, args, context.read_stdin())
+
+
 def _check(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return credentials_check(account, args, context.environ)
 
@@ -510,6 +567,24 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--wg", action="append", help="a workgroup ID (repeatable)")
     sub.add_argument("--none", action="store_true", help="release it to no workgroup")
+    sub = tree.command(
+        group,
+        "set-cloudflare-pages",
+        _pages_command,
+        "store the Cloudflare Pages API token (on stdin) with its account and projects; sessions of your tasks "
+        "deploy (cloudflare.pages_deploy) and roll back only those projects, only in the workgroups it is released to",
+        writes=True,
+        example="printf '%s' \"$CLOUDFLARE_API_TOKEN\" | agent-platform credentials set-cloudflare-pages --account "
+        "<account id> --project <name> --release <wg_id>",
+        words="cloudflare pages ausliefern deploy deployment token release app veröffentlichen rollback wrangler",
+    )
+    sub.add_argument("--account", required=True, help="the 32-digit ID of the Cloudflare account")
+    sub.add_argument(
+        "--project", action="append", help="a Pages project it may deploy to (repeatable; without: the stored list)"
+    )
+    sub.add_argument(
+        "--release", action="append", help="release it to this workgroup ID (repeatable; without: the stored release)"
+    )
     sub = tree.command(
         group,
         "delete",

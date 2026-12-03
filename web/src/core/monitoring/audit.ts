@@ -39,6 +39,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'billing.export',
   'billing.fx_set',
   'ci.job',
+  'cloudflare.pages',
   'community.delete',
   'community.key_create',
   'community.key_reject',
