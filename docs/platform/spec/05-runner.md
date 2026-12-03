@@ -1382,7 +1382,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Controls arrive without the hint too (CONTROL-DELIVERY): a stop lists the session `stopping` in the device state,
   which step 5 of every reconcile stops; an interrupt of a working session stays in the device state (`interrupt_at`)
   while its turn lasts, and step 6 carries it out once - never again after the hint did, never into a turn whose
-  prompt the guest accepted since. Hints are handled one after the other while the socket is read on (§2.3).
+  prompt the guest accepted since. Hints are handled one after the other while the socket is read on; beyond 256
+  waiting hints they become one `reconcile`, as at the hub (`agent_runner.sync.ws`).
 - Idle: `idle` for `SESSION_IDLE_SECONDS` → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
