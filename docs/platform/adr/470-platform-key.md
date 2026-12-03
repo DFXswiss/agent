@@ -120,5 +120,5 @@ the three tables removes it completely.
 
 - Contracts: four endpoints (03-api.md §4.16), shared rows in `api/objects.json`, audit actions `platform_key.put`,
   `platform_key.wraps` and two read resources (`contracts/changes/ADR-470.md`).
-- Migrations `0071_platform_key` (hub) and `0058_platform_key` (runner: scope `platform`, source `platform`).
+- Migrations `0071_platform_key` (hub) and `0063_platform_key` (runner: scope `platform`, source `platform`).
 - Specs: 04-crypto.md §2, §3, §4.15, §6.3, §7, §9; 05-runner.md; 11-agent-access.md; [KONZEPT part D](../KONZEPT.md#d-offen).

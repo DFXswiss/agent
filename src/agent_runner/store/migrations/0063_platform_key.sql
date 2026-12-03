@@ -1,4 +1,4 @@
--- 0058_platform_key: a platform device keeps the platform key and the users' credential keys that came sealed for it
+-- 0063_platform_key: a platform device keeps the platform key and the users' credential keys that came sealed for it
 -- (ADR-470, 05-runner.md section 2.5b, 02-data-model.md section 4 `scope_key`).
 --
 -- The platform key is a scope key of its own scope `platform` (one per epoch, scope ID the nil UUID); a user's `CK`
