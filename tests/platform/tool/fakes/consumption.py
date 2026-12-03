@@ -52,7 +52,6 @@ def empty(task: str) -> Json:
                 "resources": [],
                 "held_ms": 0,
                 "unpriced": [],
-                "not_recorded": ["egress"],
             },
         },
         "models": [],

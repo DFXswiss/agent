@@ -105,9 +105,12 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
   (raw, 7 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
+- The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
+  entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples are pruned only
+  up to what was folded, none before the first fold (ADR-477 §2 and §7).
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
-  (`usage_counter`, `quota_snapshot`).
+  (`usage_counter`, `usage_model_counter` per model, `quota_snapshot`).
 
 ### 4.2 The VM start queue of a device (VM-QUEUE)
 

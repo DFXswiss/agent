@@ -34,7 +34,7 @@
       "measured_seconds": 1200
     },
     "equivalent": {
-      "total_micro_usd": 2616167,
+      "total_micro_usd": 2676167,
       "tokens_micro_usd": 2500000,
       "resources": [
         {
@@ -57,14 +57,18 @@
           "quantity": 0.0684931506849315,
           "amount_micro_usd": 0,
           "unpriced_quantity": 0.0684931506849315
+        },
+        {
+          "resource": "egress",
+          "unit": "gib",
+          "quantity": 0.5,
+          "amount_micro_usd": 60000,
+          "unpriced_quantity": 0.0
         }
       ],
       "held_ms": 3600000,
       "unpriced": [
         "disk"
-      ],
-      "not_recorded": [
-        "egress"
       ]
     }
   },
@@ -120,10 +124,7 @@
         "tokens_micro_usd": 1250000,
         "resources": [],
         "held_ms": 0,
-        "unpriced": [],
-        "not_recorded": [
-          "egress"
-        ]
+        "unpriced": []
       }
     },
     {
@@ -159,7 +160,7 @@
         "measured_seconds": 1200
       },
       "equivalent": {
-        "total_micro_usd": 1366167,
+        "total_micro_usd": 1426167,
         "tokens_micro_usd": 1250000,
         "resources": [
           {
@@ -182,14 +183,18 @@
             "quantity": 0.0684931506849315,
             "amount_micro_usd": 0,
             "unpriced_quantity": 0.0684931506849315
+          },
+          {
+            "resource": "egress",
+            "unit": "gib",
+            "quantity": 0.5,
+            "amount_micro_usd": 60000,
+            "unpriced_quantity": 0.0
           }
         ],
         "held_ms": 3600000,
         "unpriced": [
           "disk"
-        ],
-        "not_recorded": [
-          "egress"
         ]
       }
     }

@@ -160,10 +160,12 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
     ]
     assert [(row["job_id"], row["result"], row["cpus"]) for row in found["jobs"]] == [("j-000000000001", "exited", 2)]
     assert (found["summary"]["test_runs"], found["summary"]["jobs"], shown["invalid"]) == (1, 1, 2)
-    # only released Macs and deleted VMs: nothing runs any more
-    device_event(hub, account, device, "workvm.state", {**vm_state("wvm-0a1b2c3d"), "state": "deleted"}, **place)
+    # only released Macs and a deleted and a stopped VM: nothing runs any more (a stopped VM has ended, as in the web)
+    stopped = vm_state("wvm-0a1b2c3d", state="stopped", ended_at=at(20), runtime_ms=40_000)
+    device_event(hub, account, device, "workvm.state", stopped, **place)
     device_event(hub, account, device, "mac.state", {**mac_state("mac-0a1b2c3d"), "state": "released"}, **place)
-    assert tool.run("task", "usage", "--task", task)[1]["runtime"]["running"] is False
+    ended = tool.run("task", "usage", "--task", task)[1]["runtime"]
+    assert (ended["running"], ended["workvms_ms"], ended["workvms"]) == (False, 130_000, 2)
     # an event of another task the hub slips in is left out; without the key every event is locked
     stranger = new_task(tool, wg, "Other")
     slipped = device_event(

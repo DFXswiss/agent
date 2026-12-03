@@ -23,7 +23,9 @@ The totals of a task (ADR-477 section 2): in the same transaction the pass folds
 that became final - buckets that start before the start of the bucket at the raw retention's edge - into
 `metric_total` (`fold`, from `metric_rollup_cursor.folded_through` on) and prunes the raw samples only up to that same
 bucket start, so every bucket not yet folded keeps the raw samples that name a work VM's session. Folding exactly once
-per bucket keeps the totals of a task after the rollups are gone (90 days).
+per bucket keeps the totals of a task after the rollups are gone (90 days). The same fold adds the network egress of
+those buckets - the increase of the `net_tx_bytes` counter - to `reservation_counter` at the egress price of each
+bucket's start (`EGRESS_FOLD`, ADR-477 section 7).
 """
 
 from __future__ import annotations
@@ -132,24 +134,82 @@ def _merge(name: str) -> str:
     return f"{name} = {'least' if name == 'first_at' else 'greatest'}({old}, {new})"
 
 
+def owners(source: str) -> str:
+    """The owner of each entity `(entity_kind, entity_id)` of the relation `source`: `entity_kind, entity_id,
+    session_id, task_id` - a session is its own, a work VM belongs to the session of its newest raw sample (else the
+    session its totals were folded for); an entity without a session row is not attributable and has no row."""
+    return (
+        f"SELECT o.entity_kind, o.entity_id, s.id AS session_id, s.task_id FROM {source} o JOIN hub.session s"
+        " ON o.entity_kind = 'session' AND s.id::text = o.entity_id"
+        f" UNION ALL SELECT o.entity_kind, o.entity_id, s.id, s.task_id FROM {source} o LEFT JOIN LATERAL"
+        " (SELECT m.session_id FROM hub.metric_sample m WHERE m.entity_kind = 'workvm' AND m.entity_id = o.entity_id"
+        " ORDER BY m.ts DESC LIMIT 1) w ON true"
+        " LEFT JOIN hub.metric_total k ON k.entity_kind = 'workvm' AND k.entity_id = o.entity_id"
+        " JOIN hub.session s ON s.id = coalesce(w.session_id, k.session_id) WHERE o.entity_kind = 'workvm'"
+    )
+
+
+_NET_TX_LAST = "(array_agg(r.net_tx_bytes ORDER BY r.ts DESC) FILTER (WHERE r.net_tx_bytes IS NOT NULL))[1]"
 FOLD = (
-    f"WITH e AS (SELECT r.entity_kind, r.entity_id, {FIGURES_SQL} FROM hub.metric_rollup r"
-    " WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(since)s AND r.ts < %(through)s"
+    f"WITH e AS (SELECT r.entity_kind, r.entity_id, {FIGURES_SQL}, {_NET_TX_LAST} AS net_tx_last"
+    " FROM hub.metric_rollup r WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(since)s AND r.ts < %(through)s"
     " GROUP BY r.entity_kind, r.entity_id),"
-    " linked AS (SELECT e.*, s.id AS session_id, s.task_id FROM e JOIN hub.session s"
-    " ON e.entity_kind = 'session' AND s.id::text = e.entity_id"
-    " UNION ALL SELECT e.*, s.id, s.task_id FROM e LEFT JOIN LATERAL (SELECT m.session_id FROM hub.metric_sample m"
-    " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.entity_id ORDER BY m.ts DESC LIMIT 1) w ON true"
-    " LEFT JOIN hub.metric_total k ON k.entity_kind = 'workvm' AND k.entity_id = e.entity_id"
-    " JOIN hub.session s ON s.id = coalesce(w.session_id, k.session_id) WHERE e.entity_kind = 'workvm')"
-    f" INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, {', '.join(FIGURE_NAMES)})"
-    f" SELECT entity_kind, entity_id, session_id, task_id, {', '.join(FIGURE_NAMES)} FROM linked"
+    f" linked AS (SELECT e.*, w.session_id, w.task_id FROM e JOIN ({owners('e')}) w"
+    " ON w.entity_kind = e.entity_kind AND w.entity_id = e.entity_id)"
+    " INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id,"
+    f" {', '.join(FIGURE_NAMES)}, net_tx_last)"
+    f" SELECT entity_kind, entity_id, session_id, task_id, {', '.join(FIGURE_NAMES)}, net_tx_last FROM linked"
     " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET session_id = EXCLUDED.session_id,"
-    f" task_id = EXCLUDED.task_id, {', '.join(_merge(name) for name in FIGURE_NAMES)}"
+    f" task_id = EXCLUDED.task_id, {', '.join(_merge(name) for name in FIGURE_NAMES)},"
+    " net_tx_last = coalesce(EXCLUDED.net_tx_last, hub.metric_total.net_tx_last)"
 )
-"""Fold the final rollups of `[since, through)` into `metric_total` (ADR-477 section 2): a session is its own, a work
-VM belongs to the session of its newest raw sample; an entity without a session row (or a work VM without a raw sample
-left) is not attributable and is skipped."""
+"""Fold the final rollups of `[since, through)` into `metric_total` (ADR-477 section 2), each entity to its owner
+(`owners`); `net_tx_last` keeps the newest egress counter, where the next fold's egress continues (`EGRESS_FOLD`)."""
+
+
+def egress_deltas(where: str) -> str:
+    """The egress of each rollup row `r` that matches `where` and has an egress counter (ADR-477 section 7):
+    `entity_kind, entity_id, ts, bytes` - the counter's increase over the entity's previous rollup (the previous fold's
+    `metric_total.net_tx_last` for the first row); a counter below its predecessor started again (a restart) and counts
+    from 0, as does the first counter of an entity."""
+    return (
+        "SELECT d.entity_kind, d.entity_id, d.ts,"
+        " CASE WHEN d.prev IS NULL OR d.tx < d.prev THEN d.tx ELSE d.tx - d.prev END AS bytes"
+        " FROM (SELECT r.entity_kind, r.entity_id, r.ts, r.net_tx_bytes AS tx, coalesce(lag(r.net_tx_bytes)"
+        " OVER (PARTITION BY r.entity_kind, r.entity_id ORDER BY r.ts), k.net_tx_last) AS prev"
+        " FROM hub.metric_rollup r LEFT JOIN hub.metric_total k ON k.entity_kind = r.entity_kind"
+        f" AND k.entity_id = r.entity_id WHERE r.net_tx_bytes IS NOT NULL AND {where}) d"
+    )
+
+
+def egress_price(moment: str) -> str:
+    """The ID of the egress price in force at `moment` (an SQL time), 0 where none was: a bucket keeps the price in
+    force at its start."""
+    return (
+        "coalesce((SELECT m.id FROM hub.market_price m WHERE m.resource = 'egress'"
+        f" AND m.valid_from <= {moment} ORDER BY m.valid_from DESC LIMIT 1), 0)"
+    )
+
+
+EGRESS_VM_KIND = "CASE x.entity_kind WHEN 'session' THEN 'session' ELSE 'work' END"
+"""The `reservation_counter.vm_kind` of an entity's egress: a session's own (its model requests), a work VM's."""
+EGRESS_FOLD = (
+    "WITH x AS (SELECT d.*, "
+    + egress_price("d.ts")
+    + " AS price_id FROM ("
+    + egress_deltas("r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(since)s AND r.ts < %(through)s")
+    + ") d WHERE d.bytes > 0),"
+    " o AS (SELECT DISTINCT entity_kind, entity_id FROM x),"
+    f" w AS ({owners('o')})"
+    " INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+    f" SELECT w.session_id, x.entity_id, {EGRESS_VM_KIND}, 'egress', x.price_id, sum(x.bytes)"
+    " FROM x JOIN w ON w.entity_kind = x.entity_kind AND w.entity_id = x.entity_id"
+    " GROUP BY w.session_id, x.entity_id, x.entity_kind, x.price_id"
+    " ON CONFLICT (session_id, vm_id, resource, price_id)"
+    " DO UPDATE SET quantity = hub.reservation_counter.quantity + EXCLUDED.quantity"
+)
+"""Add the egress of the final rollups of `[since, through)` to `reservation_counter` (ADR-477 section 7): per owner,
+entity and the price in force at each bucket's start, in bytes. Runs before `FOLD`, which moves `net_tx_last`."""
 NEVER = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -171,7 +231,9 @@ def fold(connection: Connection, through: datetime) -> int:
     since = found[0] or NEVER
     if since >= through:
         return 0
-    folded = connection.execute(FOLD, {"kinds": list(TOTAL_KINDS), "since": since, "through": through}).rowcount
+    bounds = {"kinds": list(TOTAL_KINDS), "since": since, "through": through}
+    connection.execute(EGRESS_FOLD, bounds)
+    folded = connection.execute(FOLD, bounds).rowcount
     connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s WHERE id = 1", (through,))
     return int(folded)
 

@@ -38,10 +38,7 @@
       "tokens_micro_usd": 2500000,
       "resources": [],
       "held_ms": 0,
-      "unpriced": [],
-      "not_recorded": [
-        "egress"
-      ]
+      "unpriced": []
     }
   },
   "models": [
@@ -107,10 +104,7 @@
         "tokens_micro_usd": 1250000,
         "resources": [],
         "held_ms": 0,
-        "unpriced": [],
-        "not_recorded": [
-          "egress"
-        ]
+        "unpriced": []
       }
     },
     {
@@ -150,10 +144,7 @@
         "tokens_micro_usd": 1250000,
         "resources": [],
         "held_ms": 0,
-        "unpriced": [],
-        "not_recorded": [
-          "egress"
-        ]
+        "unpriced": []
       }
     }
   ],

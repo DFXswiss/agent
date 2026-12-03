@@ -191,6 +191,20 @@ export function jobRows(items: readonly Timed<WorkvmRun>[], vms: ReadonlyMap<str
   return rows.sort((a, b) => byRequestDesc({ ...a, id: a.jobId }, { ...b, id: b.jobId }));
 }
 
+/** Whether a figure of the machines still grows with the time: by the newest state of each, a test run or a job runs,
+ * or a work VM starts or is up. An ended one stays ended, so the tab's clock stops once everything has ended. */
+export function stillRunning(
+  runs: readonly Timed<TestRun>[],
+  jobs: readonly Timed<WorkvmRun>[],
+  states: readonly Timed<WorkvmState>[],
+): boolean {
+  return (
+    [...latest(runs, (run) => run.run_id).values()].some((run) => run.state === 'running') ||
+    [...latest(jobs, (job) => job.job_id).values()].some((job) => job.state === 'running') ||
+    [...latest(states, (vm) => vm.workvm_id).values()].some((vm) => vm.state === 'created' || vm.state === 'starting')
+  );
+}
+
 const reserved = (cpus: number, memoryMib: number, ms: number): readonly [number, number] => [
   (cpus * ms) / HOUR_MS,
   ((memoryMib / 1024) * ms) / HOUR_MS,

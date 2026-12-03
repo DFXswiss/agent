@@ -361,7 +361,7 @@
   "$defs": {
     "equivalent": {
       "type": "object",
-      "description": "the USD equivalent at market prices (ADR-477 section 7): a comparison value, never money spent and never the charges. total_micro_usd = tokens_micro_usd (the comparison value of the AI tokens) + the amount_micro_usd of every resource; a resource's unpriced_quantity had no price in force and is left out of the total (named in unpriced); held_ms: the VM time the sessions bore; not_recorded: resources the platform does not record yet",
+      "description": "the USD equivalent at market prices (ADR-477 section 7): a comparison value, never money spent and never the charges. total_micro_usd = tokens_micro_usd (the comparison value of the AI tokens) + the amount_micro_usd of every resource; a resource's unpriced_quantity had no price in force and is left out of the total (named in unpriced); held_ms: the VM time the sessions bore",
       "properties": {
         "total_micro_usd": {
           "$ref": "../common.json#/$defs/count"
@@ -371,10 +371,10 @@
         },
         "resources": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 5,
           "items": {
             "type": "object",
-            "description": "the capacity the VMs reserved over the time they were held, in the unit of its price: vCPU-hours, GiB-hours of memory, GiB-months of disk, hours of a dedicated Mac",
+            "description": "the capacity the VMs reserved over the time they were held, in the unit of its price: vCPU-hours, GiB-hours of memory, GiB-months of disk, hours of a dedicated Mac; and the network egress of the sessions and their work VMs in GiB",
             "properties": {
               "resource": {
                 "$ref": "#/$defs/priced_resource"
@@ -385,7 +385,8 @@
                   "vcpu_hour",
                   "gib_hour",
                   "gib_month",
-                  "hour"
+                  "hour",
+                  "gib"
                 ]
               },
               "quantity": {
@@ -415,19 +416,9 @@
         },
         "unpriced": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 5,
           "items": {
             "$ref": "#/$defs/priced_resource"
-          }
-        },
-        "not_recorded": {
-          "type": "array",
-          "maxItems": 1,
-          "items": {
-            "type": "string",
-            "enum": [
-              "egress"
-            ]
           }
         }
       },
@@ -436,8 +427,7 @@
         "tokens_micro_usd",
         "resources",
         "held_ms",
-        "unpriced",
-        "not_recorded"
+        "unpriced"
       ],
       "additionalProperties": false
     },
@@ -447,7 +437,8 @@
         "vcpu",
         "memory",
         "disk",
-        "mac"
+        "mac",
+        "egress"
       ]
     },
     "cost_basis": {

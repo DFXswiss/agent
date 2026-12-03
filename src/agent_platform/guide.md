@@ -885,8 +885,9 @@ not measured). A work VM's wait runs from its request (`requested_at` of its sta
 its creation; a test run was requested `ready_ms` before its start; the run time of a running test run or job grows.
 `equivalent` (in `total` and per session) is the USD equivalent at market prices: `tokens_micro_usd` (the tokens'
 comparison value) plus per resource (`vcpu`, `memory`, `disk`, `mac`) the reserved capacity over the time it was held
-with its `amount_micro_usd`; what had no price is in `unpriced_quantity`, named in `unpriced` and left out of
-`total_micro_usd`; egress is `not_recorded`. A comparison value, never money spent, never the charges.
+and (`egress`) the GiB the sessions and their work VMs sent, each with its `amount_micro_usd`; what had no price is in
+`unpriced_quantity`, named in `unpriced` and left out of `total_micro_usd`. A comparison value, never money spent,
+never the charges. A work VM's runtime ends with its `deleted` or `stopped` state, as in the web.
 `market-prices --org` (admins) lists every market price with its source. `task overview --order
 tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first with `consumption` per row
 (`core_time` and `memory_peak` null when never measured, listed last).

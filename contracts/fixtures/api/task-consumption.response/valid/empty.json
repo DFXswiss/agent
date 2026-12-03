@@ -25,10 +25,7 @@
       "tokens_micro_usd": 0,
       "resources": [],
       "held_ms": 0,
-      "unpriced": [],
-      "not_recorded": [
-        "egress"
-      ]
+      "unpriced": []
     }
   },
   "models": [],

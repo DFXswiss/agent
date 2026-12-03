@@ -33,10 +33,7 @@
         }
       ],
       "held_ms": 0,
-      "unpriced": [],
-      "not_recorded": [
-        "egress"
-      ]
+      "unpriced": []
     }
   },
   "models": [],

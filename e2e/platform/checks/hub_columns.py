@@ -163,7 +163,7 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
-  mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time
+  mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number
 metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid cpu_ratio:number
   mem_used_bytes:number mem_limit_bytes:number disk_used_bytes:number disk_limit_bytes:number net_rx_bytes:number
   net_tx_bytes:number uptime_seconds:number reachable:flag state:code free_vm_slots:number free_mem_bytes:number

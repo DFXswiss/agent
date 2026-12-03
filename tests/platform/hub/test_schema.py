@@ -602,7 +602,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
-    # the folded CPU and memory of every session and work VM (ADR-477, migration 0070_task_consumption)
+    # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
+    # 0070_task_consumption)
     "metric_total": [
         ("entity_kind", T),
         ("entity_id", T),
@@ -618,6 +619,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_peak_bytes", BI),
         ("first_at", TS),
         ("last_at", TS),
+        ("net_tx_last", BI),
     ],
     # the market prices of the USD equivalent and the capacity reserved per session, VM, resource and price (ADR-477
     # section 7, migration 0070_task_consumption)

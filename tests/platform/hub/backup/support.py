@@ -421,15 +421,16 @@ class Estate:
             (
                 "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
                 " cpu_seconds, cpu_core_seconds, cpu_peak, mem_seconds, mem_byte_seconds, mem_peak_bytes, first_at,"
-                " last_at) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048, %s, %s"
-                " FROM hub.session WHERE id = %s",
+                " last_at, net_tx_last) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048,"
+                " %s, %s, 4096 FROM hub.session WHERE id = %s",
                 (now, now, self.session),
             ),
             (
-                # the capacity a VM reserved for the session at the market price of the migration (ADR-477 section 7)
+                # the capacity a VM reserved for the session at the market price of the migration, and the session's
+                # egress (ADR-477 section 7)
                 "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
-                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000)",
-                (self.session,),
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
+                (self.session, self.session, str(self.session)),
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'

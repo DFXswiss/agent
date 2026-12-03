@@ -546,10 +546,11 @@ measured_seconds}` are null when never measured. `value_micro_usd` is the compar
 (`cost_basis`), never money spent; `charged_micro_usd` the real charges. The summary covers every session and work VM
 of the task, the breakdown at most 1000 rows each (newest first, `truncated: true` when cut). Unknown, malformed and
 foreign tasks answer `404 not_found` alike. `total` and every session carry `equivalent` (ADR-477 §7): the USD
-equivalent at market prices `{total_micro_usd, tokens_micro_usd, resources: [{resource: vcpu|memory|disk|mac, unit,
-quantity, amount_micro_usd, unpriced_quantity}], held_ms, unpriced, not_recorded}` - the tokens' comparison value plus
-the capacity the session's VMs reserved over the time they were held, each part at the market price of its time; a
-quantity without a price is named and left out of the total. A comparison value, never money spent.
+equivalent at market prices `{total_micro_usd, tokens_micro_usd, resources: [{resource: vcpu|memory|disk|mac|egress,
+unit, quantity, amount_micro_usd, unpriced_quantity}], held_ms, unpriced}` - the tokens' comparison value plus the
+capacity the session's VMs reserved over the time they were held and the network egress of the session and its work
+VMs (in GiB; the buckets not folded yet added live), each part at the market price of its time; a quantity without a
+price is named and left out of the total. A comparison value, never money spent.
 
 #### 4.11a Market prices
 

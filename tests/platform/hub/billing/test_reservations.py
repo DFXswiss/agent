@@ -65,7 +65,8 @@ def _consumption(bill: Bill, task: str) -> dict[str, Any]:
 
 def _equivalent_figure(bill: Bill, task: str) -> int:
     figures = read.order_figures(bill.hub.clock())
-    return int(bill.rows(f"SELECT {figures['equivalent']} FROM hub.task t WHERE t.id = %s", task)[0][0])
+    query = f"WITH {read.LIVE} SELECT {figures['equivalent']} FROM {read.ORDER_FROM} WHERE t.id = %s"
+    return int(bill.rows(query, task)[0][0])
 
 
 def test_a_shared_vm_priced_at_the_price_of_its_time(bill: Bill) -> None:
@@ -108,7 +109,6 @@ def test_a_shared_vm_priced_at_the_price_of_its_time(bill: Bill) -> None:
     assert total["total_micro_usd"] == sum(item["total_micro_usd"] for item in per_session) == 2040
     vcpu = next(item for item in total["resources"] if item["resource"] == "vcpu")
     assert (vcpu["unit"], vcpu["quantity"], vcpu["amount_micro_usd"]) == ("vcpu_hour", 120_000 / 3_600_000, 1800)
-    assert total["not_recorded"] == ["egress"]
     assert _equivalent_figure(bill, task) == 2040
     # the tokens' comparison value is part of it
     bill.execute(

@@ -20,11 +20,12 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   equivalent prices the reservation. `measured_at`: the newest sample of the task's entities (the end of the newest
   folded bucket once the raw samples are gone), null without any.
 - **USD equivalent** (`equivalent`, ADR-477 section 7), per session and for the task: the AI tokens' comparison value
-  (`value_micro_usd`) plus the capacity the session's VMs reserved over the time they were held
-  (`reservation_counter`, each part at the market price of its time, `agent_hub.consumption.prices`): per resource its
-  quantity in the price's unit, the priced amount and the quantity no price was in force for (left out of the total,
-  shown "without a price"). `held_ms` is the VM time the sessions bore; network egress is not recorded
-  (`not_recorded`). A comparison value at market prices - never money spent, never the charges.
+  (`value_micro_usd`) plus the capacity the session's VMs reserved over the time they were held and the network egress
+  of the session and its work VMs (`reservation_counter`, each part at the market price of its time,
+  `agent_hub.consumption.prices`; the egress of the rollups after the fold cursor is added live, at the price of each
+  bucket's start): per resource its quantity in the price's unit, the priced amount and the quantity no price was in
+  force for (left out of the total, shown "without a price"). `held_ms` is the VM time the sessions bore. A comparison
+  value at market prices - never money spent, never the charges.
 
 The breakdown is newest first (sessions by creation, work VMs by their last bucket), at most `ROWS_MAX` rows of each
 list (`truncated: true` when one was cut); the summary always covers everything.
@@ -41,7 +42,14 @@ import psycopg
 
 from agent_hub.consumption import prices
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, FIGURE_NAMES, FIGURES_SQL, SAMPLE_SECONDS
+from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
+    FIGURE_NAMES,
+    FIGURES_SQL,
+    SAMPLE_SECONDS,
+    egress_deltas,
+    egress_price,
+)
 
 Connection = psycopg.Connection[Any]
 ROWS_MAX = 1000
@@ -69,9 +77,10 @@ _ENTITIES = (
     " WHERE m.entity_kind = 'workvm' AND m.session_id IN (SELECT id FROM hub.session WHERE task_id = %(task)s)"
     " ORDER BY m.entity_id, m.ts DESC))"
 )
+_SINCE = "coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor), '-infinity')"
+"""The fold cursor: the rollups from here on are the live part (not folded yet)."""
 _FIGURES_OF_TASK = (
-    f"{_ENTITIES}, cursor AS (SELECT coalesce(max(folded_through), '-infinity') AS since"
-    " FROM hub.metric_rollup_cursor)"
+    f"{_ENTITIES}, cursor AS (SELECT {_SINCE} AS since)"
     f" SELECT entity_kind, entity_id, session_id, {', '.join(FIGURE_NAMES)} FROM hub.metric_total"
     " WHERE task_id = %(task)s"
     f" UNION ALL SELECT ents.entity_kind, ents.entity_id, ents.session_id, {FIGURES_SQL} FROM ents"
@@ -86,14 +95,30 @@ _NEWEST = (
 )
 
 
+def live_egress(owners: str, owner: str, where: str) -> str:
+    """The live egress (ADR-477 section 7): per owner (`owner`, a column of the relation `owners` with its
+    `entity_kind` and `entity_id`), entity and egress price the bytes of the rollups after the fold cursor that match
+    `where` (over the rollup row `r`) - `owner, resource, price_id, quantity`, the rows the fold will add to
+    `reservation_counter`."""
+    deltas = egress_deltas(f"r.ts >= {_SINCE} AND {where}")
+    return (
+        f"SELECT o.{owner}, 'egress'::text AS resource, x.price_id, sum(x.bytes) AS quantity"
+        f" FROM (SELECT d.*, {egress_price('d.ts')} AS price_id FROM ({deltas}) d WHERE d.bytes > 0) x"
+        f" JOIN {owners} o ON o.entity_kind = x.entity_kind AND o.entity_id = x.entity_id"
+        f" GROUP BY o.{owner}, x.entity_kind, x.entity_id, x.price_id"
+    )
+
+
+_OF_TASK = "(r.entity_kind, r.entity_id) IN (SELECT entity_kind, entity_id FROM ents)"
 _RESERVED = (
-    f"SELECT r.session_id, r.resource, r.quantity, {prices.AMOUNT_SQL} FROM hub.reservation_counter r"
-    " JOIN hub.session s ON s.id = r.session_id LEFT JOIN hub.market_price p ON p.id = r.price_id"
-    " WHERE s.task_id = %s"
+    f"{_ENTITIES}, parts AS (SELECT r.session_id, r.resource, r.price_id, r.quantity FROM hub.reservation_counter r"
+    " JOIN hub.session s ON s.id = r.session_id WHERE s.task_id = %(task)s"
+    f" UNION ALL {live_egress('ents', 'session_id', _OF_TASK)})"
+    f" SELECT r.session_id, r.resource, r.quantity, {prices.AMOUNT_SQL} FROM parts r"
+    " LEFT JOIN hub.market_price p ON p.id = r.price_id"
 )
-"""Every reservation row of the task's sessions with its amount (null: no price was in force, or `held`)."""
-NOT_RECORDED = ("egress",)
-"""Resources of the equivalent the platform does not record yet (ADR-477 section 7)."""
+"""Every reservation row of the task's sessions and the egress not folded yet, each with its amount (null: no price
+was in force, or `held`), in one statement: a fold that commits meanwhile is wholly in one of the two."""
 
 ORDERS = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent")
 """The figures a task list can be ordered by (ADR-477 sections 4 and 7; `agent_hub.tasks.read.list_tasks`), each an
@@ -101,21 +126,27 @@ integer: tokens, the comparison value in micro-USD, the CPU core time in core mi
 the runtime of the sessions in milliseconds and the USD equivalent in micro-USD; the CPU and the memory are null when
 never measured (`MEASURED`: never 0, ordered last)."""
 MEASURED = ("core_time", "memory_peak")
+_TASK_ENTITIES = (
+    "(SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.task_id FROM hub.session s"
+    " UNION SELECT DISTINCT 'workvm', m.entity_id, s.task_id FROM hub.metric_sample m"
+    " JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm')"
+)
+"""Every session and work VM with its task (a work VM through the sessions its raw samples name)."""
 LIVE = (
     "live AS (SELECT x.task_id,"
     f" sum(r.cpu_ratio_avg::float8 * least(r.samples * {SAMPLE_SECONDS}, {BUCKET_SECONDS})) AS cpu,"
-    " max(r.mem_used_bytes_max)::bigint AS mem FROM hub.metric_rollup r"
-    " JOIN (SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.task_id FROM hub.session s"
-    " UNION SELECT DISTINCT 'workvm', m.entity_id, s.task_id FROM hub.metric_sample m"
-    " JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm') x"
+    f" max(r.mem_used_bytes_max)::bigint AS mem FROM hub.metric_rollup r JOIN {_TASK_ENTITIES} x"
     " ON x.entity_kind = r.entity_kind AND x.entity_id = r.entity_id"
-    " WHERE r.ts >= coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor), '-infinity')"
-    " GROUP BY x.task_id)"
+    f" WHERE r.ts >= {_SINCE} GROUP BY x.task_id),"
+    f" live_egress AS (SELECT r.task_id, sum({prices.AMOUNT_SQL}) AS amount"
+    f" FROM ({live_egress(_TASK_ENTITIES, 'task_id', "r.entity_kind IN ('session', 'workvm')")}) r"
+    " JOIN hub.market_price p ON p.id = r.price_id GROUP BY r.task_id)"
 )
-"""The CPU core seconds and the memory peak of the rollups after the fold cursor per task, computed once per statement
-(`WITH`): a task list ordered by a figure reads them with one pass over the live rollups, not one per task."""
-ORDER_FROM = "hub.task t LEFT JOIN live lv ON lv.task_id = t.id"
-"""The rows `order_figures` reads: the task `t` with its live rollups `lv` (`LIVE`)."""
+"""Per task the CPU core seconds and the memory peak of the rollups after the fold cursor (`live`) and the micro-USD of
+their egress (`live_egress`, each row rounded as `task_consumption` rounds it), computed once per statement (`WITH`): a
+task list ordered by a figure reads them with one pass over the live rollups, not one per task."""
+ORDER_FROM = "hub.task t LEFT JOIN live lv ON lv.task_id = t.id LEFT JOIN live_egress le ON le.task_id = t.id"
+"""The rows `order_figures` reads: the task `t` with its live rollups `lv` and their egress `le` (`LIVE`)."""
 
 
 def order_figures(now: datetime) -> dict[str, str]:
@@ -144,7 +175,7 @@ def order_figures(now: datetime) -> dict[str, str]:
             f"((SELECT coalesce(sum(u.cost_micro_usd), 0) {usage})"
             f" + (SELECT coalesce(sum({prices.AMOUNT_SQL}), 0) FROM hub.reservation_counter r"
             " JOIN hub.session s ON s.id = r.session_id JOIN hub.market_price p ON p.id = r.price_id"
-            " WHERE s.task_id = t.id))::bigint"
+            " WHERE s.task_id = t.id) + coalesce(le.amount, 0))::bigint"
         ),
     }
 
@@ -291,14 +322,13 @@ class Reserved:
             "resources": resources,
             "held_ms": self.held,
             "unpriced": sorted(self.unpriced),
-            "not_recorded": list(NOT_RECORDED),
         }
 
 
 def reserved(connection: Connection, task: UUID) -> tuple[Reserved, dict[UUID, Reserved]]:
     """The reservations of the task and of each of its sessions."""
     total, per_session = Reserved(), dict[UUID, Reserved]()
-    for session, resource, quantity, amount in connection.execute(_RESERVED, (task,)).fetchall():
+    for session, resource, quantity, amount in connection.execute(_RESERVED, {"task": task}).fetchall():
         for target in (total, per_session.setdefault(session, Reserved())):
             target.add(resource, int(quantity), None if amount is None else int(amount))
     return total, per_session

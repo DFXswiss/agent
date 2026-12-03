@@ -112,19 +112,20 @@ def test_the_panel_of_a_session(tool: Tool, hub: HubFake, account: User) -> None
     gone = tool.run("session", "workvm", "--session", session)[1]
     assert (gone["phase"], gone["vm"]["reason"], gone["invalid"]) == ("deleted", "idle", 0)
     assert gone["runtime"] == {"session_ms": 90_000, "task_ms": 100_000, "vms": 2, "running": True}
-    # a `starting` and a `stopped` state follow the contract: never invalid, and the runtime reads only `created` and
-    # `deleted`
+    # a `starting` and a `stopped` state follow the contract: never invalid; as in the web, a VM only starting has no
+    # runtime and a stopped one has ended its running time (its `runtime_ms`), and the panel reads `created`/`deleted`
     device_event(hub, account, device, "workvm.state", state_body("wvm-0000000c", state="starting"), **place)
-    stopped = state_body("wvm-0000000b", state="stopped", started_at=at(10), ended_at=at(2))
+    stopped = state_body("wvm-0000000b", state="stopped", started_at=at(10), ended_at=at(2), runtime_ms=8000)
     device_event(hub, account, device, "workvm.state", stopped, wg=wg, task=task, session=other)
     paused = tool.run("session", "workvm", "--session", session)[1]
-    assert (paused["phase"], paused["invalid"], paused["runtime"]) == ("deleted", 0, gone["runtime"])
+    assert (paused["phase"], paused["invalid"]) == ("deleted", 0)
+    assert paused["runtime"] == {"session_ms": 90_000, "task_ms": 98_000, "vms": 2, "running": False}
     # the session ran a job in the other session's (task) VM: that VM is the session's too, the newest by start
     run = run_body(vm="wvm-0000000b", started_at=at(5))
     device_event(hub, account, device, "workvm.run", run, **place)
     shared = tool.run("session", "workvm", "--session", session)[1]
     assert (shared["phase"], shared["vm"]["workvm_id"]) == ("running", "wvm-0000000b")
-    assert shared["runtime"]["session_ms"] == 100_000
+    assert shared["runtime"]["session_ms"] == 98_000
 
 
 @pytest.mark.usefixtures("fixed_now")
@@ -224,7 +225,15 @@ def test_panel_and_runtime_rules() -> None:
     older = state_body("wvm-0000000b", started_at=at(60), state="deleted", reason=None, runtime_ms=1000)
     repeated = state_body("wvm-0000000c", started_at=at(30))
     states = [newer, older, repeated, {**repeated, "started_at": at(5)}]
-    # the last VM by start, not by order; a repeated `created` of a VM does not replace its first one
+    # the last VM by start, not by order; in the panel a repeated `created` of a VM does not replace its first one
     panel = workvm.workvm_panel(states[:2], [], NOW_MS)
     assert (panel["phase"], panel["vm"]) == ("deleted", newer)
-    assert workvm.workvm_runtime(states, NOW_MS) == {"ms": 36_000, "vms": 3, "running": True}
+    assert workvm.workvm_panel(states, [], NOW_MS)["vm"] == repeated
+    # the runtime takes each VM's newest state, as the web: a repeated `created` replaces the earlier one
+    assert workvm.workvm_runtime(states, NOW_MS) == {"ms": 11_000, "vms": 3, "running": True}
+    # a stopped VM has ended (its `runtime_ms`); nothing follows a `deleted`; a VM only starting has no runtime
+    stopped = {**repeated, "state": "stopped", "runtime_ms": 2000}
+    after_delete = {**newer, "state": "created", "started_at": at(1)}
+    starting = state_body("wvm-0000000d", state="starting")
+    found = workvm.workvm_runtime([newer, after_delete, repeated, stopped, starting], NOW_MS)
+    assert found == {"ms": 7000, "vms": 2, "running": False}

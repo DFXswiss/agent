@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-21](../KONZEPT.md#e-21), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Every task shows in one place what it has consumed - AI requests and tokens (per model), the real charges beside the comparison value of the usage counters, the runtime of its sessions, work VMs and dedicated Macs, the CPU core time and the memory - as the sum over all its sessions and work VMs with the breakdown per session and work VM; the CPU and memory are folded into durable totals per session and work VM as the rollups become final, so a closed task keeps them after the monitoring retention; the hub serves `GET /v1/tasks/{task}/consumption`, the task lists order by six figures (with the USD equivalent), the web shows the figures at one glance on the tab "Details" and in the tab "Consumption", the agent tool in `task usage` and `task overview --order`; test runs and work VM jobs show their waiting time apart from their run time, their result (lost named as lost) and the capacity they reserved, never as use; every task shows a USD equivalent at market prices with their source - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time, split among the sessions that shared a VM, each at the price of its time, a resource without a price named and left out
+- Summary: Every task shows in one place what it has consumed - AI requests and tokens (per model), the real charges beside the comparison value of the usage counters, the runtime of its sessions, work VMs and dedicated Macs, the CPU core time and the memory - as the sum over all its sessions and work VMs with the breakdown per session and work VM; the CPU and memory are folded into durable totals per session and work VM as the rollups become final, so a closed task keeps them after the monitoring retention; the hub serves `GET /v1/tasks/{task}/consumption`, the task lists order by six figures (with the USD equivalent), the web shows the figures at one glance on the tab "Details" and in the tab "Consumption", the agent tool in `task usage` and `task overview --order`; test runs and work VM jobs show their waiting time apart from their run time, their result (lost named as lost) and the capacity they reserved, never as use; every task shows a USD equivalent at market prices with their source - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time, split among the sessions that shared a VM, and the network egress of the sessions and their work VMs, each at the price of its time, a resource without a price named and left out
 
 The owner's request (2026-12-02, verbatim): "ich will zu jedem task der auf dfx agent bearbeitet wird wissen wieviel
 Kosten er verursacht hat. wieviel ki token, cpu, ram, ..."
@@ -42,8 +42,9 @@ and Mac runtime per session from their sealed state events. Nothing summed a tas
 - **Durable.** The rollup pass (`agent_hub.monitoring.rollup.roll_up`) folds in its one transaction every rollup of a
   session or work VM that became final - its bucket starts before the start of the bucket at the raw retention's edge,
   so the pass replaces it no more - into `metric_total` (one row per entity: samples, measured seconds, the two
-  integrals with their seconds, the peaks, the first and the last bucket, the session and the task), and moves
-  `metric_rollup_cursor.folded_through`. Each bucket is folded exactly once. The raw samples are pruned - by the pass
+  integrals with their seconds, the peaks, the first and the last bucket, the session and the task, the newest egress
+  counter), and moves `metric_rollup_cursor.folded_through`; the same fold records the egress of those buckets
+  (section 7). Each bucket is folded exactly once. The raw samples are pruned - by the pass
   and by `storage-cleanup` alike (`rollup.prune_bound`) - only up to that same bucket start and never beyond what was
   folded, so every bucket not yet folded keeps the samples that name a work VM's session. The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
@@ -193,13 +194,20 @@ sentence "The platform has no price for them: do not invent one and do not conve
   once over its summed quantity (half away from zero, PostgreSQL `round(numeric)`), and every sum is a sum of those
   rows, so the sessions add up to the task.
 - **Shown:** `equivalent` in `GET /v1/tasks/{task}/consumption` (`total` and every session: `total_micro_usd`,
-  `tokens_micro_usd`, per resource quantity, amount and unpriced quantity, `held_ms`, `unpriced`, `not_recorded`); the
+  `tokens_micro_usd`, per resource quantity, amount and unpriced quantity, `held_ms`, `unpriced`); the
   task lists order by `equivalent`; the tab "Consumption" shows it first in the summary and per session, the tab
   "Details" in its one-glance line, the task list row in an `equivalent` order; always named "a comparison value at
   market prices, not money spent", beside and never added to `charged_micro_usd`.
-- **Not recorded yet:** network egress (the monitoring keeps only cumulative counters per sample; no total per task is
-  folded) - named `not_recorded`, never 0. Reservations are recorded from this change on; a task's VM time before it
-  has no reservation.
+- **Network egress:** what a session sent (its `net_tx_bytes`: the bytes of its model requests) and what each of its
+  work VMs sent (the VM's interface counter), as monitoring samples them - cumulative counters since the start. The
+  rollup pass adds, as it folds the final buckets (section 2), each bucket's increase of the counter to
+  `reservation_counter` (resource `egress`, bytes, the entity's owner as for CPU and memory), at the egress price in
+  force at the bucket's start; a counter below its predecessor started again and counts from 0, as does the first one.
+  `metric_total.net_tx_last` keeps the newest counter folded, where the next fold continues. The buckets not folded
+  yet (the last hours) are added live by the read and the task list's order in the same way, so the figure grows while
+  the task works. Priced like a cloud's egress, but measured: a VM's counter also holds its traffic to the platform.
+- **Recorded from this change on:** reservations and egress before it are not recorded; a task's VM time and traffic
+  before it have no equivalent.
 
 ## Alternatives
 

@@ -445,6 +445,84 @@ def test_raw_samples_go_only_after_their_bucket_was_folded(scene: Scene) -> None
         assert prune_bound(connection, now) == edge
 
 
+def _egress_price(hub: Any, usd_pico: int, valid_from: datetime) -> int:
+    """A market price of egress (pico-USD per GiB) from `valid_from` on, written as a migration would (the operator's
+    `prices.add` refuses a past valid-from)."""
+    found = _rows(
+        hub,
+        "INSERT INTO hub.market_price (id, resource, unit, price_pico_usd, provider, product, region, price_page,"
+        " read_on, valid_from, created_at) SELECT max(id) + 1, 'egress', 'gib', %s, 'Example Cloud', 'Egress',"
+        " 'Test region', 'https://cloud.example/pricing', '2026-11-20', %s, %s FROM hub.market_price RETURNING id",
+        usd_pico,
+        valid_from,
+        valid_from,
+    )
+    return int(found[0][0])
+
+
+def _egress(watch: Watch, task: str) -> tuple[dict[str, Any] | None, int, int]:
+    """The egress of the task's equivalent, its total and the task list's figure `equivalent`."""
+    response = watch.admin.browser.get(f"/v1/tasks/{task}/consumption")
+    assert response.status_code == 200, response.text
+    equivalent = response.json()["total"]["equivalent"]
+    egress = next((item for item in equivalent["resources"] if item["resource"] == "egress"), None)
+    figures = read.order_figures(watch.hub.clock())
+    query = f"WITH {read.LIVE} SELECT {figures['equivalent']} FROM {read.ORDER_FROM} WHERE t.id = %s"
+    return egress, int(equivalent["total_micro_usd"]), int(_rows(watch.hub, query, task)[0][0])
+
+
+def test_the_egress_is_priced_at_its_time_live_and_once_folded(watch: Watch) -> None:
+    """ADR-477 section 7: the increase of the egress counter per bucket, at the price of the bucket's start; a restarted
+    counter counts from 0; live before the fold, the same after it, continued across two folds."""
+    hub, gib = watch.hub, 2**30
+    task = add_task(watch)
+    session = add_session(watch, task, created=timedelta(hours=1), ended=None, state="working")
+    start = bucket_start(watch.now() - timedelta(minutes=30))
+    scene = Scene(watch, task, session, session, session, session, session, start)
+    first = _egress_price(hub, 120_000_000_000, start - timedelta(hours=1))  # 0.12 USD per GiB
+    second = _egress_price(hub, 240_000_000_000, start + timedelta(seconds=300))  # from the second bucket on
+    # the session's counter: 0.5 GiB, then 1 GiB (+0.5), then restarted at 0.25 GiB (+0.25); its work VM: 1 GiB
+    for bucket, sent in enumerate((gib // 2, gib, gib // 4)):
+        add_samples(scene, "session", session, start + timedelta(seconds=300 * bucket), [(0.5, 10)], net_tx_bytes=sent)
+    add_samples(scene, "workvm", WORKVM, start, [(1.0, 10)], session_id=session, net_tx_bytes=gib)
+    add_samples(scene, "session", session, start + timedelta(seconds=900), [(0.5, 10)], net_tx_bytes=None)
+    # another task whose bucket lies before every egress price: shown without a price, left out of the total
+    other = add_task(watch)
+    early = add_session(watch, other, created=timedelta(hours=3), ended=None, state="working")
+    insert_sample(hub, "session", early, start - timedelta(hours=2), watch.own.id, net_tx_bytes=gib)
+    scene.roll()
+    # 0.5 GiB x 0.12 + 0.75 GiB x 0.24 + the work VM's 1 GiB x 0.12 = 0.06 + 0.18 + 0.12 USD
+    expected = {"resource": "egress", "unit": "gib", "quantity": 2.25, "amount_micro_usd": 360_000}
+    live = _egress(watch, task)
+    assert live == ({**expected, "unpriced_quantity": 0.0}, 360_000, 360_000)
+    unpriced = ({**expected, "quantity": 1.0, "amount_micro_usd": 0, "unpriced_quantity": 1.0}, 0, 0)
+    assert _egress(watch, other) == unpriced
+    assert _rows(hub, "SELECT count(*) FROM hub.reservation_counter WHERE resource = 'egress'") == [(0,)]
+    # the first bucket is folded; the rest stays live and continues from the folded counter
+    with hub.pool.connection() as connection, connection.transaction():
+        fold(connection, start + timedelta(seconds=300))
+    totals = "SELECT entity_id, net_tx_last FROM hub.metric_total WHERE task_id = %s ORDER BY entity_id"
+    assert _rows(hub, totals, task) == sorted([(session, gib // 2), (WORKVM, gib)])
+    assert (_egress(watch, task), _egress(watch, other)) == (live, unpriced)
+    scene.roll(timedelta(hours=8))
+    assert (_egress(watch, task), _egress(watch, other)) == (live, unpriced)
+    assert _rows(hub, totals, task) == sorted([(session, gib // 4), (WORKVM, gib)])
+    counters = _rows(
+        hub,
+        "SELECT vm_id, vm_kind, price_id, quantity FROM hub.reservation_counter"
+        " WHERE resource = 'egress' AND session_id = %s ORDER BY vm_id, price_id",
+        session,
+    )
+    assert counters == sorted(
+        [
+            (session, "session", first, gib // 2),
+            (session, "session", second, gib // 2 + gib // 4),
+            (WORKVM, "work", first, gib),
+        ]
+    )
+    assert _rows(hub, "SELECT price_id FROM hub.reservation_counter WHERE session_id = %s", early) == [(0,)]
+
+
 def test_combine_keeps_unmeasured_values_unmeasured() -> None:
     at = datetime(2026, 11, 21, 11, 0)
     base = dict.fromkeys(FIGURE_NAMES, 0) | {"first_at": at, "last_at": at}

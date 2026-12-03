@@ -143,7 +143,8 @@ RUN_SHAPE: Mapping[str, Check] = {
 VM_STATES = ("created", "deleted", "starting", "stopped")
 """The states of `body_workvm_state` (contracts/events/objects.json)."""
 COUNTED_STATES = ("created", "deleted")
-"""The states the runtime and the panel read: a VM is up from `created` until its `deleted`."""
+"""The states the work VM panel reads: a VM is up from `created` until its `deleted` (the runtime reads every state,
+`workvm_runtime`)."""
 
 STATE_SHAPE: Mapping[str, Check] = {
     "workvm_id": _WORKVM_ID,
@@ -221,13 +222,28 @@ def _by_vm(states: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return found
 
 
+ENDED_STATES = ("deleted", "stopped")
+"""The states that end a VM's running time: their `runtime_ms` counts."""
+
+
+def _current(states: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Per work VM its newest state (in log order); a `deleted` state stays, nothing follows it."""
+    found: dict[str, Mapping[str, Any]] = {}
+    for state in states:
+        if state["workvm_id"] not in found or found[state["workvm_id"]]["state"] != "deleted":
+            found[state["workvm_id"]] = state
+    return found
+
+
 def workvm_runtime(states: Iterable[Mapping[str, Any]], now: int) -> dict[str, Any]:
-    """The summed runtime (ms) of the work VMs of `states`, their number and whether one still runs."""
+    """The summed runtime (ms) of the work VMs of `states` (in log order), their number and whether one still runs - as
+    the web's `workvmRuntime`: per VM its current state other than `starting`; a `deleted` or `stopped` one counts its
+    `runtime_ms`, a `created` one the time since its `started_at`."""
     total = 0
     running = False
-    vms = _by_vm(states)
+    vms = _current(state for state in states if state["state"] != "starting")
     for state in vms.values():
-        if state["state"] == "deleted":
+        if state["state"] in ENDED_STATES:
             total += int(state["runtime_ms"])
         else:
             running = True
@@ -308,14 +324,16 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
         state = parse_state(event.get("body"))
         invalid += state is None
         if state is not None:
-            if state["state"] in COUNTED_STATES:
-                states.append((event["session"], state))
+            states.append((event["session"], state))
             if event["session"] == session:
                 own.add(state["workvm_id"])
     of_task = [state for _session, state in states]
     of_session = [state for state in of_task if state["workvm_id"] in own]
     now = now_ms()
-    panel = workvm_panel(of_session, _requests(account, task, session), now)
+    # the panel reads the created and deleted states; the runtime every state, as the web's `workvmRuntime`
+    panel = workvm_panel(
+        [state for state in of_session if state["state"] in COUNTED_STATES], _requests(account, task, session), now
+    )
     task_runtime = workvm_runtime(of_task, now)
     ordered = sorted(enumerate(runs.values()), key=lambda pair: (-_ms(pair[1]["started_at"]), pair[0]))
     return {

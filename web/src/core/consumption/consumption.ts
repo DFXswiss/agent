@@ -52,7 +52,7 @@ export interface Measured {
   readonly memory: Memory | null;
 }
 
-export const PRICED_RESOURCES = ['vcpu', 'memory', 'disk', 'mac'] as const;
+export const PRICED_RESOURCES = ['vcpu', 'memory', 'disk', 'mac', 'egress'] as const;
 export type PricedResource = (typeof PRICED_RESOURCES)[number];
 
 /** The capacity of one resource the VMs reserved over the time they were held, in the unit of its price. */
@@ -72,7 +72,6 @@ export interface Equivalent {
   readonly resources: readonly ReservedResource[];
   readonly heldMs: number;
   readonly unpriced: readonly string[];
-  readonly notRecorded: readonly string[];
 }
 
 export interface Priced {
@@ -201,17 +200,10 @@ export function equivalent(value: unknown): Equivalent | null {
   const tokensMicroUsd = count(value.tokens_micro_usd);
   const heldMs = count(value.held_ms);
   const resources = Array.isArray(value.resources) ? value.resources.map(reservedResource) : null;
-  const [unpriced, notRecorded] = [texts(value.unpriced), texts(value.not_recorded)];
+  const unpriced = texts(value.unpriced);
   if (totalMicroUsd === null || tokensMicroUsd === null || heldMs === null || unpriced === null) return null;
-  if (resources === null || resources.includes(null) || notRecorded === null) return null;
-  return {
-    totalMicroUsd,
-    tokensMicroUsd,
-    resources: resources as ReservedResource[],
-    heldMs,
-    unpriced,
-    notRecorded,
-  };
+  if (resources === null || resources.includes(null)) return null;
+  return { totalMicroUsd, tokensMicroUsd, resources: resources as ReservedResource[], heldMs, unpriced };
 }
 
 function total(value: unknown): Total | null {

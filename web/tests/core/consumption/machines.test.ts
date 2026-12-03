@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TestRun } from '../../../src/core/chat/testrun';
 import type { WorkvmRun, WorkvmState } from '../../../src/core/chat/workvm';
-import { machines, type Timed, vmTimes } from '../../../src/core/consumption/machines';
+import { machines, stillRunning, type Timed, vmTimes } from '../../../src/core/consumption/machines';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
 const MIN = 60_000;
@@ -46,6 +46,25 @@ const job = (jobId: string, vm: string, started: number, changes: Partial<Workvm
   }) as WorkvmRun;
 
 const timed = <T>(minutes: number, body: T): Timed<T> => ({ ts: at(minutes), body });
+
+describe('whether something still runs', () => {
+  it('reads the newest state of each machine, so the clock stops once everything has ended', () => {
+    const first = run('tr-000000000001');
+    const runs = [timed(30, { ...first, state: 'running' as const, duration_ms: 0 }), timed(17, first)];
+    const jobs = [
+      timed(9, job('j-000000000001', 'wvm-0000000a', 9, { state: 'running' })),
+      timed(8, job('j-000000000001', 'wvm-0000000a', 9)),
+    ];
+    const vms = [timed(10, state('wvm-0000000a', 'created', 10)), timed(2, state('wvm-0000000a', 'deleted', 10))];
+    // a test run, a job and a work VM that each ran once: nothing runs any more
+    expect(stillRunning(runs, jobs, vms)).toBe(false);
+    expect(stillRunning([runs[0]!], [], [])).toBe(true);
+    expect(stillRunning([], [jobs[0]!], [])).toBe(true);
+    expect(stillRunning([], [], [vms[0]!])).toBe(true);
+    expect(stillRunning([], [], [timed(1, state('wvm-0000000b', 'starting', 1))])).toBe(true);
+    expect(stillRunning([], [], [vms[0]!, timed(1, state('wvm-0000000a', 'stopped', 10))])).toBe(false);
+  });
+});
 
 describe('test runs', () => {
   it("shows the owner's run, a lost one and their summary", () => {

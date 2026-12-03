@@ -28,7 +28,7 @@ describe('the answer', () => {
     expect(found.workvms[0]).toMatchObject({ workvmId: 'wvm-0a1b2c3d', sessionId: MAIN, measuredMs: 60_000 });
     expect([found.measuredAt, found.truncated]).toEqual(['2026-11-21T11:59:45.000Z', false]);
     // the USD equivalent (ADR-477 section 7): the total and each session's part
-    expect(found.total.equivalent).toMatchObject({ totalMicroUsd: 2_558_083, tokensMicroUsd: 2_500_000 });
+    expect(found.total.equivalent).toMatchObject({ totalMicroUsd: 2_618_083, tokensMicroUsd: 2_500_000 });
     expect(found.total.equivalent.resources[2]).toEqual({
       resource: 'disk',
       unit: 'gib_month',
@@ -36,8 +36,15 @@ describe('the answer', () => {
       amountMicroUsd: 0,
       unpricedQuantity: 0.0137,
     });
-    expect(found.sessions.map((row) => row.equivalent.totalMicroUsd)).toEqual([500_000, 2_058_083]);
-    expect(found.total.equivalent.notRecorded).toEqual(['egress']);
+    expect(found.sessions.map((row) => row.equivalent.totalMicroUsd)).toEqual([500_000, 2_118_083]);
+    // the network egress in GiB, priced like the reservations
+    expect(found.total.equivalent.resources[3]).toEqual({
+      resource: 'egress',
+      unit: 'gib',
+      quantity: 0.5,
+      amountMicroUsd: 60_000,
+      unpricedQuantity: 0,
+    });
     expect(taskConsumption(consumptionBody(TASK, { truncated: true, measured_at: null }), TASK)).toMatchObject({
       truncated: true,
       measuredAt: null,
@@ -83,7 +90,6 @@ describe('the answer', () => {
       { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, total_micro_usd: -1 } } },
       { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: 'x' } } },
       { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, unpriced: [1] } } },
-      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, not_recorded: null } } },
       { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: ['x'] } } },
       {
         ...body,

@@ -12,10 +12,10 @@ and the task tab "Consumption").
   events (`agent_platform.machines`, ADR-477 section 6). A reservation is never shown as use.
 
 The hub's answer carries `equivalent` (ADR-477 section 7), per session and for the task: the USD equivalent at market
-prices - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time, each at the market price of
-its time; a quantity without a price is named (`unpriced`) and left out of the total. A comparison value, never money
-spent. `market-prices --org`: the market price list with the source of every price (`GET
-/v1/orgs/{org}/market-prices`, admins).
+prices - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time and the network egress, each
+at the market price of its time; a quantity without a price is named (`unpriced`) and left out of the total. A
+comparison value, never money spent. `market-prices --org`: the market price list with the source of every price
+(`GET /v1/orgs/{org}/market-prices`, admins).
 
 An answer of another task or without the summary's counts or its equivalent is `response_invalid`.
 """
@@ -84,8 +84,8 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     ):
         raise unverified("response_invalid")
     found, left_out = _bodies(account, task)
-    # the runtime counts the created and deleted states, as the session's work VM panel does
-    vms = [body for _ts, body in found[workvm.STATE_KIND] if body["state"] in workvm.COUNTED_STATES]
+    # every state in log order, as the web's `workvmRuntime`: a stopped VM has ended its running time
+    vms = [body for _ts, body in found[workvm.STATE_KIND]]
     macs = [body for _ts, body in found[mac.STATE_KIND]]
     now = workvm.now_ms()
     vm_runtime = workvm.workvm_runtime(vms, now)

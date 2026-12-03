@@ -11,7 +11,7 @@ valid-from, each with its source:
 | `disk`   | `gib_month` | disk a VM reserved x that time (GiB-ms)               | 730 hours per month (the       |
 |          |             |                                                       | providers' month) x 3 600 000  |
 | `mac`    | `hour`      | the time a dedicated Mac was held (ms)                | 3 600 000 ms per hour          |
-| `egress` | `gib`       | network egress                                        | (not recorded yet)             |
+| `egress` | `gib`       | network egress of a session or work VM (bytes)        | 2^30 bytes per GiB             |
 
 AI tokens are not in this list: their equivalent is the usage counters' `cost_micro_usd` (the provider's reported cost
 or the model catalog's list price, one source of truth with the comparison value of section 3).
@@ -54,10 +54,12 @@ DIVISORS: Mapping[str, int] = {
     "memory": 1024 * HOUR_MS,
     "disk": MONTH_HOURS * HOUR_MS,
     "mac": HOUR_MS,
+    "egress": 2**30,
 }
 """Recorded quantity per unit of the price (module docstring)."""
 PRICED = tuple(DIVISORS)
-"""The resources `reservation_counter` records with a price (besides `held`)."""
+"""The resources `reservation_counter` records with a price (besides `held`): the VM meter's reservations
+(`agent_hub.consumption.outbox`) and the egress the rollup pass folds (`agent_hub.monitoring.rollup.EGRESS_FOLD`)."""
 MAX_PRICE = Decimal(1000)
 _TEXT = {"provider": 200, "product": 500, "region": 200}
 _URL = re.compile(r"^https://[!-~]{1,1992}$")

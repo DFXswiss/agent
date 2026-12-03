@@ -66,9 +66,9 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.charged')).toHaveTextContent('$0.45');
     // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
-      '$2.56 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved in' +
+      '$2.62 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved in' +
         ' vCPU-hours: 2, $0.05 · memory reserved in GiB-hours: 4, $0.01 · disk reserved in GiB-months: 0.0137' +
-        ' without a price – not in the total · VM time held: 1 h · network egress: not recorded',
+        ' without a price – not in the total · network egress in GiB: 0.5, $0.06 · VM time held: 1 h',
     );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
@@ -87,7 +87,7 @@ describe('the tab Consumption', () => {
     expect(sessions[0]).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
     expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
     expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
-    expect(sessions[1]).toHaveTextContent('USD equivalent $2.06 · tokens: 6,500');
+    expect(sessions[1]).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
     expect(sessions[1]).toHaveTextContent('charged $0.45 · CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
@@ -426,7 +426,6 @@ describe('the tab Consumption', () => {
             ],
             held_ms: 0,
             unpriced: ['mac'],
-            not_recorded: [],
           },
         },
         models: [],

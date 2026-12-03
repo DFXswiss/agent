@@ -13,19 +13,20 @@ export const CPU = { core_seconds: 90, mean_cores: 1.2, peak_cores: 2, measured_
 export const MEMORY = { mean_bytes: 2048, peak_bytes: 4096, gib_hours: 0.25, measured_seconds: 75 };
 export const MAIN = '0190f000-0000-7000-8000-00000000aaaa';
 export const CHILD = '0190f000-0000-7000-8000-00000000bbbb';
-/** The main session's workgroup VM share: 2 vCPU-hours and 4 GiB-hours priced, a little disk without a price. */
+/** The main session's workgroup VM share: 2 vCPU-hours and 4 GiB-hours priced, a little disk without a price; and
+ * 0.5 GiB of network egress. */
 const RESERVED = [
   { resource: 'vcpu', unit: 'vcpu_hour', quantity: 2, amount_micro_usd: 45_804, unpriced_quantity: 0 },
   { resource: 'memory', unit: 'gib_hour', quantity: 4, amount_micro_usd: 12_279, unpriced_quantity: 0 },
   { resource: 'disk', unit: 'gib_month', quantity: 0.0137, amount_micro_usd: 0, unpriced_quantity: 0.0137 },
+  { resource: 'egress', unit: 'gib', quantity: 0.5, amount_micro_usd: 60_000, unpriced_quantity: 0 },
 ];
 export const MAIN_EQUIVALENT = {
-  total_micro_usd: 2_058_083,
+  total_micro_usd: 2_118_083,
   tokens_micro_usd: 2_000_000,
   resources: RESERVED,
   held_ms: 3_600_000,
   unpriced: ['disk'],
-  not_recorded: ['egress'],
 };
 const CHILD_EQUIVALENT = {
   total_micro_usd: 500_000,
@@ -33,9 +34,8 @@ const CHILD_EQUIVALENT = {
   resources: [],
   held_ms: 0,
   unpriced: [],
-  not_recorded: ['egress'],
 };
-export const TOTAL_EQUIVALENT = { ...MAIN_EQUIVALENT, total_micro_usd: 2_558_083, tokens_micro_usd: 2_500_000 };
+export const TOTAL_EQUIVALENT = { ...MAIN_EQUIVALENT, total_micro_usd: 2_618_083, tokens_micro_usd: 2_500_000 };
 
 export function consumptionBody(task: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {

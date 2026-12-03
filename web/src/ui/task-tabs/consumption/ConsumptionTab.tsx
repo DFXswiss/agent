@@ -26,6 +26,7 @@ import {
   type JobRow,
   type Machines,
   machines as machineFigures,
+  stillRunning,
   type TestRunRow,
   vmTimes,
 } from '../../../core/consumption/machines';
@@ -33,6 +34,7 @@ import {
   MACHINE_KINDS,
   MACHINE_PAGES,
   type MachineStates,
+  macRuntime,
   machineRuntime,
   selectMachineStates,
 } from '../../../core/consumption/runtime';
@@ -169,7 +171,6 @@ export function equivalentText(t: Translate, locale: Locale, equivalent: Equival
       parts.push(t('consumption.equivalent.unpriced', { ...named, quantity: quantity(item.unpricedQuantity) }));
   }
   if (equivalent.heldMs > 0) parts.push(t('consumption.equivalent.held', { held: formatRuntime(equivalent.heldMs) }));
-  if (equivalent.notRecorded.length > 0) parts.push(t('consumption.equivalent.not-recorded'));
   return parts.join(' · ');
 }
 
@@ -275,11 +276,9 @@ function useMachines(org: string, wg: string | undefined, task: string, found: T
   }, [app, org, wg, task]);
   const known = pulled?.task === task ? pulled.ok : null;
   const cut = pulled?.task === task && pulled.cut;
-  const running =
-    states.workvms.some((vm) => vm.state === 'created' || vm.state === 'starting') ||
-    states.macs.some((mac) => mac.state === 'assigned') ||
-    states.jobs.some((job) => job.body.state === 'running') ||
-    states.testRuns.some((run) => run.body.state === 'running');
+  // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
+  // depend on the time)
+  const running = stillRunning(states.testRuns, states.jobs, states.timedWorkvms) || macRuntime(states.macs, 0).running;
   const now = useNow(running, 1000);
   const figures = useMemo(() => machineFigures(states.testRuns, states.jobs, states.timedWorkvms, now), [states, now]);
   const unmeasured = useMemo(() => {

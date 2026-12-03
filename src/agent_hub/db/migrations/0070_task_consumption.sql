@@ -13,7 +13,8 @@
 --   seconds they cover (15 s per sample, at most 300 s per bucket), the integral of the CPU (core seconds) and of the
 --   memory (byte seconds) with the seconds each was measured, the peaks, the first and the last bucket. A work VM
 --   belongs to the session of its newest sample (`metric_sample.session_id`), a session to itself; the task is the
---   session's task. NULL integral: never measured (not 0).
+--   session's task. NULL integral: never measured (not 0). `net_tx_last`: the newest egress counter (`net_tx_bytes`)
+--   folded, where the egress of the next fold continues (NULL: none reported yet).
 -- - `metric_rollup_cursor.folded_through`: the end of what the pass folded; NULL before the first fold, which then
 --   folds every rollup still kept (up to 90 days back).
 
@@ -52,6 +53,7 @@ CREATE TABLE hub.metric_total (
   mem_peak_bytes   bigint           NULL,
   first_at         timestamptz      NOT NULL,
   last_at          timestamptz      NOT NULL,
+  net_tx_last      bigint           NULL CHECK (net_tx_last >= 0),
   PRIMARY KEY (entity_kind, entity_id)
 );
 CREATE INDEX metric_total_task ON hub.metric_total (task_id);
@@ -67,7 +69,9 @@ ALTER TABLE hub.metric_rollup_cursor ADD COLUMN folded_through timestamptz NULL;
 -- - `reservation_counter`: the capacity a VM reserved for a session over the time it was held, from the `runtime`
 --   items of the VM meter (a VM shared by several sessions is split among them), per session, VM, resource and the
 --   price in force (`price_id` 0: none was). `quantity` in unit-milliseconds: vCPU-ms, MiB-ms (memory), GiB-ms (disk),
---   ms (`mac`, `held`: the time the VM was held, also when its capacity is not reported).
+--   ms (`mac`, `held`: the time the VM was held, also when its capacity is not reported); and the network egress of a
+--   session or work VM (`egress`, bytes: the increase of its `net_tx_bytes` counter), which the rollup pass adds as it
+--   folds the final buckets, at the egress price in force at each bucket's start.
 
 CREATE TABLE hub.market_price (
   id             bigint      PRIMARY KEY CHECK (id >= 1),
@@ -111,7 +115,7 @@ CREATE TABLE hub.reservation_counter (
   session_id uuid   NOT NULL,
   vm_id      text   NOT NULL CHECK (char_length(vm_id) BETWEEN 1 AND 63),
   vm_kind    text   NOT NULL CHECK (vm_kind IN ('session', 'work', 'ci', 'mac')),
-  resource   text   NOT NULL CHECK (resource IN ('held', 'vcpu', 'memory', 'disk', 'mac')),
+  resource   text   NOT NULL CHECK (resource IN ('held', 'vcpu', 'memory', 'disk', 'mac', 'egress')),
   price_id   bigint NOT NULL CHECK (price_id >= 0),
   quantity   bigint NOT NULL DEFAULT 0 CHECK (quantity >= 0),
   PRIMARY KEY (session_id, vm_id, resource, price_id)
