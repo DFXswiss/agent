@@ -219,9 +219,13 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
             empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
           />
         </div>
-        {/* at most 40 % of the height, scrolled on its own: long queued prompts never push the input out of view */}
+        {/* at most 40 % of the height, scrolled on its own: long queued prompts never push the input out of view; a
+            region a keyboard reaches, so it scrolls also while it holds nothing focusable (other people's prompts) */}
         <div
           className="flex max-h-[40vh] min-h-0 flex-col gap-5 overflow-y-auto px-2 pt-5 text-sm empty:hidden"
+          role="region"
+          aria-label={t('claude.above-input')}
+          tabIndex={0}
           data-testid="claude.above-input"
         >
           {starting &&

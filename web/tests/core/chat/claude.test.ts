@@ -280,11 +280,12 @@ describe('edits drawn once', () => {
       file({ path: 'notes.md', op: 'write' }),
       file({ path: 'app.py', op: 'edit' }),
       file({ path: 'nb', op: 'edit', paths: ['nb/a.ipynb', 7] }),
+      file({ path: 'x.py' }, { sessionId: null }),
       file({ paths: ['ignored'] }),
       file(null),
-      file({ path: 'x.py' }, { sessionId: null }),
     ];
-    const items = [write, update, notebook, unbound, ...files];
+    // the guest journals each call's file item right after it
+    const items = [write, files[0]!, update, files[1]!, notebook, files[2]!, unbound, ...files.slice(3)];
     expect(withoutFileCalls(items)).toEqual(files);
   });
 
@@ -406,11 +407,27 @@ describe('edits drawn once', () => {
 
   it('gives one file item to one edit only', () => {
     const first = edit('Edit', { file_path: 't.py' });
-    const second = edit('Edit', { file_path: 't.py' });
     const change = file({ path: 't.py', op: 'edit' });
-    const items = [first, second, change];
+    const second = edit('Edit', { file_path: 't.py' });
+    const items = [first, change, second];
     expect([...editedFiles(items)]).toEqual([change.key]);
-    expect(withoutFileCalls(items)).toEqual([second, change]);
+    expect(withoutFileCalls(items)).toEqual([change, second]);
+    // a call before another edit never reaches past it
+    const earlier = edit('Edit', { file_path: 't.py' });
+    expect(withoutFileCalls([earlier, second, change])).toEqual([earlier, change]);
+  });
+
+  it("never takes a formatter's or checkout's later file item that a tool call or an operation separates", () => {
+    const scanned = file({ path: 'app.py', op: 'edit' });
+    const update = edit('Edit', { file_path: 'app.py' });
+    const checkout = item('session.tool', { body: { name: 'Bash', input: '{"command":"git checkout app.py"}' } });
+    const operation = item('operation.params');
+    const later = file({ path: 'app.py' });
+    const items = [scanned, update, checkout, operation, later];
+    expect([...editedFiles(items)]).toEqual([scanned.key]);
+    expect(withoutFileCalls(items)).toEqual([scanned, checkout, operation, later]);
+    // without the scanner's item the edit stays a call and the later file item stays in its run
+    expect(editedFiles(items.slice(1))).toEqual(new Set());
   });
 });
 

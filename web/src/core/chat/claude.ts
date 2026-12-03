@@ -220,9 +220,7 @@ function filePaths(item: TimelineItem): string[] {
   return typeof item.body.path === 'string' ? [item.body.path, ...paths] : paths;
 }
 
-/** A prompt or an answer: the search for an edit's file item after the call never passes one. */
-const STRETCH_ENDS: ReadonlySet<string> = new Set([...PROMPTS, 'session.output']);
-/** What a scanner batch before an edit call holds: file items and the hook summary written between them. */
+/** What the guest writes right after an edit call or its scanner just before it: file items and hook records. */
 const SCANNER_BATCH: ReadonlySet<string> = new Set([FILE, HOOK]);
 
 interface EditPairs {
@@ -236,10 +234,10 @@ interface EditPairs {
  * Pairs each successful edit tool call with its own `session.file` item: the guest journals such a call twice, as
  * `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and right after it as `session.file`
  * (`hook_addons/file_changes.py`), unless its scanner reported the change just before. So the call takes the first
- * unpaired file item of the same session naming its path after it, without passing a prompt or an answer, else the
- * nearest one in the scanner's batch directly before it (the unbroken run of file items and hook records of its
- * session); a checkout's file item, which a tool call or an operation separates from the edit, is never taken, also
- * while the call's own file item has not arrived yet.
+ * unpaired file item of the same session naming its path in the unbroken run of file items and hook records of its
+ * session directly after it, else the nearest one in such a run directly before it (the scanner's batch); a
+ * checkout's or formatter's file item, which a tool call, an operation, a prompt or an answer separates from the edit,
+ * is never taken, also while the call's own file item has not arrived yet.
  */
 function editPairs(items: readonly TimelineItem[]): EditPairs {
   const calls = new Set<string>();
@@ -249,14 +247,10 @@ function editPairs(items: readonly TimelineItem[]): EditPairs {
     const item = items[index]!;
     return !taken.has(index) && (item.sessionId ?? '') === session && filePaths(item).includes(path);
   };
-  const after = (from: number, session: string, path: string): number | null => {
-    for (let index = from; index < items.length && !STRETCH_ENDS.has(items[index]!.kind); index += 1) {
-      if (names(index, session, path)) return index;
-    }
-    return null;
-  };
-  const before = (from: number, session: string, path: string): number | null => {
-    for (let index = from; index >= 0; index -= 1) {
+  // the nearest file item naming the path in the run of file items and hook records of the session from `from` on,
+  // walking by `step` (1: after the call, -1: before it)
+  const nearest = (from: number, step: 1 | -1, session: string, path: string): number | null => {
+    for (let index = from; index >= 0 && index < items.length; index += step) {
       const item = items[index]!;
       if (!SCANNER_BATCH.has(item.kind) || (item.sessionId ?? '') !== session) return null;
       if (names(index, session, path)) return index;
@@ -267,7 +261,7 @@ function editPairs(items: readonly TimelineItem[]): EditPairs {
     const path = editedPath(item);
     if (path === null) return;
     const session = item.sessionId ?? '';
-    const file = after(index + 1, session, path) ?? before(index - 1, session, path);
+    const file = nearest(index + 1, 1, session, path) ?? nearest(index - 1, -1, session, path);
     if (file === null) return;
     taken.add(file);
     calls.add(item.key);

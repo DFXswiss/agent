@@ -79,8 +79,8 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   expect(look.field.height).toBeGreaterThanOrEqual(44);
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
   expect(await layoutProblems(page)).toEqual([]);
-  // a prompt bar is drawn over the touch target of a line button below it (`PromptBar`, `LINE_BUTTON`): a click on a
-  // queued message's text never withdraws it
+  // a prompt bar is positioned, so it is drawn over the touch target of a line button below it (`PromptBar`,
+  // `LINE_BUTTON`); a queued message uses the same `PromptBar` (its queue is checked in `queue.spec.ts`)
   const bar = protocol.getByTestId('chat.prompt.text').first();
   expect(await bar.evaluate((node) => getComputedStyle(node).position)).toBe('relative');
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();

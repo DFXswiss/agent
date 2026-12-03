@@ -43,6 +43,7 @@
   "working": "Working…",
   "working.elapsed": "({duration})",
   "queued": "Queued",
+  "above-input": "State of the session and queued messages",
   "mode.dont-ask": "⏵⏵ don't ask on",
   "status.interrupt": "esc to interrupt",
   "status.detailed": "Showing detailed transcript · ctrl+o to toggle",
