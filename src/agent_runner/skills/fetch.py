@@ -60,7 +60,9 @@ CACHE_BYTES = 256 * 1024 * 1024
 BLOB_PARALLEL = 8
 """Blob reads of one load at once (like `github.merge_base.BLOB_PARALLEL`)."""
 REQUEST_TIMEOUT_S = 30.0
-"""One GitHub request of a load; a request that stalls ends the attempt (`source_unreachable`)."""
+"""One GitHub request of a load, whole: the client's own `github.client.TIMEOUT_S` bounds one HTTP exchange, while the
+client may wait for its rate gate and retry within `request()`; this bounds the call, so a request that stalls in
+either way ends the attempt (`source_unreachable`)."""
 LOAD_TIMEOUT_S = 300.0
 """One attempt: the largest set (`MAX_SKILLS` x `MAX_FILES_PER_SKILL` blobs, `BLOB_PARALLEL` at once) at up to about
 0.5 s per request."""
@@ -291,11 +293,12 @@ async def load(
     the time left, and none starts with less than `MIN_ATTEMPT_S` left."""
     now = clock if clock is not None else asyncio.get_running_loop().time
     deadline = now() + total
-    for delay in (*delays, None):
+    waits = iter(delays)
+    while True:
         try:
             return await _attempt(context, owner_id, source, min(timeout, deadline - now()), note)
         except Failed as failure:
+            delay = next(waits, None)
             if failure.code != "source_unreachable" or delay is None or deadline - now() - delay < MIN_ATTEMPT_S:
                 raise
-        await asyncio.sleep(delay)
-    raise AssertionError("unreachable")  # the last pass returns or raises
+            await asyncio.sleep(delay)

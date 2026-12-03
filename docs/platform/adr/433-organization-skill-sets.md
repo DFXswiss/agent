@@ -206,7 +206,9 @@ decision for the whole organization. Claude Code plugins would be installed from
 commands and MCP servers. The retry and hold clocks of operations (the transient hold of the operations pipeline, the
 GitHub quota wait `github_wait` of HOT-52) park an operation across turns until a later time; a session start must
 end within its own deadline with a failure reason, so the skills load has its own bounded clock (`fetch.REQUEST_TIMEOUT_S`,
-`LOAD_TIMEOUT_S`, `RETRY_DELAYS_S`).
+`LOAD_TIMEOUT_S`, `TOTAL_TIMEOUT_S`, `MIN_ATTEMPT_S`, `RETRY_DELAYS_S`). The GitHub client's own timeout
+(`github.client.TIMEOUT_S`, 30 s) bounds one HTTP exchange; the client may wait for its rate gate and retry inside one
+`request()`, so `REQUEST_TIMEOUT_S` bounds that whole call - a different job with the same value.
 
 ## Consequences
 - No existing rule is superseded. Extended: the closed lists of event kinds, session failure reasons, attention
