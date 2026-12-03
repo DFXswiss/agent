@@ -1,0 +1,12 @@
+{
+  "commits": [
+    {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "verification": {
+        "verified": true,
+        "reason": "valid"
+      }
+    }
+  ],
+  "truncated": false
+}

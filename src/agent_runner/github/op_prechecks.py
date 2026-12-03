@@ -47,4 +47,5 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.merge": identity.resolved(merge.merge_check),
     "github.rebase": identity.resolved(rebase.check),
     "github.bundle": identity.resolved(bundle.check),
+    "github.list_commits": identity.resolved(precheck.repo_access),
 }

@@ -1,0 +1,20 @@
+{
+  "branch": "feat/x",
+  "onto": "develop",
+  "upstream": "example-org/example-repo",
+  "old_sha": "0123456789abcdef0123456789abcdef01234567",
+  "new_sha": "89abcdef0123456789abcdef0123456789abcdef",
+  "base_sha": "fedcba9876543210fedcba9876543210fedcba98",
+  "commits": 1,
+  "up_to_date": false,
+  "url": "https://github.example/example-user/example-repo/tree/feat/x",
+  "written": [
+    {
+      "sha": "89abcdef0123456789abcdef0123456789abcdef",
+      "verification": {
+        "verified": true,
+        "reason": "valid"
+      }
+    }
+  ]
+}
