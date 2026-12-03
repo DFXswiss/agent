@@ -69,9 +69,7 @@ def _names(repo: Path, directory: str) -> list[str]:
 def test_create_writes_the_header_and_requirements(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(repo, ["hub", "task_links", "--purpose", "links between tasks", "--requires", "0001_base"]) == 0
     target = repo / "hub" / "m" / f"{ID}_task_links.sql"
-    assert target.read_text(encoding="utf-8") == (
-        f"-- {ID}_task_links: links between tasks\n-- requires: 0001_base\n"
-    )
+    assert target.read_text(encoding="utf-8") == (f"-- {ID}_task_links: links between tasks\n-- requires: 0001_base\n")
     assert capsys.readouterr().out == f"hub/m/{ID}_task_links.sql\n"
 
 

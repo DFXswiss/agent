@@ -31,8 +31,8 @@ from typing import Protocol
 
 NUMBER_DIGITS = 4
 ID_DIGITS = 14
-FIRST_ID = 10 ** (ID_DIGITS - 1)
-"""The smallest ID; every number is below it."""
+FIRST_ID: int = 10_000_000_000_000
+"""The smallest ID (the first number of 14 digits); every number is below it."""
 
 FILE_RE = re.compile(r"(?P<version>[0-9]{4}|[1-9][0-9]{13})_(?P<name>[a-z0-9_]{1,64})\.sql")
 REQUIRES_RE = re.compile(r"--[ \t]*requires:[ \t]*(?P<stem>\S+)[ \t]*")

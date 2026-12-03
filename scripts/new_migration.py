@@ -109,7 +109,7 @@ def _check(directory: Path, renames: dict[str, str]) -> None:
 
 
 def create(
-    root: Path, series: str, name: str, purpose: str, requires: Sequence[str], now: datetime
+    root: Path, *, series: str, name: str, purpose: str, requires: Sequence[str], now: datetime
 ) -> list[tuple[str, str]]:
     """Write a new migration; `[("", <new file>)]`."""
     dirs = series_dirs(root)
@@ -160,7 +160,9 @@ def _rename(root: Path, directory: Path, moves: list[tuple[Path, str]]) -> list[
     return done
 
 
-def convert(root: Path, paths: Sequence[Path], base: str, base_files: BaseFiles, now: datetime) -> list[tuple[str, str]]:
+def convert(
+    root: Path, paths: Sequence[Path], base: str, base_files: BaseFiles, now: datetime
+) -> list[tuple[str, str]]:
     """Rename numbered migrations of the branch to consecutive IDs in their order; the bytes stay."""
     _series, directory, files = _own_files(root, paths, base, base_files)
     parsed = []
@@ -217,7 +219,14 @@ def main(
         elif args.restamp is not None:
             done = restamp(root, args.restamp, args.base, base_files, now())
         elif len(args.target) == 2:
-            done = create(root, args.target[0], args.target[1], args.purpose, args.requires, now())
+            done = create(
+                root,
+                series=args.target[0],
+                name=args.target[1],
+                purpose=args.purpose,
+                requires=args.requires,
+                now=now(),
+            )
         else:
             parser.error("a new migration needs <series> and <name>")
     except (ToolError, MigrationFileError) as error:

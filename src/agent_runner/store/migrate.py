@@ -1,7 +1,8 @@
 """Forward-only migrations of the runner store (docs/platform/spec/02-data-model.md section 6).
 
-Files `migrations/<version>_<name>.sql` follow `agent_runner.store.migration_files` (ADR-504): numbered `0001`... without
-gaps, or an ID of 14 digits, with optional `-- requires:` headers; a file that breaks a rule is `migration_invalid`.
+Files `migrations/<version>_<name>.sql` follow `agent_runner.store.migration_files` (ADR-504): numbered `0001`...
+without gaps, or an ID of 14 digits, with optional `-- requires:` headers; a file that breaks a rule is
+`migration_invalid`.
 `migrate` takes the session advisory lock 742180200, creates schema `runner` and
 `runner.schema_version(version bigint PK, name, checksum text, applied_at)` (an `integer` column of an older store is
 widened), checks the SHA-256 checksum of every applied file (`migration_checksum_mismatch`), refuses a database that
