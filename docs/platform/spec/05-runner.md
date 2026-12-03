@@ -2149,7 +2149,19 @@ migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`
 to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
 that take one of its numbers. Reads: the declaration and each directory once per repository and base
 (`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
-response cache. A read that fails leaves `migrations` out for that pull request.
+response cache. A read that fails leaves `migrations` out for that pull request. In a series that the base's
+`.agent/migration-ids.json` names ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6) `version` is a
+14-digit ID, the codes are `changed`, `name`, `duplicate` and `requires` (`free` a suggested ID, null while none
+exists or fits), an added ID below the newest of the base carries `late`, and the `-- requires:` lines of the new ID
+files are read from their blobs (`GET …/git/blobs/{sha}`); the tie-break of ADR-504 §1 sees the pull requests of the
+request. A repair of a duplicate on the base (ADR-504 §7) also reads `released.txt` of the renamed series.
+
+The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3) keeps numbered series as described there. In an
+ID series it converts the branch's new numbered migrations to IDs (bytes unchanged) and moves the branch's new ID
+migrations after them, or restamps an ID that is not unique together with the branch's later ID migrations, in the
+merge commit; the IDs come from the time of the round or one above every ID of the base, the branch and the open pull
+requests that share one, skip every ID another open pull request has, and never pass 14 digits (ADR-504 §6). On a
+repair branch (ADR-504 §7) it renames nothing in the repaired series and its notice ends with the repair sentence.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

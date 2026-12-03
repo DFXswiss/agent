@@ -381,7 +381,13 @@ keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{r
 | Tool | `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout) | applied by `agent-runner` at start under advisory lock `742180200` | applied by `agent-guest` at start |
 | Version table | `hub.schema_version(version bigint PK, name, checksum text, applied_at)`; `agent-hub migrate` widens an `integer` column itself (ADR-504 §3) | `runner.schema_version` (same; created as `bigint`, an older `integer` column widened) | `user_version` |
 | Rules | forward-only; the applied versions are a set: every applied row needs a file with the same version, name and checksum (`migration_checksum_mismatch`), pending migrations run in version order, a pending number must be newer than every applied version, a pending ID may be older (a late migration); `-- requires: <stem>` headers name an older migration of the same series; a migration never edits an applied file; every migration has a test that applies it on the previous schema with fixtures | same, with version and checksum compared and `migration_unknown` for an applied version without a file | the golden image version pins the schema; a new schema needs a new golden image |
-| Output | one line: `applied <n>`, `unchanged <n>` or `failed <step>`; never database error text (legacy rule) | same | log line |
+| Output | one line: `applied <n>`, `unchanged <n>` or `failed <step>`; never database error text (legacy rule). `agent-hub migrate --plan` applies nothing (read-only transaction, no lock, no widening): `plan <applied> <pending>`, and with `--list` each pending version on its own line, a late one followed by ` late` (ADR-504 §9) | same (no plan) | log line |
+
+Each series directory also keeps `released.txt` (ADR-504 §4 and §7): a first line `# seed <release>`, then
+`<stem> <release>` per migration a release shipped; the release script appends the stems of each release in a pull
+request to develop before the cut. The loaders read only `*.sql`. A listed migration is never renamed; the repair of a
+duplicate on develop (ADR-504 §7) moves only unlisted ones. `tests/platform/migrations/test_order.py` replays the
+release histories of both series from `released.txt` and compares each with a fresh database (ADR-504 §4).
 
 Test databases: `AGENT_HUB_TEST_POSTGRES` (fixture creates `t_hub_<hex>` with owner/writer roles, pattern of
 `agent-core/tests/conftest.py`), runner tests use `AGENT_RUNNER_TEST_PG` or an ephemeral cluster (pattern of

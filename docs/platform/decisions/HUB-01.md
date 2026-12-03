@@ -5,12 +5,17 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
 1. **Migration files are composed by the driver.** `0001_hub.sql` names the database and the writer role as
    `{database}` and `{writer}`; `agent_hub.db.migrate.compose` binds them as identifiers with `psycopg.sql`, so every
    literal brace in a migration is doubled (`{{64}}`). The checksum is the SHA-256 of the file bytes before
-   composition. Later migrations take the next number (ADR-027 §5) and grant their own new tables to `{writer}`.
+   composition. Later migrations take the next number (ADR-027 §5) - in a series that takes IDs an ID from
+   `scripts/new_migration.py` instead (ADR-504 §2) - and grant their own new tables to `{writer}`.
 2. **One transaction per run.** All pending files and their `hub.schema_version` rows are applied in the transaction
    that holds the advisory lock `742180100`; a failing file rolls back every pending file of the run.
-3. **Output.** `applied <n>` / `unchanged <n>` name the schema version after the run (as the legacy `migrated
-   <version>`). Failure steps: `config` (variables missing or malformed, same role for owner and writer, different
-   databases, libpq < 16), `files` (package files not a gapless `NNNN_<name>.sql` series or not UTF-8), `owner`
+3. **Output.** `applied <n>` / `unchanged <n>`: `n` is the number of migration files after the run (ADR-504 §3: with
+   IDs the newest version is no count; before, it was the schema version, as the legacy `migrated <version>`).
+   `agent-hub migrate --plan [--list]` applies nothing and prints `plan <applied> <pending>` (ADR-504 §9). Failure
+   steps: `config` (variables missing or malformed, same role for owner and writer, different databases, libpq < 16),
+   `files` (package files that break the rules of `agent_hub.db.migration_files`: a name that is not
+   `<NNNN or 14-digit ID>_<name>.sql`, a number twice or a gap among the numbered files, an ID twice, a `-- requires:`
+   line on no older stem, or not UTF-8), `owner`
    (superuser, a role that does not own the database – this is how the writer role is refused when its credentials
    are given as owner –, connection failure), `lock` (lock timeout, SQLSTATE 55P03, also during a statement),
    `checksum` (= `migration_checksum_mismatch`: an applied version is unknown to the code or its name or checksum
