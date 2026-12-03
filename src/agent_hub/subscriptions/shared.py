@@ -8,8 +8,9 @@
   operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role `operator`
   there. That is the rule the runner applies to the sealed use (ADR-090 section 3); the hub knows only the mirror,
   which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
-  descending (as the own records), at most `MAX_SHARED`. `via()`: whether the pool counts for the caller and the
-  caller's organizations the use names, sorted - never another organization of the owner.
+  descending (as the own records), at most `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether
+  the pool counts for the caller and the caller's organizations the use names, sorted - never another organization of
+  the owner.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
 This module imports nothing of the subscriptions area: `history` (imported by the outbox handlers) and `usage` both use
@@ -55,7 +56,16 @@ class Shared:
         return {"pool": self.pool, "orgs": list(self.orgs)}
 
 
-def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> list[Shared]:
+@dataclass(frozen=True)
+class Usable:
+    """The subscriptions of other owners the caller's sessions may use, at most `MAX_SHARED`, and whether the bound cut
+    more of them (`truncated`, ADR-086 section 2)."""
+
+    found: list[Shared]
+    truncated: bool
+
+
+def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> Usable:
     """The subscriptions of other owners the caller's sessions may use (module docstring)."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     granted = platform is not None and any(platform.operator_subscribed(org) for org in orgs)
@@ -69,7 +79,7 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
         if mine or pooled:
             found.append(Shared(record, owner, pooled, mine))
     # the pool flag of a non-operator is filtered here, after the query: the cut comes after it (`MAX_SHARED`)
-    return found[:MAX_SHARED]
+    return Usable(found[:MAX_SHARED], len(found) > MAX_SHARED)
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:

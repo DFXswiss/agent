@@ -33,7 +33,8 @@ reading without the measuring device, the hub's `state` and `fable_state` by the
 caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the caller's row; zero without use,
 `estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
 running week, the newest use first (at most `MAX_SESSIONS` sessions). Nothing about the owner (no owner ID, name,
-address or device) and nothing of other people but the measured percentage of the whole subscription.
+address or device) and nothing of other people but the measured percentage of the whole subscription. Beside it
+`shared_truncated`: whether the bound of `usable_by` (`MAX_SHARED`) left some of them out (ADR-086 section 2).
 """
 
 from __future__ import annotations
@@ -228,12 +229,11 @@ def _tasks(connection: Connection, shared: Shared, span: Span, caller: UUID) -> 
     return list(tasks.values())
 
 
-def shared_rows(
-    connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None
-) -> list[dict[str, Any]]:
-    """`shared` of `GET /v1/me/subscriptions` (ADR-528; module docstring)."""
+def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None) -> dict[str, Any]:
+    """`shared` and `shared_truncated` of `GET /v1/me/subscriptions` (ADR-528; module docstring)."""
+    usable = usable_by(connection, caller, platform)
     found = []
-    for shared in usable_by(connection, caller, platform):
+    for shared in usable.found:
         reading = reading_of(connection, shared.id, shared.owner, False)
         spans = {name: window_span(name, reading, now) for name in WINDOWS}
         found.append(
@@ -247,4 +247,4 @@ def shared_rows(
                 "tasks": _tasks(connection, shared, spans["week"], caller),
             }
         )
-    return found
+    return {"shared": found, "shared_truncated": usable.truncated}

@@ -26,7 +26,8 @@ measure only). The token is created on the device and never printed here.
   most room first - `label` (`shared-` and the last eight characters of its ID; no owner, no name, no address), `use`
   (`pool`, the user's organizations it is shared with), the last reading as above without the measuring device,
   `state`, `mine` (per running window, `five_hour` and `week`, the user's requests, tokens, sessions, `token_share`
-  and `estimated_percent`) and `tasks` (the user's tasks with their sessions on it in the running week).
+  and `estimated_percent`) and `tasks` (the user's tasks with their sessions on it in the running week);
+  `shared_truncated` says the hub listed only the 100 most recently changed of them (ADR-086 section 2).
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to a device that announced the feature `subscriptions` (online
   first; `no_device` with `reason: device_outdated` when only older devices are there); the answer is the
@@ -243,14 +244,16 @@ def _shared_meta(item: object) -> dict[str, Any]:
     return item
 
 
-def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """`GET /v1/me/subscriptions`: the own records and `shared`, the subscriptions of other owners the user's sessions
-    may use (ADR-528; none from an older hub); `response_invalid` when malformed."""
+def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """`GET /v1/me/subscriptions`: the own records, `shared` - the subscriptions of other owners the user's sessions
+    may use (ADR-528; none from an older hub) - and whether the hub's bound left some of them out
+    (`shared_truncated`); `response_invalid` when malformed."""
     answer = account.call("GET", "/v1/me/subscriptions")
-    shared = answer.get("shared", [])
-    if not isinstance(shared, list):
+    shared, truncated = answer.get("shared", []), answer.get("shared_truncated", False)
+    if not isinstance(shared, list) or not isinstance(truncated, bool):
         raise unverified("response_invalid")
-    return [_meta(item) for item in rows_of(answer, "subscriptions")], [_shared_meta(item) for item in shared]
+    own = [_meta(item) for item in rows_of(answer, "subscriptions")]
+    return own, [_shared_meta(item) for item in shared], truncated
 
 
 def listed(account: Account) -> list[dict[str, Any]]:
@@ -404,13 +407,14 @@ def _most_room(item: dict[str, Any]) -> tuple[bool, float, str]:
 
 def overview(account: Account) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
-    user's sessions may use apart, under `shared`."""
-    found, shared = listing(account)
+    user's sessions may use apart, under `shared`, and `shared_truncated` when the hub's bound left some out."""
+    found, shared, truncated = listing(account)
     keys = account.cred_keys() if found else {}
     entries = [entry for meta in found if (entry := _entry(account, meta, keys)) is not None]
     return {
         "subscriptions": sorted(entries, key=_most_room),
         "shared": sorted((_shared_entry(item) for item in shared), key=_most_room),
+        "shared_truncated": truncated,
     }
 
 

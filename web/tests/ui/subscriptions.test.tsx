@@ -1495,14 +1495,18 @@ describe('the page', () => {
     expect(within(account(id(71))).getByTestId('subscriptions.account.mine.none')).toHaveTextContent(
       'Not used by any of your tasks in the running week.',
     );
+    expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
     cleanup();
-    // only shared ones: no own list above them
-    t.client.on(LIST, () => ({ subscriptions: [], shared: both.shared }));
+    // only shared ones: no own list above them; the hub's bound left some out, and the page says so
+    t.client.on(LIST, () => ({ subscriptions: [], shared: both.shared, shared_truncated: true }));
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     const details = screen.getByTestId('subscriptions.section.details');
     expect(within(details).getAllByRole('list')).toHaveLength(1);
+    expect(screen.getByTestId('subscriptions.shared.truncated')).toHaveTextContent(
+      'Only the 100 most recently changed are listed and counted',
+    );
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
   });
 

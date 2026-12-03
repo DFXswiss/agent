@@ -272,11 +272,19 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: Hub
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert [item["id"] for item in tool.run("subscriptions", "list")[1]["shared"]] == [org_share, pooled, unread]
+    assert listed["shared_truncated"] is False
     # an older hub sends none
     state_of(hub).shared = None
     assert tool.run("subscriptions", "list")[1]["shared"] == []
+    # the hub's bound left some out (ADR-086 section 2): the tool says so
+    state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
+    assert tool.run("subscriptions", "list")[1]["shared_truncated"] is True
     broken: Json
-    for broken in ({"subscriptions": [], "shared": {}}, {"subscriptions": [], "shared": [{"id": pooled}]}):
+    for broken in (
+        {"subscriptions": [], "shared": {}},
+        {"subscriptions": [], "shared": [{"id": pooled}]},
+        {"subscriptions": [], "shared": [], "shared_truncated": "no"},
+    ):
         state_of(hub).raw_list = broken
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
 

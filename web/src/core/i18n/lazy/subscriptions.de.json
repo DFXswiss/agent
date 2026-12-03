@@ -147,6 +147,7 @@
   "source.shared": "mit dir geteilt",
   "shared.name": "Geteiltes Abo",
   "shared.title": "Von deinen Aufgaben genutzt, im Besitz anderer",
+  "shared.truncated": "Nur die 100 zuletzt geänderten sind aufgeführt und gezählt; deine Sessions dürfen mehr nutzen.",
   "shared.hint": "Abos aus dem Pool des Betreibers oder mit deinen Organisationen geteilt: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Ihr Besitzer wird nicht gezeigt.",
   "mine.title": "Deine Nutzung",
   "mine.window": "{window}: {tokens} Tokens · Sessions: {sessions} · {share} der Tokens",

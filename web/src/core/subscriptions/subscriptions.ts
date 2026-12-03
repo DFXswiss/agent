@@ -158,6 +158,9 @@ export interface SharedTask {
 export interface SharedUse {
   readonly windows: readonly WindowUse[];
   readonly tasks: readonly SharedTask[];
+  /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
+   *  user's sessions may use more than the page counts. */
+  readonly truncated: boolean;
 }
 
 export interface SubscriptionRow {
@@ -342,6 +345,7 @@ function sharedTask(value: unknown): SharedTask | null {
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
+  const truncated = body.shared_truncated === true;
   const seen = new Set<string>();
   return body.shared.flatMap((item): SubscriptionRow[] => {
     const use = isRecord(item) ? parseUse(item.via) : null;
@@ -373,7 +377,7 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         changedAt: null,
         need: null,
         mailbox: false,
-        shared: { windows, tasks },
+        shared: { windows, tasks, truncated },
       },
     ];
   });

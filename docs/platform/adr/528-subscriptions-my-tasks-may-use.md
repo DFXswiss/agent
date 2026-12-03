@@ -43,8 +43,10 @@ The user decided (2026-12-03):
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
    order, not what may be used.
-   The answer lists at most 100 of them, the newest changes first (`MAX_SHARED`, ADR-086 §2); the page shows them in a
-   plain list, which that bound keeps small (ADR-086 §1).
+   The answer lists at most 100 of them, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says so with
+   `shared_truncated` when the bound left some out; the page then notes that only the 100 most recently changed are
+   listed and counted, and `subscriptions list` gives the flag. The page shows them in a plain list, which that bound
+   keeps small (ADR-086 §1).
 2. **What is shown: numbers, never the owner.** `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the

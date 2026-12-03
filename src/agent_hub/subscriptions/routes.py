@@ -131,7 +131,7 @@ async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> di
         platform = platform_state(connection, context.config.platform_root_key)
         return {
             "subscriptions": store.rows_for(connection, user, now),
-            "shared": usage.shared_rows(connection, user, now, platform),
+            **usage.shared_rows(connection, user, now, platform),
         }
 
     return await _in_transaction(context, work)

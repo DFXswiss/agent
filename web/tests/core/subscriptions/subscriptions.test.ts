@@ -461,7 +461,10 @@ describe('loadSubscriptions', () => {
         },
       ],
       tasks: [{ taskId: id(80), orgId: t.org, sessions: [id(81)], lastUsedAt: ms(AT) }],
+      truncated: false,
     });
+    // the hub's bound left some out: every shared row says so
+    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared!.truncated).toBe(true);
     expect(categoryOf(row!)).toBe('workspace');
     expect(unread).toMatchObject({ reading: null, usage: null, shared: { windows: [], tasks: [] } });
     // the headline counts them with the own ones

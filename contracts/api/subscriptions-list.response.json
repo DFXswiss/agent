@@ -21,6 +21,10 @@
       },
       "minItems": 0,
       "maxItems": 100
+    },
+    "shared_truncated": {
+      "type": "boolean",
+      "description": "ADR-528, ADR-086 section 2: true when more subscriptions of other owners than shared lists may be used (the oldest changes were left out); absent from an older hub"
     }
   },
   "required": [

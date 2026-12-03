@@ -271,7 +271,7 @@ def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any
 
 
 def _shared(connection: Connection, user: UUID, query: Query, platform: PlatformState | None) -> list[dict[str, Any]]:
-    ids = [found.id for found in usable_by(connection, user, platform)]
+    ids = [found.id for found in usable_by(connection, user, platform).found]
     return _records(connection, (SHARED_BEFORE, SHARED_SAMPLES), _params(query, ids=ids), own=False)
 
 

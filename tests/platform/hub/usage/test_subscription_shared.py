@@ -89,8 +89,12 @@ def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: py
     newer = _record(meter, reader, primary=False)
     _use(meter, newer, reader, orgs=[meter.desk.org])
     _later(meter, newer)
+    answer = writer.browser.get("/v1/me/subscriptions").json()
+    assert answer["shared_truncated"] is False
     monkeypatch.setattr(shared, "MAX_SHARED", 1)
-    assert [row["id"] for row in _shared(writer)] == [newer]
+    answer = writer.browser.get("/v1/me/subscriptions").json()
+    # the cut is said: the page and the tool tell the user that more may be used than listed (ADR-086 section 2)
+    assert ([row["id"] for row in answer["shared"]], answer["shared_truncated"]) == ([newer], True)
 
 
 def test_a_pool_without_the_role_or_the_grant_is_not_listed(meter: Meter) -> None:
