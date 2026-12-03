@@ -24,7 +24,18 @@ import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
 import { verifyWrap } from '../crypto/wrap';
 import { refusalCode } from './entries';
-import { AGENT, compareText, DEVICE, NO_ROSTER, ORG, type OrgState, type Principal, type Roster, WG } from './state';
+import {
+  AGENT,
+  compareText,
+  DEVICE,
+  NO_ROSTER,
+  ORG,
+  type OrgState,
+  type Principal,
+  type Roster,
+  USER,
+  WG,
+} from './state';
 import type { VerifiedLog } from './verify';
 
 export const CRED = 'cred';
@@ -90,10 +101,36 @@ export function revokedAgents(states: Iterable<OrgState>): Set<string> {
 }
 
 /**
+ * The user's membership gives consent (ADR-082 section 9.1 as amended): joined by its own key, or by an agent that is
+ * not revoked, or confirmed explicitly by the user (`trust`, its `anchor`: the user or an agent that is not revoked). A
+ * re-pairing, an agent adding itself or a clean-up never confirms; only the person does, org by org.
+ */
+export function anchored(member: Principal, revoked: Set<string>): boolean {
+  const { joinAgent, anchor } = member;
+  return joinAgent === null || !revoked.has(joinAgent) || (anchor !== null && !revoked.has(anchor));
+}
+
+/**
+ * The orgs among `states` in which the user `owner` joined by its own entry through an agent that is revoked since and
+ * has not confirmed its membership (`trust`): their devices are no readers of its `CK` until it does.
+ */
+export function unconfirmed(states: Iterable<OrgState>, owner: string): string[] {
+  const list = [...states];
+  const revoked = revokedAgents(list);
+  return list
+    .filter((state) => {
+      const member = state.member(owner);
+      return member !== null && member.kind === USER && member.consented && !anchored(member, revoked);
+    })
+    .map((state) => state.org)
+    .sort(compareText);
+}
+
+/**
  * For a user: the owner, its active agents that are not revoked, and every active device assigned to a workgroup in
  * which the owner has explicit access, over all orgs in which the owner joined by its own entry (an org that admitted
  * the owner without its consent gets no credential key, ADR-060; neither does one whose join of the owner a revoked
- * agent signed, ADR-082). For an organization among `states` (the credential key of its company accounts, KM-35,
+ * agent signed, ADR-082, unless the owner confirmed that membership since, `anchored`). For an organization among `states` (the credential key of its company accounts, KM-35,
  * ADR-078): every active device assigned to a workgroup of it – devices only, no user, no agent.
  */
 export function credReaders(states: Iterable<OrgState>, owner: string, excluded: Iterable<string> = []): Set<string> {
@@ -110,7 +147,7 @@ export function credReaders(states: Iterable<OrgState>, owner: string, excluded:
     if (user === null) continue;
     const agent = state.activeAgent(owner);
     if (agent !== null && !revoked.has(agent.id)) found.add(agent.id);
-    if (!user.consented || (user.joinAgent !== null && revoked.has(user.joinAgent))) continue;
+    if (!user.consented || !anchored(user, revoked)) continue;
     for (const device of state.principals.keys()) {
       if (!skip.has(device) && credDevice(state, owner, device)) found.add(device);
     }

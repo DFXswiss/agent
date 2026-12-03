@@ -138,6 +138,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | members-leave | screens/members | `org leave` | done |
 | key-rotation | jobs (owed rotations) | `org rotate` | done |
 | key-catch-up | jobs (catch-up wrapping) | `org catch-up --org` | done |
+| org-trust | settings/agents ("Organizations to confirm": the person's explicit confirmation of an org an agent the user replaced or disconnected had joined, ADR-082 §9.1 as amended) | `org catch-up --org --trust`, `status` (lists them) | done |
 | workgroups-list | screens/workgroups (my access, also an admin's inherited read, ADR-058) | `wg list` | done |
 | workgroups-create | screens/workgroups | `wg create` | done |
 | workgroups-rename | screens/workgroups | `wg rename --wg --name` | done |

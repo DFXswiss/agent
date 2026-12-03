@@ -34,6 +34,9 @@
 //    different from the active release; `support_revoke {wg}` by the same principals while a release is active
 //    (archived workgroups included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup
 //    (`rotation.lost`).
+//    `trust {subject}` (ADR-082 section 9.1 as amended): the user, or its active agent (`acting(by) == subject`),
+//    confirms its membership explicitly; `anchor` becomes the signer, except that the user's own confirmation stays
+//    (a later `trust` by an agent changes nothing); `log_rights` otherwise. Nothing else anchors.
 // Platform devices (ADR-471, E-50): a `device_assign_org` with `by == device` by a device that was never a principal
 // of the org, or that joined it by itself and has lost that assignment since (`device_unassign_org`, also the one an
 // admin client sends when the org lost platform access; an admin's `remove` keeps it out for good, an admin's
@@ -179,6 +182,20 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
     cert: body.cert as string,
   };
   return addAgent(state, agent, seq);
+}
+
+/**
+ * `trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org (ADR-082
+ * section 9.1 as amended); `anchor` becomes the signer, but the user's own confirmation stays: an agent that is still
+ * active here although it is superseded elsewhere cannot withdraw it. The clients write it only after the person
+ * confirmed the org by name; an `agent_add`, a re-pairing or a clean-up never anchors.
+ */
+function trust(state: OrgState, body: Body): OrgState {
+  const subject = body.subject as string;
+  const member = state.member(subject);
+  rights(member !== null && member.kind === USER && state.acting(body.by as string) === subject);
+  if (member!.anchor === subject) return state;
+  return state.with({ principals: withEntry(state.principals, subject, { ...member!, anchor: body.by as string }) });
 }
 
 /** The agent of the `agent` member of a user's `genesis`/`accept`. */
@@ -623,6 +640,7 @@ const OTHERS: Record<string, Transition> = {
   agent_add: (state, body, seq) => agentAdd(state, body, seq),
   support_grant: (state, body, seq) => supportGrant(state, body, seq),
   support_revoke: (state, body) => supportRevoke(state, body),
+  trust: (state, body) => trust(state, body),
 };
 
 function applyType(state: OrgState, body: Body, seq: number, ctx: Context): OrgState | Promise<OrgState> {

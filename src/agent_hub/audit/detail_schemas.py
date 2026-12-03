@@ -709,6 +709,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
+    "log.trust": {
+        "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
+        "required": ["seq"],
+    },
     "log.ungrant": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],

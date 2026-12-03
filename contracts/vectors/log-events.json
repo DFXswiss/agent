@@ -29,7 +29,7 @@
           },
           "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
           "log": {
-            "count": 20,
+            "count": 21,
             "name": "agents"
           },
           "now": "2026-11-21T15:20:00.000Z"
@@ -65,7 +65,7 @@
           },
           "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
           "log": {
-            "count": 20,
+            "count": 21,
             "name": "agents"
           }
         },
@@ -99,7 +99,7 @@
           },
           "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
           "log": {
-            "count": 20,
+            "count": 21,
             "name": "agents"
           }
         },
@@ -133,7 +133,7 @@
           },
           "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
           "log": {
-            "count": 20,
+            "count": 21,
             "name": "agents"
           }
         },
@@ -167,7 +167,7 @@
           },
           "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
           "log": {
-            "count": 20,
+            "count": 21,
             "name": "agents"
           }
         },
@@ -201,7 +201,7 @@
           },
           "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
           "log": {
-            "count": 20,
+            "count": 21,
             "name": "agents"
           }
         },
@@ -1987,7 +1987,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         }
       },
@@ -2022,7 +2022,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         }
       },
@@ -2057,7 +2057,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         }
       },
@@ -2092,7 +2092,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         }
       },
@@ -2127,7 +2127,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         }
       },
@@ -2162,7 +2162,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         }
       },
@@ -2197,7 +2197,7 @@
         },
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 20,
+          "count": 21,
           "name": "agents"
         },
         "now": "2026-11-21T15:20:00.000Z"
@@ -3023,6 +3023,19 @@
           "v": 1
         },
         "sig": "FP_WVZAGd2Fb8LaVM8hfp693A5Tzg9SJ9rLvlZb-aj-bESCHByKCftmXxS7KkJpSjo7mhZA2FTUBgtPxWIBIAg"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "K5NhR6IpLQDne1kkZRKPrQDhAlXGeggAs7wdvi5MeBM",
+          "seq": 20,
+          "subject": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+          "ts": "2026-11-21T12:20:00.000Z",
+          "type": "trust",
+          "v": 1
+        },
+        "sig": "wn797Lj25eMhJQI8CFgs2i4RbKFp4euoOPMiE65zVzqRCYycUiTxUD1kd24JQuI7GQFcJ2Hk7YQpk3W8-j4HCQ"
       }
     ],
     "main": [

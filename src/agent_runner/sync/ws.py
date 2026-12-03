@@ -59,6 +59,7 @@ FEATURES = (
     "log.platform_join",
     "log.policy",
     "log.support",
+    "log.trust",
     "vm.choice",
     "github.ways",
     "github.identities",

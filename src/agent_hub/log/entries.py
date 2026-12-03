@@ -3,7 +3,8 @@ formats, signing texts, signatures and entry hashes.
 
 Entry `{"body": {...}, "sig": b64u}` (plus `"inv_sig"` exactly on `accept`). `genesis` and `accept` may carry the
 optional member `agent` `{id, pub{kem,sig}, gen, cert}` (ADR-082: the entry also adds the user's agent and is signed
-by the agent's key); `agent_add` adds an agent `{subject, user, pub{kem,sig}, gen, cert}`.
+by the agent's key); `agent_add` adds an agent `{subject, user, pub{kem,sig}, gen, cert}`; `trust {subject}` confirms
+the user's membership.
 `sig = Ed25519_by(P || label || canonical(body))` with label `log\\0` (membership) or `platform-log\\0` (platform).
 Entry hash `b64u(SHA-256(canonical(entry)))` over the whole entry including signatures; `prev` of the next entry is
 this hash.
@@ -186,6 +187,8 @@ _LOG_TYPES: dict[str, dict[str, Check]] = {
     # the release of a workgroup to the support team (ADR-096)
     "support_grant": {"wg": fields.uuid, "access": _WG_ACCESS},
     "support_revoke": {"wg": fields.uuid},
+    # the user's explicit confirmation of its membership (ADR-082 section 9.1 as amended)
+    "trust": {"subject": fields.uuid},
 }
 _INVITE_COMMON: dict[str, Check] = {"invite_id": _invite_id, "pk_inv": _key, "kind": _one_of("user", "device")}
 _INVITE_USER: dict[str, Check] = {

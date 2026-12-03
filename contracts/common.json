@@ -2188,6 +2188,9 @@
         },
         {
           "$ref": "#/$defs/log_body_support_revoke"
+        },
+        {
+          "$ref": "#/$defs/log_body_trust"
         }
       ]
     },
@@ -3872,6 +3875,57 @@
         "ts",
         "v",
         "wg"
+      ],
+      "additionalProperties": false
+    },
+    "log_body_trust": {
+      "type": "object",
+      "description": "body of a trust entry (ADR-082 section 9.1 as amended): the user (by == subject) or its active agent confirms the user's membership explicitly",
+      "properties": {
+        "org": {
+          "$ref": "#/$defs/uuid"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "prev": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/b64u_32"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "trust"
+        },
+        "by": {
+          "$ref": "#/$defs/uuid"
+        },
+        "ts": {
+          "$ref": "#/$defs/time"
+        },
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "subject": {
+          "$ref": "#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org",
+        "seq",
+        "prev",
+        "type",
+        "by",
+        "ts",
+        "v",
+        "subject"
       ],
       "additionalProperties": false
     },

@@ -92,6 +92,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'log.rotate',
   'log.support_grant',
   'log.support_revoke',
+  'log.trust',
   'log.ungrant',
   'log.wg_archive',
   'log.wg_create',

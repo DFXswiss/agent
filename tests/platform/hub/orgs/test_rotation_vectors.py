@@ -115,8 +115,9 @@ def test_rotation_batch_vectors(vector_hub: HubHarness, vector: Json) -> None:
     _platform(vector_hub, args.get("platform", {"name": "platform", "count": 11}))
     _seed(vector_hub, args["log"]["count"], private=True, log=ROTATION["logs"][args["log"]["name"]])
     with vector_hub.pool.connection() as connection, connection.transaction():
-        # current runners: the devices announced the support release (ADR-096, `log.support`)
-        connection.execute("UPDATE hub.device SET features = array_append(features, 'log.support')")
+        # current runners: the devices announced the support release (ADR-096, `log.support`) and the confirmation
+        # of an org (ADR-082 section 9.1 as amended, `log.trust`)
+        connection.execute("UPDATE hub.device SET features = features || ARRAY['log.support', 'log.trust']")
     now = parse_time(args["now"])
     if vector["name"] in ONE_APPENDER:
         assert {entry["body"]["by"] for entry in args["append"]} != {args["wrapped_by"]}
