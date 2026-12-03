@@ -228,7 +228,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed. While the
-event loop runs, the lines are written by a thread of their own (`logstamp.Background`); when more than 100 000 lines
+event loop runs, the lines are written by a thread of their own (`logstamp.Background`); when more than 100 000 writes
 wait for a slow stream, the excess is dropped and counted in `runner.log dropped count=<n>`.
 
 Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
