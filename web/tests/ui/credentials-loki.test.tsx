@@ -34,4 +34,21 @@ describe('credentials list', () => {
     expect(screen.getByTestId('credentials.item.loki.delete')).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('loki-password-secret-ui');
   });
+
+  it('lists the personal rules with their number of characters, never their text', async () => {
+    const t = await credWorld();
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    t.client.on('GET /v1/me/credentials/personal_rules', () => {
+      const found = t.hub.records.get('personal_rules');
+      if (found === undefined) throw new HubError('not_found', 404);
+      return { record: found.record };
+    });
+    await seed(t, 'personal_rules', { text: 'rules-text-secret' });
+    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+    expect(await screen.findByTestId('credentials.item.personal_rules.detail')).toHaveTextContent(
+      '17 characters (edit them under Personal rules)',
+    );
+    expect(screen.getByTestId('credentials.item.personal_rules')).toHaveTextContent('Personal rules');
+    expect(document.body.innerHTML).not.toContain('rules-text-secret');
+  });
 });
