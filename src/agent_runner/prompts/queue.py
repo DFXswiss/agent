@@ -276,8 +276,8 @@ async def last_accepted(conn: AsyncConnection[Any], session_id: str) -> datetime
         "SELECT max(updated_at) FROM runner.prompt_delivery WHERE session_id = %s AND state = 'accepted'",
         (session_id,),
     )
-    row = await cur.fetchone()
-    return None if row is None else cast(datetime | None, row[0])
+    row = cast(tuple[datetime | None], await cur.fetchone())  # an aggregate: always one row
+    return row[0]
 
 
 async def set_state(

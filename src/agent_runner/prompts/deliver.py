@@ -167,7 +167,10 @@ def parse_interrupts(desired: Mapping[str, Any]) -> dict[str, float]:
             continue
         if not isinstance(at, str) or not _TIME_RE.fullmatch(at):
             raise wire.ResponseInvalid("sessions")
-        moment = datetime.strptime(at, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+        try:
+            moment = datetime.strptime(at, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+        except ValueError:  # the form of a time, but no time (month 13, hour 25)
+            raise wire.ResponseInvalid("sessions") from None
         found[wire.uuid_text(data.get("session_id"), "sessions")] = moment.timestamp()
     return found
 

@@ -14,13 +14,18 @@ reached the runner. A control the hub accepted therefore never depends on that h
   `GET /v1/device/state`). An interrupt ends the turn - the guest reports `idle` -, so a turn that goes on has not
   taken it yet; an interrupt sent while there was no turn (the session waited for input or still started: the guest's
   `Escape` ends nothing then) is nothing to carry out. The runner carries out each such interrupt once
-  (`agent_runner.prompts.deliver.Deliverer.interrupts`).
+  (`agent_runner.prompts.deliver.Deliverer.interrupts`). Limit: the hub knows a turn from the device's `working`
+  report; an interrupt sent after the turn began on the device but before that report reached the hub (the outbox lag,
+  seconds when the device's store is busy) counts as sent without a turn - with a lost hint it is neither carried out
+  nor named.
 
 `undelivered(connection, session, now, window)` tells `GET /v1/sessions/{session}` (`session show`) about a control
 that has not taken effect two online windows of a device after the hub accepted it (`window`, the hub's
 `device_online_seconds`: within one the device reconciles and carries out what it reads, the second is its margin):
 `{action, at, since, reason}` with the reason `device_offline` (the session's device is not online, or it has none) or
-`not_carried_out` (the device is online and has not carried it out). A stop counts from the `stopping` the hub made
+`not_carried_out` (the device is online and the control has not taken effect: the interrupted turn still runs, the
+stopped session has not ended - the hub cannot tell a stop that never arrived from one still on its way, since the
+device's own `stopping` repeats the hub's). A stop counts from the `stopping` the hub made
 itself - a stop of a person or of a closing task; a `stopping` the device reported is its own stop, which it carries
 out -, an interrupt from its audit row `session.control`.
 """

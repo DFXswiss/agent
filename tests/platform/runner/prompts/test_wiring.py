@@ -182,7 +182,7 @@ def test_interrupt_times_are_checked() -> None:
     assert deliver.parse_interrupts({}) == {}
     moment = datetime(2026, 11, 21, 12, 0, 2, tzinfo=UTC).timestamp()
     assert deliver.parse_interrupts({"sessions": [{"session_id": sid, "interrupt_at": AT}]}) == {sid: moment}
-    for bad in ("2026-11-21T12:00:02Z", 5, "x"):
+    for bad in ("2026-11-21T12:00:02Z", 5, "x", "2026-13-45T99:99:99.000Z"):
         with pytest.raises(ResponseInvalid):
             deliver.parse_interrupts({"sessions": [{"session_id": sid, "interrupt_at": bad}]})
     with pytest.raises(ResponseInvalid):
