@@ -162,6 +162,17 @@ def test_a38_target(command: str, target: str | None) -> None:
         ("uv run --with x agent a38 run", True),
         # unbalanced quotes: the plain words
         ("agent a38 run 'x", True),
+        # reserved words and grouping in front of the command, backquotes
+        ("if ! agent a38 run --repository o/n; then echo x; fi", True),
+        ("for i in 1; do agent a38 run; done", True),
+        ("{ agent a38 run; } | tee log", True),
+        ("! agent a38 run", True),
+        ("OUT=`agent a38 run`", True),
+        ("while true; do sleep 1; done", False),
+        # a command substitution inside a double-quoted word still runs
+        ('echo "`agent a38 run`"', True),
+        ('echo "$(agent a38 run --public)"', True),
+        ('echo "$(date)"', False),
         ("A=1 B=2", False),
         ("timeout", False),
         ("uv sync", False),

@@ -51,8 +51,13 @@ _NAME = r"[A-Za-z0-9_.-]{1,100}"
 _PATH_RE = re.compile(rf"(?<![A-Za-z0-9_.-])(?:repos|bundles)/({_NAME})/({_NAME})")
 _REPOSITORY_RE = re.compile(rf"--repository(?:=|\s+)['\"]?({_NAME})/({_NAME})")
 _PUBLIC_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--public(?![A-Za-z0-9_-])")
-_OPERATOR_CHARS = ";&|()<>"
-"""What separates the commands of a shell line (`;`, `&&`, `||`, `|`, `&`, subshells) and redirections."""
+_OPERATOR_CHARS = ";&|()<>`"
+"""What separates the commands of a shell line (`;`, `&&`, `||`, `|`, `&`, subshells, `$(`, backquotes) and
+redirections."""
+_SUBSTITUTION_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+"""A command substitution that stays inside one word (in double quotes the shell still runs it)."""
+_RESERVED = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"})
+"""Reserved words of the shell that stand in front of a command (`if ! agent a38 run; then`, `{ agent a38 run; }`)."""
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
 _WRAPPERS = frozenset({"sudo", "env", "nohup", "time", "nice", "exec", "command", "xargs", "stdbuf", "timeout"})
 """Commands that run the command after their options (`timeout` also after its duration, `uv run` likewise)."""
@@ -92,10 +97,10 @@ def _commands(words: list[str]) -> list[list[str]]:
 
 
 def _unwrapped(words: list[str]) -> list[str]:
-    """The command without the assignments and wrappers in front of it."""
+    """The command without the reserved words, assignments and wrappers in front of it."""
     while words:
         word = words[0]
-        if _ASSIGNMENT_RE.fullmatch(word):
+        if _ASSIGNMENT_RE.fullmatch(word) or word in _RESERVED:
             words = words[1:]
         elif word in _WRAPPERS or (word == "uv" and words[1:2] == ["run"]):
             words = words[2:] if word == "uv" else words[1:]
@@ -165,8 +170,13 @@ def is_a38_run(command: str, depth: int = 0) -> bool:
     reads it (quotes, `;`, `&&`, `||`, `|`, `&`, subshells, redirections, newlines), each command counts with the
     assignments and wrappers in front of it removed (`PYTHONPATH=src timeout 1800 agent a38 run`), and the command line
     of `bash -c`, `su -c` or `eval` counts as well. A quoted argument of any other command is no command
-    (`grep -rn "agent a38 run" docs`)."""
-    return any(_runs_a38(words, depth) for words in _commands(_words(command)))
+    (`grep -rn "agent a38 run" docs`), but a command substitution inside a double-quoted word is
+    (`echo "$(agent a38 run)"`)."""
+    words = _words(command)
+    if any(_runs_a38(found, depth) for found in _commands(words)):
+        return True
+    inner = [part for word in words for found in _SUBSTITUTION_RE.findall(word) for part in found if part]
+    return depth < _DEPTH and any(is_a38_run(part, depth + 1) for part in inner)
 
 
 async def visibility(conn: Any, task_id: str) -> dict[str, bool]:
