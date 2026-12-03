@@ -5,7 +5,6 @@ import {
   type AccountFree,
   ageParts,
   FULLEST,
-  sharedLabel,
   type SubscriptionRow,
   untilParts,
 } from '../../core/subscriptions/subscriptions';
@@ -41,10 +40,10 @@ export function useTexts() {
       : window.startsWith('weekly:')
         ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
         : t(`subscriptions.window.${window}`);
-  // another owner's subscription is named by its ID only (ADR-528: never by its owner)
+  // another owner's subscription is never named by its owner (ADR-528): a sentence, its ID only beside it (`NoName`)
   const rowName = (row: SubscriptionRow): string =>
     row.source === 'shared'
-      ? t('subscriptions.shared.name', { id: sharedLabel(row.key) })
+      ? t('subscriptions.shared.name')
       : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });

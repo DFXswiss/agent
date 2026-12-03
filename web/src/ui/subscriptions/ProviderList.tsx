@@ -40,6 +40,7 @@ import {
   type Totals,
   viewOnly,
 } from '../../core/subscriptions/subscriptions';
+import { NoName } from '../names/names';
 import { TaskLink } from '../pulls/PullRow';
 import { OLD_MS, percent, useTexts, useWhen } from './texts';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
@@ -313,7 +314,11 @@ function Account({
               <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
                 <Triangle open={open} />
                 <span className="min-w-0">
-                  <span className="font-medium">{name}</span>
+                  <span className="font-medium">
+                    {/* another owner's subscription: a sentence, its ID as a small second line to tell them apart
+                        (ADR-073 `NoName`, ADR-528) */}
+                    {row.source === 'shared' ? <NoName t={t} text={name} id={row.key} showId /> : name}
+                  </span>
                   {/* the address once: an unnamed subscription is named by it already */}
                   {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
                 </span>

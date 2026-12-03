@@ -14,7 +14,7 @@
 //   the file's reading when the record has none.
 //   The hub gives only their binding window.
 // - `shared` of the same answer (ADR-528, `sharedRows`): every subscription of another owner the user's sessions may
-//   use (the operator's pool, an organization's share), labelled by its ID (`sharedLabel`), with its reading, the hub's
+//   use (the operator's pool, an organization's share), never named by its owner, with its reading, the hub's
 //   states and the user's own use and tasks on it. They count in "DFX Workspace" like the own ones (the headline,
 //   "usable now"); the page lists them apart ("Used by your tasks, owned by others").
 // - Whether a subscription is usable now and the release of an exhausted one are never computed here: they are the
@@ -333,14 +333,10 @@ function sharedTask(value: unknown): SharedTask | null {
   return { taskId: value.task_id, orgId: value.org_id, sessions, lastUsedAt };
 }
 
-/** The label of another owner's subscription: the last eight characters of its record ID, the random part of the
- *  UUIDv7 – stable, short and naming nobody (`agent-platform subscriptions list` shows `shared-` and the same). */
-export const sharedLabel = (key: string): string => key.slice(-8);
-
 /**
  * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-528): every subscription of another owner the user's
- * sessions may use – the operator's pool, an organization's share. No name, address or owner: they are labelled by
- * their ID (`sharedLabel`); their use is `via` (so they count in "DFX Workspace", never "view only"); the reading
+ * sessions may use – the operator's pool, an organization's share. No name, address or owner: the page names them by a
+ * sentence with their ID beside it (ADR-073); their use is `via` (so they count in "DFX Workspace", never "view only"); the reading
  * (without its device) and the hub's states as for an own record; `shared` the user's use per running window and
  * tasks. An older hub sends none; a malformed item and a repeated ID are left out.
  */

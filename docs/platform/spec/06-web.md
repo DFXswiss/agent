@@ -360,8 +360,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
   fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
   stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
-  (`shared`, ADR-528: the operator's pool, an organization's share), named by the last eight characters of their ID
-  ("Shared subscription 1a2b3c4d", never their owner), counted in the totals of "DFX Workspace" and listed apart below
+  (`shared`, ADR-528: the operator's pool, an organization's share), named by a sentence ("Shared
+  subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
   the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
   window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them, each a
   link to its page; refreshed every minute. Every account names the source of its

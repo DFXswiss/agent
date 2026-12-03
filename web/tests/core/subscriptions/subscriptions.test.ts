@@ -36,7 +36,6 @@ import {
   providerName,
   type QuotaWindow,
   reading,
-  sharedLabel,
   sharedRows,
   type SubscriptionRow,
   untilParts,
@@ -465,7 +464,6 @@ describe('loadSubscriptions', () => {
     });
     expect(categoryOf(row!)).toBe('workspace');
     expect(unread).toMatchObject({ reading: null, usage: null, shared: { windows: [], tasks: [] } });
-    expect(sharedLabel(id(70))).toBe('00000570');
     // the headline counts them with the own ones
     const [workspace] = sections(rows, NOW_SHARED);
     expect(workspace!.rows.map((found) => found.key)).toContain(id(70));

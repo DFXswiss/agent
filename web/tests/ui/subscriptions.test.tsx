@@ -1473,7 +1473,8 @@ describe('the page', () => {
     ).toEqual([id(70), id(71)]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.toggle')).toHaveTextContent('Team');
     const pooled = within(account(id(70)));
-    expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent('Shared subscription 00000570');
+    // a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
+    expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Shared subscriptionID: ${id(70)}`);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
     toggle(account(id(70)), true);
     expect(fact(id(70), 'use')).toBe('pool');

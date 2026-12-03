@@ -41,8 +41,9 @@ The user decided (2026-12-03):
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
    order, not what may be used.
 2. **What is shown: numbers, never the owner.** `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
-   (the label is its last eight characters, the random part of the UUIDv7: `shared-1a2b3c4d` in the tool, "Shared
-   subscription 1a2b3c4d" on the page), `via` (the pool, and only the caller's organizations its use names), its newest
+   (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
+   "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
+   main line of a screen), `via` (the pool, and only the caller's organizations its use names), its newest
    reading **without the measuring device**, the hub's `state` and `fable_state` by the rule of a further subscription
    (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,
@@ -60,8 +61,8 @@ The user decided (2026-12-03):
    (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`); `subscriptions usage` names a subscription of `shared` by the
-   same label and leaves its `owner_id` out, as the page's sub-page "Who used how much" names it by its label (its rows
-   come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
+   same label and leaves its `owner_id` out, as the page's sub-page "Who used how much" names it "Shared subscription"
+   (its rows come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
    by its owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
 
 ## Consequences
