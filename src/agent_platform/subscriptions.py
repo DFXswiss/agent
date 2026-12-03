@@ -21,7 +21,12 @@ measure only). The token is created on the device and never printed here.
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
-  selection skips it meanwhile.
+  selection skips it meanwhile. Apart from them, under `shared` (ADR-528): every subscription of another owner the
+  user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
+  most room first - `label` (`shared-` and the last eight characters of its ID; no owner, no name, no address), `use`
+  (`pool`, the user's organizations it is shared with), the last reading as above without the measuring device,
+  `state`, `mine` (per running window, `five_hour` and `week`, the user's requests, tokens, sessions, `token_share`
+  and `estimated_percent`) and `tasks` (the user's tasks with their sessions on it in the running week).
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to a device that announced the feature `subscriptions` (online
   first; `no_device` with `reason: device_outdated` when only older devices are there); the answer is the
@@ -45,7 +50,8 @@ measure only). The token is created on the device and never printed here.
   /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
   per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
   `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
-  `email` as `list` shows them; another owner's subscription is named by `owner_id` and lists only the caller's row.
+  `email` as `list` shows them; another owner's subscription is named by `owner_id` and its `label` of `list` (ADR-528)
+  and lists only the caller's row.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083).
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
@@ -223,9 +229,33 @@ def _meta(item: object) -> dict[str, Any]:
     return item
 
 
+def _shared_meta(item: object) -> dict[str, Any]:
+    """A row of `shared` (ADR-528; `response_invalid` when malformed)."""
+    if (
+        not isinstance(item, dict)
+        or not isinstance(item.get("id"), str)
+        or not isinstance(item.get("via"), dict)
+        or not (item.get("reading") is None or isinstance(item.get("reading"), dict))
+        or not isinstance(item.get("mine"), dict)
+        or not isinstance(item.get("tasks"), list)
+    ):
+        raise unverified("response_invalid")
+    return item
+
+
+def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """`GET /v1/me/subscriptions`: the own records and `shared`, the subscriptions of other owners the user's sessions
+    may use (ADR-528; none from an older hub); `response_invalid` when malformed."""
+    answer = account.call("GET", "/v1/me/subscriptions")
+    shared = answer.get("shared", [])
+    if not isinstance(shared, list):
+        raise unverified("response_invalid")
+    return [_meta(item) for item in rows_of(answer, "subscriptions")], [_shared_meta(item) for item in shared]
+
+
 def listed(account: Account) -> list[dict[str, Any]]:
-    """`GET /v1/me/subscriptions` (`response_invalid` when malformed)."""
-    return [_meta(item) for item in rows_of(account.call("GET", "/v1/me/subscriptions"), "subscriptions")]
+    """The own records of `GET /v1/me/subscriptions` (`response_invalid` when malformed)."""
+    return listing(account)[0]
 
 
 def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
@@ -347,13 +377,41 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
     return entry
 
 
+def shared_label(record_id: str) -> str:
+    """The label of another owner's subscription (ADR-528): `shared-` and the last eight characters of its record ID,
+    the random part of the UUIDv7 - stable, short and naming nobody (the web shows the same characters)."""
+    return f"shared-{record_id[-8:]}"
+
+
+def _shared_entry(item: dict[str, Any]) -> dict[str, Any]:
+    """A subscription of another owner as `list` shows it (module docstring): no owner, no name, no address."""
+    reading = _reading(item)
+    reading.pop("device_id", None)
+    return {
+        "id": item["id"],
+        "label": shared_label(item["id"]),
+        "use": item["via"],
+        **reading,
+        "state": item.get("state"),
+        "mine": item["mine"],
+        "tasks": item["tasks"],
+    }
+
+
+def _most_room(item: dict[str, Any]) -> tuple[bool, float, str]:
+    return item.get("week_percent") is None, item.get("week_percent") or 0.0, item["id"]
+
+
 def overview(account: Account) -> dict[str, Any]:
-    """`subscriptions list` (module docstring), most room first (unknown last)."""
-    found = listed(account)
+    """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
+    user's sessions may use apart, under `shared`."""
+    found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     entries = [entry for meta in found if (entry := _entry(account, meta, keys)) is not None]
-    entries.sort(key=lambda item: (item.get("week_percent") is None, item.get("week_percent") or 0.0, item["id"]))
-    return {"subscriptions": entries}
+    return {
+        "subscriptions": sorted(entries, key=_most_room),
+        "shared": sorted((_shared_entry(item) for item in shared), key=_most_room),
+    }
 
 
 # --- login on a device ---
@@ -915,7 +973,9 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
     for entry in entries:
         named = names.get(entry["subscription_id"], {})
         people = [{**person, "you": person["user_id"] == account.user_id} for person in entry["people"]]
-        found.append({**entry, "name": named.get("name"), "email": named.get("email"), "people": people})
+        # another owner's subscription carries the label `list` names it by under `shared` (ADR-528)
+        label = {} if entry["own"] else {"label": shared_label(entry["subscription_id"])}
+        found.append({**entry, "name": named.get("name"), "email": named.get("email"), **label, "people": people})
     result: dict[str, Any] = {
         "period": period,
         "subscriptions": found,

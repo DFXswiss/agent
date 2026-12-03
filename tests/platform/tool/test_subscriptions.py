@@ -221,6 +221,66 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
 
 
+def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> Json:
+    span = {"since": "2026-12-03T06:00:00.000Z", "until": "2026-12-03T09:30:00.000Z"}
+    share = 0.5 if tokens else 0.0
+    return {**span, "measured": measured, "requests": 1 if tokens else 0, "tokens": tokens, "sessions": 1 if tokens
+            else 0, "token_share": share, "estimated_percent": estimated}  # fmt: skip
+
+
+def _shared_row(record: str, reading: Json | None, *, pool: bool, mine: int = 0) -> Json:
+    measured = None if reading is None else {"used_percent": 40.0, "resets_at": "2026-12-03T11:00:00.000Z",
+                                             "fetched_at": "2026-12-03T09:00:00.000Z"}  # fmt: skip
+    task = {"task_id": uuid7(), "org_id": ORG, "sessions": [uuid7()], "last_used_at": "2026-12-03T09:25:00.000Z"}
+    return {
+        "id": record,
+        "via": {"pool": pool, "orgs": [] if pool else [ORG]},
+        "reading": reading,
+        "state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
+        "fable_state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
+        "mine": {
+            "five_hour": _window_use(mine, measured, None if measured is None else 20.0 if mine else 0.0),
+            "week": _window_use(mine, None, None),
+        },
+        "tasks": [task] if mine else [],
+    }
+
+
+def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-528: the subscriptions of other owners the user's sessions may use, under `shared`, most room first -
+    labelled by their ID, with their reading (no device), the user's use and tasks; nothing about their owner."""
+    own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    pooled, org_share, unread = uuid7(), uuid7(), uuid7()
+    measured = {key: value for key, value in reading(70.0).items() if key != "device_id"}
+    state_of(hub).shared = [
+        _shared_row(pooled, measured, pool=True, mine=4000),
+        _shared_row(org_share, {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}, pool=False),
+        _shared_row(unread, None, pool=False),
+    ]
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert [item["id"] for item in listed["subscriptions"]] == [own]
+    first, second, third = listed["shared"]
+    assert [first["id"], second["id"], third["id"]] == [org_share, pooled, unread]  # most room first, unknown last
+    assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
+    assert (second["week_percent"], second["state"]["usable"]) == (70.0, True)
+    assert "device_id" not in second
+    assert (second["mine"]["five_hour"]["tokens"], second["mine"]["five_hour"]["estimated_percent"]) == (4000, 20.0)
+    assert len(second["tasks"]) == 1
+    assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])
+    assert not {"owner_id", "name", "email"} & set(second)
+    # only shared ones: no own record is opened
+    del state_of(hub).records[own]
+    assert [item["id"] for item in tool.run("subscriptions", "list")[1]["shared"]] == [org_share, pooled, unread]
+    # an older hub sends none
+    state_of(hub).shared = None
+    assert tool.run("subscriptions", "list")[1]["shared"] == []
+    broken: Json
+    for broken in ({"subscriptions": [], "shared": {}}, {"subscriptions": [], "shared": [{"id": pooled}]}):
+        state_of(hub).raw_list = broken
+        assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
 def test_rename_note_logout_and_remove_seal_the_record_again(tool: Tool, hub: HubFake, account: User) -> None:
     record_id = add(hub, account.id, sealed(hub, account, body(name="Old", note="n")))
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "New")[1]["version"] == 2
@@ -379,6 +439,8 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     assert state_of(hub).usage_queries[-1] == {"period": "five_hour"}
     first, second = found["subscriptions"]
     assert (first["name"], first["email"], second["name"]) == ("Team", "team@example.com", None)
+    # another owner's subscription carries the label of `list` (ADR-528), an own one none
+    assert (second["label"], "label" in first) == (f"shared-{str(foreign['subscription_id'])[-8:]}", False)
     assert [(p["user_id"], p["you"], p["estimated_percent"]) for p in first["people"]] == [
         (account.id, True, 30.0),
         (colleague, False, 10.0),

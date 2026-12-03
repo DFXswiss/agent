@@ -4,7 +4,8 @@
 `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history`
 for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
 ends with the step that holds now) and computes, as the web does, per step, category and provider the mean of the one
-figure of the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the
+figure of the subscriptions listed by `subscriptions list`, its `shared` ones included (ADR-528), (`net` of the page:
+per subscription the product of the
 shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week
 of Fable -, 0 % while the hub's state counts it as not usable; one without a measurement and an unreadable one count in
 no total). The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
@@ -281,10 +282,14 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
 def parsed(
     account: Account, answer: dict[str, Any], step: int, since: int
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
-    """The samples of the answer, oldest first: per record (`record_sample`) and per token file (`_files`)."""
+    """The samples of the answer, oldest first: per record (`record_sample`) - the own ones and those of other owners
+    the user's sessions may use (`shared`, ADR-528; none from an older hub) - and per token file (`_files`)."""
+    shared = answer.get("shared", [])
+    if not isinstance(shared, list):
+        raise unverified("response_invalid")
     records = {
         str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
-        for item in answer["subscriptions"]
+        for item in [*answer["subscriptions"], *shared]
         if isinstance(item, dict)
     }
     return records, _files(account, answer, step, since)
@@ -324,7 +329,9 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     if not isinstance(answer.get("subscriptions"), list):
         raise unverified("response_invalid")
     records, files = parsed(account, answer, step, since)
-    entries = overview(account)["subscriptions"] if records or files else []
+    listed = overview(account) if records or files else {"subscriptions": [], "shared": []}
+    # the subscriptions of other owners the user's sessions may use count in `workspace`, as on the page (ADR-528)
+    entries = [*listed["subscriptions"], *listed["shared"]]
     rows = rows_of(entries, records, files)
     lines = []
     for category in CATEGORIES:

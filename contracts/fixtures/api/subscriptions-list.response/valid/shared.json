@@ -1,0 +1,107 @@
+{
+  "subscriptions": [],
+  "shared": [
+    {
+      "id": "01930070-0000-7000-8000-000000000070",
+      "via": {
+        "pool": true,
+        "orgs": ["0193000c-0000-7000-8000-00000000000c"]
+      },
+      "reading": {
+        "fetched_at": "2026-12-03T09:00:00.000Z",
+        "unreadable": false,
+        "windows": [
+          {
+            "window": "five_hour",
+            "used_percent": 35,
+            "resets_at": "2026-12-03T11:00:00.000Z",
+            "severity": null
+          },
+          {
+            "window": "seven_day",
+            "used_percent": 60,
+            "resets_at": "2026-12-06T00:00:00.000Z",
+            "severity": null
+          }
+        ]
+      },
+      "state": {
+        "usable": true,
+        "binding": "seven_day",
+        "release": null
+      },
+      "fable_state": {
+        "usable": true,
+        "binding": "seven_day",
+        "release": null
+      },
+      "mine": {
+        "five_hour": {
+          "since": "2026-12-03T06:00:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": {
+            "used_percent": 35,
+            "resets_at": "2026-12-03T11:00:00.000Z",
+            "fetched_at": "2026-12-03T09:00:00.000Z"
+          },
+          "requests": 12,
+          "tokens": 48000,
+          "sessions": 2,
+          "token_share": 0.25,
+          "estimated_percent": 8.75
+        },
+        "week": {
+          "since": "2026-11-29T00:00:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "01930080-0000-7000-8000-000000000080",
+          "org_id": "0193000c-0000-7000-8000-00000000000c",
+          "sessions": ["01930081-0000-7000-8000-000000000081", "01930082-0000-7000-8000-000000000082"],
+          "last_used_at": "2026-12-03T09:25:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "01930071-0000-7000-8000-000000000071",
+      "via": {
+        "pool": false,
+        "orgs": ["0193000c-0000-7000-8000-00000000000c"]
+      },
+      "reading": null,
+      "state": null,
+      "fable_state": null,
+      "mine": {
+        "five_hour": {
+          "since": "2026-12-03T04:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        },
+        "week": {
+          "since": "2026-11-26T09:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        }
+      },
+      "tasks": []
+    }
+  ]
+}

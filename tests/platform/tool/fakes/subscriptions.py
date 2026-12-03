@@ -3,7 +3,7 @@ section 4.8):
 
 - the primary record of a user is the `claude_subscription` row of `HubFake.credentials`; further records live in
   `records` by ID with their reading (`readings`, by ID; the primary one's under the user's ID);
-- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings;
+- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings, and `shared` as it is (ADR-528);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
@@ -57,6 +57,8 @@ class Subscriptions:
     history: Json | None = None
     """The answer of `GET /v1/me/subscriptions/history` (SUB-HISTORY), sent as it is; None answers no sample."""
     history_queries: list[dict[str, str]] = field(default_factory=list)
+    shared: list[Json] | None = None
+    """`shared` of `GET /v1/me/subscriptions` (ADR-528), sent as it is; None leaves it out (an older hub)."""
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -110,7 +112,10 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if found.raw_list is not None:
             return 200, found.raw_list
         found_rows = rows(cast(str, request.user))
-        return 200, {"subscriptions": [{k: v for k, v in row.items() if k != "record"} for row in found_rows]}
+        answer: Json = {"subscriptions": [{k: v for k, v in row.items() if k != "record"} for row in found_rows]}
+        if found.shared is not None:
+            answer["shared"] = found.shared
+        return 200, answer
 
     def get(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
         row = own(cast(str, request.user), record_id)

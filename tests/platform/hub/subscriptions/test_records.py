@@ -141,7 +141,7 @@ def test_delete_removes_a_further_or_the_primary_record_and_notices_the_devices(
     assert _changed(client) == [writer.id]
     assert writer.browser.delete(f"/v1/subscriptions/{legacy['header']['id']}").status_code == 200
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
-    assert writer.browser.get("/v1/me/subscriptions").json() == {"subscriptions": []}
+    assert writer.browser.get("/v1/me/subscriptions").json() == {"subscriptions": [], "shared": []}
     assert [row[5]["kind"] for row in desk.audit("credential.delete")] == [KIND, KIND]
 
 
