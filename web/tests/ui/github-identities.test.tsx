@@ -41,6 +41,22 @@ async function setup(options: { member?: boolean; private?: boolean } = {}): Pro
   return w;
 }
 
+/** Company record `id` written by an agent a new pairing of the user then replaced, `fine` by its successor (§9.14). */
+async function replacedAuthor(t: CredWorld, hub: IdentityHub, id: string, fine?: string): Promise<void> {
+  const [bot, newer] = [await actor(`company bot ${id}`), await actor(`company bot 2 ${id}`)];
+  const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+    const pub = agent.identity.public();
+    const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+  };
+  t.world.add(bot, newer);
+  await t.world.batch(t.me, [await add(bot, 1)]);
+  await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+  act(() => setLog(t.store, t.org, t.world.log!));
+  company(hub, id, { record: { header: { author: bot.id } } });
+  if (fine !== undefined) company(hub, fine, { record: { header: { author: newer.id } } });
+}
+
 /** Serves the request the flow posts, with responses sealed by the device. */
 function deviceAnswers(t: CredWorld) {
   const state = { id: '', bodies: [] as { body: unknown; final: boolean }[], posted: [] as unknown[] };
@@ -256,18 +272,7 @@ describe('company accounts', () => {
 
   it('says "not verifiable" for an account a revoked agent wrote and keeps its reconnect (ADR-082 §9.14)', async () => {
     const { t, hub } = await setup();
-    const [bot, newer] = [await actor('ui company bot'), await actor('ui company bot 2')];
-    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
-      const pub = agent.identity.public();
-      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
-    };
-    t.world.add(bot, newer);
-    await t.world.batch(t.me, [await add(bot, 1)]);
-    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
-    setLog(t.store, t.org, t.world.log!);
-    company(hub, COMPANY, { record: { header: { author: bot.id } } });
-    company(hub, SECOND, { record: { header: { author: newer.id } } });
+    await replacedAuthor(t, hub, COMPANY, SECOND);
     companyPage(t);
     await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
     const [refused, fine] = screen.getAllByTestId('company-github.item');
@@ -275,7 +280,19 @@ describe('company accounts', () => {
       'Not verifiable (author_not_writer)',
     );
     expect(within(refused!).getByTestId('company-github.reconnect')).toBeVisible();
+    expect(within(refused!).queryByTestId('company-github.make-default')).toBeNull(); // never made the default
     expect(within(fine!).queryByTestId('company-github.unverifiable')).toBeNull();
+    expect(within(fine!).getByTestId('company-github.make-default')).toBeVisible();
+  });
+
+  it('lets an admin clear a default that is not verifiable', async () => {
+    const { t, hub } = await setup();
+    await replacedAuthor(t, hub, COMPANY);
+    hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    await waitFor(() => expect(within(item).getByTestId('company-github.clear-default')).toBeVisible());
+    expect(within(item).getByTestId('company-github.unverifiable')).toBeVisible();
   });
 
   it('connects a company account: the device answers the body, the browser seals it for the devices', async () => {
@@ -564,6 +581,29 @@ describe('workgroup default', () => {
     );
   });
 
+  it('offers no account that is not verifiable and says so for the current default (ADR-082 §9.14)', async () => {
+    const { t, hub } = await setup();
+    await replacedAuthor(t, hub, COMPANY, SECOND);
+    hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
+    t.client.on(`PUT /v1/github-defaults/wg/${t.wg}`, () => {
+      hub.defaults = [];
+      return {};
+    });
+    mount(t, wgRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
+    const select = await screen.findByTestId('wg-settings.github.select');
+    await waitFor(() => expect(select).toHaveValue(COMPANY)); // the current default stays shown
+    expect(screen.getByTestId('wg-settings.github.unverifiable')).toHaveTextContent('Not verifiable');
+    const values = () =>
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.getAttribute('value'));
+    expect(values()).toEqual(['', COMPANY, SECOND]);
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(values()).toEqual(['', SECOND])); // once cleared, it is not offered again
+    expect(screen.queryByTestId('wg-settings.github.unverifiable')).toBeNull();
+  });
+
   it.each([
     [true, 'Company account of'],
     [false, 'No default'],
@@ -661,17 +701,7 @@ describe('the identity of a task', () => {
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
     const { t, hub } = await taskPage({ github_identity: null });
     expect(await screen.findByTestId('task.identity.own')).toBeVisible();
-    const [bot, newer] = [await actor('task company bot'), await actor('task company bot 2')];
-    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
-      const pub = agent.identity.public();
-      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
-    };
-    t.world.add(bot, newer);
-    await t.world.batch(t.me, [await add(bot, 1)]);
-    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
-    act(() => setLog(t.store, t.org, t.world.log!));
-    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    await replacedAuthor(t, hub, COMPANY);
     hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
     fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     expect(await screen.findByTestId('task.identity.unverifiable')).toHaveTextContent(
