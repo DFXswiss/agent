@@ -34,6 +34,7 @@ from agent_hub.clock import Clock, system_clock
 from agent_runner.store.migration_files import (
     FILE_RE,
     FIRST_ID,
+    STEM_RE,
     MigrationFileError,
     check_series,
     read_file,
@@ -123,6 +124,9 @@ def create(
         raise ToolError("the name must be 1 to 64 of a-z, 0-9 and _")
     if not purpose.strip() or "\n" in purpose:
         raise ToolError("the purpose is one non-empty line")
+    for item in requires:
+        if STEM_RE.fullmatch(item) is None:
+            raise ToolError(f"--requires takes one stem <version>_<name>, not {item!r}")
     directory = dirs[series]
     version = next_ids(1, now, dirs)[0]
     stem = stem_of(version, name)
@@ -139,19 +143,22 @@ def create(
 
 
 def _own_files(root: Path, paths: Sequence[Path], base: str, base_files: BaseFiles) -> tuple[str, Path, list[Path]]:
-    """The series, directory and files of `paths`; all in one series and none on the base."""
+    """The series, directory and files of `paths` (resolved); all in one series, each once and none on the base."""
     dirs = series_dirs(root)
-    found = {_series_of(path, dirs) for path in paths}
+    resolved = [path.resolve() for path in paths]
+    if len(set(resolved)) != len(resolved):
+        raise ToolError("a file is named twice")
+    found = {_series_of(path, dirs) for path in resolved}
     if len(found) != 1:
         raise ToolError("the files must belong to one series")
     series, directory = found.pop()
     on_base = base_files(root, base, str(directory.relative_to(root)))
-    for path in paths:
+    for path in resolved:
         if not path.is_file():
             raise ToolError(f"{path.name} does not exist")
         if path.name in on_base:
             raise ToolError(f"{path.name} is on {base}; a migration of the base is never renamed")
-    return series, directory, [Path(path) for path in paths]
+    return series, directory, resolved
 
 
 def rewrite_requirements(text: str, stems: dict[str, str]) -> str:
@@ -231,6 +238,7 @@ def main(
     parser.add_argument("--restamp", type=Path, help="a migration of the branch that needs a new ID")
     parser.add_argument("--base", default=DEFAULT_BASE, help="the base branch (default origin/develop)")
     args = parser.parse_args(argv)
+    root = root.resolve()
     modes = [bool(args.target), args.convert is not None, args.restamp is not None]
     if sum(modes) != 1:
         parser.error("give either <series> <name>, --convert or --restamp")

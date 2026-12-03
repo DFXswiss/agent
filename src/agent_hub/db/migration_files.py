@@ -13,12 +13,13 @@ A file is `<version>_<name>.sql`:
 - `name` is 1 to 64 of `a-z`, `0-9` and `_`.
 
 The header of a file - its leading lines that are comments or empty - may name migrations it builds on, one per line:
-`-- requires: <version>_<name>`. A required migration must be in the same series and have a smaller version.
+`-- requires: <version>_<name>`. A required migration must be in the same series and have a smaller version; a header
+line that starts like a requirement but is not exactly one stem is refused.
 
 `load` refuses a file that breaks one of these rules with `MigrationFileError`, whose `rule` and `name` name the rule
 and the file (never its content): `name` (not `<version>_<name>.sql`), `encoding` (not UTF-8), `duplicate` (a version
-twice), `gap` (the numbers are not 1, 2, ... without a gap) or `requires` (a required migration is missing, in another
-series or not older).
+twice), `gap` (the numbers are not 1, 2, ... without a gap) or `requires` (a malformed requirement line, or a required
+migration that is missing, in another series or not older).
 """
 
 from __future__ import annotations
@@ -35,7 +36,9 @@ FIRST_ID: int = 10_000_000_000_000
 """The smallest ID (the first number of 14 digits); every number is below it."""
 
 FILE_RE = re.compile(r"(?P<version>[0-9]{4}|[1-9][0-9]{13})_(?P<name>[a-z0-9_]{1,64})\.sql")
+STEM_RE = re.compile(r"(?:[0-9]{4}|[1-9][0-9]{13})_[a-z0-9_]{1,64}")
 REQUIRES_RE = re.compile(r"--[ \t]*requires:[ \t]*(?P<stem>\S+)[ \t]*")
+REQUIRES_START_RE = re.compile(r"--[ \t]*requires[ \t]*:", re.IGNORECASE)
 
 RULE_NAME = "name"
 RULE_ENCODING = "encoding"
@@ -101,7 +104,11 @@ def stem_of(version: int, name: str) -> str:
 
 
 def requirements(text: str) -> tuple[str, ...]:
-    """The stems a migration requires: `-- requires: <stem>` lines of its header, in their order."""
+    """The stems a migration requires: `-- requires: <stem>` lines of its header, in their order.
+
+    A header line that starts like a requirement (`-- requires:`, any case) but is not exactly one stem raises
+    ValueError: a declared dependency never disappears unnoticed.
+    """
     found: list[str] = []
     for raw in text.splitlines():
         line = raw.strip()
@@ -109,14 +116,18 @@ def requirements(text: str) -> tuple[str, ...]:
             continue
         if not line.startswith("--"):
             break
+        if REQUIRES_START_RE.match(line) is None:
+            continue
         match = REQUIRES_RE.fullmatch(line)
-        if match is not None:
-            found.append(match["stem"])
+        if match is None or STEM_RE.fullmatch(match["stem"]) is None:
+            raise ValueError("malformed requirement")
+        found.append(match["stem"])
     return tuple(found)
 
 
 def read_file(file_name: str, raw: bytes) -> MigrationFile:
-    """One file from its name and bytes; MigrationFileError for a bad name or text that is not UTF-8."""
+    """One file from its name and bytes; MigrationFileError for a bad name, text that is not UTF-8 or a malformed
+    requirement line."""
     match = FILE_RE.fullmatch(file_name)
     if match is None or int(match["version"]) == 0:
         raise MigrationFileError(RULE_NAME, file_name)
@@ -124,12 +135,16 @@ def read_file(file_name: str, raw: bytes) -> MigrationFile:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise MigrationFileError(RULE_ENCODING, file_name) from None
+    try:
+        required = requirements(text)
+    except ValueError:
+        raise MigrationFileError(RULE_REQUIRES, file_name) from None
     return MigrationFile(
         version=int(match["version"]),
         name=match["name"],
         text=text,
         checksum=hashlib.sha256(raw).hexdigest(),
-        requires=requirements(text),
+        requires=required,
     )
 
 

@@ -128,13 +128,33 @@ def test_requirements_are_read_from_the_header_only(mf: ModuleType) -> None:
         "\n-- 20261203101530_x: what it does\n"
         "--requires: 0001_a\n"
         "  -- requires:   0002_b  \n"
-        "-- requires:\n"
+        "-- requires the column of 0001_a (prose, not a requirement)\n"
         "-- a comment\n\n"
         "SELECT 1;\n"
         "-- requires: 0003_c\n"
+        "-- requires: not a stem\n"
     )
     assert mf.requirements(text) == ("0001_a", "0002_b")
     assert mf.requirements("") == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "-- requires:",
+        "-- requires: 0001_a, 0002_b",
+        "-- requires: 0001_a 0002_b",
+        "-- Requires: 0001_a",
+        "-- REQUIRES : 0001_a",
+        "-- requires: 1_a",
+        "-- requires: 0001_A",
+    ],
+)
+def test_a_malformed_requirement_is_refused(mf: ModuleType, tmp_path: Path, line: str) -> None:
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": f"{line}\nSELECT 2;"})
+    assert _refused(mf, directory) == (mf.RULE_REQUIRES, f"{ID}_x.sql")
+    with pytest.raises(ValueError, match="malformed requirement"):
+        mf.requirements(line)
 
 
 def test_read_file_and_check_series(mf: ModuleType) -> None:

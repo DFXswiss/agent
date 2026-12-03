@@ -116,7 +116,8 @@ parent.
 
 ### 2. The tool to create a migration
 
-`scripts/new_migration.py <series> <name> [--requires <stem>...]` (series from `.agent/migrations.json`):
+`scripts/new_migration.py <series> <name> --purpose "<one line>" [--requires <stem>...]` (series from
+`.agent/migrations.json`):
 
 - writes `<dir>/<id>_<name>.sql` with a header `-- <id>_<name>: <one line purpose>` and, if given, one line
   `-- requires: <stem>` per requirement;

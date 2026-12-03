@@ -95,6 +95,14 @@ def test_ids_are_unique_across_series_and_follow_the_newest(repo: Path) -> None:
         (["hub", "x", "--purpose", " "], "the purpose is one non-empty line"),
         (["hub", "x", "--purpose", "a\nb"], "the purpose is one non-empty line"),
         (["hub", "x", "--purpose", "p", "--requires", "0009_missing"], "the series would break the rule requires"),
+        (
+            ["hub", "x", "--purpose", "p", "--requires", "0001_base extra"],
+            "--requires takes one stem <version>_<name>, not '0001_base extra'",
+        ),
+        (
+            ["hub", "x", "--purpose", "p", "--requires", "0001_base\nDROP TABLE x;"],
+            "--requires takes one stem <version>_<name>, not '0001_base\\nDROP TABLE x;'",
+        ),
     ],
 )
 def test_create_refuses(repo: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str) -> None:
@@ -122,6 +130,17 @@ def test_convert_keeps_the_bytes_and_the_order(repo: Path, capsys: pytest.Captur
     )
 
 
+def test_convert_takes_paths_relative_to_the_working_directory(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "runner" / "m" / "0002_a.sql").write_text("SELECT 2;\n", encoding="utf-8")
+    (repo / "runner" / "m" / "0003_b.sql").write_text("SELECT 3;\n", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert _run(repo, ["--convert", "runner/m/0002_a.sql", "runner/m/0003_b.sql"]) == 0
+    assert _names(repo, "runner/m") == ["0001_base.sql", f"{ID}_a.sql", f"{ID + 1}_b.sql"]
+    assert capsys.readouterr().out.splitlines()[0] == f"runner/m/0002_a.sql -> runner/m/{ID}_a.sql"
+
+
 @pytest.mark.parametrize(
     ("files", "message"),
     [
@@ -131,6 +150,7 @@ def test_convert_keeps_the_bytes_and_the_order(repo: Path, capsys: pytest.Captur
         (["elsewhere/0002_x.sql"], "0002_x.sql is not in the directory of a declared series"),
         ([f"runner/m/{ID}_done.sql"], f"{ID}_done.sql already has an ID"),
         (["runner/m/0002_x.sql"], "the series would break the rule gap: 0003_y"),
+        (["runner/m/0002_x.sql", "runner/m/../m/0002_x.sql"], "a file is named twice"),
     ],
 )
 def test_convert_refuses(repo: Path, capsys: pytest.CaptureFixture[str], files: list[str], message: str) -> None:
@@ -161,7 +181,7 @@ def test_restamp_moves_the_migration_and_the_later_ones_of_the_branch(
         f"{ID + 3}_mine.sql",
         f"{ID + 4}_builds_on_mine.sql",
     ]
-    # the requirement between the moved files follows the move; the file that is not moved keeps its bytes
+    # the requirement between the moved files follows the move; a moved file without a requirement keeps its bytes
     assert (runner / f"{ID + 4}_builds_on_mine.sql").read_text(encoding="utf-8") == (
         f"-- requires: {ID + 3}_mine\nSELECT 4;\n"
     )
