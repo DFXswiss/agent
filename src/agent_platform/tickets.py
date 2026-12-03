@@ -359,7 +359,7 @@ def custom_changes(
         if topic is None:
             raise _invalid("topic_missing")
         defined = customfields.definitions(account, org, topic).get(topic, [])
-        assigned = customfields.assignment(defined, ticket.fields)
+        assigned = customfields.assignment(defined, ticket.fields, current.values)
     values = customfields.applied(current.values, assigned)
     if len(values) > customfields.VALUES_MAX:  # refused before the task's other fields are written
         raise _invalid("values_too_many")

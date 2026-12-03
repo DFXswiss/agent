@@ -17,6 +17,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
+import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { readableWorkgroups } from '../../../core/tasks/overview';
@@ -41,6 +42,7 @@ import {
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
@@ -122,11 +124,14 @@ function ActiveFilters({
   const value = (filter: ColumnFilter): string => {
     switch (filter.kind) {
       case 'text':
-        return `“${filter.text.trim()}”`;
+        return t('ticketing.filters.text', { text: stripped(filter.text) });
       case 'options':
         return t('ticketing.table.chosen', { count: filter.values.length });
-      case 'range':
-        return t('ticketing.filters.range', { min: filter.min.trim() || '…', max: filter.max.trim() || '…' });
+      case 'range': {
+        // an open side of a range is named by the catalog (no text of the screen's own)
+        const side = (text: string) => stripped(text) || t('ticketing.filters.open');
+        return t('ticketing.filters.range', { min: side(filter.min), max: side(filter.max) });
+      }
       default:
         return t(filter.value === 'empty' ? 'ticketing.value.empty' : `ticketing.bool.${filter.value}`);
     }
@@ -356,13 +361,12 @@ export function OverviewScreen() {
     setLabels([]);
     setTable({ ...table, filters: [], notUnique: false });
   };
-  // the table's filter of the workgroup column is the view's `workgroups` (within the chosen ones, when some are)
+  // the view's `workgroups`: the table's filter of the workgroup column when it chooses some (its choices are the listed
+  // workgroups, within the chosen ones), else the chosen workgroups – never an empty list for a filter that is set
   const wgFilter = table.filters.find((item) => item.column === 'workgroup' && item.kind === 'options');
   const titleFilter = table.filters.find((item) => item.column === 'title');
   const viewWgs =
-    wgFilter?.kind === 'options'
-      ? wgFilter.values.filter((wg) => picked.length === 0 || picked.some((item) => item.wg === wg))
-      : picked.map((item) => item.wg);
+    wgFilter?.kind === 'options' && wgFilter.values.length > 0 ? wgFilter.values : picked.map((item) => item.wg);
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
   // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
@@ -399,13 +403,13 @@ export function OverviewScreen() {
   };
   const allLabels = [...labelsBy.values()].flat();
   const labelOptions = allLabels.filter((item) => !item.archived);
-  // the table shows the filters of status, urgency, person, topic and labels in the header of their shown column: the
-  // same filter is not offered twice above it
+  // the table shows the filters of status, urgency, person, topic, labels and the workgroup in the header of their
+  // shown column: the same filter is not offered twice above it
   const inHeader: ReadonlySet<string> =
     mode === 'table'
       ? new Set(
           table.columns.flatMap((column) =>
-            HUB_COLUMNS.has(column) || column === 'labels'
+            HUB_COLUMNS.has(column) || column === 'labels' || column === 'workgroup'
               ? [column]
               : column === 'github_org'
                 ? ['githubOrg']
@@ -530,30 +534,32 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        <div className={FIELD}>
-          <label htmlFor={wgId} className="text-sm">
-            {t('tasks.filter.wg')}
-          </label>
-          <select
-            id={wgId}
-            className={SELECT}
-            value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
-            onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
-            data-testid="tasks.filter.wg"
-          >
-            <option value="">{t('tasks.filter.wg.all')}</option>
-            {picked.length > 1 && (
-              <option value={SEVERAL} disabled>
-                {t('ticketing.table.chosen', { count: picked.length })}
-              </option>
-            )}
-            {places.map((item) => (
-              <option key={item.wg} value={item.wg}>
-                {several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {!inHeader.has('workgroup') && (
+          <div className={FIELD}>
+            <label htmlFor={wgId} className="text-sm">
+              {t('tasks.filter.wg')}
+            </label>
+            <select
+              id={wgId}
+              className={SELECT}
+              value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
+              onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
+              data-testid="tasks.filter.wg"
+            >
+              <option value="">{t('tasks.filter.wg.all')}</option>
+              {picked.length > 1 && (
+                <option value={SEVERAL} disabled>
+                  {t('ticketing.table.chosen', { count: picked.length })}
+                </option>
+              )}
+              {places.map((item) => (
+                <option key={item.wg} value={item.wg}>
+                  {several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -692,22 +698,15 @@ export function ViewSwitch({
   readonly onChange: (mode: ViewMode) => void;
 }) {
   const { t } = useI18n();
+  // the one switch of the app between views (`ToggleGroup`, as the start page's "By situation | By person")
   return (
-    <div className="flex" role="group" aria-label={t('ticketing.mode.label')} data-testid="tasks.mode">
-      {VIEW_MODES.map((mode) => (
-        <button
-          key={mode}
-          type="button"
-          className={`min-h-11 border border-gray-300 px-4 text-sm first:rounded-l last:rounded-r ${
-            value === mode ? 'bg-blue-700 text-white' : 'bg-white'
-          }`}
-          aria-pressed={value === mode}
-          onClick={() => onChange(mode)}
-          data-testid={`tasks.mode.${mode}`}
-        >
-          {t(`ticketing.mode.${mode}`)}
-        </button>
-      ))}
-    </div>
+    <ToggleGroup
+      value={value}
+      values={VIEW_MODES}
+      label={t('ticketing.mode.label')}
+      text={(mode) => t(`ticketing.mode.${mode}`)}
+      onChange={onChange}
+      testId="tasks.mode"
+    />
   );
 }

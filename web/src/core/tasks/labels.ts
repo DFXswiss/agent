@@ -6,8 +6,8 @@ import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
-import { codePoints, folded } from './fields';
-import { changeOrgEvent, newestByRef, writeOrgEvent } from './org-events';
+import { byCodePoints, codePoints, folded, stripped } from './fields';
+import { changeOrgEvent, newestByRef, readKindToStart, refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { TOPIC_PAGES } from './tickets';
@@ -39,34 +39,37 @@ export const labelComplete = (body: unknown): boolean =>
   isRecord(body) &&
   Object.keys(body).every((key) => BODY_KEYS.has(key)) &&
   typeof body.name === 'string' &&
-  labelName(body.name) === body.name &&
+  body.name.length >= 1 &&
+  codePoints(body.name) <= LABEL_NAME_MAX &&
+  !/[\r\n]/.test(body.name) &&
   (body.color === undefined || isColor(body.color)) &&
   (body.archived === undefined || typeof body.archived === 'boolean');
 
-/** Code points of `a` before those of `b` (the agent tool's order of texts, no locale). */
-const byCodePoints = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-const labelsOf = memoize((newest: ReadonlyMap<string, EventEntry>): readonly Label[] =>
-  [...newest]
-    .flatMap(([id, entry]): Label[] => {
-      const body = entry.body;
+/**
+ * The labels of the newest complete `label.profile` of each ref (`labelComplete`; the agent tool's `newest_labels`: a
+ * newest version that does not fit is not shown in part – the one before it names the label, and a change is refused).
+ */
+const labelsOf = memoize((byRef: ReadonlyMap<string, readonly EventEntry[]>): readonly Label[] =>
+  [...byRef]
+    .flatMap(([id, entries]): Label[] => {
+      const body = entries.findLast((entry) => labelComplete(entry.body))?.body;
       if (!isRecord(body) || typeof body.name !== 'string') return [];
       return [
         { id, name: body.name, color: isColor(body.color) ? body.color : null, archived: body.archived === true },
       ];
     })
-    // by name in the one rule of case (`folded`), then by ID – the agent tool's `label list`
+    // by name in the one rule of case (`folded`), then by ID, both by code points – the agent tool's `label list`
     .sort((a, b) => byCodePoints(folded(a.name), folded(b.name)) || byCodePoints(a.id, b.id)),
 );
 
 const NO_LABELS: readonly Label[] = [];
 
-/** The labels of `org` by name, archived ones included (the newest verified `label.profile` of each `ref`). */
+/** The labels of `org` by name, archived ones included (the newest complete `label.profile` of each `ref`). */
 export const selectLabels =
   (org: string) =>
   (state: StoreState): readonly Label[] => {
     const scope = state.events[org];
-    return scope === undefined ? NO_LABELS : labelsOf(newestByRef(scope, LABEL_KIND));
+    return scope === undefined ? NO_LABELS : labelsOf(refEntries(scope, LABEL_KIND));
   };
 
 /** Pulls the labels of `org` once per sign-in (newest pages first). */
@@ -76,7 +79,7 @@ export function loadLabels(context: TasksContext, org: string): Promise<number> 
 
 /** The trimmed label name, or null when it is empty, longer than 50 characters or not one line. */
 export function labelName(input: string): string | null {
-  const name = input.trim();
+  const name = stripped(input);
   return name.length >= 1 && codePoints(name) <= LABEL_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
@@ -91,8 +94,10 @@ export interface LabelInput {
  * Creates a label (a new ID) or changes `id` – over its newest event read from the hub first (`changeOrgEvent`);
  * returns the label ID. Any member of the org. A change takes only what the user changed from `base` (the label as the
  * form started from it) over the newest version: a name, color or archive mark someone else saved meanwhile stays. A
- * name another label of the organization has already (any case, archived ones included, as the agent tool checks) is
- * `duplicate`; a newest version that does not fit the contract (`labelComplete`) is `label_locked`.
+ * new name another label of the organization has already (any case, archived ones included, as the agent tool checks;
+ * every `label.profile` of the organization read from the hub first, never the bounded pull) is `duplicate` – a label
+ * that keeps its name is never refused for it, so after two writers chose one name each label can still be recolored
+ * or renamed; a newest version that does not fit the contract (`labelComplete`) is `label_locked`.
  */
 export async function writeLabel(
   context: TasksContext,
@@ -102,6 +107,9 @@ export async function writeLabel(
 ): Promise<string> {
   const name = labelName(input.name);
   if (name === null || (input.color !== null && !isColor(input.color))) throw new SendError('request_invalid');
+  // a new name is checked against every label of the organization (a new label always has one)
+  const renamed = change === undefined || folded(name) !== folded(change.base.name);
+  if (renamed) await readKindToStart(context, org, LABEL_KIND);
   const body = (state: StoreState) => {
     const scope = state.events[org];
     const stored = change && scope !== undefined ? newestByRef(scope, LABEL_KIND).get(change.id) : undefined;
@@ -113,8 +121,10 @@ export async function writeLabel(
       newest !== undefined && value === change!.base[key] ? newest[key] : value;
     const written = { name: pick('name', name), color: pick('color', input.color) };
     const wanted = folded(written.name);
+    // only a name that changes is checked (`renamed`; one equal to the newest name in any case is no change)
+    const changes = renamed && (newest === undefined || folded(newest.name) !== wanted);
     const taken = selectLabels(org)(state).some((label) => label.id !== change?.id && folded(label.name) === wanted);
-    if (taken) throw new SendError('duplicate');
+    if (changes && taken) throw new SendError('duplicate');
     return {
       name: written.name,
       ...(written.color !== null && { color: written.color }),

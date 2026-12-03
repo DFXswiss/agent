@@ -266,10 +266,13 @@ function FieldLine({
           </form>
         </dd>
       )}
+      {/* a group of a <dl> holds only <dt> and <dd>: the refusal is a description of the field as well */}
       {code !== null && (
-        <p className="text-sm text-red-800" role="alert" data-testid="task.custom.error" data-code={code}>
-          {valueError(t, (failed) => error(failed).title, code)}
-        </p>
+        <dd>
+          <p className="text-sm text-red-800" role="alert" data-testid="task.custom.error" data-code={code}>
+            {valueError(t, (failed) => error(failed).title, code)}
+          </p>
+        </dd>
       )}
     </div>
   );

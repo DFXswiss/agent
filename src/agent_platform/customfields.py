@@ -25,6 +25,7 @@ typed parsing from the command line (`task edit|capture --field`) and their view
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -96,6 +97,12 @@ def folded(text: str) -> str:
     `lower()` - the rule of the web client (`trim()` and `toLowerCase()`), so `STRASSE` and `straße` stay different in
     both (ADR-455 section 2)."""
     return text.strip().lower()
+
+
+def searched(text: str) -> str:
+    """The form a text search compares in (ADR-455 section 2, the web's `searchText`, `sessions.search_text`): NFKC,
+    lower case, trimmed - so a ligature finds its letters and full-width letters find their plain ones."""
+    return unicodedata.normalize("NFKC", text).lower().strip()
 
 
 def _body(opened: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -396,6 +403,12 @@ def changed_field(field: Mapping[str, Any], change: FieldChange) -> dict[str, An
     """The definition with `change` applied (module docstring; checked by the caller)."""
     if change.empty():
         raise invalid("nothing_to_change")
+    # a bound or the uniqueness of a field of another type is refused, also when it would clear one (never an
+    # unchanged event posted)
+    if (change.min is not None or change.max is not None) and field.get("type") != "integer":
+        raise invalid("field_range_invalid")
+    if change.unique is not None and field.get("type") != "text":
+        raise invalid("unique_invalid")
     found = {key: value for key, value in field.items() if key != "options"}
     options = [dict(option) for option in field.get("options", [])]
     if change.name is not None:
@@ -612,32 +625,33 @@ def yes_no(text: str) -> bool | None:
     return True if word in YES else False if word in NO else None
 
 
-def _choice(field: Mapping[str, Any], ref: str) -> str:
+def _choice(field: Mapping[str, Any], ref: str, held: object = None) -> str:
+    """The option ID of `ref`; an archived option only when the task holds it already (`held`, its current value):
+    it stays a choice, as in the web's editor, but is never chosen anew."""
     option = find_option(field, ref)
-    if option.get("archived"):
+    kept = option["id"] == held or (isinstance(held, list) and option["id"] in held)
+    if option.get("archived") and not kept:
         raise invalid("option_archived")
     return str(option["id"])
 
 
+INTEGER_TEXT = re.compile(r"[+-]?[0-9]+(?:\.0+)?")
+"""The one form of an integer typed or imported, in both clients (the web's `inputValue`): ASCII digits with an optional
+sign, also `5.0` as a spreadsheet writes it - never `1_000`, `1e3` or digits of another script."""
+
+
 def integer_of(text: str) -> int:
-    """An integer of a text (`5`, also `5.0` as a spreadsheet writes it); `value_invalid` otherwise."""
+    """An integer of a text (`INTEGER_TEXT`); `value_invalid` otherwise."""
     word = text.strip()
-    try:
-        return int(word)
-    except ValueError:
-        pass
-    try:
-        number = float(word)
-    except ValueError:
-        raise invalid("value_invalid") from None
-    if not number.is_integer():
+    if INTEGER_TEXT.fullmatch(word) is None:
         raise invalid("value_invalid")
-    return int(number)
+    return int(word.partition(".")[0])
 
 
-def parse_value(field: Mapping[str, Any], text: str) -> object | None:
+def parse_value(field: Mapping[str, Any], text: str, held: object = None) -> object | None:
     """The value of `text` for the field (module docstring); None clears it (also an archived field: only a new value is
-    refused there; `;` alone clears a multiple choice)."""
+    refused there; `;` alone clears a multiple choice); `held` is the task's current value (an archived option it holds
+    may stay)."""
     parts = [part for part in text.split(MULTI_SEPARATOR) if part.strip()]
     if not text.strip() or (field["type"] == "multi" and not parts):
         return None
@@ -648,9 +662,9 @@ def parse_value(field: Mapping[str, Any], text: str) -> object | None:
     if kind == "integer":
         value = integer_of(text)
     elif kind == "single":
-        value = _choice(field, text)
+        value = _choice(field, text, held)
     elif kind == "multi":
-        value = list(dict.fromkeys(_choice(field, part) for part in parts))
+        value = list(dict.fromkeys(_choice(field, part, held) for part in parts))
     elif kind == "date":
         value = text.strip()
     elif kind == "bool":
@@ -683,13 +697,15 @@ def assignments(given: Iterable[str]) -> list[tuple[str, str]]:
     return found
 
 
-def assignment(fields: Sequence[Mapping[str, Any]], given: Iterable[str]) -> dict[str, Any]:
+def assignment(
+    fields: Sequence[Mapping[str, Any]], given: Iterable[str], held: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """Field ID -> the new value of each `--field` assignment on the topic's fields (None clears; of one field named
-    twice the last one counts)."""
+    twice the last one counts); `held` the task's current values (an archived option it holds stays a choice)."""
     found: dict[str, Any] = {}
     for name, text in assignments(given):
         field = find_field(fields, name)
-        found[field["id"]] = parse_value(field, text)
+        found[field["id"]] = parse_value(field, text, (held or {}).get(field["id"]))
     return found
 
 
@@ -811,7 +827,7 @@ def matches_rule(rule: Mapping[str, Any], value: object) -> bool:
         held = {item for item in (value if isinstance(value, list) else [value]) if isinstance(item, str)}
         checks.append(bool(held & set(rule["options"])))
     if "text" in rule:
-        checks.append(isinstance(value, str) and folded(rule["text"]) in folded(value))
+        checks.append(isinstance(value, str) and searched(rule["text"]) in searched(value))
     if "is" in rule:
         checks.append(isinstance(value, str) and folded(rule["is"]) == folded(value))
     if "absent" in rule:

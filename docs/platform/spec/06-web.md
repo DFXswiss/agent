@@ -750,17 +750,20 @@ workgroups to check are unknown (no usable log of the organization) the capture 
 uniqueness").
 
 **Labels, table view and saved views ([ADR-455](../adr/455-jira-like-tickets.md) §3, §5, §6).** A filter "Label" (the
-organization's labels, sealed `label.profile`; the shared searchable picker, `LabelFilter`: every label not archived and
-every chosen one – an archived one as "… (archived)", so it can be cleared –, the button reads "All" or "N chosen",
-and a task matches when it carries every chosen label) filters the opened `task.fields` of the loaded rows with the
-bounded search above; "Manage labels" creates, renames, colors and archives them. A view switch "List | Table" (`tasks.mode`;
-the list is the default and unchanged) shows the table (`TableView`, a component of its own that another mode of the
+organization's labels, sealed `label.profile`; `LabelFilter`, the label picker of the task page – `LabelPicker`, the
+shared searchable picker – in a popup: every label not archived and every chosen one – an archived one as "…
+(archived)", so it can be cleared –, "Every label of the organization is archived" when none is left to offer, the
+button reads "All" or "N chosen", and a task matches when it carries every chosen label) filters the opened
+`task.fields` of the loaded rows with the bounded search above; "Manage labels" creates, renames, colors and archives
+them. A view switch "List | Table" (`tasks.mode`; the list is the default and unchanged; the same segmented control,
+`ToggleGroup`, as Home's "By situation | By person") shows the table (`TableView`, a component of its own that another mode of the
 switch – a board – can sit beside):
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
   loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
   them is rendered at a time (`RowWindow.tsx`: "Rows 1–200 of 650", "Previous 200" and "Next N" move it by a whole
-  window; never more than 200 rows); columns are chosen and ordered by the user
+  window; never more than 200 rows; a window moved back because the rows became fewer stays there when they become
+  more again, it never jumps forward); columns are chosen and ordered by the user
   ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
   empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
@@ -776,13 +779,17 @@ switch – a board – can sit beside):
   column is shown, the same control above the table (the ticket filters, "Label") is left out – a filter is never
   offered twice. The list shows them all.
 - Sort by every column (a click on the header: ascending, descending, none). Activity, creation and urgency descending
-  are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086).
+  are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086);
+  while grouped the same button reads "Load all to count the groups", also in a hub order. Texts sort as the agent tool
+  sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
   the dashboard's GitHub filters; the title column a text filter of its own (a view's `title`) next to the dashboard's
   search above (a view's `search`, always shown) – both apply; text fields a text, labels, choice fields and the
   workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
-  fields yes, no or empty – in the browser over the opened values with the bounded search.
+  fields yes, no or empty – in the browser over the opened values with the bounded search. A range compares only a
+  value of its bounds' type (a number with integer bounds, a day with day bounds); a text filter compares in the one
+  rule of the agent tool (NFKC, lower case, stripped: `searchText`).
 - Inline edit where the user may write the task: status, urgency, person, topic (`PUT /v1/tasks/{task}/fields`), title
   and repository (a new `task.meta` with the full set, over the task's own newest sealed fields), labels and custom
   fields (a new `task.fields` written over the task's own newest one); both are read first with `task=` (newest first,
@@ -830,7 +837,8 @@ someone else). A view of another member is never changed: an event of another au
 agent of the owner writes for the owner). The views are the shared searchable picker (`views.option`, "No saved view" first; at
 most 20 at a time, a search narrows them, ADR-086). Whenever a view is applied, one line above the picker names it
 ("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
-its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on. The
+its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on; a form
+opened for one view ("Rename", "Save as …") closes when another view or none is applied. The
 applied view stands in the address (`?view=<id>`): going back, forward or reloading applies it again once the views
 are read – the view the address names is read by its ref to the start (`&ref=<id>`), also beyond the bounded pull of
 the views; an address that names no view read applies nothing ("No saved view" is pressed). "No saved view" and "Save
@@ -1091,9 +1099,13 @@ topic of a newer hub; an older task shows them as "not recorded"),
 status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the
 status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
 organisation and repository, every custom value (named by the topic's definitions) and the labels. Each entry names
-who (a person from the member directory – for an agent account the person behind it, marked "by agent" –, an agent
-session, a device, the platform) and when; an event the browser holds no key for shows as "locked", never as empty,
-and the next readable event of its kind names "locked" as the old value of what it holds. The hub's own status changes
+who (a person from the member directory – for an agent account the person behind it, marked "by agent" –, for an agent
+session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An
+agent", a device, the platform) and when; entries of the same moment keep the order of their sources, the initial
+values of a creation first. An event the browser holds no key for, or whose body does not fit the contract whole,
+shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it
+holds. A live change of the task reads the audit again without throwing away the reading that runs: each one answers,
+and the newest started one wins. The hub's own status changes
 (a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change. A link names the other task by its number; the other task
 of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and
 one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".

@@ -188,6 +188,7 @@ def session_control(account: Account, session: str, action: str) -> dict[str, An
 
 
 def search_text(text: str) -> str:
+    """The form a title search compares in (ADR-455 section 2; `customfields.searched` for a custom text, the same)."""
     return unicodedata.normalize("NFKC", text).lower().strip()
 
 

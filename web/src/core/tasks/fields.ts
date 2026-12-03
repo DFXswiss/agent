@@ -29,7 +29,7 @@
 // - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded);
 //   rows still unknown after the bounded pages are read one by one (`task=`); `knownTaskFields` is what they know: a
 //   task without any `task.fields` is known as empty once its workgroup's list or its own was read to the start.
-import { uuid7 } from '../encoding/ids';
+import { isUuid7, uuid7 } from '../encoding/ids';
 import { NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -40,7 +40,16 @@ import { taskList } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
-import { changeOrgEvent, newestByRef, postEvent, readEvents, readRefs } from './org-events';
+import {
+  changeOrgEvent,
+  newestByRef,
+  postEvent,
+  readEvents,
+  readRefs,
+  refEntries,
+  refLocked,
+  settled,
+} from './org-events';
 import { readableWorkgroups } from './overview';
 import { type PagedList, pagesKey } from './paged-list';
 import { setPage } from '../store/slices/pages';
@@ -100,15 +109,29 @@ export const codePoints = (text: string): number => [...text].length;
 const oneLine = (text: string, max: number): boolean =>
   text.length >= 1 && codePoints(text) <= max && !/[\r\n]/.test(text);
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** Whether every key of `value` is one of `keys` (the contract's `additionalProperties: false`). */
+const onlyKeys = (value: Readonly<Record<string, unknown>>, keys: ReadonlySet<string>): boolean =>
+  Object.keys(value).every((key) => keys.has(key));
+
+/** The keys of `ticket_field_option`, and of a field definition by its type (`ticket_field_*`). */
+const OPTION_KEYS: ReadonlySet<string> = new Set(['id', 'label', 'archived']);
+const FIELD_KEYS: Readonly<Record<FieldType, ReadonlySet<string>>> = {
+  integer: new Set(['id', 'name', 'type', 'min', 'max', 'archived']),
+  single: new Set(['id', 'name', 'type', 'options', 'archived']),
+  multi: new Set(['id', 'name', 'type', 'options', 'archived']),
+  text: new Set(['id', 'name', 'type', 'unique', 'archived']),
+  date: new Set(['id', 'name', 'type', 'archived']),
+  bool: new Set(['id', 'name', 'type', 'archived']),
+};
 
 function parseOption(value: unknown): FieldOption | null {
-  if (!isRecord(value) || !isText(value.id) || !isText(value.label) || !optionalFlag(value.archived)) return null;
+  if (!isRecord(value) || !isUuid7(value.id) || !isText(value.label) || !optionalFlag(value.archived)) return null;
   return { id: value.id, label: value.label, ...(value.archived === true && { archived: true }) };
 }
 
 /** A field definition of a body, or null when malformed (left out by the reader). */
 export function parseField(value: unknown): FieldDef | null {
-  if (!isRecord(value) || !isText(value.id) || !isText(value.name) || !isType(value.type)) return null;
+  if (!isRecord(value) || !isUuid7(value.id) || !isText(value.name) || !isType(value.type)) return null;
   if (!optionalInt(value.min) || !optionalInt(value.max) || !optionalFlag(value.unique)) return null;
   if (!optionalFlag(value.archived)) return null;
   const choice = value.type === 'single' || value.type === 'multi';
@@ -131,35 +154,54 @@ export function parseDefs(body: unknown): readonly FieldDef[] {
   return body.fields.map(parseField).filter((field) => field !== null);
 }
 
+/** Whether an option fits `ticket_field_option` whole, as the agent tool reads it (`_checked_option`). */
+const optionComplete = (value: unknown): boolean =>
+  isRecord(value) &&
+  onlyKeys(value, OPTION_KEYS) &&
+  parseOption(value) !== null &&
+  oneLine(value.label as string, OPTION_LABEL_MAX);
+
 /**
- * Whether `parseField` keeps all of a field definition, as the agent tool reads it (`body_topic_fields`): a known type,
- * every option readable, a range only on an integer field, `unique` only on a text field, options only on a choice
- * field.
+ * Whether a field definition fits the contract whole, as the agent tool reads it (`checked_field` without `strict`):
+ * a UUIDv7, a name of 1–60 characters on one line, a known type with only the keys of that type, a range of safe
+ * integers only on an integer field, `unique` only on a text field, 1–100 complete options only on a choice field,
+ * the flags booleans.
  */
 function fieldComplete(value: unknown): boolean {
   const field = parseField(value);
   if (field === null || !isRecord(value)) return false;
-  if (field.type !== 'integer' && (value.min !== undefined || value.max !== undefined)) return false;
-  if (field.type !== 'text' && value.unique === true) return false;
-  if (field.options === undefined) return value.options === undefined;
-  return field.options.length === (value.options as unknown[]).length;
+  if (!onlyKeys(value, FIELD_KEYS[field.type]) || !oneLine(field.name, FIELD_NAME_MAX)) return false;
+  if (field.options === undefined) return true;
+  const options = value.options as unknown[];
+  return options.length <= OPTIONS_MAX && options.every(optionComplete);
 }
 
 /**
- * Whether a `topic.fields` body is read completely: `parseDefs` leaves no field or option out (`fieldComplete`). A
- * writer never builds on newest definitions that are not: it would write them without what it could not read – a
- * field of a type a newer client added, say (`writeFieldDefs`). What it reads but would not write (a name too long)
- * is refused by `checkDefs`, never dropped.
+ * Whether a `topic.fields` body is read completely, as the agent tool reads it (`stored_definitions`): only the key
+ * `fields`, at most 50 of them, each complete (`fieldComplete`). The readers take the newest complete version of a
+ * topic, as the tool does; a writer never builds on newest definitions that are not complete (`definitions_locked`): it
+ * would write them without what it could not read – a key or a type a newer client added, say (`writeFieldDefs`).
  */
 export const defsComplete = (body: unknown): boolean =>
-  isRecord(body) && Array.isArray(body.fields) && body.fields.every(fieldComplete);
+  isRecord(body) &&
+  onlyKeys(body, DEFS_KEYS) &&
+  Array.isArray(body.fields) &&
+  body.fields.length <= FIELDS_MAX &&
+  body.fields.every(fieldComplete);
 
+const DEFS_KEYS: ReadonlySet<string> = new Set(['fields']);
 const defsOfEntry = memoize((entry: EventEntry): readonly FieldDef[] => parseDefs(entry.body));
 const NO_DEFS: readonly FieldDef[] = [];
 
+/** Topic ID → the definitions of its newest complete `topic.fields` (the agent tool's `newest_definitions`). */
 const defsByTopic = memoize(
-  (newest: ReadonlyMap<string, EventEntry>): ReadonlyMap<string, readonly FieldDef[]> =>
-    new Map([...newest].map(([topic, entry]) => [topic, defsOfEntry(entry)])),
+  (byRef: ReadonlyMap<string, readonly EventEntry[]>): ReadonlyMap<string, readonly FieldDef[]> =>
+    new Map(
+      [...byRef].flatMap(([topic, entries]): [string, readonly FieldDef[]][] => {
+        const complete = entries.findLast((entry) => defsComplete(entry.body));
+        return complete === undefined ? [] : [[topic, defsOfEntry(complete)]];
+      }),
+    ),
 );
 const NO_TOPICS: ReadonlyMap<string, readonly FieldDef[]> = new Map();
 
@@ -168,7 +210,7 @@ export const selectDefsByTopic =
   (org: string) =>
   (state: StoreState): ReadonlyMap<string, readonly FieldDef[]> => {
     const scope = state.events[org];
-    return scope === undefined ? NO_TOPICS : defsByTopic(newestByRef(scope, TOPIC_FIELDS_KIND));
+    return scope === undefined ? NO_TOPICS : defsByTopic(refEntries(scope, TOPIC_FIELDS_KIND));
   };
 
 /** The field definitions of `topic` in `org` (empty while none is read). */
@@ -187,8 +229,8 @@ function invalid(): never {
 }
 
 function checkOption(option: FieldOption): FieldOption {
-  const label = option.label.trim();
-  if (option.id === '' || !oneLine(label, OPTION_LABEL_MAX)) invalid();
+  const label = stripped(option.label);
+  if (!isUuid7(option.id) || !oneLine(label, OPTION_LABEL_MAX)) invalid();
   return { id: option.id, label, ...(option.archived === true && { archived: true }) };
 }
 
@@ -198,9 +240,9 @@ export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
   const names = new Set<string>();
   const ids = new Set<string>();
   return defs.map((def) => {
-    const name = def.name.trim();
+    const name = stripped(def.name);
     const key = folded(name);
-    if (def.id === '' || ids.has(def.id) || !oneLine(name, FIELD_NAME_MAX) || names.has(key)) invalid();
+    if (!isUuid7(def.id) || ids.has(def.id) || !oneLine(name, FIELD_NAME_MAX) || names.has(key)) invalid();
     if (!isType(def.type)) invalid();
     names.add(key);
     ids.add(def.id);
@@ -322,34 +364,45 @@ export const newOption = (now: number, label: string): FieldOption => ({ id: uui
 
 // --- values ---
 
+/**
+ * A value of the contract's forms (the agent tool's `stored_value`): a safe integer, a text of 1–1000 characters on one
+ * line (an option ID, a text or a date), at most 100 option IDs (UUIDv7), or a boolean.
+ */
 const isValue = (value: unknown): value is FieldValue =>
   Number.isSafeInteger(value) ||
-  typeof value === 'string' ||
+  (typeof value === 'string' && oneLine(value, TEXT_MAX)) ||
   typeof value === 'boolean' ||
-  (Array.isArray(value) && value.every(isText));
+  (Array.isArray(value) && value.length <= OPTIONS_MAX && value.every(isUuid7));
 
-/** The set of a `task.fields` body (malformed values and labels left out). */
+/** The set of a `task.fields` body (values of keys that are no field ID, malformed values and labels left out). */
 export function parseSet(body: unknown): TaskFieldSet {
   if (!isRecord(body)) return EMPTY_SET;
-  const values = isRecord(body.values) ? Object.entries(body.values).filter(([, value]) => isValue(value)) : [];
-  const labels = Array.isArray(body.labels) ? body.labels.filter(isText) : [];
+  const values = isRecord(body.values)
+    ? Object.entries(body.values).filter(([key, value]) => isUuid7(key) && isValue(value))
+    : [];
+  const labels = Array.isArray(body.labels) ? body.labels.filter(isUuid7) : [];
   // without a prototype: a key of another client (`constructor`, `toString`) reads only when the body holds it
   const record = Object.assign(Object.create(null) as Record<string, FieldValue>, Object.fromEntries(values));
   return { values: record, labels };
 }
 
+const SET_KEYS: ReadonlySet<string> = new Set(['values', 'labels']);
+
 /**
- * Whether a `task.fields` body is read completely: `values` and `labels` both there (`body_task_fields`) and `parseSet`
- * leaves no value and no label out. A newest set that is not is treated like a locked one (shown as locked, never
- * written over: `readTaskFields` refuses with `fields_locked`), as in the agent tool. A held value it reads but would
- * not write (a text of several lines) is refused by `writeTaskFields` (`text_invalid`), never dropped.
+ * Whether a `task.fields` body fits the contract whole, as the agent tool reads it (`stored_values`): exactly `values`
+ * and `labels`, at most 100 values of field IDs (UUIDv7) in the contract's forms (`isValue`), at most 20 label IDs. A
+ * newest set that does not is treated like a locked one (shown as locked, never written over: `readTaskFields` refuses
+ * with `fields_locked`), as in the agent tool – nothing of another or newer client is dropped silently.
  */
 export const setComplete = (body: unknown): boolean =>
   isRecord(body) &&
+  onlyKeys(body, SET_KEYS) &&
   isRecord(body.values) &&
   Array.isArray(body.labels) &&
-  Object.values(body.values).every(isValue) &&
-  body.labels.every(isText);
+  Object.keys(body.values).length <= VALUES_MAX &&
+  Object.entries(body.values).every(([key, value]) => isUuid7(key) && isValue(value)) &&
+  body.labels.length <= LABELS_PER_TASK &&
+  body.labels.every(isUuid7);
 
 /** The newest set of a task whose event the reader holds no key for, or that it cannot read completely. */
 const LOCKED = 'locked';
@@ -400,6 +453,11 @@ export async function readTaskFields(context: TasksContext, task: FieldsTarget):
     const read = await readEvents(context, task.wg_id, query, before, PAGE_MAX);
     await context.ingest(task.org_id, task.wg_id, read.events);
     found = read.events.length > 0;
+    // the newest event read must have verified (or be locked): one that did not leaves the current set unknown, and
+    // nothing is built on an older one or on none (`fields_locked`)
+    if (found && !settled(context.store.getState(), task.wg_id, read.events.at(-1)!.scope_seq)) {
+      throw new SendError('fields_locked');
+    }
     before = found ? null : read.nextBefore;
   }
   // read to the start without any: the task has no set (known as empty, `knownTaskFields`)
@@ -512,11 +570,13 @@ export function inputValue(def: FieldDef, raw: string | readonly string[], previ
     if (!raw.every(kept)) invalid();
     return [...new Set(raw)]; // each option once, as the agent tool's `--field` makes it
   }
-  const text = (raw as string).trim();
+  const text = stripped(raw as string);
   if (text === '') return null;
   if (def.archived === true) invalid();
   let value: FieldValue = text;
-  if (def.type === 'integer') value = /^[+-]?\d+$/.test(text) ? Number(text) : NaN;
+  // the one form of an integer in both clients (the agent tool's `INTEGER_TEXT`): ASCII digits with an optional sign,
+  // also `5.0` as a spreadsheet writes it
+  if (def.type === 'integer') value = /^[+-]?[0-9]+(\.0+)?$/.test(text) ? Number(text) : NaN;
   if (def.type === 'bool') value = text === 'true' ? true : text === 'false' ? false : NaN;
   if (def.type === 'multi' || (def.type === 'single' && !kept(text))) invalid();
   if (!valueFits(def, value)) invalid();
@@ -562,6 +622,11 @@ export async function writeTaskFields(context: TasksContext, task: TaskRow, set:
     throw new SendError('text_invalid');
   }
   if (new Set(set.labels).size !== set.labels.length) invalid();
+  // every ID of the contract is a UUIDv7 (`common.json#/$defs/uuid`): field IDs, option IDs, label IDs
+  const ids = Object.entries(set.values).every(
+    ([key, value]) => isUuid7(key) && (!Array.isArray(value) || value.every(isUuid7)),
+  );
+  if (!ids || !set.labels.every(isUuid7)) invalid();
   const body = { values: set.values, labels: set.labels };
   const event = await sealWg(context, task.org_id, task.wg_id, task.task_id, TASK_FIELDS_KIND, body);
   const answer = await postEvent(context, TASK_FIELDS_KIND, event);
@@ -650,7 +715,29 @@ const EDGE_SPACE = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g');
  * locale-independent `toLowerCase()` – the tool's `lower()` – so `STRASSE` and `straße` stay different in both
  * (ADR-455 section 2).
  */
-export const folded = (text: string): string => text.replace(EDGE_SPACE, '').toLowerCase();
+export const folded = (text: string): string => stripped(text).toLowerCase();
+
+/**
+ * A text trimmed of exactly the white space the agent tool's `strip()` removes (`EDGE_SPACE`): the one trim of every
+ * name, label, option, search and filter text the web writes or compares (ADR-455 section 2), never JavaScript's
+ * `trim()`.
+ */
+export function stripped(text: string): string {
+  return text.replace(EDGE_SPACE, '');
+}
+
+/**
+ * Two texts in the order of their code points (the agent tool's order of `str`; JavaScript's `<` compares UTF-16 code
+ * units, which puts a character beyond U+FFFF before U+E000–U+FFFF): negative, zero or positive.
+ */
+export function byCodePoints(a: string, b: string): number {
+  const [left, right] = [[...a], [...b]];
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const difference = left[index]!.codePointAt(0)! - right[index]!.codePointAt(0)!;
+    if (difference !== 0) return Math.sign(difference);
+  }
+  return Math.sign(left.length - right.length);
+}
 
 /** A text compared for uniqueness (`folded`). */
 export const uniqueText = folded;
@@ -835,9 +922,21 @@ export async function checkUnique(context: TasksContext, query: Parameters<typeo
  */
 export async function checkMove(context: TasksContext, task: TaskRow, topic: string | null): Promise<void> {
   if (topic === null || topic === taskTopic(task)) return;
-  // the target topic's newest definitions read from the hub (`ref=`), never decided on the bounded pull
-  await readRefs(context, task.org_id, TOPIC_FIELDS_KIND, [topic]);
-  const unique = (selectDefsByTopic(task.org_id)(context.store.getState()).get(topic) ?? []).filter(
+  // the target topic's newest definitions read from the hub, never decided on the bounded pull; newest definitions
+  // that cannot be read (locked, not verified, not complete) may hold a unique field: the move cannot be checked
+  try {
+    await readRefs(context, task.org_id, TOPIC_FIELDS_KIND, [topic]);
+  } catch (failure) {
+    if (failure instanceof SendError && failure.code === 'definitions_locked') throw new SendError('unique_unchecked');
+    throw failure;
+  }
+  const state = context.store.getState();
+  const scope = state.events[task.org_id];
+  const newest = scope === undefined ? undefined : newestByRef(scope, TOPIC_FIELDS_KIND).get(topic);
+  if (refLocked(scope, TOPIC_FIELDS_KIND, topic) || (newest !== undefined && !defsComplete(newest.body))) {
+    throw new SendError('unique_unchecked');
+  }
+  const unique = (selectDefsByTopic(task.org_id)(state).get(topic) ?? []).filter(
     (def) => def.type === 'text' && def.unique === true,
   );
   if (unique.length === 0) return;
@@ -859,7 +958,7 @@ export async function checkMove(context: TasksContext, task: TaskRow, topic: str
 export function duplicateTasks(values: Iterable<readonly [string, unknown]>): ReadonlySet<string> {
   const byText = new Map<string, string[]>();
   for (const [task, value] of values) {
-    if (typeof value !== 'string' || value.trim() === '') continue;
+    if (typeof value !== 'string' || stripped(value) === '') continue;
     const text = uniqueText(value);
     byText.set(text, [...(byText.get(text) ?? []), task]);
   }

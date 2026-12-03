@@ -164,7 +164,9 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('All');
     fireEvent.click(screen.getByTestId('tasks.filter.label'));
     const option = () =>
-      screen.getAllByTestId('tasks.filter.label.option').find((node) => node.getAttribute('data-option') === LABEL)!;
+      screen
+        .getAllByTestId('tasks.filter.label.picker.option')
+        .find((node) => node.getAttribute('data-label') === LABEL)!;
     fireEvent.click(option());
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
     expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('1 chosen');
@@ -532,7 +534,11 @@ describe('the dashboard of ADR-455', () => {
     // the view's topic and label filters leave task A
     const shown = () => screen.getAllByTestId('table.row').map((item) => item.dataset.task);
     await waitFor(() => expect(shown()).toEqual([A]));
+    // a form opened for one view closes when another view (or none) is applied: it never acts on the wrong view
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    expect(screen.getByTestId('views.form')).toBeInTheDocument();
     chooseView('');
+    expect(screen.queryByTestId('views.form')).toBeNull();
     expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
     expect(appliedView()).toBe('');
     expect(screen.queryByTestId('views.applied')).toBeNull();
@@ -697,8 +703,8 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
     fireEvent.change(screen.getByTestId('table.filter.created.min'), { target: { value: '2026-11-21' } });
     fireEvent.change(screen.getByTestId('table.filter.activity.max'), { target: { value: '2026-11-30' } });
-    // the workgroup chosen above the table too: the column's filter is kept within it
-    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
+    // the workgroup column's filter is the one control of the workgroups while the column is shown (none above it)
+    expect(screen.queryByTestId('tasks.filter.wg')).toBeNull();
     fireEvent.click(screen.getByTestId('table.filter.workgroup'));
     fireEvent.click(screen.getByTestId('table.filter.workgroup.option'));
     await waitFor(() => expect(screen.getAllByTestId('table.row').map((row) => row.dataset.task)).toEqual([B]));
@@ -722,6 +728,8 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('table.filter.number.min')).toHaveValue(2);
     expect(screen.getByTestId('table.filter.created.min')).toHaveValue('2026-11-21');
     expect(screen.getByTestId('table.filter.activity.max')).toHaveValue('2026-11-30');
+    // the workgroup chosen: shown above the list (the table shows the workgroup column's filter instead)
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
   });
 
@@ -969,7 +977,12 @@ describe('the dashboard of ADR-455', () => {
         {
           fields: [
             { id: FLAG, name: 'Flag', type: 'bool' },
-            { id: SIZE, name: 'Size', type: 'single', options: [{ id: 'o-s', label: 'Small' }] },
+            {
+              id: SIZE,
+              name: 'Size',
+              type: 'single',
+              options: [{ id: '5ad71f3e-b844-7b28-850b-38dbcd6bc028', label: 'Small' }],
+            },
           ],
         },
       ),
@@ -981,7 +994,10 @@ describe('the dashboard of ADR-455', () => {
           name: 'Choices',
           shared: false,
           mode: 'list',
-          filters: { topic: TOPIC, fields: { [FLAG]: { bool: 'no' }, [SIZE]: { options: ['o-s'] } } },
+          filters: {
+            topic: TOPIC,
+            fields: { [FLAG]: { bool: 'no' }, [SIZE]: { options: ['5ad71f3e-b844-7b28-850b-38dbcd6bc028'] } },
+          },
           columns: [],
           sort: { column: 'activity', direction: 'desc' },
         },
@@ -1044,8 +1060,8 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('tasks.filter.label'));
     const offered = () =>
       screen
-        .getAllByTestId('tasks.filter.label.option')
-        .map((node) => [node.dataset.option, node.parentElement!.textContent]);
+        .getAllByTestId('tasks.filter.label.picker.option')
+        .map((node) => [node.dataset.label, node.parentElement!.textContent]);
     expect(offered()).toEqual([[LABEL, 'Backend']]);
     fireEvent.click(screen.getByTestId('tasks.filter.label'));
     chooseView(OWN);
@@ -1057,7 +1073,9 @@ describe('the dashboard of ADR-455', () => {
       [OLD, 'Legacy (archived)'],
     ]);
     // the archived label is cleared like any other, and is then no longer offered
-    fireEvent.click(screen.getAllByTestId('tasks.filter.label.option').find((node) => node.dataset.option === OLD)!);
+    fireEvent.click(
+      screen.getAllByTestId('tasks.filter.label.picker.option').find((node) => node.dataset.label === OLD)!,
+    );
     expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('1 chosen');
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
     expect(offered()).toEqual([[LABEL, 'Backend']]);

@@ -13,7 +13,7 @@
 //   most 200 keys of `view_group_key`: a status or urgency code, a UUIDv7 or `none`).
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { type FieldDef, folded } from './fields';
+import { byCodePoints, type FieldDef, folded } from './fields';
 import { cellValue, fieldOf, sealedColumn, valuesKnown, valuesLocked } from './table';
 import { STATUSES, URGENCIES } from './tickets';
 
@@ -60,6 +60,10 @@ export const LOCKED = 'locked';
  */
 export function groupKeys(state: StoreState, row: TaskRow, by: string): readonly string[] {
   if (sealedColumn(by) && !valuesKnown(state, row)) return [valuesLocked(state, row) ? LOCKED : UNKNOWN];
+  // a status or urgency code this client does not know (a newer hub's) is a group of its own, after the known ones –
+  // never taken for a known code (ADR-455 section 2, the agent tool's rule)
+  const raw: unknown = by === 'status' ? row.status : by === 'urgency' ? row.urgency : undefined;
+  if (typeof raw === 'string' && raw !== '') return [raw];
   // a grouping is a column key (`field:<id>` included)
   const value = cellValue(state, row, by);
   if (Array.isArray(value)) return value.length === 0 ? [NO_VALUE] : [...new Set(value as readonly string[])];
@@ -115,14 +119,13 @@ export function groupRows<T>(
   }
   const codes = CODE_ORDER[by];
   const rank = (key: string) => (key === UNKNOWN ? 3 : key === LOCKED ? 2 : key === NO_VALUE ? 1 : 0);
-  const byPoints = (a: string, b: string) => Number(a > b) - Number(a < b);
   // the agent tool's order: codes in their order (a code it does not know after them), else the name in the one rule
   // of case by code point (no locale); then the key
   const place = (key: string) => (codes!.includes(key) ? codes!.indexOf(key) : codes!.length);
   const compare =
     codes === undefined
-      ? (a: string, b: string) => byPoints(folded(nameOf(a)), folded(nameOf(b))) || byPoints(a, b)
-      : (a: string, b: string) => place(a) - place(b) || byPoints(a, b);
+      ? (a: string, b: string) => byCodePoints(folded(nameOf(a)), folded(nameOf(b))) || byCodePoints(a, b)
+      : (a: string, b: string) => place(a) - place(b) || byCodePoints(a, b);
   return [...found]
     .map(([key, list]) => ({ key, rows: list }))
     .sort((a, b) => rank(a.key) - rank(b.key) || compare(a.key, b.key));

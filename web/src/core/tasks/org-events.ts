@@ -82,6 +82,15 @@ export async function postEvent(context: TasksContext, kind: string, event: unkn
   }
 }
 
+/**
+ * Whether the store holds the event `seq` of `scope` verified or locked: an event that did not verify (or was not kept)
+ * leaves what it says unknown, so a writer refuses to build on what is older.
+ */
+export function settled(state: StoreState, scope: string, seq: number): boolean {
+  const status = state.events[scope]?.entries.get(seq)?.status;
+  return status === 'verified' || status === 'locked';
+}
+
 /** The `ref` of a stored event's header (null without one). */
 function refOf(item: StoredEvent): string | null {
   const event = item.event as unknown;
@@ -105,7 +114,12 @@ export async function readRefs(
   for (let before: number | null = NEWEST; before !== null && wanted.size > 0;) {
     const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
     await context.ingest(org, org, read.events);
-    for (const item of read.events) wanted.delete(refOf(item) ?? '');
+    // newest first: the first event met of a ref is its newest; one that did not verify leaves the ref unknown
+    for (const item of [...read.events].reverse()) {
+      const ref = refOf(item);
+      if (ref === null || !wanted.delete(ref)) continue;
+      if (!settled(context.store.getState(), org, item.scope_seq)) fail(LOCKED_CODE[kind] ?? 'locked');
+    }
     before = read.nextBefore;
   }
 }
@@ -119,6 +133,24 @@ export async function readRefs(
 export async function readRefToStart(context: TasksContext, org: string, kind: string, ref: string): Promise<void> {
   for (let before: number | null = NEWEST; before !== null;) {
     const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
+    await context.ingest(org, org, read.events);
+    // the ref's newest event (the first page's last) must have verified or be locked (`readRefs`)
+    const newest = before === NEWEST ? read.events.at(-1) : undefined;
+    if (newest !== undefined && !settled(context.store.getState(), org, newest.scope_seq)) {
+      fail(LOCKED_CODE[kind] ?? 'locked');
+    }
+    before = read.nextBefore;
+  }
+}
+
+/**
+ * Reads every event of `kind` of the org from the hub into the store, newest first to the start: what must hold for
+ * every thing of a kind (a label name is free in the organization) is never decided on the bounded pull. Failures are
+ * passed on.
+ */
+export async function readKindToStart(context: TasksContext, org: string, kind: string): Promise<void> {
+  for (let before: number | null = NEWEST; before !== null;) {
+    const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
     await context.ingest(org, org, read.events);
     before = read.nextBefore;
   }
@@ -229,18 +261,24 @@ async function sendOrgEvent(
 type ByRef = ReadonlyMap<string, readonly EventEntry[]>;
 const byScope = new WeakMap<ScopeEvents, Map<string, ByRef>>();
 
-/** `ref` → the verified entries of `kind` in `scope` in ascending `scope_seq` (memoized per scope and kind). */
-export function refEntries(scope: ScopeEvents, kind: string): ByRef {
+/**
+ * `ref` → the verified entries of `kind` in `scope` in ascending `scope_seq` (memoized per scope and kind); with
+ * `locked` the locked ones too (the first event of a view names its owner whether this browser opens it or not, as
+ * the agent tool counts it).
+ */
+export function refEntries(scope: ScopeEvents, kind: string, locked = false): ByRef {
   let kinds = byScope.get(scope);
   if (kinds === undefined) {
     kinds = new Map();
     byScope.set(scope, kinds);
   }
-  const known = kinds.get(kind);
+  const key = locked ? `${kind}|locked` : kind;
+  const known = kinds.get(key);
   if (known !== undefined) return known;
   const found = new Map<string, EventEntry[]>();
+  const counted = (entry: EventEntry) => entry.status === 'verified' || (locked && entry.status === 'locked');
   const entries = [...scope.entries.values()]
-    .filter((entry) => entry.status === 'verified' && entry.header!.kind === kind)
+    .filter((entry) => counted(entry) && entry.header!.kind === kind)
     .sort((a, b) => a.scopeSeq - b.scopeSeq);
   for (const entry of entries) {
     const ref = entry.header!.ref as string;
@@ -248,7 +286,7 @@ export function refEntries(scope: ScopeEvents, kind: string): ByRef {
     if (list === undefined) found.set(ref, [entry]);
     else list.push(entry);
   }
-  kinds.set(kind, found);
+  kinds.set(key, found);
   return found;
 }
 

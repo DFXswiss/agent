@@ -99,6 +99,12 @@ describe('writeOrgEvent', () => {
       if (targets.length === 2) return { events: [stored(7, { ref: 5 }), stored(6, { ref: REF })], next_before: 6 };
       return { events: [], next_before: null };
     });
+    // the newest events of both refs verified (the reader of the test context records what it reads; the store holds
+    // what the real reader would make of it)
+    putEvents(t.store, t.org, [
+      entry(t, 9, { kind: 'view.profile', ref: OTHER }, {}),
+      entry(t, 6, { kind: 'view.profile', ref: REF }, {}),
+    ]);
     await readRefs(t.context, t.org, 'view.profile', [REF, OTHER]);
     expect(targets).toEqual([
       eventsTarget(t.org, { kinds: ['view.profile'] }, { before: NEWEST }, PAGE_MAX),
@@ -115,6 +121,27 @@ describe('writeOrgEvent', () => {
     targets.length = 0;
     await readRefs(t.context, t.org, 'view.profile', []);
     expect(targets).toEqual([]);
+  });
+
+  it('refuses to build on a ref whose newest event did not verify', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = (seq: number, ref: string) => ({ scope_seq: seq, received_at: null, event: { header: { ref } } });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) =>
+      target.includes('ref=')
+        ? { events: [stored(4, REF)], next_before: null }
+        : { events: [stored(3, REF)], next_before: null },
+    );
+    // the store holds an older verified version (2) and the newest one did not verify (3, 4: kept as unverifiable)
+    putEvents(t.store, t.org, [
+      entry(t, 2, { kind: 'label.profile', ref: REF }, { name: 'Bug' }),
+      entry(t, 3, { kind: 'label.profile', ref: REF }, null, 'unverifiable'),
+      entry(t, 4, { kind: 'label.profile', ref: REF }, null, 'unverifiable'),
+    ]);
+    expect(await rejects(readRefs(t.context, t.org, 'label.profile', [REF]))).toBe('label_locked');
+    expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('view_locked');
+    expect(await rejects(readRefs(t.context, t.org, 'other.kind', [REF]))).toBe('locked');
+    expect(await rejects(readRefToStart(t.context, t.org, 'other.kind', REF))).toBe('locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('passes a failed read on and sends nothing', async () => {

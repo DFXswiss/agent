@@ -119,7 +119,12 @@ async function world(more = false) {
     event(t, t.wg, { kind: 'task.meta', task: C }, { title: 'Clean up' }),
     event(t, t.wg, { kind: 'task.meta', task: D }, { title: 'Dust off' }),
     event(t, t.wg, { kind: 'task.fields', task: A }, { values: { [PHASE]: ANALYSIS }, labels: [LABEL] }),
-    event(t, t.wg, { kind: 'task.fields', task: B }, { values: { [PHASE]: 'p-gone' }, labels: ['gone'] }),
+    event(
+      t,
+      t.wg,
+      { kind: 'task.fields', task: B },
+      { values: { [PHASE]: '1c4c7665-5c3e-7485-8ad6-a98ac427d3c2' }, labels: ['0190f000-0000-7000-8000-0000000000e9'] },
+    ),
     event(t, t.wg, { kind: 'task.fields', task: C }, { values: {}, labels: [] }),
   ]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({

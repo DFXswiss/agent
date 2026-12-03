@@ -27,6 +27,8 @@ import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/ticketing';
 
@@ -314,6 +316,33 @@ export function FieldLabel({
   );
 }
 
+/** One option of a multiple choice (a row of its `Picker`). */
+interface OptionChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly testId: string;
+  readonly onToggle: (checked: boolean) => void;
+}
+
+function OptionChoiceRow({ item }: RowProps<OptionChoice>) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="h-5 w-5"
+        checked={item.checked}
+        disabled={item.disabled}
+        onChange={(event) => item.onToggle(event.target.checked)}
+        data-testid={`${item.testId}.option`}
+        data-option={item.id}
+      />
+      {item.label}
+    </label>
+  );
+}
+
 /** The input of one field by its type (integer, single, multi, text, date, yes/no); its caption is a `FieldLabel`. */
 export function FieldInput({
   def,
@@ -350,24 +379,25 @@ export function FieldInput({
   ];
   if (def.type === 'multi') {
     const chosen = value as readonly string[];
+    // up to 100 options: the shared searchable picker (at most 20 at a time, ADR-086 section 1)
+    const choices = options.map((option): OptionChoice => ({
+      id: option.id,
+      label: option.label,
+      checked: chosen.includes(option.id),
+      disabled,
+      testId,
+      onToggle: (checked) => onChange(checked ? [...chosen, option.id] : chosen.filter((item) => item !== option.id)),
+    }));
     return (
-      <div className="flex flex-wrap gap-x-4" id={id} role="group" aria-labelledby={`${id}-label`} data-testid={testId}>
-        {options.map((option) => (
-          <label key={option.id} className="flex min-h-11 items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={chosen.includes(option.id)}
-              disabled={disabled}
-              onChange={(event) =>
-                onChange(event.target.checked ? [...chosen, option.id] : chosen.filter((item) => item !== option.id))
-              }
-              data-testid={`${testId}.option`}
-              data-option={option.id}
-            />
-            {option.label}
-          </label>
-        ))}
+      <div className="flex flex-col gap-1" id={id} role="group" aria-labelledby={`${id}-label`} data-testid={testId}>
+        <Picker
+          items={choices}
+          getKey={(item) => item.id}
+          text={(item) => item.label}
+          Row={OptionChoiceRow}
+          testId={`${testId}.picker`}
+          label={t('ticketing.option.search')}
+        />
       </div>
     );
   }

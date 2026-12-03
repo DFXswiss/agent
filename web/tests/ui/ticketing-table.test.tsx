@@ -49,8 +49,8 @@ const FIELDS: FieldDef[] = [
     name: 'Phase',
     type: 'single',
     options: [
-      { id: 'p1', label: 'Analysis' },
-      { id: 'p2', label: 'Old', archived: true },
+      { id: '0190f000-0000-7000-8000-0000000001a1', label: 'Analysis' },
+      { id: '0190f000-0000-7000-8000-0000000001a2', label: 'Old', archived: true },
     ],
   },
   {
@@ -58,8 +58,8 @@ const FIELDS: FieldDef[] = [
     name: 'Tags',
     type: 'multi',
     options: [
-      { id: 't1', label: 'Red' },
-      { id: 't2', label: 'Blue' },
+      { id: '0190f000-0000-7000-8000-0000000001b1', label: 'Red' },
+      { id: '0190f000-0000-7000-8000-0000000001b2', label: 'Blue' },
     ],
   },
   { id: F.due, name: 'Due', type: 'date' },
@@ -140,11 +140,11 @@ async function world(options: { readonly more?: boolean; readonly bare?: boolean
           [F.id]: 'SEC-001',
           [F.severity]: 12,
           [F.active]: true,
-          [F.phase]: 'p2',
-          [F.tags]: ['t1', 't2'],
+          [F.phase]: '0190f000-0000-7000-8000-0000000001a2',
+          [F.tags]: ['0190f000-0000-7000-8000-0000000001b1', '0190f000-0000-7000-8000-0000000001b2'],
           [F.due]: '2026-12-01',
         },
-        labels: [L1, L2, 'gone'],
+        labels: [L1, L2, '0190f000-0000-7000-8000-0000000000e9'],
       },
     ),
     ...(options.bare === true
@@ -481,8 +481,8 @@ describe('the table view', () => {
             [F.id]: 'SEC-002',
             [F.severity]: 3,
             [F.active]: false,
-            [F.phase]: 'p1',
-            [F.tags]: ['t2'],
+            [F.phase]: '0190f000-0000-7000-8000-0000000001a1',
+            [F.tags]: ['0190f000-0000-7000-8000-0000000001b2'],
             [F.due]: '2026-11-01',
           },
           labels: [L2],
@@ -702,18 +702,21 @@ describe('the table view', () => {
     fireEvent.click(filter('labels'));
     const option = (column: string, id: string) =>
       screen.getAllByTestId(`table.filter.${column}.option`).find((item) => item.dataset.option === id)!;
-    fireEvent.click(option('labels', L1));
+    // the label filter is the label picker of the task page (with its search)
+    const labelOption = (id: string) =>
+      screen.getAllByTestId('table.filter.labels.picker.option').find((item) => item.dataset.label === id)!;
+    fireEvent.click(labelOption(L1));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
     expect(filter('labels')).toHaveTextContent('1 chosen');
     expect(seen.labels).toEqual([L1]);
-    fireEvent.click(option('labels', L1));
+    fireEvent.click(labelOption(L1));
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(filter('labels'));
     fireEvent.click(filter(fieldColumn(F.tags)));
-    fireEvent.click(option(fieldColumn(F.tags), 't2'));
+    fireEvent.click(option(fieldColumn(F.tags), '0190f000-0000-7000-8000-0000000001b2'));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
     expect(filter(fieldColumn(F.tags))).toHaveTextContent('1 chosen');
-    fireEvent.click(option(fieldColumn(F.tags), 't2'));
+    fireEvent.click(option(fieldColumn(F.tags), '0190f000-0000-7000-8000-0000000001b2'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(filter(fieldColumn(F.tags))).toHaveTextContent('All');
     fireEvent.click(filter(fieldColumn(F.tags)));
@@ -724,15 +727,17 @@ describe('the table view', () => {
         .getAllByTestId(`table.filter.${fieldColumn(F.phase)}.option`)
         .map((item) => item.parentElement!.textContent),
     ).toEqual(['Analysis', 'Old']);
-    fireEvent.click(option(fieldColumn(F.phase), 'p2'));
+    fireEvent.click(option(fieldColumn(F.phase), '0190f000-0000-7000-8000-0000000001a2'));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
-    expect(seen.config.filters).toEqual([{ column: fieldColumn(F.phase), kind: 'options', values: ['p2'] }]);
+    expect(seen.config.filters).toEqual([
+      { column: fieldColumn(F.phase), kind: 'options', values: ['0190f000-0000-7000-8000-0000000001a2'] },
+    ]);
     // any of the chosen options; one no task holds matches none
-    fireEvent.click(option(fieldColumn(F.phase), 'p1'));
+    fireEvent.click(option(fieldColumn(F.phase), '0190f000-0000-7000-8000-0000000001a1'));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
-    fireEvent.click(option(fieldColumn(F.phase), 'p2'));
+    fireEvent.click(option(fieldColumn(F.phase), '0190f000-0000-7000-8000-0000000001a2'));
     await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
-    fireEvent.click(option(fieldColumn(F.phase), 'p1'));
+    fireEvent.click(option(fieldColumn(F.phase), '0190f000-0000-7000-8000-0000000001a1'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(filter(fieldColumn(F.phase)));
     // the workgroup: one or more of the listed workgroups
@@ -1055,13 +1060,30 @@ describe('inline edit', () => {
     const seen = mount(t, { labels: new Map([[t.org, many]]) });
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.filter.labels'));
-    expect(screen.getAllByTestId('table.filter.labels.option')).toHaveLength(20);
-    expect(screen.getByTestId('table.filter.labels.picker.more')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('table.filter.labels.picker.search'), { target: { value: 'label 24' } });
-    const [only] = screen.getAllByTestId('table.filter.labels.option');
-    expect(screen.getAllByTestId('table.filter.labels.option')).toHaveLength(1);
+    expect(screen.getAllByTestId('table.filter.labels.picker.option')).toHaveLength(20);
+    expect(screen.getByTestId('table.filter.labels.picker.picker.more')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('table.filter.labels.picker.picker.search'), { target: { value: 'label 24' } });
+    const [only] = screen.getAllByTestId('table.filter.labels.picker.option');
+    expect(screen.getAllByTestId('table.filter.labels.picker.option')).toHaveLength(1);
     fireEvent.click(only!);
     expect(seen.labels).toEqual([many[24]!.id]);
+  });
+
+  it('offers the options of a choice field filter 20 at a time, narrowed by a search', async () => {
+    const { t } = await world();
+    const options = Array.from({ length: 25 }, (_, index) => ({
+      id: `0190f000-0000-7000-8000-0000000007${String(index).padStart(2, '0')}`,
+      label: `Tag ${String(index).padStart(2, '0')}`,
+    }));
+    mount(t, { fields: FIELDS.map((def) => (def.id === F.tags ? { ...def, options } : def)) });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const column = fieldColumn(F.tags);
+    fireEvent.click(screen.getByTestId(`table.filter.${column}`));
+    expect(screen.getAllByTestId(`table.filter.${column}.option`)).toHaveLength(20);
+    fireEvent.change(screen.getByTestId(`table.filter.${column}.picker.search`), { target: { value: 'tag 24' } });
+    expect(
+      screen.getAllByTestId(`table.filter.${column}.option`).map((node) => node.getAttribute('data-option')),
+    ).toEqual([options[24]!.id]);
   });
 
   it('edits a task without any task.fields once its workgroup was read to the start, and an empty field', async () => {
@@ -1104,7 +1126,9 @@ describe('inline edit', () => {
     await save('labels', () => undefined);
     const phase = fieldColumn(F.phase);
     await save(phase, () =>
-      fireEvent.change(within(cell(B, phase)).getByTestId('table.edit.input'), { target: { value: 'p1' } }),
+      fireEvent.change(within(cell(B, phase)).getByTestId('table.edit.input'), {
+        target: { value: '0190f000-0000-7000-8000-0000000001a1' },
+      }),
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
@@ -1334,6 +1358,15 @@ describe('paging', () => {
     fireEvent.click(screen.getByTestId('table.load-all'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(rows().map((row) => row.dataset.task)).toEqual([B, A]);
+  });
+
+  it('loads every page to count the groups while grouped, also in a hub order', async () => {
+    const { t } = await world({ more: true });
+    mount(t, { group: { by: 'status', collapsed: [], name: (key) => key, onToggle: () => undefined } });
+    await waitFor(() => expect(screen.getByTestId('table.load-all')).toHaveTextContent('Load all to count the groups'));
+    fireEvent.click(screen.getByTestId('table.load-all'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target).toContain('before=c1');
   });
 
   it('says when a list failed and loads it again', async () => {

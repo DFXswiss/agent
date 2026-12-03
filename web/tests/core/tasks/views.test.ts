@@ -24,6 +24,7 @@ import {
   DEFAULT_SORT,
   deleteView,
   filtersBody,
+  loadView,
   loadViews,
   NO_VIEW_FILTERS,
   parseFilters,
@@ -76,8 +77,8 @@ const BODY: ViewBody = {
   name: 'My open tickets',
   shared: false,
   mode: 'table',
-  filters: { ...NO_VIEW_FILTERS, status: 'todo', labels: ['l1'], mine: true },
-  columns: ['number', 'title', 'field:f1'],
+  filters: { ...NO_VIEW_FILTERS, status: 'todo', labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'], mine: true },
+  columns: ['number', 'title', 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d'],
   sort: { column: 'created', direction: 'asc' },
   widths: { title: 300 },
   titles: {},
@@ -90,7 +91,7 @@ const WRITTEN = {
   name: BODY.name,
   shared: BODY.shared,
   mode: BODY.mode,
-  filters: { labels: ['l1'], status: 'todo', mine: true },
+  filters: { labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'], status: 'todo', mine: true },
   columns: BODY.columns,
   sort: BODY.sort,
   widths: BODY.widths,
@@ -119,8 +120,9 @@ describe('reading the filters', () => {
     ).toEqual(NO_VIEW_FILTERS);
     expect(
       parseFilters({
-        orgs: ['o1', 2],
-        workgroups: ['w1'],
+        orgs: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945', 2],
+        // an ID that is no UUIDv7 narrows nothing (every ID of the contract is one)
+        workgroups: ['w1', V5],
         state: 'open',
         overview: 'no_agent',
         status: 'todo',
@@ -129,15 +131,15 @@ describe('reading the filters', () => {
         topic: 'none',
         github_org: 'acme',
         github_repo: 'acme/web',
-        labels: ['l1', 'l2'],
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
         mine: true,
         search: 'invoice',
         title: 'keys',
         not_unique: true,
       }),
     ).toEqual({
-      orgs: ['o1'],
-      workgroups: ['w1'],
+      orgs: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
+      workgroups: [V5],
       state: 'open',
       overview: 'no_agent',
       status: 'todo',
@@ -146,7 +148,7 @@ describe('reading the filters', () => {
       topic: 'none',
       github_org: 'acme',
       github_repo: 'acme/web',
-      labels: ['l1', 'l2'],
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
       fields: [],
       ranges: [],
       mine: true,
@@ -155,6 +157,8 @@ describe('reading the filters', () => {
       notUnique: true,
     });
     expect(parseFilters({ title: 5, not_unique: 'yes' })).toEqual(NO_VIEW_FILTERS);
+    // a person or a topic is an ID (a UUIDv7) or `none`
+    expect(parseFilters({ assignee: 'ada', topic: 'all' })).toEqual(NO_VIEW_FILTERS);
   });
 
   it('reads the ranges of the number, creation and last activity; malformed bounds are left out', () => {
@@ -178,31 +182,33 @@ describe('reading the filters', () => {
   it('reads each custom field filter as a column filter and drops one with nothing usable', () => {
     const fields = parseFilters({
       fields: {
-        f1: { text: 'Ref' },
-        f2: { options: ['o1', 2] },
-        f3: { bool: 'yes' },
-        f4: { bool: 'no' },
-        f5: { bool: 'empty' },
-        f6: { min: 1, max: 5 },
-        f7: { min: -3 },
-        f8: { from: '2026-01-01', to: '2026-02-01' },
-        f9: { to: '2026-03-01' },
-        f10: { min: 1.5, max: null },
-        f11: { bool: 'maybe' },
-        f12: 'x',
-        f13: {},
+        '3f524cdc-07a1-71d7-8c62-20bdb049fe8d': { text: 'Ref' },
+        'e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa': { options: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945', 2] },
+        '625e0f64-9de2-7780-80fc-3bcf4c118ef7': { bool: 'yes' },
+        '608cdb52-4384-7f5e-8e06-edc2830d6b13': { bool: 'no' },
+        'b6e12885-27a6-7032-8c0f-29c9da2c5992': { bool: 'empty' },
+        '3efda6ee-78c3-71ba-8b69-95b1122ec13f': { min: 1, max: 5 },
+        '9327ca99-aaea-72b8-8f02-5e61e53b64fc': { min: -3 },
+        '0c079a15-3e26-7951-8fcd-a0fa1284a68b': { from: '2026-01-01', to: '2026-02-01' },
+        '07de662a-1e93-700c-82b8-b66853909081': { to: '2026-03-01' },
+        // nothing usable: bounds of no form, an unknown answer, no rule, an empty rule, a key that is no field ID
+        '0190f000-0000-7000-8000-000000000f10': { min: 1.5, max: null },
+        '0190f000-0000-7000-8000-000000000f11': { bool: 'maybe' },
+        '0190f000-0000-7000-8000-000000000f12': 'x',
+        '0190f000-0000-7000-8000-000000000f13': {},
+        f14: { min: 1 },
       },
     }).fields;
     expect(fields).toEqual([
-      text('f1', 'Ref'),
-      options('f2', 'o1'),
-      bool('f3', 'yes'),
-      bool('f4', 'no'),
-      bool('f5', 'empty'),
-      range('f6', '1', '5'),
-      range('f7', '-3', ''),
-      range('f8', '2026-01-01', '2026-02-01'),
-      range('f9', '', '2026-03-01'),
+      text('3f524cdc-07a1-71d7-8c62-20bdb049fe8d', 'Ref'),
+      options('e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa', '2352da72-80f1-7dec-8c3a-cf1ba84eb945'),
+      bool('625e0f64-9de2-7780-80fc-3bcf4c118ef7', 'yes'),
+      bool('608cdb52-4384-7f5e-8e06-edc2830d6b13', 'no'),
+      bool('b6e12885-27a6-7032-8c0f-29c9da2c5992', 'empty'),
+      range('3efda6ee-78c3-71ba-8b69-95b1122ec13f', '1', '5'),
+      range('9327ca99-aaea-72b8-8f02-5e61e53b64fc', '-3', ''),
+      range('0c079a15-3e26-7951-8fcd-a0fa1284a68b', '2026-01-01', '2026-02-01'),
+      range('07de662a-1e93-700c-82b8-b66853909081', '', '2026-03-01'),
     ]);
   });
 });
@@ -211,7 +217,7 @@ describe('writing the filters', () => {
   it('writes only the set and well-formed filters', () => {
     expect(filtersBody(NO_VIEW_FILTERS)).toEqual({});
     const all: ViewFilters = {
-      orgs: ['o1'],
+      orgs: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
       workgroups: ['w1'],
       state: 'open',
       overview: 'waiting',
@@ -221,8 +227,8 @@ describe('writing the filters', () => {
       topic: 'none',
       github_org: 'acme',
       github_repo: 'acme/web',
-      labels: ['l1'],
-      fields: [text('f1', ' Ref ')],
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      fields: [text('3f524cdc-07a1-71d7-8c62-20bdb049fe8d', ' Ref ')],
       ranges: [
         { column: 'number', kind: 'range', min: ' 2 ', max: '' },
         { column: 'created', kind: 'range', min: '2026-01-01', max: '2026-01-31' },
@@ -237,7 +243,7 @@ describe('writing the filters', () => {
       number: { min: 2 },
       created: { from: '2026-01-01', to: '2026-01-31' },
       activity: { to: '2026-02-01' },
-      orgs: ['o1'],
+      orgs: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
       workgroups: ['w1'],
       state: 'open',
       overview: 'waiting',
@@ -247,8 +253,8 @@ describe('writing the filters', () => {
       topic: 'none',
       github_org: 'acme',
       github_repo: 'acme/web',
-      labels: ['l1'],
-      fields: { f1: { text: 'Ref' } },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      fields: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: { text: 'Ref' } },
       mine: true,
       search: 'invoice',
       title: 'keys',
@@ -289,7 +295,7 @@ describe('writing the filters', () => {
     expect(
       fields(
         text('a', ' Ref '),
-        options('b', 'o1'),
+        options('b', '2352da72-80f1-7dec-8c3a-cf1ba84eb945'),
         bool('c', 'empty'),
         range('d', ' 1 ', '+5'),
         range('e', '', '-2'),
@@ -299,7 +305,7 @@ describe('writing the filters', () => {
       ),
     ).toEqual({
       a: { text: 'Ref' },
-      b: { options: ['o1'] },
+      b: { options: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'] },
       c: { bool: 'empty' },
       d: { min: 1, max: 5 },
       e: { max: -2 },
@@ -342,14 +348,14 @@ describe('the view body', () => {
       shared: true,
       mode: 'kanban',
       columns: ['title', 'nope', 7, 'field:', 'assignee'],
-      widths: { title: 200, nope: 100, number: 1.5, 'field:f1': 90 },
+      widths: { title: 200, nope: 100, number: 1.5, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d': 90 },
       deleted: false,
     })!;
     expect(messy).toMatchObject({
       shared: true,
       mode: 'list',
       columns: ['title', 'assignee'],
-      widths: { title: 200, 'field:f1': 90 },
+      widths: { title: 200, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d': 90 },
     });
     const sorts = [
       ['x', null],
@@ -374,7 +380,14 @@ describe('the view body', () => {
     expect(
       parseView({
         ...WRITTEN,
-        titles: { title: ' Name ', assignee: 'Zuständig', nope: 'X', status: '', number: 'a\nb', 'field:f1': 5 },
+        titles: {
+          title: ' Name ',
+          assignee: 'Zuständig',
+          nope: 'X',
+          status: '',
+          number: 'a\nb',
+          'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d': 5,
+        },
       })!.titles,
     ).toEqual({ title: 'Name', assignee: 'Zuständig' });
     expect(parseView({ ...WRITTEN, titles: 'x' })!.titles).toEqual({});
@@ -489,6 +502,16 @@ describe('loading, saving and deleting', () => {
     expect(calls[0]!.target).toContain('kinds=view.profile');
   });
 
+  it('reads every version of one view by its ref (loadView)', async () => {
+    const t = await taskWorld();
+    const ID = '0190f000-0000-7000-8000-0000000000d1';
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    await loadView(t.context, t.org, ID);
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`).map((call) => call.target)).toEqual([
+      eventsTarget(t.org, { kinds: ['view.profile'], ref: ID }, { before: NEWEST }, PAGE_MAX),
+    ]);
+  });
+
   it('saves exactly the fields of the view with the contract filters and an order, and deletes it', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
@@ -584,7 +607,7 @@ describe('loading, saving and deleting', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
   });
 
-  it('reads every event of the view to the start before deciding its owner, and keeps keys it does not know', async () => {
+  it('reads every event of the view to the start before deciding its owner, and locks a body beyond the contract', async () => {
     const t = await taskWorld({ member: true });
     const me = t.me.id;
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 60 }] }));
@@ -599,7 +622,7 @@ describe('loading, saving and deleting', () => {
     t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
       targets.push(target);
       if (targets.length === 1) return { events: [], next_before: 5 };
-      putEvents(t.store, t.org, [entry(t, 2, V1, me, { ...WRITTEN, name: 'Mine', future: { kept: true } })]);
+      putEvents(t.store, t.org, [entry(t, 2, V1, me, { ...WRITTEN, name: 'Mine' })]);
       return { events: [], next_before: null };
     });
     await patchView(t.context, t.org, V1, { name: ' Renamed ' });
@@ -608,16 +631,46 @@ describe('loading, saving and deleting', () => {
       eventsTarget(t.org, { kinds: ['view.profile'], ref: V1 }, { before: NEWEST }, PAGE_MAX),
       eventsTarget(t.org, { kinds: ['view.profile'], ref: V1 }, { before: 5 }, PAGE_MAX),
     ]);
-    // the stored body with only the name changed: an unknown key stays, the other member's event counts for nothing
-    expect(await sent(0)).toEqual({ ...WRITTEN, name: 'Renamed', future: { kept: true } });
+    // the stored body with only the name changed; the other member's event counts for nothing
+    expect(await sent(0)).toEqual({ ...WRITTEN, name: 'Renamed' });
     await patchView(t.context, t.org, V1, { shared: true });
-    expect(await sent(1)).toEqual({ ...WRITTEN, name: 'Mine', shared: true, future: { kept: true } });
-    // a whole new version keeps the unknown key as well; an order that is no column becomes the default order
+    expect(await sent(1)).toEqual({ ...WRITTEN, name: 'Mine', shared: true });
+    // a whole new version: an order that is no column becomes the default order
     await changeView(t.context, t.org, V1, (view) => ({ ...view, sort: { column: 'tokens', direction: 'desc' } }));
-    expect(await sent(2)).toEqual({ ...WRITTEN, name: 'Mine', sort: DEFAULT_SORT, future: { kept: true } });
+    expect(await sent(2)).toEqual({ ...WRITTEN, name: 'Mine', sort: DEFAULT_SORT });
     await deleteView(t.context, t.org, { ...BODY, id: V1, author: me });
-    expect(await sent(3)).toEqual({ ...WRITTEN, name: 'Mine', future: { kept: true }, deleted: true });
+    expect(await sent(3)).toEqual({ ...WRITTEN, name: 'Mine', deleted: true });
     expect(await rejects(() => patchView(t.context, t.org, V1, { name: '' }))).toBe('request_invalid');
+    // a newest body beyond the contract (a key of a newer client, a flag of another type): locked, as the agent tool
+    // locks it – nothing of it is dropped or sealed again unchecked
+    for (const [seq, stored] of [
+      [3, { ...WRITTEN, name: 'Mine', future: { kept: true } }],
+      [4, { ...WRITTEN, name: 'Mine', shared: 'yes' }],
+    ] as const) {
+      putEvents(t.store, t.org, [entry(t, seq, V1, me, stored)]);
+      expect(await rejects(() => patchView(t.context, t.org, V1, { name: 'Again' }))).toBe('view_locked');
+      expect(await rejects(() => deleteView(t.context, t.org, { ...BODY, id: V1, author: me }))).toBe('view_locked');
+    }
+    expect(t.client.of('POST /v1/events')).toHaveLength(4);
+  });
+
+  it('names the owner by the first event of a view also when this browser cannot open it', async () => {
+    const t = await taskWorld({ member: true });
+    // Bob's first event is locked here; Ada's verified one after it does not make the view hers (the agent tool's rule)
+    putEvents(t.store, t.org, [
+      { ...entry(t, 1, V1, OTHER_USER, null), status: 'locked', code: 'key_missing' },
+      entry(t, 2, V1, t.me.id, { ...WRITTEN, name: 'Taken', shared: true }),
+      entry(t, 3, V1, OTHER_USER, { ...WRITTEN, name: "Bob's", shared: true }),
+    ]);
+    const views = selectViews(t.org, t.me.id)(t.store.getState());
+    expect(views.map((view) => [view.name, view.author])).toEqual([["Bob's", OTHER_USER]]);
+    // a view whose owner wrote only what this browser cannot open: none of its readable versions is the owner's
+    const u = await taskWorld({ member: true });
+    putEvents(u.store, u.org, [
+      { ...entry(u, 1, V1, OTHER_USER, null), status: 'locked', code: 'key_missing' },
+      entry(u, 2, V1, u.me.id, { ...WRITTEN, name: 'Taken', shared: true }),
+    ]);
+    expect(selectViews(u.org, u.me.id)(u.store.getState())).toEqual([]);
   });
 
   it('refuses a change while the newest version is unknown: the read failed, or it is locked', async () => {

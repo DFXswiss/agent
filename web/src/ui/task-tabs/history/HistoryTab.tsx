@@ -6,7 +6,7 @@
 // the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
 // a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
 // events, or both. The entries are a `WindowedList` (oldest first, the newest at the end).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { AGENT, DEVICE } from '../../../core/log/state';
 import type { FieldDef } from '../../../core/tasks/fields';
@@ -83,18 +83,24 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const reading = `${base} ${row?.last_activity_at ?? ''} ${row?.state ?? ''} ${row?.status ?? ''}`;
   const [answer, setAnswer] = useState<{ readonly base: string; readonly loaded: Loaded } | null>(null);
   const loaded: Loaded = answer?.base === base ? answer.loaded : LOADING;
+  // a reading is never thrown away by a live change of the task (on a busy task every change would restart it and
+  // "loading" could last for good): each one answers, the newest started of the task (`base`) wins
+  const shown = useRef({ base, started: 0, answered: 0 });
+  useEffect(() => {
+    if (shown.current.base !== base) shown.current = { base, started: 0, answered: 0 };
+  }, [base]);
   useEffect(() => {
     if (wg === '') return;
-    let live = true;
+    const run = shown.current;
+    const mine = (run.started += 1);
     const done = (next: Loaded) => {
-      if (live) setAnswer({ base, loaded: next });
+      if (shown.current !== run || mine < run.answered) return;
+      run.answered = mine;
+      setAnswer({ base, loaded: next });
     };
     loadHistory(app.tasks, orgId, wg, taskId)
       .then((source) => done({ status: 'ready', ...source }))
       .catch((failure: unknown) => done({ status: 'error', code: sendErrorCode(failure) }));
-    return () => {
-      live = false;
-    };
   }, [app, orgId, wg, taskId, base, reading]);
   const events = useStore(
     useMemo(() => selectHistoryEvents(wg, taskId), [wg, taskId]),
@@ -121,7 +127,10 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const who = (entry: HistoryEntry): string => {
     if (entry.actor === null) return t('ticketing.history.platform');
     if (entry.actorKind === DEVICE) return t('ticketing.history.device');
-    if (entry.actorKind === 'main_agent' || entry.actorKind === 'subagent') return t('ticketing.history.agent');
+    if (entry.actorKind === 'main_agent' || entry.actorKind === 'subagent') {
+      // the person whose instruction the agent followed, when the hub names one (the entry is marked "by agent")
+      return entry.onBehalfOf != null ? personName(t, directory, entry.onBehalfOf) : t('ticketing.history.agent');
+    }
     // an agent account writes for its person: the person is named (the entry is marked "by agent")
     return personName(t, directory, state === null ? entry.actor : state.acting(entry.actor));
   };

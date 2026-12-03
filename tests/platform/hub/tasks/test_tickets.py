@@ -196,10 +196,26 @@ def test_a_task_holds_a_bounded_number_of_links(desk: Desk, monkeypatch: pytest.
         refused = _link(writer, source, target)
         assert (refused.status_code, refused.json()) == (413, quota)
     assert len(_links(writer, full).json()["links"]) == 2
+    # a link that exists under another ID (here the reverse pair) is a conflict, also on the full task
+    exists = _link(writer, one, full)
+    assert (exists.status_code, exists.json()["error"]) == (409, "conflict")
     # a repetition of a stored link still answers it
     stored = _links(writer, full).json()["links"][0]
     again = _link(writer, stored["from_task_id"], stored["to_task_id"], stored["kind"], link=stored["link_id"])
     assert again.status_code == 200
+
+
+def test_the_pair_index_still_decides_a_taken_pair(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check before the bound (`_pair_taken`) is a courtesy of the answer: the unique pair index of `task_link`
+    still refuses a taken pair as `conflict`, never as a server error, if a pair passed that check."""
+    writer = desk.scene.writer
+    first, second = _capture(desk), _capture(desk)
+    assert _link(writer, first, second).status_code == 200
+    monkeypatch.setattr(links, "_pair_taken", lambda *_args: False)
+    for source, target in ((first, second), (second, first)):
+        refused = _link(writer, source, target)
+        assert (refused.status_code, refused.json()) == (409, {"error": "conflict"})
+    assert len(_links(writer, first).json()["links"]) == 1
 
 
 def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None:

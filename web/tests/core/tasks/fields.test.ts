@@ -100,55 +100,61 @@ function entry(
 const row = (t: TaskWorld, overrides: Record<string, unknown> = {}) =>
   taskRow(t, { state: 'idle', main_session_id: null, ...overrides }) as TaskRow;
 
-const opts = (...ids: string[]) => ids.map((id) => ({ id, label: id.toUpperCase() }));
+/** A field, option or label ID (a UUIDv7, as the contract asks) for a short name, the same for the same name. */
+const ids = new Map<string, string>();
+const id = (name: string): string => {
+  if (!ids.has(name)) ids.set(name, `0190f000-0000-7000-8000-${(0x900 + ids.size).toString(16).padStart(12, '0')}`);
+  return ids.get(name)!;
+};
+const opts = (...names: string[]) => names.map((name) => ({ id: id(name), label: name.toUpperCase() }));
 
-const INT: FieldDef = { id: 'f-int', name: 'Points', type: 'integer', min: 1, max: 10 };
+const INT: FieldDef = { id: id('f-int'), name: 'Points', type: 'integer', min: 1, max: 10 };
 const SINGLE: FieldDef = {
-  id: 'f-single',
+  id: id('f-single'),
   name: 'Size',
   type: 'single',
-  options: [...opts('s', 'm'), { id: 'xl', label: 'XL', archived: true }],
+  options: [...opts('s', 'm'), { id: id('xl'), label: 'XL', archived: true }],
 };
 const MULTI: FieldDef = {
-  id: 'f-multi',
+  id: '245255f4-f32f-7af7-83ed-a08fef1daa2f',
   name: 'Areas',
   type: 'multi',
-  options: [...opts('a', 'b'), { id: 'z', label: 'Z', archived: true }],
+  options: [...opts('a', 'b'), { id: id('z'), label: 'Z', archived: true }],
 };
-const TEXT: FieldDef = { id: 'f-text', name: 'Reference', type: 'text', unique: true };
-const DATE: FieldDef = { id: 'f-date', name: 'Due', type: 'date' };
-const BOOL: FieldDef = { id: 'f-bool', name: 'Billable', type: 'bool' };
+const TEXT: FieldDef = { id: id('f-text'), name: 'Reference', type: 'text', unique: true };
+const DATE: FieldDef = { id: id('f-date'), name: 'Due', type: 'date' };
+const BOOL: FieldDef = { id: id('f-bool'), name: 'Billable', type: 'bool' };
 
 describe('definitions', () => {
   it('reads field definitions and leaves malformed ones out', () => {
     expect(parseField(INT)).toEqual(INT);
     expect(parseField({ ...INT, min: undefined, max: undefined })).toEqual({
-      id: 'f-int',
+      id: id('f-int'),
       name: 'Points',
       type: 'integer',
     });
     expect(parseField({ ...DATE, min: 1, max: 2, unique: true, options: [] })).toEqual(DATE);
     expect(parseField(TEXT)).toEqual(TEXT);
-    expect(parseField({ ...TEXT, unique: false })).toEqual({ id: 'f-text', name: 'Reference', type: 'text' });
+    expect(parseField({ ...TEXT, unique: false })).toEqual({ id: id('f-text'), name: 'Reference', type: 'text' });
     expect(parseField({ ...BOOL, archived: true })).toEqual({ ...BOOL, archived: true });
     expect(parseField({ ...BOOL, archived: false })).toEqual(BOOL);
     expect(
       parseField({
         ...MULTI,
         options: [
-          { id: 'a', label: 'A', archived: false },
-          { id: 'z', label: 'Z', archived: true },
+          { id: id('a'), label: 'A', archived: false },
+          { id: id('z'), label: 'Z', archived: true },
           'x',
           { id: 1, label: 'B' },
-          { id: 'c', label: 2 },
-          { id: 'd', label: 'D', archived: 'no' },
+          { id: id('c'), label: 2 },
+          { id: id('d'), label: 'D', archived: 'no' },
         ],
       }),
     ).toEqual({
       ...MULTI,
       options: [
-        { id: 'a', label: 'A' },
-        { id: 'z', label: 'Z', archived: true },
+        { id: id('a'), label: 'A' },
+        { id: id('z'), label: 'Z', archived: true },
       ],
     });
     const bad = [
@@ -161,7 +167,7 @@ describe('definitions', () => {
       { ...TEXT, unique: 'yes' },
       { ...BOOL, archived: 1 },
       { ...SINGLE, options: undefined },
-      { ...MULTI, options: 'a' },
+      { ...MULTI, options: id('a') },
     ];
     for (const value of bad) expect(parseField(value)).toBeNull();
     expect(parseDefs('x')).toEqual([]);
@@ -200,42 +206,42 @@ describe('definitions', () => {
     expect(
       checkDefs([
         { ...INT, name: ' Points ', options: opts('x') } as FieldDef,
-        { id: 'f-int2', name: 'Count', type: 'integer' },
+        { id: id('f-int2'), name: 'Count', type: 'integer' },
         {
           ...SINGLE,
           options: [
-            { id: 's', label: ' Small ', archived: false },
-            { id: 'xl', label: 'XL', archived: true },
+            { id: id('s'), label: ' Small ', archived: false },
+            { id: id('xl'), label: 'XL', archived: true },
           ],
         },
-        { id: 'f-multi', name: 'Areas', type: 'multi' },
+        { id: '245255f4-f32f-7af7-83ed-a08fef1daa2f', name: 'Areas', type: 'multi' },
         TEXT,
-        { id: 'f-text2', name: 'Note', type: 'text', unique: false, min: 3 } as FieldDef,
+        { id: id('f-text2'), name: 'Note', type: 'text', unique: false, min: 3 } as FieldDef,
         { ...DATE, archived: true },
         { ...BOOL, unique: true },
       ]),
     ).toEqual([
       INT,
-      { id: 'f-int2', name: 'Count', type: 'integer' },
+      { id: id('f-int2'), name: 'Count', type: 'integer' },
       {
         ...SINGLE,
         options: [
-          { id: 's', label: 'Small' },
-          { id: 'xl', label: 'XL', archived: true },
+          { id: id('s'), label: 'Small' },
+          { id: id('xl'), label: 'XL', archived: true },
         ],
       },
-      { id: 'f-multi', name: 'Areas', type: 'multi', options: [] },
+      { id: '245255f4-f32f-7af7-83ed-a08fef1daa2f', name: 'Areas', type: 'multi', options: [] },
       TEXT,
-      { id: 'f-text2', name: 'Note', type: 'text' },
+      { id: id('f-text2'), name: 'Note', type: 'text' },
       { ...DATE, archived: true },
       BOOL,
     ]);
     expect(checkDefs([{ ...INT, min: 5, max: 5 }])).toEqual([{ ...INT, min: 5, max: 5 }]);
     const many = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({ ...BOOL, id: `f${index}`, name: `F${index}` }));
+      Array.from({ length: count }, (_, index) => ({ ...BOOL, id: id(`f${index}`), name: `F${index}` }));
     expect(checkDefs(many(FIELDS_MAX))).toHaveLength(FIELDS_MAX);
     const options = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({ id: `o${index}`, label: `Option ${index}` }));
+      Array.from({ length: count }, (_, index) => ({ id: id(`o${index}`), label: `Option ${index}` }));
     expect(checkDefs([{ ...MULTI, options: options(OPTIONS_MAX) }])[0]!.options).toHaveLength(OPTIONS_MAX);
     const invalid: (readonly FieldDef[])[] = [
       many(FIELDS_MAX + 1),
@@ -250,15 +256,15 @@ describe('definitions', () => {
       [{ ...INT, max: Number.NaN }],
       [{ ...INT, min: 6, max: 5 }],
       [{ ...SINGLE, options: [{ id: '', label: 'A' }] }],
-      [{ ...SINGLE, options: [{ id: 'a', label: ' ' }] }],
-      [{ ...SINGLE, options: [{ id: 'a', label: 'x'.repeat(61) }] }],
-      [{ ...SINGLE, options: [{ id: 'a', label: 'A\rB' }] }],
+      [{ ...SINGLE, options: [{ id: id('a'), label: ' ' }] }],
+      [{ ...SINGLE, options: [{ id: id('a'), label: 'x'.repeat(61) }] }],
+      [{ ...SINGLE, options: [{ id: id('a'), label: 'A\rB' }] }],
       [
         {
           ...SINGLE,
           options: [
-            { id: 'a', label: 'A' },
-            { id: 'a', label: 'B' },
+            { id: id('a'), label: 'A' },
+            { id: id('a'), label: 'B' },
           ],
         },
       ],
@@ -268,8 +274,8 @@ describe('definitions', () => {
         {
           ...SINGLE,
           options: [
-            { id: 'a', label: 'High' },
-            { id: 'b', label: ' high ' },
+            { id: id('a'), label: 'High' },
+            { id: id('b'), label: ' high ' },
           ],
         },
       ],
@@ -335,12 +341,12 @@ describe('definitions', () => {
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [SINGLE] })]);
-    const without = SINGLE.options!.filter((option) => option.id !== 'm');
+    const without = SINGLE.options!.filter((option) => option.id !== id('m'));
     await writeFieldDefs(t.context, t.org, TOPIC, [SINGLE], [{ ...SINGLE, options: without }]);
     expect(await writtenDefs(t, 0)).toEqual({ fields: [SINGLE] });
     // an archived, a renamed and a new option: written
-    const kept = SINGLE.options!.map((option) => (option.id === 'm' ? { ...option, archived: true } : option));
-    const draft = { ...SINGLE, options: [...kept, { id: 'l', label: 'Large' }] };
+    const kept = SINGLE.options!.map((option) => (option.id === id('m') ? { ...option, archived: true } : option));
+    const draft = { ...SINGLE, options: [...kept, { id: id('l'), label: 'Large' }] };
     await writeFieldDefs(t.context, t.org, TOPIC, [SINGLE], [draft]);
     expect(await writtenDefs(t, 1)).toEqual({ fields: [draft] });
   });
@@ -383,7 +389,7 @@ describe('definitions', () => {
       { ...INT, name: 'Effort' },
       {
         ...SINGLE,
-        options: [{ id: 's', label: 'Small' }, ...SINGLE.options!.slice(1), { id: 'xs', label: 'XS' }],
+        options: [{ id: id('s'), label: 'Small' }, ...SINGLE.options!.slice(1), { id: id('xs'), label: 'XS' }],
       },
     ];
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
@@ -396,8 +402,8 @@ describe('definitions', () => {
       {
         ...SINGLE,
         options: [
-          ...SINGLE.options!.map((option) => (option.id === 'm' ? { ...option, archived: true } : option)),
-          { id: 'l', label: 'L' },
+          ...SINGLE.options!.map((option) => (option.id === id('m') ? { ...option, archived: true } : option)),
+          { id: id('l'), label: 'L' },
         ],
       },
     ];
@@ -408,11 +414,11 @@ describe('definitions', () => {
         {
           ...SINGLE,
           options: [
-            { id: 's', label: 'Small' },
-            { id: 'm', label: 'M', archived: true },
-            { id: 'xl', label: 'XL', archived: true },
-            { id: 'xs', label: 'XS' },
-            { id: 'l', label: 'L' },
+            { id: id('s'), label: 'Small' },
+            { id: id('m'), label: 'M', archived: true },
+            { id: id('xl'), label: 'XL', archived: true },
+            { id: id('xs'), label: 'XS' },
+            { id: id('l'), label: 'L' },
           ],
         },
       ],
@@ -428,21 +434,24 @@ describe('definitions', () => {
     expect(defsComplete({ fields: [INT, SINGLE, MULTI, TEXT, DATE, { ...BOOL, archived: true }] })).toBe(true);
     expect(
       defsComplete({
-        fields: [
-          { ...INT, min: undefined },
-          { ...BOOL, unique: false },
-        ],
+        fields: [{ ...INT, min: undefined }],
       }),
     ).toBe(true);
+    // `unique` only on a text field, also `false` (the agent tool's `unique_invalid`)
+    expect(defsComplete({ fields: [{ ...BOOL, unique: false }] })).toBe(false);
     expect(defsComplete({ fields: [{ ...MULTI, options: [] }] })).toBe(true);
-    // read completely, refused by `checkDefs` when written (never dropped): a name too long
-    expect(defsComplete({ fields: [{ ...INT, name: 'x'.repeat(61) }] })).toBe(true);
     const incomplete: unknown[] = [
       'x',
       { fields: 'x' },
       { fields: [INT, 'x'] },
       { fields: [{ ...INT, type: 'url' }] }, // a type of a newer client
       { fields: [{ ...INT, name: null }] },
+      { fields: [{ ...INT, name: 'x'.repeat(61) }] }, // a name beyond the contract's 60 characters
+      { fields: [{ ...INT, color: 'red' }] }, // a key of a newer client
+      { fields: [INT], more: true },
+      { fields: [{ ...INT, id: 'f-int' }] }, // an ID that is no UUIDv7
+      { fields: [{ ...SINGLE, options: [{ id: id('s'), label: 'S', note: 'x' }] }] },
+      { fields: [{ ...SINGLE, options: [{ id: id('s'), label: 'x'.repeat(61) }] }] },
       { fields: [{ ...INT, min: null }] },
       { fields: [{ ...DATE, min: 1 }] },
       { fields: [{ ...DATE, max: 1 }] },
@@ -460,9 +469,10 @@ describe('definitions', () => {
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     // a newer client's field (a type this one does not know) next to a known one: written without it, it would be gone
-    const newer = { fields: [INT, { id: 'f-url', name: 'Link', type: 'url' }] };
+    const newer = { fields: [INT, { id: id('f-url'), name: 'Link', type: 'url' }] };
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, newer)]);
-    expect(selectFieldDefs(t.org, TOPIC)(t.store.getState())).toEqual([INT]); // shown as far as it is read
+    // never shown in part: the newest complete version names the fields (the agent tool's rule) - none here
+    expect(selectFieldDefs(t.org, TOPIC)(t.store.getState())).toEqual([]);
     expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT], [INT, BOOL]))).toBe('definitions_locked');
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
     // a newest version read completely is written on again
@@ -508,17 +518,32 @@ describe('values', () => {
     expect(parseSet({ values: 'x', labels: 'x' })).toEqual(EMPTY_SET);
     expect(
       parseSet({
-        values: { a: 1, b: 'x', c: true, d: ['o1'], e: 1.5, f: [1], g: {}, h: null },
-        labels: ['l1', 2],
+        values: {
+          [id('a')]: 1,
+          [id('b')]: 'x',
+          [id('c')]: true,
+          [id('d')]: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
+          [id('e')]: 1.5,
+          [id('f')]: [1],
+          [id('g')]: {},
+          [id('h')]: null,
+        },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', 2],
       }),
-    ).toEqual({ values: { a: 1, b: 'x', c: true, d: ['o1'] }, labels: ['l1'] });
+    ).toEqual({
+      values: { [id('a')]: 1, [id('b')]: 'x', [id('c')]: true, [id('d')]: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'] },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    });
   });
 
   it('knows whether a task.fields body is read completely', () => {
-    expect(setComplete({ values: { a: 1, b: 'x', c: true, d: ['o1'] }, labels: ['l1'] })).toBe(true);
+    expect(
+      setComplete({
+        values: { [id('a')]: 1, [id('b')]: 'x', [id('c')]: true, [id('d')]: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'] },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
+    ).toBe(true);
     expect(setComplete({ values: {}, labels: [] })).toBe(true);
-    // read completely, refused by `writeTaskFields` when written (never dropped): a held text of several lines
-    expect(setComplete({ values: { a: 'a\nb' }, labels: [] })).toBe(true);
     const incomplete: unknown[] = [
       'x',
       {},
@@ -526,31 +551,37 @@ describe('values', () => {
       { labels: [] },
       { values: 'x', labels: [] },
       { values: {}, labels: 'x' },
-      { values: { a: 1.5 }, labels: [] },
-      { values: { a: null }, labels: [] },
-      { values: { a: {} }, labels: [] }, // a value of a newer client
-      { values: { a: [1] }, labels: [] },
-      { values: {}, labels: ['l1', 2] },
+      { values: { [id('a')]: 1.5 }, labels: [] },
+      { values: { [id('a')]: null }, labels: [] },
+      { values: { [id('a')]: {} }, labels: [] }, // a value of a newer client
+      { values: { [id('a')]: [1] }, labels: [] },
+      { values: { [id('a')]: 'a\nb' }, labels: [] }, // a text beyond the contract's one line
+      { values: { a: 1 }, labels: [] }, // a key that is no field ID
+      { values: { [id('a')]: ['o1'] }, labels: [] }, // an option that is no UUIDv7
+      { values: {}, labels: [], note: 'x' }, // a key of a newer client
+      { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', 2] },
     ];
     for (const body of incomplete) expect([body, setComplete(body)]).toEqual([body, false]);
   });
 
   it('treats a newest task.fields it cannot read completely as locked and never writes over it', async () => {
     const t = await taskWorld();
-    const id = '0190f000-0000-7000-8000-0000000000b9';
-    const task = row(t, { task_id: id });
-    const set = (body: unknown, seq: number) => entry(t, t.wg, seq, { kind: 'task.fields', task: id }, body);
+    const held = '0190f000-0000-7000-8000-0000000000b9';
+    const task = row(t, { task_id: held });
+    const set = (body: unknown, seq: number) => entry(t, t.wg, seq, { kind: 'task.fields', task: held }, body);
     // a newer client's value (an object) next to a known one: written without it, it would be gone
     putEvents(t.store, t.wg, [
-      set({ values: { a: 1 }, labels: [] }, 1),
-      set({ values: { a: 2, b: {} }, labels: [] }, 2),
+      set({ values: { [id('a')]: 1 }, labels: [] }, 1),
+      set({ values: { [id('a')]: 2, [id('b')]: {} }, labels: [] }, 2),
     ]);
     const state = t.store.getState();
     expect(selectTaskFields(t.wg, task.task_id)(state)).toBeNull();
     expect(selectFieldsLocked(t.wg, task.task_id)(state)).toBe(true);
     expect(knownTaskFields(state, task)).toBeNull();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
-    expect(await rejects(editTaskFields(t.context, task, (found) => withValue(found, 'a', 3)))).toBe('fields_locked');
+    expect(await rejects(editTaskFields(t.context, task, (found) => withValue(found, id('a'), 3)))).toBe(
+      'fields_locked',
+    );
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
@@ -558,12 +589,18 @@ describe('values', () => {
     const t = await taskWorld();
     expect(selectTaskFields(t.wg, 't1')(t.store.getState())).toBeNull();
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 2, { kind: 'task.fields', task: 't1' }, { values: { a: 2 }, labels: [] }),
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { a: 1 }, labels: ['l1'] }),
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't1' }, { values: { [id('a')]: 2 }, labels: [] }),
+      entry(
+        t,
+        t.wg,
+        1,
+        { kind: 'task.fields', task: 't1' },
+        { values: { [id('a')]: 1 }, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] },
+      ),
       entry(t, t.wg, 3, { kind: 'task.fields', task: 't1' }, null, 'unverifiable'),
       entry(t, t.wg, 4, { kind: 'task.meta', task: 't2' }, { title: 'x' }),
     ]);
-    expect(selectTaskFields(t.wg, 't1')(t.store.getState())).toEqual({ values: { a: 2 }, labels: [] });
+    expect(selectTaskFields(t.wg, 't1')(t.store.getState())).toEqual({ values: { [id('a')]: 2 }, labels: [] });
     expect(selectTaskFields(t.wg, 't2')(t.store.getState())).toBeNull();
   });
 
@@ -590,15 +627,15 @@ describe('values', () => {
       [INT, 2.5, false],
       [INT, '5', false],
       [{ id: 'i', name: 'I', type: 'integer' }, -1e9, true],
-      [SINGLE, 's', true],
-      [SINGLE, 'xl', true],
+      [SINGLE, id('s'), true],
+      [SINGLE, id('xl'), true],
       [SINGLE, 'q', false],
-      [SINGLE, ['s'], false],
-      [{ id: 's', name: 'S', type: 'single' }, 's', false],
-      [MULTI, ['a', 'z'], true],
-      [MULTI, ['a', 'a'], true],
+      [SINGLE, [id('s')], false],
+      [{ id: id('s'), name: 'S', type: 'single' }, id('s'), false],
+      [MULTI, [id('a'), id('z')], true],
+      [MULTI, [id('a'), id('a')], true],
       [MULTI, ['q'], false],
-      [MULTI, 'a', false],
+      [MULTI, id('a'), false],
       [TEXT, 'Ref 1', true],
       [TEXT, 'x'.repeat(1001), false],
       [TEXT, 'a\nb', false],
@@ -617,32 +654,32 @@ describe('values', () => {
     expect(inputValue(INT, ' +7 ')).toBe(7);
     expect(inputValue({ id: 'i', name: 'I', type: 'integer' }, '-12')).toBe(-12);
     expect(inputValue(INT, ' ')).toBeNull();
-    expect(inputValue(SINGLE, 'm')).toBe('m');
-    expect(inputValue(MULTI, ['b', 'a'])).toEqual(['b', 'a']);
+    expect(inputValue(SINGLE, id('m'))).toBe(id('m'));
+    expect(inputValue(MULTI, [id('b'), id('a')])).toEqual([id('b'), id('a')]);
     // an option named twice is taken once (the agent tool's `--field`)
-    expect(inputValue(MULTI, ['b', 'a', 'b'])).toEqual(['b', 'a']);
+    expect(inputValue(MULTI, [id('b'), id('a'), id('b')])).toEqual([id('b'), id('a')]);
     expect(inputValue(MULTI, [])).toBeNull();
     expect(inputValue(TEXT, ' Ref 1 ')).toBe('Ref 1');
     expect(inputValue(DATE, '2026-12-01')).toBe('2026-12-01');
     expect(inputValue(BOOL, 'true')).toBe(true);
     expect(inputValue(BOOL, 'false')).toBe(false);
     // an archived option only stays where the task already holds it
-    expect(inputValue(SINGLE, 'xl', 'xl')).toBe('xl');
-    expect(inputValue(MULTI, ['a', 'z'], ['z'])).toEqual(['a', 'z']);
+    expect(inputValue(SINGLE, id('xl'), id('xl'))).toBe(id('xl'));
+    expect(inputValue(MULTI, [id('a'), id('z')], [id('z')])).toEqual([id('a'), id('z')]);
     const invalid: [FieldDef, string | readonly string[], (string | readonly string[])?][] = [
       [INT, '5.5'],
       [INT, 'five'],
       [INT, '11'],
       [BOOL, 'yes'],
       [SINGLE, 'q'],
-      [SINGLE, 'xl'],
-      [SINGLE, 'xl', 's'],
-      [SINGLE, ['s']],
-      [MULTI, 'a'],
+      [SINGLE, id('xl')],
+      [SINGLE, id('xl'), id('s')],
+      [SINGLE, [id('s')]],
+      [MULTI, id('a')],
       [MULTI, ['q']],
-      [MULTI, ['z']],
-      [MULTI, ['z'], ['a']],
-      [{ id: 'm', name: 'M', type: 'multi' }, ['a']],
+      [MULTI, [id('z')]],
+      [MULTI, [id('z')], [id('a')]],
+      [{ id: id('m'), name: 'M', type: 'multi' }, [id('a')]],
       [TEXT, 'x'.repeat(1001)],
       [DATE, '2026-02-30'],
     ];
@@ -650,30 +687,63 @@ describe('values', () => {
       expect(() => inputValue(def, raw, previous)).toThrow('request_invalid');
     }
     // a multi field keeps an archived option held as a single value as well
-    expect(inputValue(MULTI, ['z'], 'z')).toEqual(['z']);
+    expect(inputValue(MULTI, [id('z')], id('z'))).toEqual([id('z')]);
   });
 
   it('clears the value of an archived field but refuses a new one', () => {
     for (const def of [INT, TEXT, SINGLE, BOOL].map((item) => ({ ...item, archived: true }))) {
       expect(inputValue(def, '  ')).toBeNull();
-      expect(() => inputValue(def, def.type === 'single' ? 's' : def.type === 'bool' ? 'true' : '5')).toThrow(
+      expect(() => inputValue(def, def.type === 'single' ? id('s') : def.type === 'bool' ? 'true' : '5')).toThrow(
         'request_invalid',
       );
     }
     const multi = { ...MULTI, archived: true };
     expect(inputValue(multi, [])).toBeNull();
-    expect(() => inputValue(multi, ['a'])).toThrow('request_invalid');
+    expect(() => inputValue(multi, [id('a')])).toThrow('request_invalid');
   });
 
   it('replaces values and labels and compares sets', () => {
-    const set: TaskFieldSet = { values: { a: 1, b: ['x'] }, labels: ['l1'] };
-    expect(withValue(set, 'a', 2)).toEqual({ values: { b: ['x'], a: 2 }, labels: ['l1'] });
-    expect(withValue(set, 'a', null)).toEqual({ values: { b: ['x'] }, labels: ['l1'] });
-    expect(withLabels(set, ['l2', 'l1', 'l2'])).toEqual({ values: set.values, labels: ['l2', 'l1'] });
-    expect(sameSet(set, { values: { b: ['x'], a: 1 }, labels: ['l1'] })).toBe(true);
-    expect(sameSet(set, { values: { a: 1 }, labels: ['l1'] })).toBe(false);
-    expect(sameSet(set, { values: { a: 1, b: ['y'] }, labels: ['l1'] })).toBe(false);
-    expect(sameSet(set, { values: { a: 1, b: ['x'] }, labels: ['l1', 'l2'] })).toBe(false);
+    const set: TaskFieldSet = {
+      values: { [id('a')]: 1, [id('b')]: [id('x')] },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    };
+    expect(withValue(set, id('a'), 2)).toEqual({
+      values: { [id('b')]: [id('x')], [id('a')]: 2 },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    });
+    expect(withValue(set, id('a'), null)).toEqual({
+      values: { [id('b')]: [id('x')] },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    });
+    expect(
+      withLabels(set, [
+        '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+        '2804bad6-fe94-7a55-8f18-b2b37e300919',
+        '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+      ]),
+    ).toEqual({
+      values: set.values,
+      labels: ['8a1cee43-6cba-7c14-889a-1883c9d886fc', '2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    });
+    expect(
+      sameSet(set, {
+        values: { [id('b')]: [id('x')], [id('a')]: 1 },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
+    ).toBe(true);
+    expect(sameSet(set, { values: { [id('a')]: 1 }, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] })).toBe(false);
+    expect(
+      sameSet(set, {
+        values: { [id('a')]: 1, [id('b')]: [id('y')] },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
+    ).toBe(false);
+    expect(
+      sameSet(set, {
+        values: { [id('a')]: 1, [id('b')]: [id('x')] },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+      }),
+    ).toBe(false);
     expect(uniqueText('  Ref A ')).toBe('ref a');
     // one rule of case in both clients (ADR-455 section 2): trimmed, `toLowerCase()`, no locale and no case folding
     expect(folded(' STRASSE ')).toBe('strasse');
@@ -700,7 +770,10 @@ describe('writeTaskFields', () => {
     const t = await taskWorld();
     const task = row(t);
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 21 }] }));
-    const set: TaskFieldSet = { values: { a: 3, b: 'Ref', c: ['o1'] }, labels: ['l1'] };
+    const set: TaskFieldSet = {
+      values: { [id('a')]: 3, [id('b')]: 'Ref', [id('c')]: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'] },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    };
     expect(await writeTaskFields(t.context, task, set)).toBe(21);
     const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event as {
       header: Record<string, unknown>;
@@ -714,20 +787,27 @@ describe('writeTaskFields', () => {
   it('refuses without rights, invalid sets and malformed answers', async () => {
     const t = await taskWorld();
     const task = row(t);
-    const labels = Array.from({ length: LABELS_PER_TASK }, (_, index) => `l${index}`);
+    const labels = Array.from({ length: LABELS_PER_TASK }, (_, index) => id(`l${index}`));
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 1 }] }));
     expect(await writeTaskFields(t.context, task, { values: {}, labels })).toBe(1);
     expect(await rejects(writeTaskFields(t.context, row(t, { wg_id: 'unknown' }), EMPTY_SET))).toBe('forbidden');
     // each refusal names its cause
-    const TOO_MANY_VALUES = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`f${index}`, index]));
+    const TOO_MANY_VALUES = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [id(`v${index}`), index]));
     const invalid: [TaskFieldSet, string][] = [
       [{ values: {}, labels: [...labels, 'one more'] }, 'labels_too_many'],
       // more than 100 values (also of fields of other topics), as the agent tool refuses them before writing
       [{ values: TOO_MANY_VALUES, labels: [] }, 'values_too_many'],
-      [{ values: {}, labels: ['l1', 'l1'] }, 'request_invalid'],
-      [{ values: { a: '' }, labels: [] }, 'text_invalid'],
-      [{ values: { a: 'x'.repeat(1001) }, labels: [] }, 'text_invalid'],
-      [{ values: { a: 'two\nlines' }, labels: [] }, 'text_invalid'],
+      [
+        { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '2804bad6-fe94-7a55-8f18-b2b37e300919'] },
+        'request_invalid',
+      ],
+      [{ values: { [id('a')]: '' }, labels: [] }, 'text_invalid'],
+      [{ values: { [id('a')]: 'x'.repeat(1001) }, labels: [] }, 'text_invalid'],
+      [{ values: { [id('a')]: 'two\nlines' }, labels: [] }, 'text_invalid'],
+      // every ID of the contract is a UUIDv7: a field, an option and a label ID
+      [{ values: { a: 1 }, labels: [] }, 'request_invalid'],
+      [{ values: { [id('a')]: ['o1'] }, labels: [] }, 'request_invalid'],
+      [{ values: {}, labels: ['l1'] }, 'request_invalid'],
     ];
     for (const [set, code] of invalid) expect(await rejects(writeTaskFields(t.context, task, set))).toBe(code);
     for (const bad of [
@@ -773,15 +853,24 @@ describe('reading the set of a task before an edit', () => {
       .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 21 }] }));
     // the set the hub holds (the test reader only records what it reads)
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 8, { kind: 'task.fields', task: T1 }, { values: { a: 1, b: 'x' }, labels: ['l1'] }),
+      entry(
+        t,
+        t.wg,
+        8,
+        { kind: 'task.fields', task: T1 },
+        { values: { [id('a')]: 1, [id('b')]: 'x' }, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] },
+      ),
     ]);
-    expect(await editTaskFields(t.context, task, (set) => withValue(set, 'a', 2))).toBe(21);
+    expect(await editTaskFields(t.context, task, (set) => withValue(set, id('a'), 2))).toBe(21);
     const query = { kinds: ['task.fields'], task: T1 };
     expect(targets).toEqual([
       eventsTarget(t.wg, query, { before: NEWEST }, PAGE_MAX),
       eventsTarget(t.wg, query, { before: 9 }, PAGE_MAX),
     ]);
-    expect(await opened(t, 0)).toEqual({ values: { b: 'x', a: 2 }, labels: ['l1'] });
+    expect(await opened(t, 0)).toEqual({
+      values: { [id('b')]: 'x', [id('a')]: 2 },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+    });
   });
 
   it('reads to the start of a task without a set and starts from the empty set', async () => {
@@ -795,8 +884,10 @@ describe('reading the set of a task before an edit', () => {
       .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 1 }] }));
     expect(await readTaskFields(t.context, row(t, { task_id: T2 }))).toBe(EMPTY_SET);
     expect(calls).toBe(3);
-    await editTaskFields(t.context, row(t, { task_id: T2 }), (set) => withLabels(set, ['l1']));
-    expect(await opened(t, 0)).toEqual({ values: {}, labels: ['l1'] });
+    await editTaskFields(t.context, row(t, { task_id: T2 }), (set) =>
+      withLabels(set, ['2804bad6-fe94-7a55-8f18-b2b37e300919']),
+    );
+    expect(await opened(t, 0)).toEqual({ values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] });
   });
 
   it('runs the edits of one task one at a time, each on a fresh read, and applies only label changes', async () => {
@@ -809,7 +900,7 @@ describe('reading the set of a task before an edit', () => {
       seq += 1;
       putEvents(t.store, t.wg, [entry(t, t.wg, seq, { kind: 'task.fields', task: T1 }, set)]);
     };
-    hubHolds({ values: { a: 1 }, labels: ['l1'] });
+    hubHolds({ values: { [id('a')]: 1 }, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] });
     t.client
       .on(`GET /v1/scopes/${t.wg}/events`, () => {
         order.push('read');
@@ -824,23 +915,51 @@ describe('reading the set of a task before an edit', () => {
         return { results: [{ id: 'x', scope_id: t.wg, scope_seq: seq }] };
       });
     // two quick edits: a value and a label; the second reads after the first was written
-    const first = editTaskFields(t.context, task, (set) => withValue(set, 'a', 2));
-    const second = editTaskFields(t.context, task, (set) => withLabelChanges(set, ['l1'], ['l1', 'l2']));
+    const first = editTaskFields(t.context, task, (set) => withValue(set, id('a'), 2));
+    const second = editTaskFields(t.context, task, (set) =>
+      withLabelChanges(
+        set,
+        ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+        ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+      ),
+    );
     await Promise.all([first, second]);
     expect(order).toEqual(['read', 'write', 'read', 'write']);
-    expect(await opened(t, 1)).toEqual({ values: { a: 2 }, labels: ['l1', 'l2'] });
+    expect(await opened(t, 1)).toEqual({
+      values: { [id('a')]: 2 },
+      labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+    });
     // someone else added l3 meanwhile: removing l1 in a picker that started from [l1, l2] keeps l3
-    hubHolds({ values: { a: 2 }, labels: ['l1', 'l2', 'l3'] });
-    await editTaskFields(t.context, task, (set) => withLabelChanges(set, ['l1', 'l2'], ['l2']));
-    expect(await opened(t, 2)).toEqual({ values: { a: 2 }, labels: ['l2', 'l3'] });
+    hubHolds({
+      values: { [id('a')]: 2 },
+      labels: [
+        '2804bad6-fe94-7a55-8f18-b2b37e300919',
+        '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+        '10dacdcc-fe87-77dc-8064-d57442e6fa7a',
+      ],
+    });
+    await editTaskFields(t.context, task, (set) =>
+      withLabelChanges(
+        set,
+        ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+        ['8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+      ),
+    );
+    expect(await opened(t, 2)).toEqual({
+      values: { [id('a')]: 2 },
+      labels: ['8a1cee43-6cba-7c14-889a-1883c9d886fc', '10dacdcc-fe87-77dc-8064-d57442e6fa7a'],
+    });
     // a failed edit does not stop the next one
     const failing = editTaskFields(t.context, task, () => {
       throw new Error('boom');
     });
-    const next = editTaskFields(t.context, task, (set) => withValue(set, 'a', 3));
+    const next = editTaskFields(t.context, task, (set) => withValue(set, id('a'), 3));
     await expect(failing).rejects.toThrow('boom');
     await next;
-    expect(await opened(t, 3)).toEqual({ values: { a: 3 }, labels: ['l2', 'l3'] });
+    expect(await opened(t, 3)).toEqual({
+      values: { [id('a')]: 3 },
+      labels: ['8a1cee43-6cba-7c14-889a-1883c9d886fc', '10dacdcc-fe87-77dc-8064-d57442e6fa7a'],
+    });
   });
 
   it('writes nothing over unknown values: a failed read, a locked newest set, no right', async () => {
@@ -853,7 +972,7 @@ describe('reading the set of a task before an edit', () => {
     // the newest set cannot be opened: locked, the older verified one no longer counts
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: T1 }, { values: { a: 1 }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: T1 }, { values: { [id('a')]: 1 }, labels: [] }),
       locked(t, 2, T1),
     ]);
     const state = t.store.getState();
@@ -910,7 +1029,7 @@ describe('loadTaskFields', () => {
     const t = await taskWorld();
     const [plain, held, sealed] = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' }), row(t, { task_id: 't3' })];
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { a: 1 }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { [id('a')]: 1 }, labels: [] }),
       {
         ...entry(t, t.wg, 2, {}, null),
         status: 'locked',
@@ -920,7 +1039,7 @@ describe('loadTaskFields', () => {
     ]);
     // not read to the start yet: a task without a set is unknown, not empty
     expect(knownTaskFields(t.store.getState(), plain)).toBeNull();
-    expect(knownTaskFields(t.store.getState(), held)).toEqual({ values: { a: 1 }, labels: [] });
+    expect(knownTaskFields(t.store.getState(), held)).toEqual({ values: { [id('a')]: 1 }, labels: [] });
     expect(knownTaskFields(t.store.getState(), sealed)).toBeNull();
     let pages = 0;
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
@@ -954,7 +1073,15 @@ describe('loadTaskFields', () => {
       const task = new URLSearchParams(target.split('?')[1]).get('task')!;
       // t0 holds a set (the test reader only records: the store gets it here); the others have none
       if (task === 't0') {
-        putEvents(t.store, t.wg, [entry(t, t.wg, 3, { kind: 'task.fields', task }, { values: {}, labels: ['l1'] })]);
+        putEvents(t.store, t.wg, [
+          entry(
+            t,
+            t.wg,
+            3,
+            { kind: 'task.fields', task },
+            { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] },
+          ),
+        ]);
         return { events: [{ scope_seq: 3, received_at: null, event: { header: { id: 'x' } } }], next_before: 2 };
       }
       return { events: [], next_before: null };
@@ -964,7 +1091,7 @@ describe('loadTaskFields', () => {
     expect(own).toHaveLength(10);
     expect(most).toBe(8);
     const state = t.store.getState();
-    expect(knownTaskFields(state, rows[0]!)).toEqual({ values: {}, labels: ['l1'] });
+    expect(knownTaskFields(state, rows[0]!)).toEqual({ values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] });
     for (const item of rows.slice(1)) expect(knownTaskFields(state, item)).toBe(EMPTY_SET);
     // known now: nothing is read on its own again
     await loadTaskFields(t.context, rows, 1);
@@ -1003,14 +1130,14 @@ describe('findHolders', () => {
       .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }))
       .on(`GET /v1/scopes/${wg2}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: ' ABC-1 ' }, labels: [] }),
-      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: 'abc-1' }, labels: [] }),
-      entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { ref: 5 }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { [id('ref')]: ' ABC-1 ' }, labels: [] }),
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { [id('ref')]: 'abc-1' }, labels: [] }),
+      entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { [id('ref')]: 5 }, labels: [] }),
     ]);
     putEvents(t.store, wg2, [
-      entry(t, wg2, 1, { kind: 'task.fields', task: 't4' }, { values: { ref: 'Abc-1' }, labels: [] }),
+      entry(t, wg2, 1, { kind: 'task.fields', task: 't4' }, { values: { [id('ref')]: 'Abc-1' }, labels: [] }),
     ]);
-    const query = { wgs: [t.wg, wg2], topic: TOPIC, field: 'ref', value: 'abc-1 ', task: 't2' };
+    const query = { wgs: [t.wg, wg2], topic: TOPIC, field: id('ref'), value: 'abc-1 ', task: 't2' };
     expect(await findHolders(t.context, query)).toEqual({ tasks: ['t1', 't4'], complete: true });
     expect([...taskList(t.store.getState().tasks, t.wg, key).ids].sort()).toEqual(['t1', 't2', 't3']);
     // the lists are read already: no new task pages
@@ -1024,7 +1151,7 @@ describe('findHolders', () => {
 
   it('is incomplete when a list fails or stops early, and reads every page to the end', async () => {
     const t = await taskWorld();
-    const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'x', task: null };
+    const query = { wgs: [t.wg], topic: TOPIC, field: id('ref'), value: 'x', task: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
       throw new HubError('unavailable', 503);
     });
@@ -1048,7 +1175,7 @@ describe('findHolders', () => {
     });
     v.client.on(`GET /v1/scopes/${v.wg}/events`, () => ({ events: [], next_before: null }));
     putEvents(v.store, v.wg, [
-      entry(v, v.wg, 1, { kind: 'task.fields', task: 't150' }, { values: { ref: 'X' }, labels: [] }),
+      entry(v, v.wg, 1, { kind: 'task.fields', task: 't150' }, { values: { [id('ref')]: 'X' }, labels: [] }),
     ]);
     expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: ['t150'], complete: true });
     expect(count).toBe(150);
@@ -1068,13 +1195,13 @@ describe('findHolders', () => {
       })
       .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { ref: 'X' }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { [id('ref')]: 'X' }, labels: [] }),
     ]);
     // the table's own load of the topic list runs when the check starts
     const running = loadTasks(t.context, t.wg, key);
     expect(taskList(t.store.getState().tasks, t.wg, key).status).toBe('loading');
     // two checks at once: the second waits for the next page the first one reads
-    const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'x', task: null };
+    const query = { wgs: [t.wg], topic: TOPIC, field: id('ref'), value: 'x', task: null };
     const found = [findHolders(t.context, query), findHolders(t.context, query)];
     await new Promise((resolve) => setTimeout(resolve, 5));
     pending.forEach((answer) => answer());
@@ -1089,8 +1216,8 @@ describe('findHolders', () => {
 
   it('names the tasks "not unique" over every task of the topic, per unique field', async () => {
     const t = await taskWorld();
-    const unique: FieldDef = { id: 'ref', name: 'Ref', type: 'text', unique: true };
-    const plain: FieldDef = { id: 'note', name: 'Note', type: 'text' };
+    const unique: FieldDef = { id: id('ref'), name: 'Ref', type: 'text', unique: true };
+    const plain: FieldDef = { id: id('note'), name: 'Note', type: 'text' };
     t.client
       .on(`GET /v1/workgroups/${t.wg}/tasks`, () =>
         page(
@@ -1100,9 +1227,21 @@ describe('findHolders', () => {
       )
       .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'A-1', note: 'x' }, labels: [] }),
-      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: ' a-1 ', note: 'x' }, labels: [] }),
-      entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { ref: 'B-1' }, labels: [] }),
+      entry(
+        t,
+        t.wg,
+        1,
+        { kind: 'task.fields', task: 't1' },
+        { values: { [id('ref')]: 'A-1', [id('note')]: 'x' }, labels: [] },
+      ),
+      entry(
+        t,
+        t.wg,
+        2,
+        { kind: 'task.fields', task: 't2' },
+        { values: { [id('ref')]: ' a-1 ', [id('note')]: 'x' }, labels: [] },
+      ),
+      entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { [id('ref')]: 'B-1' }, labels: [] }),
     ]);
     // the topics of rows: each once, rows without a topic left out
     const rows = [row(t, { task_id: 't1', topic_id: TOPIC }), row(t, { task_id: 'x' }), row(t, { topic_id: TOPIC })];
@@ -1120,20 +1259,20 @@ describe('findHolders', () => {
     const scanKey = selectScanKey(scopes)(t.store.getState());
     expect(scanKey).toBe(`${t.org}|${TOPIC}|${readableOf(t.store.getState(), t.org).join(',')}`);
     // nothing read yet: no task of the topic is known
-    expect([...select(t.store.getState()).get('ref')!]).toEqual([]);
+    expect([...select(t.store.getState()).get(id('ref'))!]).toEqual([]);
     await scanScopes(t.context, scanKey);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[0]!.target).toContain(`topic=${TOPIC}`);
     const found = select(t.store.getState());
-    expect([...found.keys()]).toEqual(['ref']);
-    expect([...found.get('ref')!].sort()).toEqual(['t1', 't2']);
+    expect([...found.keys()]).toEqual([id('ref')]);
+    expect([...found.get(id('ref'))!].sort()).toEqual(['t1', 't2']);
     expect([...notUniqueTasks(found)].sort()).toEqual(['t1', 't2']);
     // the same map while the found tasks are the same
     putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.fields', task: 't4' }, { values: {}, labels: [] })]);
     expect(select(t.store.getState())).toBe(found);
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 5, { kind: 'task.fields', task: 't3' }, { values: { ref: 'A-1' }, labels: [] }),
+      entry(t, t.wg, 5, { kind: 'task.fields', task: 't3' }, { values: { [id('ref')]: 'A-1' }, labels: [] }),
     ]);
-    expect([...select(t.store.getState()).get('ref')!].sort()).toEqual(['t1', 't2', 't3']);
+    expect([...select(t.store.getState()).get(id('ref'))!].sort()).toEqual(['t1', 't2', 't3']);
     // a scan key without workgroups scans nothing
     const before = t.client.calls.length;
     await scanScopes(t.context, `${t.org}|${TOPIC}|`);
@@ -1160,7 +1299,7 @@ describe('findHolders', () => {
       code: 'key_missing',
       header: { id: `${t.wg}-${seq}`, author: t.me.id, kind: 'task.fields', task },
     });
-    const query = { topic: TOPIC, field: 'ref', value: 'x', task: 't0' };
+    const query = { topic: TOPIC, field: id('ref'), value: 'x', task: 't0' };
     const t = await taskWorld();
     t.client
       .on(`GET /v1/workgroups/${t.wg}/tasks`, () =>
@@ -1168,7 +1307,7 @@ describe('findHolders', () => {
       )
       .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'x' }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { [id('ref')]: 'x' }, labels: [] }),
       lockedSet(t, 2, 't1'),
     ]);
     // t1's newest set is locked: its value is unknown, so the check is not complete (the older 'x' no longer counts)
@@ -1195,9 +1334,9 @@ describe('findHolders', () => {
       .on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([row(t, { task_id: 't1', topic_id: TOPIC })], null))
       .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'SEC-001' }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { [id('ref')]: 'SEC-001' }, labels: [] }),
     ]);
-    const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'sec-001', task: null };
+    const query = { wgs: [t.wg], topic: TOPIC, field: id('ref'), value: 'sec-001', task: null };
     expect(await rejects(checkUnique(t.context, query))).toBe('duplicate');
     await expect(checkUnique(t.context, { ...query, value: 'SEC-002' })).resolves.toBeUndefined();
     // the holder itself may keep its value
@@ -1211,7 +1350,7 @@ describe('findHolders', () => {
 
   it('checks the unique texts of a task moved into another topic, as the agent tool (checkMove)', async () => {
     const t = await taskWorld();
-    const unique: FieldDef = { id: 'ref', name: 'Ref', type: 'text', unique: true };
+    const unique: FieldDef = { id: id('ref'), name: 'Ref', type: 'text', unique: true };
     t.client
       .on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }))
       .on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([row(t, { task_id: 't1', topic_id: TOPIC })], null))
@@ -1223,12 +1362,12 @@ describe('findHolders', () => {
         t.org,
         2,
         { kind: 'topic.fields', ref: TOPIC2 },
-        { fields: [{ id: 'note', name: 'Note', type: 'text' }] },
+        { fields: [{ id: id('note'), name: 'Note', type: 'text' }] },
       ),
     ]);
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'SEC-001' }, labels: [] }),
-      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: ' sec-001' }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { [id('ref')]: 'SEC-001' }, labels: [] }),
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { [id('ref')]: ' sec-001' }, labels: [] }),
     ]);
     const moving = row(t, { task_id: 't2', topic_id: TOPIC2 });
     // t1 of the target topic holds the text
@@ -1241,7 +1380,13 @@ describe('findHolders', () => {
     await expect(checkMove(t.context, outside, TOPIC2)).resolves.toBeUndefined();
     // another text, or none: it moves
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 3, { kind: 'task.fields', task: 't2' }, { values: { ref: 'SEC-002', note: 'x' }, labels: [] }),
+      entry(
+        t,
+        t.wg,
+        3,
+        { kind: 'task.fields', task: 't2' },
+        { values: { [id('ref')]: 'SEC-002', [id('note')]: 'x' }, labels: [] },
+      ),
     ]);
     await expect(checkMove(t.context, moving, TOPIC)).resolves.toBeUndefined();
     putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.fields', task: 't2' }, { values: {}, labels: [] })]);
@@ -1262,6 +1407,53 @@ describe('findHolders', () => {
       throw new HubError('unavailable', 503);
     });
     expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('unavailable');
+  });
+
+  it('cannot check a move into a topic whose newest definitions it cannot read whole (checkMove)', async () => {
+    const t = await taskWorld();
+    const moving = row(t, { task_id: 't2', topic_id: TOPIC2 });
+    const unique: FieldDef = { id: id('ref'), name: 'Ref', type: 'text', unique: true };
+    let answer: () => unknown = () => ({ events: [], next_before: null });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => answer());
+    // an org without any definitions read: no unique field, it moves
+    await expect(checkMove(t.context, moving, TOPIC)).resolves.toBeUndefined();
+    // the newest definitions read from the hub did not verify: unknown, so the move cannot be checked
+    putEvents(t.store, t.org, [
+      { ...entry(t, t.org, 3, { kind: 'topic.fields', ref: TOPIC }, { fields: [unique] }), status: 'unverifiable' },
+    ]);
+    answer = () => ({
+      events: [{ scope_seq: 3, received_at: null, event: { header: { kind: 'topic.fields', ref: TOPIC } } }],
+      next_before: null,
+    });
+    expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('unique_unchecked');
+    // the newest definitions are verified but outside the contract (a key of a newer client): they may hold a unique
+    // field this client cannot see
+    answer = () => ({ events: [], next_before: null });
+    putEvents(t.store, t.org, [
+      entry(t, t.org, 4, { kind: 'topic.fields', ref: TOPIC }, { fields: [unique], layout: 'wide' }),
+    ]);
+    expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('unique_unchecked');
+    // any other failure to read is passed on
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    expect(await rejects(checkMove(t.context, moving, TOPIC))).toBe('unavailable');
+  });
+
+  it('refuses to build on a newest set of a task that did not verify (fields_locked)', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({
+      events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }],
+      next_before: 3,
+    }));
+    putEvents(t.store, t.wg, [
+      {
+        ...entry(t, t.wg, 8, { kind: 'task.fields', task: 't1' }, { values: {}, labels: [] }),
+        status: 'unverifiable',
+      },
+    ]);
+    expect(await rejects(readTaskFields(t.context, row(t, { task_id: 't1' })))).toBe('fields_locked');
+    expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 
   it('names the tasks of a list holding one value (a race of two writers)', () => {

@@ -40,7 +40,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
-from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, task_overview
+from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, search_text, task_overview
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -216,7 +216,9 @@ def views(account: Account, org: str) -> dict[str, dict[str, Any]]:
         return author == owner or (person(author) is not None and person(author) == person(owner))
 
     items = new_kind_events(account, org, {"kinds": VIEW_KIND})
-    found = newest_views((open_item(account, org, (ORG, org), item, ring=ring) for item in items), same)
+    opened = (open_item(account, org, (ORG, org), item, ring=ring) for item in items)
+    # only `view.profile` events: a hub that answers another kind names no view and no owner
+    found = newest_views((event for event in opened if event is None or event["kind"] == VIEW_KIND), same)
     return {ref: {**view, "mine": person(view["owner_id"]) == account.user_id} for ref, view in found.items()}
 
 
@@ -410,9 +412,11 @@ def _ids(values: Sequence[str], known: Iterable[str], reason: str) -> list[str]:
     return found
 
 
-def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dict[str, Any]:
+def checked_filters(
+    account: Account, org: str, given: Mapping[str, Any], *, topic: str | None = None
+) -> dict[str, Any]:
     """The filters of `task view save` as the view stores them (`view_filters`; empty ones left out, labels and
-    custom fields as IDs)."""
+    custom fields as IDs; `topic` the stored topic filter a field filter is named in when none is given)."""
     found: dict[str, Any] = {}
     if given.get("orgs"):
         found["orgs"] = _ids(given["orgs"], [str(o["org_id"]) for o in account.me()["orgs"]], "org_unknown")
@@ -439,7 +443,7 @@ def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dic
     if given.get("labels"):
         known_labels = labels.labels(account, org)
         found["labels"] = list(dict.fromkeys(labels.resolve(known_labels, name) for name in given["labels"]))
-    fields = field_filters(account, org, found.get("topic"), given.get("fields") or [])
+    fields = field_filters(account, org, found.get("topic", topic), given.get("fields") or [])
     if fields:
         found["fields"] = fields
     if given.get("mine"):
@@ -459,12 +463,13 @@ def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dic
 OPTIONAL = ("widths", "group_by", "collapsed", "titles")
 """The keys of a view's body that are left out while empty."""
 CLEAR_FLAGS = {
+    "filters": "clear_filters",
     "widths": "clear_widths",
     "group_by": "no_group_by",
     "collapsed": "clear_collapsed",
     "titles": "clear_titles",
 }
-"""The key of `OPTIONAL` each `task view save` flag drops from the stored view."""
+"""The key of `OPTIONAL` (and the filters) each `task view save` flag drops from the stored view."""
 
 
 def stored_body(view: Mapping[str, Any]) -> dict[str, Any]:
@@ -504,6 +509,14 @@ def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[s
     return {"org_id": org, "view_id": ref, **body}
 
 
+def merged_filters(kept: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
+    """The filters of a new version (ADR-455 section 6: what is not given is kept): the stored ones with each given
+    filter replacing that filter; a custom field filter replaces only that field's filter."""
+    fields = {**(kept.get("fields") or {}), **(given.get("fields") or {})}
+    merged = {**kept, **given}
+    return {**merged, "fields": fields} if fields else merged
+
+
 @dataclass(frozen=True)
 class ViewChange:
     """What `task view save` was given (None or empty: not given, so a new version keeps the stored value)."""
@@ -518,29 +531,30 @@ class ViewChange:
     collapsed: tuple[str, ...] = ()
     titles: tuple[str, ...] = ()
     cleared: frozenset[str] = frozenset()
-    """Of `OPTIONAL`: the stored values a new version drops (`--clear-widths`, `--no-group-by`, `--clear-collapsed`,
-    `--clear-titles`)."""
+    """Of `OPTIONAL` and `filters`: the stored values a new version drops (`--clear-filters`, `--clear-widths`,
+    `--no-group-by`, `--clear-collapsed`, `--clear-titles`)."""
 
 
 def view_save(account: Account, org: str, name: str, change: ViewChange, view: str | None = None) -> dict[str, Any]:
     """`task view save`: a new view, or (with `view`) a new version of one of the user's own views that starts from
-    the stored body and changes only what is given (filters as a whole when any filter is given); `group_by` as
-    `--group-by` of the lists (a field of the view's topic filter), `collapsed` the keys of the groups shown closed,
-    `titles` the columns' display names."""
+    the stored body and changes only what is given - each filter given replaces that filter, the others are kept
+    (`merged_filters`); `group_by` as `--group-by` of the lists (a field of the view's topic filter), `collapsed` the
+    keys of the groups shown closed, `titles` the columns' display names."""
     text = name.strip()
     if NAME_RE.fullmatch(text) is None:
         raise invalid("view_name_invalid")
     uuid_argument(org)
-    filters = change.filters or {}
-    given = checked_filters(account, org, filters) if any(filters.values()) or view is None else None
     # an existing view is read again right before its new version is built (`fresh_own_view`)
     ref, base = (uuid7(), {}) if view is None else fresh_own_view(account, org, view)
     stored = {key: value for key, value in stored_body(base).items() if key not in change.cleared} if base else {}
+    kept: dict[str, Any] = stored.get("filters") or {}
+    # a field filter is named among the fields of the topic the new version filters by (given, or kept)
+    given = checked_filters(account, org, change.filters or {}, topic=kept.get("topic"))
     body: dict[str, Any] = {
         "name": text,
         "shared": change.shared or bool(stored.get("shared")),
         "mode": change.mode or stored.get("mode") or ("table" if change.columns is not None else "list"),
-        "filters": given if given is not None else stored["filters"],
+        "filters": merged_filters(kept, given),
         "columns": stored["columns"] if change.columns is None and base else parse_columns(change.columns),
         "sort": stored["sort"] if change.sort is None and base else parse_sort(change.sort),
     }
@@ -655,7 +669,8 @@ def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
     if filters.get("workgroups") and row.get("wg_id") not in filters["workgroups"]:
         return False
     title = filters.get("title")
-    if isinstance(title, str) and folded(title) not in folded(str(row.get("title") or "")):
+    # contained in the title by the one rule of a text search (ADR-455 section 2): NFKC, lower case, trimmed
+    if isinstance(title, str) and search_text(title) not in search_text(str(row.get("title") or "")):
         return False
     if not set(filters.get("labels") or []) <= set(row.get("labels", [])):
         return False
@@ -902,7 +917,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--name", required=True, help="one line, at most 100 characters")
     sub.add_argument(
         "--view",
-        help="a new version of this view of the user's own (its ID or name): what is not given is kept",
+        help="a new version of this view of the user's own (its ID or name): what is not given is kept - each filter "
+        "given replaces only that filter",
+    )
+    sub.add_argument(
+        "--clear-filters", action="store_true", help="drop the stored filters (with --view); filters given are kept"
     )
     sub.add_argument("--shared", action="store_true", help="list it for every member (default only for the user)")
     sub.add_argument("--mode", choices=MODES, help="list or table (default table when --columns is given)")

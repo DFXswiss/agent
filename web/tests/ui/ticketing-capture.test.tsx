@@ -12,15 +12,20 @@ import { accept, defs, fieldSet, label, mount, OTHER, ticketWorld, TOPIC } from 
 async function world() {
   const { t } = await ticketWorld();
   defs(t, 20, TOPIC, [
-    { id: 'f-code', name: 'Code', type: 'text', unique: true },
-    { id: 'f-points', name: 'Points', type: 'integer', min: 0, max: 10 },
-    { id: 'f-areas', name: 'Areas', type: 'multi', options: [{ id: 'o-x', label: 'Web' }] },
-    { id: 'f-old', name: 'Old', type: 'text', archived: true },
+    { id: '41dd274d-5b62-7d04-877d-e1fe953f54b9', name: 'Code', type: 'text', unique: true },
+    { id: '2925be74-42cf-7111-8e3a-b94aa95c3d3d', name: 'Points', type: 'integer', min: 0, max: 10 },
+    {
+      id: 'a505fa1b-a08f-7e9d-8fc9-0644a808bff5',
+      name: 'Areas',
+      type: 'multi',
+      options: [{ id: 'b1e31170-7075-7362-85e2-efefb3853d62', label: 'Web' }],
+    },
+    { id: '7fc9ef59-53b0-7071-8acf-b697ab7431da', name: 'Old', type: 'text', archived: true },
   ]);
   // another task of the topic holds the code "C-1"
   const other = taskRow(t, { task_id: OTHER, topic_id: TOPIC }) as TaskRow;
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [other], next_before: null }));
-  fieldSet(t, 30, OTHER, { 'f-code': 'C-1' });
+  fieldSet(t, 30, OTHER, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1' });
   t.client.on('POST /v1/tasks', (body) => ({
     task: taskRow(t, { task_id: (body as { task_id: string }).task_id, topic_id: TOPIC, main_session_id: null }),
     session: null,
@@ -37,8 +42,8 @@ const field = (id: string) =>
 describe('capture task with custom fields and labels', () => {
   it('checks a unique text before the capture, refuses a value that does not fit and writes the set after it', async () => {
     const t = await world();
-    label(t, 21, 'l1', { name: 'Bug', color: 'red' });
-    label(t, 22, 'l3', { name: 'Old', archived: true });
+    label(t, 21, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug', color: 'red' });
+    label(t, 22, '10dacdcc-fe87-77dc-8064-d57442e6fa7a', { name: 'Old', archived: true });
     let refuse = true;
     t.client.on('POST /v1/events', () => {
       if (refuse) throw new HubError('forbidden', 403);
@@ -50,18 +55,18 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.queryByTestId('tickets.capture.custom')).toBeNull();
     expect(
       screen.getAllByTestId('tickets.capture.labels.option').map((node) => node.getAttribute('data-label')),
-    ).toEqual(['l1']);
+    ).toEqual(['2804bad6-fe94-7a55-8f18-b2b37e300919']);
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
     expect(screen.getAllByTestId('tickets.capture.field').map((node) => node.getAttribute('data-field'))).toEqual([
-      'f-code',
-      'f-points',
-      'f-areas',
+      '41dd274d-5b62-7d04-877d-e1fe953f54b9',
+      '2925be74-42cf-7111-8e3a-b94aa95c3d3d',
+      'a505fa1b-a08f-7e9d-8fc9-0644a808bff5',
     ]);
-    expect(field('f-code')).toHaveValue('');
-    expect(field('f-code')).toHaveAccessibleName('Code');
+    expect(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toHaveValue('');
+    expect(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toHaveAccessibleName('Code');
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Review invoices' } });
-    fireEvent.change(field('f-code'), { target: { value: ' c-1 ' } });
-    fireEvent.change(field('f-points'), { target: { value: '11' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: ' c-1 ' } });
+    fireEvent.change(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d'), { target: { value: '11' } });
     fireEvent.click(screen.getAllByTestId('tickets.capture.labels.option')[0]!);
     const form = screen.getByTestId('tickets.capture');
 
@@ -69,19 +74,19 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.submit(form);
     expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'request_invalid');
     // the unique code another task holds
-    fireEvent.change(field('f-points'), { target: { value: '3' } });
+    fireEvent.change(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d'), { target: { value: '3' } });
     fireEvent.submit(form);
     await waitFor(() => expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'duplicate'));
     expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent('already holds this value');
     expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
 
     // a free code: captured, then the values and labels follow – refused here: the form keeps every value
-    fireEvent.change(field('f-code'), { target: { value: 'C-2' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-2' } });
     fireEvent.submit(form);
     expect(await screen.findByTestId('tickets.capture.fields-error')).toHaveAttribute('data-code', 'forbidden');
     expect(screen.getByTestId('tickets.capture.fields-error')).toHaveTextContent('could not be saved');
     expect(screen.queryByTestId('tickets.capture.done')).toBeNull();
-    expect(field('f-code')).toHaveValue('C-2');
+    expect(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toHaveValue('C-2');
     expect(screen.getAllByTestId('tickets.capture.labels.option')[0]).toBeChecked();
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
@@ -93,7 +98,7 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.getByTestId('tickets.capture.captured')).toHaveTextContent('"Save fields and labels" now saves');
     expect(screen.getByTestId('tickets.capture.title')).toBeDisabled();
     expect(screen.getByTestId('tickets.capture.topic')).toBeDisabled();
-    expect(field('f-code')).toBeEnabled();
+    expect(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toBeEnabled();
     // saved again: the task is not captured a second time, only its values are written
     refuse = false;
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
@@ -106,13 +111,13 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     expect(screen.queryByTestId('tickets.capture.custom')).toBeNull();
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
-    expect(field('f-code')).toHaveValue('');
+    expect(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toHaveValue('');
     expect(screen.getAllByTestId('tickets.capture.labels.option')[0]).not.toBeChecked();
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Second' } });
     // the multiple choice is a group named by its field (no <label> of a group)
-    expect(field('f-areas')).toHaveAccessibleName('Areas');
-    expect(field('f-areas')).toHaveAttribute('role', 'group');
-    fireEvent.click(within(field('f-areas')).getByRole('checkbox'));
+    expect(field('a505fa1b-a08f-7e9d-8fc9-0644a808bff5')).toHaveAccessibleName('Areas');
+    expect(field('a505fa1b-a08f-7e9d-8fc9-0644a808bff5')).toHaveAttribute('role', 'group');
+    fireEvent.click(within(field('a505fa1b-a08f-7e9d-8fc9-0644a808bff5')).getByRole('checkbox'));
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(3));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
@@ -149,7 +154,7 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Keyed' } });
-    fireEvent.change(field('f-code'), { target: { value: 'C-7' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-7' } });
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     expect(await screen.findByTestId('tickets.capture.fields-error')).toHaveAttribute('data-code', 'unavailable');
     // the hub kept the values although the answer was lost: the captured task holds "C-7" now
@@ -159,7 +164,7 @@ describe('capture task with custom fields and labels', () => {
       tasks: [taskRow(t, { task_id: OTHER, topic_id: TOPIC }), captured],
       next_before: null,
     }));
-    fieldSet(t, 31, task, { 'f-code': 'C-7' });
+    fieldSet(t, 31, task, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-7' });
     refuse = false;
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
@@ -178,7 +183,7 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Unchecked' } });
-    fireEvent.change(field('f-code'), { target: { value: 'C-9' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-9' } });
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     const error = await screen.findByTestId('tickets.capture.error');
     expect(error).toHaveAttribute('data-code', 'unique_unchecked');
@@ -188,7 +193,7 @@ describe('capture task with custom fields and labels', () => {
 
   it('says when the hub does not support the values and labels of a task yet', async () => {
     const t = await world();
-    label(t, 21, 'l1', { name: 'Bug', color: 'red' });
+    label(t, 21, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug', color: 'red' });
     t.client.on('POST /v1/events', () => {
       throw new HubError('kind_not_allowed', 403);
     });
@@ -230,7 +235,7 @@ describe('capture task with custom fields and labels', () => {
 
   it('captures without a set when no value or label is given, and offers no archived label alone', async () => {
     const t = await world();
-    label(t, 22, 'l3', { name: 'Old', archived: true });
+    label(t, 22, '10dacdcc-fe87-77dc-8064-d57442e6fa7a', { name: 'Old', archived: true });
     t.client.on('POST /v1/events', accept(t.wg));
     mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
@@ -239,8 +244,8 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Plain' } });
     // a value typed and emptied again is no value
-    fireEvent.change(field('f-code'), { target: { value: 'X' } });
-    fireEvent.change(field('f-code'), { target: { value: '' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'X' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: '' } });
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);

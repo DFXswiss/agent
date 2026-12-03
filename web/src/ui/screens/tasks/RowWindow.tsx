@@ -22,6 +22,9 @@ export function useRowWindow(total: number, size: number): RowWindow {
   const [start, setStart] = useState(0);
   const last = total === 0 ? 0 : Math.floor((total - 1) / size) * size;
   const first = Math.min(start, last);
+  // the window moved back stays there (state derived during render): when the entries become more again (a group
+  // expanded, a filter cleared) it does not jump forward to where it was before
+  if (first !== start) setStart(first);
   const end = Math.min(total, first + size);
   return {
     first,

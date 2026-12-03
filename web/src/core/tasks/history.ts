@@ -28,7 +28,7 @@ import { memoize } from '../store/selectors';
 import type { ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
-import { type FieldValue, parseSet, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
+import { type FieldValue, parseSet, setComplete, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
 import { readEvents } from './org-events';
 import type { TasksContext } from './pull';
@@ -69,11 +69,15 @@ export interface HistoryEntry {
   readonly actor: string | null;
   /** The audit actor kind (`user`, `device`, `main_agent`, …) or the event author's principal kind. */
   readonly actorKind: string;
+  /** For an agent's audit row: the person whose instruction it followed (`on_behalf_of`), when the hub names one. */
+  readonly onBehalfOf?: string | null;
   readonly byAgent: boolean;
   readonly field: HistoryField;
   readonly old: HistoryValue;
   readonly new: HistoryValue;
   readonly source: 'audit' | 'event';
+  /** An entry of the creation's audit row (the creation and its initial values): first in the history. */
+  readonly creation?: boolean;
 }
 
 /** What the join needs to know of the org: an author's principal kind and whether a principal is an agent. */
@@ -90,7 +94,6 @@ const HUB_FIELDS = [
 ] as const;
 const META_FIELDS = ['title', 'description', 'github_org', 'github_repo'] as const;
 const AGENT_KINDS = new Set(['main_agent', 'subagent']);
-const CREATION = new Set(['created', 'captured', 'imported']);
 
 const hubValue = (field: string, value: unknown): HistoryValue => {
   if (typeof value !== 'string') return NONE;
@@ -114,11 +117,15 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
       at: Date.parse(row.at),
       actor: row.actor_id,
       actorKind: row.actor_kind,
+      // an agent's row names the person whose instruction it followed (ADR-095 section 4), as the agent tool shows it
+      onBehalfOf: AGENT_KINDS.has(row.actor_kind) ? (row.on_behalf_of ?? null) : null,
       byAgent:
         row.agent_id !== undefined ||
         AGENT_KINDS.has(row.actor_kind) ||
         (row.actor_id !== null && people.isAgent(row.actor_id)),
       source: 'audit' as const,
+      // the creation and the initial values it records open the history together (`historyEntries`)
+      creation: row.action === 'task.create',
     };
     const add = (field: string, old: HistoryValue, next: HistoryValue) =>
       out.push({ ...base, key: `a${row.seq} ${field}`, field, old, new: next });
@@ -201,7 +208,9 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople, par
     };
     const add = (field: string, old: HistoryValue, next: HistoryValue) =>
       out.push({ ...base, key: `e${entry.scopeSeq} ${field}`, field, old, new: next });
-    if (entry.status === 'locked') {
+    // a `task.fields` body that does not fit the contract whole (`setComplete`) is as unknown as a locked one: its
+    // values are never shown as lost (empty), and the next event's change is never credited to its author
+    if (entry.status === 'locked' || (header.kind === TASK_FIELDS_KIND && !setComplete(entry.body))) {
       add('sealed', NONE, LOCKED);
       // what the locked event changed is unknown: the next readable event of its kind starts from `locked`
       lockedKinds.add(header.kind as string);
@@ -260,8 +269,9 @@ export function historyEntries(
   people: HistoryPeople,
   partialEvents = false,
 ): HistoryEntry[] {
-  // the creation opens the history: the first task.meta is sealed by the client before the hub records the creation
-  const at = (entry: HistoryEntry) => (CREATION.has(entry.field) ? Number.NEGATIVE_INFINITY : entry.at);
+  // the creation opens the history with the initial values its row records (the agent tool's `creation`): the first
+  // task.meta is sealed by the client before the hub records the creation
+  const at = (entry: HistoryEntry) => (entry.creation === true ? Number.NEGATIVE_INFINITY : entry.at);
   const audit = auditEntries([...auditRows].reverse(), people).sort((a, b) => at(a) - at(b));
   const sealed = eventEntries(events, people, partialEvents);
   const out: HistoryEntry[] = [];

@@ -63,7 +63,10 @@ So that the first entry carries the initial values, `task.create` audit rows gai
 or with an agent, so that every history starts with them) and, for an import, `imported: true`. An
 older task without them shows its initial person, topic and urgency as "not recorded". Every entry shows who (a
 person's name from the member directory, an agent account marked "by agent", a device), when, which field, and old →
-new. A sealed value the reader cannot open (a key it no longer holds) shows as "locked", never as empty.
+new; in the web an agent session's row names the person whose instruction it followed when the hub names one (`on_behalf_of`).
+A sealed value the reader cannot open (a key it no longer holds), or a `task.fields` body that does not fit the
+contract whole, shows as "locked", never as empty; only events of the two kinds are read, whatever else the hub
+answers.
 
 Web: a tab "History" on the task page. Agent tool: `agent-platform task history --task <id>` (the same entries as JSON:
 `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}`; `actor` is the name of the person,
@@ -181,7 +184,9 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique in
   an entry as "a task you cannot read" without the ID.
 - `relates` reads the same from both sides, so the reverse pair of an existing `relates` link is the same link
   (`409 conflict`). A task holds at most 1000 links; a new link to or from a task that has them is
-  `413 quota_exceeded` (`detail.quota.scope` `task`), so `GET /v1/tasks/{task}/links` is never cut (ADR-086).
+  `413 quota_exceeded` (`detail.quota.scope` `task`), so `GET /v1/tasks/{task}/links` is never cut (ADR-086). A pair
+  that is taken is `409 conflict` before the bound is checked, also on a full task: the answer names the existing link,
+  never a quota. The agent tool then reads the links and names the existing one (`link_id`, `relation`) in its refusal.
 - `DELETE` needs read on the path's task and write on either task of the link (`["task:read", "task:write"]` in the
   index).
 - A link to a task the reader cannot read is not listed, and its history entry names "a task you cannot read".
@@ -269,7 +274,8 @@ key → pixels.
 
 Web: "Views" beside the view switch (save, save as, rename, share, delete, apply). Agent tool: `task view save --org
 --name [--shared] [--mode] [filters…] [--columns …] [--column-title KEY=TEXT] [--sort col:asc|desc]` (with `--view` it
-changes a stored view and keeps what is not given), `task view rename`, `task view share [--private]`, `task view list
+changes a stored view and keeps what is not given – the filters merged per key, the custom field filters per field;
+`--clear-filters` starts from none instead), `task view rename`, `task view share [--private]`, `task view list
 --org`, `task view apply --org --view <id|name>` (the dashboard with the view's filters, columns and order, as rows of
 those columns), `task view delete`.
 
@@ -295,6 +301,11 @@ only: every row becomes `POST /v1/tasks` (a captured task, `imported: true`) and
   the same file changes nothing.
 - The `imported: true` flag of `POST /v1/tasks` (allowed only with a captured task) is recorded in the audit row of
   `task.create`, so the history shows "imported".
+- A header names a custom field by its exact name first; only without one does the umlaut-folded name (`ä` = `ae`)
+  match, and two fields that fold alike are `field_ambiguous`. A task of the topic without a key (an earlier partial
+  run) is claimed by one row only.
+- The hub's rate limit (`429`) is waited out: its `retry_after` (at most the cap of the sync backoff), else 6 s; a
+  `5xx` waits the sync's own `Backoff`, which a success resets.
 
 A migration of ~220 rows: define the topic's fields (`topic field add` three times), export the Markdown table as CSV,
 run `task import` without `--apply`, fix what it reports, run it with `--apply`, and save the table view of §5.

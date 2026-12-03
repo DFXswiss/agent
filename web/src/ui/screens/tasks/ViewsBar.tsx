@@ -93,6 +93,14 @@ export function ViewsBar({
   const [naming, setNaming] = useState<Naming | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  // the forms belong to the view they were opened on: another applied view (back, forward, a reload of the address)
+  // closes them, so "Rename" or "Delete" never acts on a view it was not opened for (state derived during render)
+  const [formOf, setFormOf] = useState<string | null>(chosen?.id ?? null);
+  if (formOf !== (chosen?.id ?? null)) {
+    setFormOf(chosen?.id ?? null);
+    setNaming(null);
+    setConfirm(false);
+  }
   const pick = (view: SavedView | null) => {
     setNaming(null);
     setConfirm(false);

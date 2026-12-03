@@ -60,21 +60,27 @@ describe('labels', () => {
     putEvents(t.store, t.org, [
       entry(t, 1, A, { name: 'Old' }),
       entry(t, 2, A, { name: 'Bug', color: 'red' }),
-      entry(t, 3, B, { name: 'Bug', color: 'teal', archived: true }),
-      entry(t, 4, C, { name: 'Accepted', archived: 'yes' }),
-      entry(t, 5, D, 'broken'),
-      entry(t, 6, E, { name: 7 }),
-      entry(t, 7, C, { name: 'Ignored' }, 'topic.profile'),
+      entry(t, 3, B, { name: 'Bug', archived: true }),
+      // a newest version outside the contract is never shown in part: the one before it names the label (the agent
+      // tool's `newest_labels`), and a label with none that fits is not shown
+      entry(t, 4, B, { name: 'Bug', color: 'teal' }),
+      entry(t, 5, C, { name: 'Accepted', archived: 'yes' }),
+      entry(t, 6, D, 'broken'),
+      entry(t, 7, E, { name: 7 }),
+      entry(t, 8, C, { name: 'Ignored' }, 'topic.profile'),
     ]);
     const labels = selectLabels(t.org)(t.store.getState());
     expect(labels).toEqual([
-      { id: C, name: 'Accepted', color: null, archived: false },
       { id: A, name: 'Bug', color: 'red', archived: false },
       { id: B, name: 'Bug', color: null, archived: true },
     ]);
     expect(selectLabels(t.org)(t.store.getState())).toBe(labels);
     // the same name sorts by ID either way round
-    putEvents(t.store, t.org, [entry(t, 8, E, { name: 'Bug' }), entry(t, 9, D, { name: 'Bug' })]);
+    putEvents(t.store, t.org, [
+      entry(t, 9, E, { name: 'Bug' }),
+      entry(t, 10, D, { name: 'Bug' }),
+      entry(t, 11, C, { name: 'Accepted' }),
+    ]);
     expect(selectLabels(t.org)(t.store.getState()).map((label) => label.id)).toEqual([C, A, B, D, E]);
   });
 

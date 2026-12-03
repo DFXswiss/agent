@@ -236,9 +236,10 @@ export function LabelPicker({
   const { t } = useI18n();
   const shown = labels.filter((label) => !label.archived || chosen.includes(label.id));
   if (shown.length === 0) {
+    // no label yet, or every label of the organization archived (none to offer, but the organization has labels)
     return (
       <p className="text-sm text-gray-700" data-testid={`${testId}.none`}>
-        {t('ticketing.labels.none')}
+        {t(labels.length === 0 ? 'ticketing.labels.none' : 'ticketing.labels.all-archived')}
       </p>
     );
   }

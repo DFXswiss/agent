@@ -58,8 +58,8 @@ function sealed(
 
 async function world() {
   const { t } = await ticketWorld();
-  defs(t, 20, TOPIC, [{ id: 'f-points', name: 'Points', type: 'integer' }]);
-  label(t, 21, 'l1', { name: 'Bug' });
+  defs(t, 20, TOPIC, [{ id: '2925be74-42cf-7111-8e3a-b94aa95c3d3d', name: 'Points', type: 'integer' }]);
+  label(t, 21, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug' });
   putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow, taskRow(t, { task_id: OTHER, number: 12 }) as TaskRow]);
   return t;
 }
@@ -95,7 +95,17 @@ describe('the history tab', () => {
     });
     putEvents(t.store, t.wg, [
       sealed(t, 10, 10, 'task.meta', { title: 'Alpha' }),
-      sealed(t, 11, 11, 'task.fields', { values: { 'f-points': 3, 'f-gone': 'x' }, labels: ['l1', 'l9'] }, STRANGER_ID),
+      sealed(
+        t,
+        11,
+        11,
+        'task.fields',
+        {
+          values: { '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 3, '52c6acd2-f87d-77a4-8a00-c92486edfbda': 'x' },
+          labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '30767a91-2285-7aaa-89f8-9b991911fbcc'],
+        },
+        STRANGER_ID,
+      ),
       sealed(t, 12, 12, 'task.fields', { values: {}, labels: [] }),
       { ...sealed(t, 13, 13, 'task.meta', null), status: 'locked' },
     ]);
@@ -172,6 +182,52 @@ describe('the history tab', () => {
       ]),
     );
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`).length).toBe(reads + 1);
+  });
+
+  it('keeps the newest reading when an older one answers after it', async () => {
+    const t = await world();
+    const answers: ((value: unknown) => void)[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => new Promise((resolve) => answers.push(resolve)));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    // a live change of the task starts a second reading while the first one still runs
+    act(() =>
+      putTasks(t.store, [
+        taskRow(t, { number: 7, state: 'closed', last_activity_at: '2026-11-21T12:00:02.000Z' }) as TaskRow,
+      ]),
+    );
+    await waitFor(() => expect(answers).toHaveLength(2));
+    const closed = [row(t, 2, 'task.close', {}), row(t, 1, 'task.create', { captured: true })];
+    await act(async () => answers[1]!({ rows: closed, next_before: null, actors: {} }));
+    await waitFor(() => expect(what()).toContain('Closed the task'));
+    // the first reading answers late, with the older rows: the newer history stays
+    await act(async () =>
+      answers[0]!({ rows: [row(t, 1, 'task.create', { captured: true })], next_before: null, actors: {} }),
+    );
+    expect(what()).toContain('Closed the task');
+  });
+
+  it('names the person whose instruction an agent followed, else "An agent"', async () => {
+    const t = await world();
+    const rows = [
+      row(t, 2, 'task.fields', { urgency: 'low' }, { actor_id: SESSION_ID, actor_kind: 'subagent' }),
+      row(
+        t,
+        1,
+        'task.fields',
+        { urgency: 'high' },
+        {
+          actor_id: SESSION_ID,
+          actor_kind: 'main_agent',
+          on_behalf_of: t.me.id,
+        },
+      ),
+    ];
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    expect(who()).toEqual(['Ada', 'An agent']);
+    expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
   });
 
   it('names the person behind an agent account, marked "by agent"', async () => {

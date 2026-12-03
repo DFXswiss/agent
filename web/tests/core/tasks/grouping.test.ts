@@ -26,6 +26,9 @@ const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
 const PERSON = '0190f000-0000-7000-8000-0000000000aa';
 /** A UUIDv7 of `index`. */
 const uuid = (index: number) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`;
+/** Two custom fields (their IDs are UUIDv7s, as the contract asks). */
+const F1 = '3f524cdc-07a1-71d7-8c62-20bdb049fe8d';
+const F2 = 'e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa';
 
 function entry(t: TaskWorld, seq: number, task: string, body: unknown): EventEntry {
   return {
@@ -71,14 +74,23 @@ describe('groupKeys', () => {
     const bare = row(t, { task_id: 't2' });
     const empty = row(t, { task_id: 't3' });
     putEvents(t.store, t.wg, [
-      entry(t, 1, 't1', { values: { f1: 'o1', f2: 3, f3: '' }, labels: ['l1', 'l2'] }),
+      entry(t, 1, 't1', {
+        values: { [F1]: '2352da72-80f1-7dec-8c3a-cf1ba84eb945', [F2]: 3 },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+      }),
       entry(t, 2, 't3', { values: {}, labels: [] }),
     ]);
     const keys = (task: TaskRow, by: string) => groupKeys(t.store.getState(), task, by);
-    expect(GROUP_BYS.map((by) => keys(full, by))).toEqual([[TOPIC], ['l1', 'l2'], ['todo'], ['high'], [PERSON]]);
-    expect(keys(full, 'field:f1')).toEqual(['o1']);
-    // a value that is no option ID (a number, an empty text) has no group of its own
-    expect(keys(full, 'field:f2')).toEqual([NO_VALUE]);
+    expect(GROUP_BYS.map((by) => keys(full, by))).toEqual([
+      [TOPIC],
+      ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+      ['todo'],
+      ['high'],
+      [PERSON],
+    ]);
+    expect(keys(full, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toEqual(['2352da72-80f1-7dec-8c3a-cf1ba84eb945']);
+    // a value that is no option ID (a number), or no value, has no group of its own
+    expect(keys(full, `field:${F2}`)).toEqual([NO_VALUE]);
     expect(keys(full, 'field:f3')).toEqual([NO_VALUE]);
     // a task whose values are not read yet: its labels and custom values are unknown, not empty
     expect(GROUP_BYS.map((by) => keys(bare, by))).toEqual([
@@ -89,19 +101,25 @@ describe('groupKeys', () => {
       [NO_VALUE],
     ]);
     expect(keys(empty, 'labels')).toEqual([NO_VALUE]);
-    expect(keys(empty, 'field:f1')).toEqual([NO_VALUE]);
-    expect(keys(bare, 'field:f1')).toEqual([UNKNOWN]);
+    expect(keys(empty, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toEqual([NO_VALUE]);
+    expect(keys(bare, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toEqual([UNKNOWN]);
     // a task whose newest set is locked: in the group "Locked" (not "loading" for good), never its older labels or
     // values; a group of a view never stores it (no contract key)
     const locked = row(t, { task_id: 't4' });
     putEvents(t.store, t.wg, [
-      entry(t, 3, 't4', { values: { f1: 'o1' }, labels: ['l1'] }),
+      entry(t, 3, 't4', {
+        values: { [F1]: '2352da72-80f1-7dec-8c3a-cf1ba84eb945' },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       { ...entry(t, 4, 't4', null), status: 'locked', code: 'key_missing' },
     ]);
     expect(keys(locked, 'labels')).toEqual([LOCKED]);
-    expect(keys(locked, 'field:f1')).toEqual([LOCKED]);
+    expect(keys(locked, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toEqual([LOCKED]);
     expect(keys(locked, 'status')).toEqual(['inProgress']);
     expect(collapsedKeys([LOCKED, UNKNOWN, NO_VALUE])).toEqual([NO_VALUE]);
+    // a code of a newer hub this client does not know is a group of its own, never taken for a known one
+    const newer = row(t, { task_id: 't5', status: 'blocked', urgency: 'critical' });
+    expect([keys(newer, 'status'), keys(newer, 'urgency')]).toEqual([['blocked'], ['critical']]);
   });
 
   it('applies a field grouping only by a single-choice field of the topic, archived or not', () => {
@@ -128,10 +146,10 @@ describe('groupKeys', () => {
       ['t1', [UNKNOWN]],
       ['t2', [UNKNOWN]],
     ]);
-    putEvents(t.store, t.wg, [entry(t, 3, 't9', { values: {}, labels: ['l9'] })]);
+    putEvents(t.store, t.wg, [entry(t, 3, 't9', { values: {}, labels: ['30767a91-2285-7aaa-89f8-9b991911fbcc'] })]);
     expect(select(t.store.getState())).toBe(before);
-    putEvents(t.store, t.wg, [entry(t, 4, 't1', { values: {}, labels: ['l1'] })]);
-    expect(select(t.store.getState()).get('t1')).toEqual(['l1']);
+    putEvents(t.store, t.wg, [entry(t, 4, 't1', { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] })]);
+    expect(select(t.store.getState()).get('t1')).toEqual(['2804bad6-fe94-7a55-8f18-b2b37e300919']);
   });
 });
 
@@ -187,6 +205,15 @@ describe('groupRows', () => {
     );
     // "alpha" twice (any case): by key; "äpfel" after "beta" by code point
     expect(groups.map((group) => group.key)).toEqual(['k2', 'k4', 'k1', 'k3']);
+    // by code point, not by UTF-16 code unit: U+FFFD before U+1F600 (whose first code unit is below it)
+    const marks: Record<string, string> = { k1: String.fromCodePoint(0x1f600), k2: String.fromCodePoint(0xfffd) };
+    const signs = groupRows(
+      ['k1', 'k2'].map((key) => ({ key })),
+      'labels',
+      (item) => [item.key],
+      (key) => marks[key]!,
+    );
+    expect(signs.map((group) => group.key)).toEqual(['k2', 'k1']);
   });
 });
 

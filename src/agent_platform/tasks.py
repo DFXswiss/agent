@@ -86,7 +86,7 @@ from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
-from agent_platform.sessions import runtime_seconds
+from agent_platform.sessions import runtime_seconds, search_text
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.encoding import parse_time
@@ -584,13 +584,14 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
     custom = tickets.row_filter(account, org, query.filters, strict=True)
     values = customfields.Values(account, org, wg, bulk=True) if custom is not None else None
     named = read_names(account, org, wg)
-    needle = query.search.strip().casefold()
+    # the one rule of a title search (ADR-455 section 2, as `task overview` and the web): NFKC, lower case, trimmed
+    needle = search_text(query.search)
 
     def keep(row: dict[str, Any]) -> bool:
         task = str(row.get("task_id"))
         is_open = query.state != "open" or row.get("state") != "closed"
         sealed = meta is None or wanted.matches(meta.get(task, {}))
-        return is_open and sealed and needle in named.titles.get(task, "").casefold()
+        return is_open and sealed and needle in search_text(named.titles.get(task, ""))
 
     def refine(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return cast(tickets.RowFilter, custom).keep(account, org, rows, cast(customfields.Values, values))

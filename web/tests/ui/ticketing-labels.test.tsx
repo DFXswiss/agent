@@ -14,8 +14,8 @@ import { accept, entry, label, mount, ticketWorld } from './ticketing-kit';
 describe('the labels of the organization', () => {
   it('lists, creates, changes and archives labels and explains refusals', async () => {
     const { t } = await ticketWorld();
-    label(t, 10, 'l1', { name: 'Bug', color: 'red' });
-    label(t, 11, 'l2', { name: 'Old', archived: true });
+    label(t, 10, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug', color: 'red' });
+    label(t, 11, '8a1cee43-6cba-7c14-889a-1883c9d886fc', { name: 'Old', archived: true });
     let refuse: HubError | null = new HubError('forbidden', 403);
     const answer = accept(t.org, 20);
     const written: unknown[] = [];
@@ -27,7 +27,10 @@ describe('the labels of the organization', () => {
     const close = vi.fn();
     mount(t, <LabelsDialog org={t.org} onClose={close} />);
     const items = () => screen.getAllByTestId('labels.item').filter((node) => node.hasAttribute('data-label'));
-    expect(items().map((node) => node.getAttribute('data-label'))).toEqual(['l1', 'l2']);
+    expect(items().map((node) => node.getAttribute('data-label'))).toEqual([
+      '2804bad6-fe94-7a55-8f18-b2b37e300919',
+      '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+    ]);
     // the labels' newest versions are read from the hub first: no change meanwhile
     expect(screen.getByTestId('labels.loading').textContent).toBe('Reading the newest version from the hub …');
     expect(within(items()[0]!).getByTestId('labels.item.name')).toBeDisabled();
@@ -78,10 +81,16 @@ describe('the labels of the organization', () => {
     // the store reads the newer label.profile: its form starts from the new state
     act(() =>
       putEvents(t.store, t.org, [
-        entry(t, t.org, 30, { kind: 'label.profile', ref: 'l1' }, { name: 'Defect', color: 'blue', archived: true }),
+        entry(
+          t,
+          t.org,
+          30,
+          { kind: 'label.profile', ref: '2804bad6-fe94-7a55-8f18-b2b37e300919' },
+          { name: 'Defect', color: 'blue', archived: true },
+        ),
       ]),
     );
-    const defect = items().find((node) => node.getAttribute('data-label') === 'l1')!;
+    const defect = items().find((node) => node.getAttribute('data-label') === '2804bad6-fe94-7a55-8f18-b2b37e300919')!;
     expect(within(defect).getByTestId('labels.item.name')).toHaveValue('Defect');
     expect(within(defect).getByTestId('labels.item.save')).toBeDisabled();
 
@@ -101,14 +110,20 @@ describe('the labels of the organization', () => {
 
   it('refuses a label whose newest version is locked with its text, and sends nothing', async () => {
     const { t } = await ticketWorld();
-    label(t, 10, 'l1', { name: 'Bug' });
+    label(t, 10, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug' });
     putEvents(t.store, t.org, [
-      { ...entry(t, t.org, 11, { kind: 'label.profile', ref: 'l1' }, null), status: 'locked', body: null },
+      {
+        ...entry(t, t.org, 11, { kind: 'label.profile', ref: '2804bad6-fe94-7a55-8f18-b2b37e300919' }, null),
+        status: 'locked',
+        body: null,
+      },
     ]);
     t.client.on('POST /v1/events', accept(t.org, 20));
     mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.queryByTestId('labels.loading')).toBeNull());
-    const bug = screen.getAllByTestId('labels.item').find((node) => node.getAttribute('data-label') === 'l1')!;
+    const bug = screen
+      .getAllByTestId('labels.item')
+      .find((node) => node.getAttribute('data-label') === '2804bad6-fe94-7a55-8f18-b2b37e300919')!;
     fireEvent.change(within(bug).getByTestId('labels.item.name'), { target: { value: 'Defect' } });
     fireEvent.click(within(bug).getByTestId('labels.item.save'));
     await waitFor(() =>
@@ -122,7 +137,7 @@ describe('the labels of the organization', () => {
 
   it('offers no change while the newest versions cannot be read, and says when the hub lacks the kind', async () => {
     const { t } = await ticketWorld();
-    label(t, 10, 'l1', { name: 'Bug' });
+    label(t, 10, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug' });
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
       throw new HubError('unavailable', 503);
     });
@@ -131,7 +146,10 @@ describe('the labels of the organization', () => {
     expect(screen.getByTestId('labels.load-error').textContent).toBe(
       'The newest version could not be read: Service unavailable',
     );
-    const bug = () => screen.getAllByTestId('labels.item').find((node) => node.getAttribute('data-label') === 'l1')!;
+    const bug = () =>
+      screen
+        .getAllByTestId('labels.item')
+        .find((node) => node.getAttribute('data-label') === '2804bad6-fe94-7a55-8f18-b2b37e300919')!;
     expect(within(bug()).getByTestId('labels.item.name')).toBeDisabled();
     first.view.unmount();
 
@@ -170,9 +188,9 @@ describe('the labels of the organization', () => {
 
 describe('the label picker', () => {
   const LABELS: Label[] = [
-    { id: 'l1', name: 'Bug', color: 'red', archived: false },
-    { id: 'l2', name: 'Docs', color: null, archived: false },
-    { id: 'l3', name: 'Old', color: 'gray', archived: true },
+    { id: '2804bad6-fe94-7a55-8f18-b2b37e300919', name: 'Bug', color: 'red', archived: false },
+    { id: '8a1cee43-6cba-7c14-889a-1883c9d886fc', name: 'Docs', color: null, archived: false },
+    { id: '10dacdcc-fe87-77dc-8064-d57442e6fa7a', name: 'Old', color: 'gray', archived: true },
   ];
 
   function Picker({ labels, initial }: { labels: readonly Label[]; initial: readonly string[] }) {
@@ -188,21 +206,33 @@ describe('the label picker', () => {
   it('offers the labels not archived and the archived ones the task holds', () => {
     const view = render(<Picker labels={LABELS} initial={[]} />);
     expect(screen.getByTestId('pick')).toHaveAccessibleName('Labels');
-    expect(screen.getAllByTestId('pick.option').map((node) => node.getAttribute('data-label'))).toEqual(['l1', 'l2']);
+    expect(screen.getAllByTestId('pick.option').map((node) => node.getAttribute('data-label'))).toEqual([
+      '2804bad6-fe94-7a55-8f18-b2b37e300919',
+      '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+    ]);
     fireEvent.click(screen.getAllByTestId('pick.option')[1]!);
     fireEvent.click(screen.getAllByTestId('pick.option')[0]!);
-    expect(screen.getByTestId('out')).toHaveTextContent('l2,l1');
+    expect(screen.getByTestId('out')).toHaveTextContent(
+      '8a1cee43-6cba-7c14-889a-1883c9d886fc,2804bad6-fe94-7a55-8f18-b2b37e300919',
+    );
     fireEvent.click(screen.getAllByTestId('pick.option')[1]!);
-    expect(screen.getByTestId('out')).toHaveTextContent(/^l1$/);
+    expect(screen.getByTestId('out')).toHaveTextContent(/^2804bad6-fe94-7a55-8f18-b2b37e300919$/);
     view.unmount();
 
-    const held = render(<Picker labels={LABELS} initial={['l3']} />);
+    const held = render(<Picker labels={LABELS} initial={['10dacdcc-fe87-77dc-8064-d57442e6fa7a']} />);
     expect(screen.getByTestId('pick')).toHaveTextContent('Old (archived)');
     expect(screen.getAllByTestId('pick.option')).toHaveLength(3);
     held.unmount();
 
-    render(<Picker labels={[LABELS[2]!]} initial={[]} />);
+    // every label archived: said as such, not as an organization without labels
+    const archived = render(<Picker labels={[LABELS[2]!]} initial={[]} />);
     expect(screen.queryByTestId('pick')).toBeNull();
+    expect(screen.getByTestId('pick.none')).toHaveTextContent(
+      'Every label of the organization is archived; restore one under "Manage labels".',
+    );
+    archived.unmount();
+
+    render(<Picker labels={[]} initial={[]} />);
     expect(screen.getByTestId('pick.none')).toHaveTextContent('The organization has no labels yet.');
   });
 

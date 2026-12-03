@@ -11,6 +11,7 @@ import {
   cellValue,
   clampWidth,
   codeRank,
+  compareKeys,
   type ColumnFilter,
   DEFAULT_CONFIG,
   DEFAULT_COLUMNS,
@@ -58,11 +59,11 @@ const row = (t: TaskWorld, overrides: Record<string, unknown> = {}) =>
 
 describe('columns', () => {
   it('names the built-in and custom field columns', () => {
-    expect(fieldColumn('f1')).toBe('field:f1');
-    expect(fieldOf('field:f1')).toBe('f1');
+    expect(fieldColumn('3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBe('field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d');
+    expect(fieldOf('field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBe('3f524cdc-07a1-71d7-8c62-20bdb049fe8d');
     expect(fieldOf('title')).toBeNull();
     expect(BUILTIN_COLUMNS.every(isColumn)).toBe(true);
-    expect(isColumn('field:f1')).toBe(true);
+    expect(isColumn('field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBe(true);
     expect(isColumn('field:')).toBe(false);
     expect(isColumn('nope')).toBe(false);
     expect(DEFAULT_COLUMNS.every(isColumn)).toBe(true);
@@ -84,7 +85,13 @@ describe('cellValue', () => {
     const bare = row(t, { task_id: 't2' });
     putEvents(t.store, t.wg, [
       entry(t, 1, 'task.meta', 't1', { title: 'Invoices', github_org: 'acme', github_repo: 'acme/web' }),
-      entry(t, 2, 'task.fields', 't1', { values: { f1: 3, f2: ['o1'] }, labels: ['l1'] }),
+      entry(t, 2, 'task.fields', 't1', {
+        values: {
+          ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 3,
+          ['e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa']: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
+        },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       entry(t, 3, 'task.meta', 't3', { title: 'Without GitHub' }),
     ]);
     const cell = (task: TaskRow, column: string) => cellValue(t.store.getState(), task, column);
@@ -97,14 +104,14 @@ describe('cellValue', () => {
       TOPIC,
       'acme',
       'acme/web',
-      ['l1'],
+      ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
       t.wg,
       '2026-11-21T12:00:00.000Z',
       '2026-11-22T12:00:00.000Z',
     ]);
-    expect(cell(full, 'field:f1')).toBe(3);
-    expect(cell(full, 'field:f2')).toEqual(['o1']);
-    expect(cell(full, 'field:f9')).toBeNull();
+    expect(cell(full, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBe(3);
+    expect(cell(full, 'field:e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa')).toEqual(['2352da72-80f1-7dec-8c3a-cf1ba84eb945']);
+    expect(cell(full, 'field:07de662a-1e93-700c-82b8-b66853909081')).toBeNull();
     expect(BUILTIN_COLUMNS.slice(0, 9).map((column) => cell(bare, column))).toEqual([
       null,
       null,
@@ -116,7 +123,7 @@ describe('cellValue', () => {
       null,
       [],
     ]);
-    expect(cell(bare, 'field:f1')).toBeNull();
+    expect(cell(bare, 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBeNull();
     const plain = row(t, { task_id: 't3' });
     expect([cell(plain, 'github_org'), cell(plain, 'github_repo')]).toEqual([null, null]);
   });
@@ -125,8 +132,17 @@ describe('cellValue', () => {
 describe('filters', () => {
   const text = (value: string): ColumnFilter => ({ column: 'title', kind: 'text', text: value });
   const options = (...values: string[]): ColumnFilter => ({ column: 'labels', kind: 'options', values });
-  const range = (min: string, max: string): ColumnFilter => ({ column: 'field:f1', kind: 'range', min, max });
-  const bool = (value: 'yes' | 'no' | 'empty'): ColumnFilter => ({ column: 'field:f2', kind: 'bool', value });
+  const range = (min: string, max: string): ColumnFilter => ({
+    column: 'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
+    kind: 'range',
+    min,
+    max,
+  });
+  const bool = (value: 'yes' | 'no' | 'empty'): ColumnFilter => ({
+    column: 'field:e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa',
+    kind: 'bool',
+    value,
+  });
 
   it('matches texts, options, ranges and yes / no / empty', () => {
     expect(searchText('  ＡＢＣ ')).toBe('abc');
@@ -136,16 +152,49 @@ describe('filters', () => {
     expect(matchesFilter(text('x'), 5)).toBe(false);
     expect(matchesFilter(options(), null)).toBe(true);
     // labels: every chosen label
-    expect(matchesFilter(options('l1', 'l3'), ['l1', 'l3', 'l4'])).toBe(true);
-    expect(matchesFilter(options('l2', 'l3'), ['l1', 'l3'])).toBe(false);
-    expect(matchesFilter(options('l2'), ['l1'])).toBe(false);
+    expect(
+      matchesFilter(options('2804bad6-fe94-7a55-8f18-b2b37e300919', '10dacdcc-fe87-77dc-8064-d57442e6fa7a'), [
+        '2804bad6-fe94-7a55-8f18-b2b37e300919',
+        '10dacdcc-fe87-77dc-8064-d57442e6fa7a',
+        'l4',
+      ]),
+    ).toBe(true);
+    expect(
+      matchesFilter(options('8a1cee43-6cba-7c14-889a-1883c9d886fc', '10dacdcc-fe87-77dc-8064-d57442e6fa7a'), [
+        '2804bad6-fe94-7a55-8f18-b2b37e300919',
+        '10dacdcc-fe87-77dc-8064-d57442e6fa7a',
+      ]),
+    ).toBe(false);
+    expect(
+      matchesFilter(options('8a1cee43-6cba-7c14-889a-1883c9d886fc'), ['2804bad6-fe94-7a55-8f18-b2b37e300919']),
+    ).toBe(false);
     // a choice field: any chosen option
-    const choice = (...values: string[]): ColumnFilter => ({ column: 'field:f3', kind: 'options', values });
-    expect(matchesFilter(choice('o2', 'o3'), ['o1', 'o3'])).toBe(true);
-    expect(matchesFilter(choice('o2', 'o3'), 'o3')).toBe(true);
-    expect(matchesFilter(choice('o2', 'o3'), ['o1'])).toBe(false);
-    expect(matchesFilter(options('o1'), 'o1')).toBe(true);
-    expect(matchesFilter(options('o1'), null)).toBe(false);
+    const choice = (...values: string[]): ColumnFilter => ({
+      column: 'field:625e0f64-9de2-7780-80fc-3bcf4c118ef7',
+      kind: 'options',
+      values,
+    });
+    expect(
+      matchesFilter(choice('9250b991-2ee9-71d6-8b46-e23299459ecd', 'de2d91dc-0a25-7804-814e-9a70f7dfc76a'), [
+        '2352da72-80f1-7dec-8c3a-cf1ba84eb945',
+        'de2d91dc-0a25-7804-814e-9a70f7dfc76a',
+      ]),
+    ).toBe(true);
+    expect(
+      matchesFilter(
+        choice('9250b991-2ee9-71d6-8b46-e23299459ecd', 'de2d91dc-0a25-7804-814e-9a70f7dfc76a'),
+        'de2d91dc-0a25-7804-814e-9a70f7dfc76a',
+      ),
+    ).toBe(true);
+    expect(
+      matchesFilter(choice('9250b991-2ee9-71d6-8b46-e23299459ecd', 'de2d91dc-0a25-7804-814e-9a70f7dfc76a'), [
+        '2352da72-80f1-7dec-8c3a-cf1ba84eb945',
+      ]),
+    ).toBe(false);
+    expect(matchesFilter(options('2352da72-80f1-7dec-8c3a-cf1ba84eb945'), '2352da72-80f1-7dec-8c3a-cf1ba84eb945')).toBe(
+      true,
+    );
+    expect(matchesFilter(options('2352da72-80f1-7dec-8c3a-cf1ba84eb945'), null)).toBe(false);
     expect(matchesFilter(range(' ', ''), null)).toBe(true);
     expect(matchesFilter(range('1', ''), null)).toBe(false);
     expect(matchesFilter(range('1', ''), true)).toBe(false);
@@ -156,6 +205,14 @@ describe('filters', () => {
     expect(matchesFilter(range('', '5'), -4)).toBe(true);
     expect(matchesFilter(range(' 2026-01-01 ', ''), '2026-03-01')).toBe(true);
     expect(matchesFilter(range('', '2026-01-31'), '2026-03-01')).toBe(false);
+    // a value of another type than the bounds lies in no range (the agent tool's `within`): a text or a date against
+    // numbers, a number or a text that is no day against days; bounds of neither type, or of both mixed, match nothing
+    expect(matchesFilter(range('1', '5'), '3')).toBe(false);
+    expect(matchesFilter(range('1', '5'), '2026-03-01')).toBe(false);
+    expect(matchesFilter(range('2026-01-01', ''), 20260301)).toBe(false);
+    expect(matchesFilter(range('2026-01-01', ''), 'soon')).toBe(false);
+    expect(matchesFilter(range('1', '2026-12-31'), 3)).toBe(false);
+    expect(matchesFilter(range('1.5', ''), 3)).toBe(false);
     // a time (created, last activity) by its calendar day in the reader's own time zone (`view_date_range`): the whole
     // local day of each bound counts, on either side of local midnight
     const day = (min: string, max: string): ColumnFilter => ({ column: 'created', kind: 'range', min, max });
@@ -184,9 +241,9 @@ describe('filters', () => {
     expect(filterSet(bool('empty'))).toBe(true);
     const first = withFilter([], text('a'));
     expect(first).toEqual([text('a')]);
-    const both = withFilter(first, options('l1'));
-    expect(withFilter(both, text('b'))).toEqual([options('l1'), text('b')]);
-    expect(withFilter(both, text(''))).toEqual([options('l1')]);
+    const both = withFilter(first, options('2804bad6-fe94-7a55-8f18-b2b37e300919'));
+    expect(withFilter(both, text('b'))).toEqual([options('2804bad6-fe94-7a55-8f18-b2b37e300919'), text('b')]);
+    expect(withFilter(both, text(''))).toEqual([options('2804bad6-fe94-7a55-8f18-b2b37e300919')]);
   });
 
   it('matches a row against every column filter, also in the overview', async () => {
@@ -195,29 +252,34 @@ describe('filters', () => {
     const rows = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' }), row(t, { task_id: 't3' })];
     listPage(t.store, { wg: t.wg, state: null, rows, nextBefore: null, first: true });
     putEvents(t.store, t.wg, [
-      entry(t, 1, 'task.fields', 't1', { values: { f1: 3, f2: true }, labels: ['l1'] }),
+      entry(t, 1, 'task.fields', 't1', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 3, ['e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa']: true },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       entry(t, 2, 'task.fields', 't3', { values: {}, labels: [] }),
     ]);
     const state = t.store.getState();
     expect(matchesColumns(state, rows[0]!, [])).toBe(true);
-    expect(matchesColumns(state, rows[0]!, [options('l1'), range('1', '3'), bool('yes')])).toBe(true);
-    expect(matchesColumns(state, rows[1]!, [options('l1')])).toBe(false);
+    expect(
+      matchesColumns(state, rows[0]!, [options('2804bad6-fe94-7a55-8f18-b2b37e300919'), range('1', '3'), bool('yes')]),
+    ).toBe(true);
+    expect(matchesColumns(state, rows[1]!, [options('2804bad6-fe94-7a55-8f18-b2b37e300919')])).toBe(false);
     // an unknown value is no empty one; a filter of a column the hub fills still applies
     expect(matchesColumns(state, rows[1]!, [bool('empty')])).toBe(false);
     expect(matchesColumns(state, rows[2]!, [bool('empty')])).toBe(true);
     expect(matchesColumns(state, rows[1]!, [{ column: 'status', kind: 'options', values: ['inProgress'] }])).toBe(true);
     expect(sealedColumn('labels')).toBe(true);
-    expect(sealedColumn('field:f1')).toBe(true);
+    expect(sealedColumn('field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBe(true);
     expect(sealedColumn('title')).toBe(false);
     expect(valuesKnown(state, rows[1]!)).toBe(false);
     const query: OverviewQuery = { org: t.org, wgs: [t.wg], state: null, mine: null, search: '' };
     const shown = (columns: readonly ColumnFilter[]) =>
       overview(state, { ...query, columns }).rows.map((item) => item.task_id);
-    expect(shown([options('l1')])).toEqual(['t1']);
+    expect(shown([options('2804bad6-fe94-7a55-8f18-b2b37e300919')])).toEqual(['t1']);
     expect(shown([bool('empty')])).toEqual(['t3']);
     expect([...shown([])].sort()).toEqual(['t1', 't2', 't3']);
     expect(clientFiltered({ ...query, columns: [] })).toBe(false);
-    expect(clientFiltered({ ...query, columns: [options('l1')] })).toBe(true);
+    expect(clientFiltered({ ...query, columns: [options('2804bad6-fe94-7a55-8f18-b2b37e300919')] })).toBe(true);
   });
 
   it('treats a row whose newest task.fields is locked as locked, not as its older values nor as loading', async () => {
@@ -226,7 +288,10 @@ describe('filters', () => {
     const unread = row(t, { task_id: 't5' });
     listPage(t.store, { wg: t.wg, state: null, rows: [locked], nextBefore: null, first: true });
     putEvents(t.store, t.wg, [
-      entry(t, 1, 'task.fields', 't4', { values: { f2: true }, labels: ['l1'] }),
+      entry(t, 1, 'task.fields', 't4', {
+        values: { ['e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa']: true },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       {
         ...entry(t, 2, 'task.fields', 't4', null),
         status: 'locked',
@@ -239,7 +304,7 @@ describe('filters', () => {
     expect(valuesLocked(state, locked)).toBe(true);
     expect([valuesKnown(state, unread), valuesLocked(state, unread)]).toEqual([false, false]);
     // neither the older label and value nor "empty" match
-    expect(matchesColumns(state, locked, [options('l1')])).toBe(false);
+    expect(matchesColumns(state, locked, [options('2804bad6-fe94-7a55-8f18-b2b37e300919')])).toBe(false);
     expect(matchesColumns(state, locked, [bool('yes')])).toBe(false);
     expect(matchesColumns(state, locked, [bool('empty')])).toBe(false);
     expect(matchesColumns(state, locked, [{ column: 'status', kind: 'options', values: ['inProgress'] }])).toBe(true);
@@ -274,6 +339,16 @@ describe('order', () => {
     expect(ids(sortRows(words, (item) => item.key, 'asc'))).toBe('dbac');
     expect(ids(sortRows(words, (item) => item.key, 'desc'))).toBe('acbd');
     expect(sortRows([], () => null, 'asc')).toEqual([]);
+  });
+
+  it('orders keys as the agent tool: numbers before texts, texts folded by code point', () => {
+    expect(compareKeys(10, 'a')).toBe(-1);
+    expect(compareKeys('a', 10)).toBe(1);
+    expect(compareKeys(2, 10)).toBe(-1);
+    expect(compareKeys(10, 10)).toBe(0);
+    // by code point, not by the locale: "Z" before "ä", a case difference is none
+    expect(compareKeys('ä', 'z')).toBe(1);
+    expect(compareKeys('ABC', 'abc')).toBe(0);
   });
 
   it('uses a hub order only where the hub has one, descending', () => {

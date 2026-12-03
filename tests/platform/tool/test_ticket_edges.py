@@ -10,10 +10,21 @@ from typing import Any
 
 import pytest
 
-from agent_platform import customfields, labels, sessions, taskhistory, taskimport, tasks, taskviews, tickets
+from agent_platform import (
+    community,
+    customfields,
+    labels,
+    sessions,
+    taskhistory,
+    taskimport,
+    tasks,
+    taskviews,
+    tickets,
+)
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.sync.backoff import Backoff
 
 ORG, WG, TOPIC, F1, F2, L1, L2, T1, T2 = (uuid7() for _ in range(9))
 
@@ -376,13 +387,18 @@ def _refusal(status: int, retry_after: int | None = None) -> PlatformError:
 
 
 def test_the_writes_of_an_import_are_repeated_on_429_and_5xx() -> None:
-    assert taskimport.retry_wait(_refusal(429, 2)) == 2.0
-    assert taskimport.retry_wait(_refusal(429, 600)) == float(taskimport.RETRY_WAIT_MAX_S)
-    assert taskimport.retry_wait(_refusal(503)) == 1.0
-    assert taskimport.retry_wait(_refusal(400)) is None
-    assert taskimport.retry_wait(PlatformError("hub_unreachable")) is None
+    """The client's shared rules: the hub's `retry_after` (capped), one refill of the hub's bucket after a `429`
+    without it (`community.RETRY_FALLBACK_S`), the capped exponential backoff after a `5xx` (`Backoff`, no jitter
+    here)."""
+    steady = Backoff(jitter=0.0)
+    assert taskimport.retry_wait(_refusal(429, 2), steady) == 2.0
+    assert taskimport.retry_wait(_refusal(429, 600), steady) == steady.cap
+    assert taskimport.retry_wait(_refusal(429), steady) == float(community.RETRY_FALLBACK_S)
+    assert [taskimport.retry_wait(_refusal(503), steady) for _ in range(3)] == [1.0, 2.0, 4.0]
+    assert taskimport.retry_wait(_refusal(400), steady) is None
+    assert taskimport.retry_wait(PlatformError("hub_unreachable"), steady) is None
     waits: list[float] = []
-    answers: list[Any] = [_refusal(429, 3), _refusal(502), {"ok": True}]
+    answers: list[Any] = [_refusal(429, 3), _refusal(502), _refusal(502), {"ok": True}, _refusal(502), {"ok": True}]
 
     def answer(*_args: object) -> dict[str, Any]:
         found = answers.pop(0)
@@ -391,18 +407,21 @@ def test_the_writes_of_an_import_are_repeated_on_429_and_5xx() -> None:
         return dict(found)
 
     hub = Hub(answer)
-    retrying = taskimport.Retrying(hub, waits.append)  # type: ignore[arg-type]
+    retrying = taskimport.Retrying(hub, waits.append, Backoff(jitter=0.0))  # type: ignore[arg-type]
     assert retrying.call("POST", "/v1/tasks", {}) == {"ok": True}
-    assert (waits, len(hub.calls), retrying.user_id) == ([3.0, 1.0], 3, "u1")
+    assert (waits, len(hub.calls), retrying.user_id) == ([3.0, 1.0, 2.0], 4, "u1")
+    # a write that went through starts the backoff again
+    assert retrying.call("POST", "/v1/tasks", {}) == {"ok": True}
+    assert waits[3:] == [1.0]
     # bounded: after `RETRIES` repetitions the refusal stands; another refusal is never repeated
     answers[:] = [_refusal(503)] * (taskimport.RETRIES + 1)
     with pytest.raises(PlatformError) as error:
         retrying.call("POST", "/v1/tasks", {})
-    assert (error.value.fields["status"], len(waits)) == (503, 2 + taskimport.RETRIES)
+    assert (error.value.fields["status"], len(waits)) == (503, 4 + taskimport.RETRIES)
     answers[:] = [_refusal(409)]
     with pytest.raises(PlatformError):
         retrying.call("POST", "/v1/tasks", {})
-    assert len(waits) == 2 + taskimport.RETRIES
+    assert len(waits) == 4 + taskimport.RETRIES
 
 
 def test_a_stopped_import_names_its_orphan_and_the_rows_done(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -447,6 +466,9 @@ def test_a_stopped_import_names_its_orphan_and_the_rows_done(monkeypatch: pytest
     known.from_import = {orphan}
     planned = _plan(known, [{"ID": "K-2", "title": "Two"}])
     assert (planned[0].action, planned[0].task_id, planned[0].changes) == ("update", orphan, ["ID"])
+    # two rows of that title: the orphan is claimed once, the other row gets a task of its own
+    pair = _plan(known, [{"ID": "K-2", "title": "Two"}, {"ID": "K-9", "title": "Two"}])
+    assert [(item.action, item.task_id) for item in pair] == [("update", orphan), ("create", None)]
     # not imported, another title or a key value: no orphan, a new task
     changes: list[dict[str, Any]] = [{"from_import": set()}, {"meta": {orphan: {"title": "Other"}}}]
     for change in changes:

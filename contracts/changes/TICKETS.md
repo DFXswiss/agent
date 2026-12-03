@@ -28,7 +28,8 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     `labels` at most 20 label IDs. Both required (the full set every time).
   - `body_label_profile {name, color?, archived?}`: name 1-50 characters on one line, `color` one of `gray`, `red`,
     `orange`, `yellow`, `green`, `blue`, `purple`, `pink` (`label_color`).
-  - `body_view_profile {name, shared, mode, filters, columns, sort, widths?, deleted?}`: name 1-100 characters on one
+  - `body_view_profile {name, shared, mode, filters, columns, sort, widths?, titles?, group_by?, collapsed?,
+    deleted?}`: name 1-100 characters on one
     line; `mode` `list` or `table`; `columns` at most 100 column keys (`view_column`: `number`, `title`, `status`,
     `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels`, `workgroup`, `created`, `activity`,
     `field:<field ID>`); `sort {column, direction: asc|desc}`; `widths` column key → 20-2000 pixels;
@@ -38,13 +39,14 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     hub's query `situation`, HOT-53; the web's dashboard filters by situations, the tool by either), `status`,
     `urgency`, `assignee` and `topic` (an ID or `none`), `github_org`, `github_repo`, `labels` (every one of them),
     `fields` (field ID → `view_field_filter {min?, max?, from?, to?, options?, bool?: yes|no|empty, text?}`, at
-    least one key), `mine`, `search` (1-200 characters). Optional grouping (ADR-455 section 5a): `group_by`
-    (`view_group_by`: `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<field ID>`) and `collapsed` (at
-    most 200 `view_group_key`s: a status or urgency code, a UUID or `none`). `view_filters` also takes `title` (the
+    least one key), `mine`, `search` (1-200 characters). `view_filters` also takes `title` (the
     title column's filter, 1-200 characters), `not_unique` (`true` only: tasks whose unique value is held twice) and
     three ranges, each with at least one key and both bounds included: `number` (`view_number_range {min?, max?}`,
-    task numbers 1 to 2^53 - 1), `created` and `activity` (`view_date_range {from?, to?}`, days `YYYY-MM-DD`);
-    `titles` maps a column key to the name the table shows (1-60 characters, at most 100 entries).
+    task numbers 1 to 2^53 - 1), `created` and `activity` (`view_date_range {from?, to?}`, days `YYYY-MM-DD`).
+    Keys of the body itself: `titles` maps a column key to the name the table shows (1-60 characters, at most 100
+    entries); the optional grouping (ADR-455 section 5a) `group_by` (`view_group_by`: `topic`, `labels`, `status`,
+    `urgency`, `assignee` or `field:<field ID>`) and `collapsed` (at most 200 `view_group_key`s: a status or urgency
+    code, a UUID or `none`).
 
 ## Links between tasks
 

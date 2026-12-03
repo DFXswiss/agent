@@ -14,7 +14,7 @@ from agent_platform import customfields, taskhistory, taskimport, tasklinks, tas
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
-A, B, C, F1, F2, O1, L1 = (uuid7() for _ in range(7))
+A, B, C, D, F1, F2, O1, L1 = (uuid7() for _ in range(8))
 UNKNOWN = "01930000-0000-7000-8000-000000000001"
 
 
@@ -99,12 +99,15 @@ def test_view_owners_through_the_rule_of_the_log(monkeypatch: pytest.MonkeyPatch
         def acting(principal: str) -> str:
             return ada if principal == ada_agent else principal
 
+    kind = taskviews.VIEW_KIND
     events = [
-        {"ref": A, "author": ada, "body": {**VIEW, "name": "Ada's"}},
-        {"ref": A, "author": bob, "body": {**VIEW, "name": "Taken over"}},
-        {"ref": A, "author": ada_agent, "body": {**VIEW, "name": "By Ada's agent"}},
-        {"ref": A, "author": device, "body": {**VIEW, "name": "By a device"}},
-        {"ref": B, "author": bob, "body": {**VIEW, "name": "Bob's", "shared": False}},
+        # an event of another kind the hub answered names no view and no owner
+        {"ref": A, "kind": "label.profile", "author": bob, "body": {**VIEW, "name": "Not a view"}},
+        {"ref": A, "kind": kind, "author": ada, "body": {**VIEW, "name": "Ada's"}},
+        {"ref": A, "kind": kind, "author": bob, "body": {**VIEW, "name": "Taken over"}},
+        {"ref": A, "kind": kind, "author": ada_agent, "body": {**VIEW, "name": "By Ada's agent"}},
+        {"ref": A, "kind": kind, "author": device, "body": {**VIEW, "name": "By a device"}},
+        {"ref": B, "kind": kind, "author": bob, "body": {**VIEW, "name": "Bob's", "shared": False}},
     ]
     monkeypatch.setattr(taskviews, "new_kind_events", lambda *_args: events)
     monkeypatch.setattr(taskviews, "open_item", lambda *args, **_kwargs: args[3])
@@ -466,6 +469,12 @@ def test_columns_and_key() -> None:
     }
     for wrong in ("Kürzel", "Kürzel=nothing", "=title"):
         _refused("map_invalid", taskimport.mapped_columns, ["Kürzel"], FIELDS, taskimport.Options(mapping=(wrong,)))
+    # a field's exact name first; `ä`/`ae` alike only when no name is exact, and then two such fields are ambiguous
+    sizes = [{"id": C, "name": "Grösse", "type": "text"}, {"id": D, "name": "Groesse", "type": "text"}]
+    exact = taskimport.mapped_columns(["Groesse", "GRÖSSE"], sizes, taskimport.Options())
+    assert exact == {"Groesse": f"field:{D}", "GRÖSSE": f"field:{C}"}
+    assert taskimport.mapped_columns(["groeße"], sizes[:1], taskimport.Options()) == {"groeße": f"field:{C}"}
+    _refused("field_ambiguous", taskimport.mapped_columns, ["Groeße"], sizes, taskimport.Options())
     assert taskimport.key_field(FIELDS, None, mapped) == F1
     assert taskimport.key_field(FIELDS, "id", mapped) == F1
     assert taskimport.key_field([*FIELDS, {**FIELDS[0], "id": C, "name": "Other"}], None, mapped) is None
@@ -589,7 +598,11 @@ def test_links_on_an_older_hub_and_their_answers() -> None:
     for hub_error, status, detail, reason in cases:
         refusal = PlatformError("hub_refused", hub_error=hub_error, status=status)
         refusal.detail = detail
-        answers = {**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): refusal}
+        answers: dict[tuple[str, str], Any] = {
+            **_tasks(A, B),
+            ("POST", f"/v1/tasks/{A}/links"): refusal,
+            ("GET", f"/v1/tasks/{A}/links"): {"links": []},
+        }
         with pytest.raises(PlatformError) as error:
             tasklinks.task_link(Hub(answers), A, B, "relates")  # type: ignore[arg-type]
         assert (_reason(error), error.value.fields["hub_error"], error.value.fields["status"]) == (
@@ -610,6 +623,30 @@ def test_links_on_an_older_hub_and_their_answers() -> None:
     with pytest.raises(PlatformError) as error:
         tasklinks.task_unlink(gone, A, C)  # type: ignore[arg-type]
     assert (error.value.code, _reason(error)) == ("not_found", "link_unknown")
+
+
+def test_a_link_that_exists_is_named() -> None:
+    """A `conflict` names the existing link (ADR-455 section 4): of the same relation first, else the reverse pair;
+    when the links cannot be read, the refusal as it is; other refusals of `unlink` and `links` pass as they are."""
+    conflict = PlatformError("hub_refused", hub_error="conflict", status=409)
+    stored = [
+        {"link_id": D, "from_task_id": B, "to_task_id": A, "kind": "relates", "direction": "in"},
+        {"link_id": C, "from_task_id": A, "to_task_id": B, "kind": "relates", "direction": "out"},
+    ]
+    shown = Hub(
+        {**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): conflict, ("GET", f"/v1/tasks/{A}/links"): {"links": stored}}
+    )
+    with pytest.raises(PlatformError) as error:
+        tasklinks.task_link(shown, A, B, "relates")  # type: ignore[arg-type]
+    assert (error.value.fields["link_id"], error.value.fields["relation"]) == (D, "relates")
+    with pytest.raises(PlatformError) as error:
+        tasklinks.task_link(shown, A, B, "blocks")  # type: ignore[arg-type]
+    assert error.value.fields["link_id"] == D
+    # the links cannot be read: the refusal as it is
+    shown.answers[("GET", f"/v1/tasks/{A}/links")] = PlatformError("hub_refused", hub_error="forbidden")
+    with pytest.raises(PlatformError) as error:
+        tasklinks.task_link(shown, A, B, "relates")  # type: ignore[arg-type]
+    assert "link_id" not in error.value.fields
     other = Hub(
         {**_tasks(A), ("DELETE", f"/v1/tasks/{A}/links/{C}"): PlatformError("hub_refused", hub_error="forbidden")}
     )
@@ -834,14 +871,30 @@ def test_history_from_the_signed_events() -> None:
         ("title", "locked", "Second", False),
         ("Severity", 3, 4, False),
         ("task.fields", None, "locked", False),
-        # after a locked event: every value it carries, the old one locked (a field it no longer carries is left out)
+        # after a locked event: every value it carries, the old one locked (a field it no longer carries, and no label,
+        # names no change: "locked -> none" says nothing, as the web)
         ("Severity", "locked", 4, False),
         (UNKNOWN, "locked", 1, False),
-        ("labels", "locked", [], False),
-        (UNKNOWN, 1, None, False),
-        ("labels", [], ["security"], False),
+        # the device's event of the same second, read after the body that does not fit: that body is as unknown as a
+        # locked one, so the device's values come from "locked" - its change is never credited to the device
+        ("Severity", "locked", 4, False),
+        ("labels", "locked", ["security"], False),
+        ("task.fields", None, "locked", False),
     ]
     assert join.sorted()[7]["field_id"] == F2
+
+
+def test_the_history_reads_only_its_two_kinds_of_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task_events`: only `task.meta` and `task.fields` of the task, in scope order (an event of another kind or task
+    the hub answered changes no history and counts as not verified)."""
+    meta = {"scope_seq": 2, "kind": "task.meta", "task": A}
+    other_kind = {"scope_seq": 1, "kind": "prompt", "task": A}
+    other_task = {"scope_seq": 3, "kind": "task.fields", "task": B}
+    monkeypatch.setattr(taskhistory, "scope_events", lambda *_args: [meta, other_kind])
+    monkeypatch.setattr(customfields, "new_kind_events", lambda *_args: [other_task])
+    monkeypatch.setattr(taskhistory, "open_item", lambda *args, **_kwargs: args[3])
+    found, unverified = taskhistory.task_events(SimpleNamespace(keys=lambda _org: None), C, F1, A)  # type: ignore[arg-type]
+    assert (found, unverified) == ([meta], 2)
 
 
 def test_history_of_a_device_author() -> None:

@@ -14,12 +14,13 @@
 //   column is `title`, its ranges of the number, creation and last activity are `number` (`min`/`max`), `created` and
 //   `activity` (`from`/`to`, days), "Only not unique" is `not_unique: true`. The table's filter of the workgroup column
 //   is kept as the view's `workgroups` (the screen maps it).
+import { isUuid7 } from '../encoding/ids';
 import type { OrgState } from '../log/state';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
-import { codePoints, folded, isDate } from './fields';
+import { byCodePoints, codePoints, folded, isDate, stripped } from './fields';
 import { COARSE, OVERVIEWS } from './filters';
 import { collapsedKeys, isGroupBy } from './grouping';
 import { changeOrgEvent, readRefToStart, refEntries, writeOrgEvent } from './org-events';
@@ -27,6 +28,7 @@ import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
 import { GITHUB_ORG_RE, GITHUB_REPO_RE, TOPIC_PAGES } from './tickets';
+import { viewBodyProblem } from './viewcheck';
 
 export const VIEW_KIND = 'view.profile';
 export const VIEW_NAME_MAX = 100;
@@ -109,23 +111,19 @@ const TEXTS = ['state', 'overview', 'status', 'urgency', 'assignee', 'topic', 'g
 const LISTS = ['orgs', 'workgroups', 'labels'] as const;
 /** `view_filters.overview`: the dashboard's situations and the overviews the agent tool filters by (ADR-455 §6). */
 export const VIEW_OVERVIEWS: readonly string[] = [...OVERVIEWS, ...COARSE];
-/** The bounds of `view_filters` (`maxItems`, `maxProperties`) and of a field filter's text. */
-const LIST_MAX: Readonly<Record<(typeof LISTS)[number], number>> = { orgs: 100, workgroups: 100, labels: 20 };
-const FIELD_FILTERS_MAX = 50;
-const FILTER_OPTIONS_MAX = 100;
-const FILTER_TEXT_MAX = 1000;
-const COLUMNS_MAX = 100;
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isText) : []);
+/** The IDs of a list (every ID of the contract is a UUIDv7, `common.json#/$defs/uuid`; others are left out). */
+const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isUuid7) : []);
 const INTEGER_RE = /^[+-]?\d+$/;
 
 /** The column filter of `fields[id]` of a body (null when it holds nothing the table knows). */
 function fieldFilter(id: string, value: unknown): ColumnFilter | null {
-  if (!isRecord(value)) return null;
+  if (!isRecord(value) || !isUuid7(id)) return null;
   const column = fieldColumn(id);
   if (isText(value.text)) return { column, kind: 'text', text: value.text };
-  if (Array.isArray(value.options)) return { column, kind: 'options', values: texts(value.options) };
+  if (Array.isArray(value.options)) return { column, kind: 'options', values: idList(value.options) };
   if (value.bool === 'yes' || value.bool === 'no' || value.bool === 'empty') {
     return { column, kind: 'bool', value: value.bool };
   }
@@ -155,7 +153,7 @@ function rangeFilter(column: string, value: unknown): ColumnFilter | null {
 /** The `number`, `created` or `activity` body of a range filter (null when it narrows nothing well-formed). */
 function rangeBody(filter: ColumnFilter): Record<string, unknown> | null {
   if (filter.kind !== 'range') return null;
-  const [min, max] = [filter.min.trim(), filter.max.trim()];
+  const [min, max] = [stripped(filter.min), stripped(filter.max)];
   if (filter.column === 'number') {
     const ok = (bound: string) => INTEGER_RE.test(bound) && taskNumber(Number(bound));
     const numbers = { ...(ok(min) && { min: Number(min) }), ...(ok(max) && { max: Number(max) }) };
@@ -172,12 +170,20 @@ export function parseFilters(value: unknown): ViewFilters {
     ? Object.entries(value.fields).flatMap(([id, filter]) => fieldFilter(id, filter) ?? [])
     : [];
   const ranges = [...RANGE_COLUMNS].flatMap((column) => rangeFilter(column, value[column]) ?? []);
+  // a person or a topic is an ID or `none`; anything else narrows nothing here
+  const idOrNone = (item: unknown) => item === 'none' || isUuid7(item);
   return {
     ...NO_VIEW_FILTERS,
-    ...Object.fromEntries(TEXTS.flatMap((name) => (isText(value[name]) ? [[name, value[name]]] : []))),
+    ...Object.fromEntries(
+      TEXTS.flatMap((name) =>
+        isText(value[name]) && ((name !== 'assignee' && name !== 'topic') || idOrNone(value[name]))
+          ? [[name, value[name]]]
+          : [],
+      ),
+    ),
     // an overview outside the contract's closed list narrows nothing here (the hub would refuse it)
     overview: isText(value.overview) && VIEW_OVERVIEWS.includes(value.overview) ? value.overview : '',
-    ...Object.fromEntries(LISTS.map((name) => [name, texts(value[name])])),
+    ...Object.fromEntries(LISTS.map((name) => [name, idList(value[name])])),
     fields,
     ranges,
     mine: value.mine === true,
@@ -191,7 +197,7 @@ export function parseFilters(value: unknown): ViewFilters {
 function fieldBody(filter: ColumnFilter): Record<string, unknown> | null {
   switch (filter.kind) {
     case 'text':
-      return filter.text.trim() === '' || /[\r\n]/.test(filter.text) ? null : { text: filter.text.trim() };
+      return stripped(filter.text) === '' || /[\r\n]/.test(filter.text) ? null : { text: stripped(filter.text) };
     case 'options':
       return filter.values.length === 0 ? null : { options: filter.values };
     case 'bool':
@@ -199,7 +205,7 @@ function fieldBody(filter: ColumnFilter): Record<string, unknown> | null {
     default: {
       // a range bound must be a safe integer (`ticket_integer`): a larger one is no number the contract takes, and the
       // body is refused before it is sealed (`checkedBody`)
-      const [min, max] = [filter.min.trim(), filter.max.trim()];
+      const [min, max] = [stripped(filter.min), stripped(filter.max)];
       if ([min, max].every((bound) => bound === '' || INTEGER_RE.test(bound))) {
         const numbers = { ...(min !== '' && { min: Number(min) }), ...(max !== '' && { max: Number(max) }) };
         return Object.keys(numbers).length === 0 ? null : numbers;
@@ -219,8 +225,8 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
       return body === null ? [] : [[id!, body]];
     }),
   );
-  const search = filters.search.trim();
-  const title = filters.title.trim();
+  const search = stripped(filters.search);
+  const title = stripped(filters.title);
   const ranges = Object.fromEntries(
     filters.ranges.flatMap((filter): [string, unknown][] => {
       const body = RANGE_COLUMNS.has(filter.column) ? rangeBody(filter) : null;
@@ -261,7 +267,7 @@ export const COLUMN_TITLE_MAX = 60;
 
 /** A column's display name as kept (trimmed, 1-60 characters on one line), null for none. */
 export function columnTitle(input: string): string | null {
-  const title = input.trim();
+  const title = stripped(input);
   return title.length >= 1 && codePoints(title) <= COLUMN_TITLE_MAX && !/[\r\n]/.test(title) ? title : null;
 }
 
@@ -313,9 +319,16 @@ const personOf =
   };
 
 /**
+ * The owner of the view `id`: the person of the author of its first verified or locked event (`refEntries`). Asked only
+ * for a view with a verified event, which is one of those.
+ */
+const ownerOf = (scope: NonNullable<StoreState['events'][string]>, log: OrgState | null, id: string): string =>
+  personOf(log)(refEntries(scope, VIEW_KIND, true).get(id)![0]!);
+
+/**
  * The views `user` sees in `org` (own ones and shared ones), by name; the same array while unchanged. The owner of a
- * view is the person of the author of its first event (an agent of a person writes for that person, as in the agent
- * tool); the newest event of the owner's person wins.
+ * view is the person of the author of its first event – verified or locked, as the agent tool counts it (an agent of a
+ * person writes for that person); the newest readable event of the owner's person wins.
  */
 export const selectViews =
   (org: string, user: string | null) =>
@@ -331,17 +344,13 @@ export const selectViews =
     const person = personOf(log);
     const views = [...byRef]
       .flatMap(([id, entries]): SavedView[] => {
-        const owner = person(entries[0]!);
+        const owner = ownerOf(scope, log, id);
         const own = entries.filter((entry) => person(entry) === owner);
-        const body = parseView(own.at(-1)!.body);
+        const body = own.length === 0 ? null : parseView(own.at(-1)!.body);
         return body !== null && (owner === user || body.shared) ? [{ ...body, id, author: owner }] : [];
       })
-      // by name in the one rule of case, then by ID: the agent tool's `task view list` (no locale order)
-      .sort(
-        (a, b) =>
-          Number(folded(a.name) > folded(b.name)) - Number(folded(a.name) < folded(b.name)) ||
-          Number(a.id > b.id) - Number(a.id < b.id),
-      );
+      // by name in the one rule of case, then by ID, both by code points: the agent tool's `task view list`
+      .sort((a, b) => byCodePoints(folded(a.name), folded(b.name)) || byCodePoints(a.id, b.id));
     byUser.set(user, { log, views });
     return views;
   };
@@ -361,39 +370,17 @@ export function loadView(context: TasksContext, org: string, id: string): Promis
 
 /** The trimmed view name, or null when it is empty, longer than 100 characters or not one line. */
 export function viewName(input: string): string | null {
-  const name = input.trim();
+  const name = stripped(input);
   return name.length >= 1 && codePoints(name) <= VIEW_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
-const safeInteger = (value: unknown): boolean => Number.isSafeInteger(value);
-
 /**
- * Whether a `fields[<id>]` filter keeps the bounds of `view_field_filter` (options, text, integer bounds; a filter of no
- * option is never written, `fieldBody`).
- */
-function fieldFilterFits(filter: Readonly<Record<string, unknown>>): boolean {
-  const options = filter.options;
-  if (Array.isArray(options) && options.length > FILTER_OPTIONS_MAX) return false;
-  if (typeof filter.text === 'string' && codePoints(filter.text) > FILTER_TEXT_MAX) return false;
-  return ['min', 'max'].every((bound) => filter[bound] === undefined || safeInteger(filter[bound]));
-}
-
-/**
- * The body as written when it keeps the bounds of `body_view_profile` – at most 100 organizations, 100 workgroups and
- * 20 labels, 50 field filters (each with 1–100 options, a text of at most 1000 characters, safe integer bounds), 100
- * columns, display names and widths – else `request_invalid`: a body the contract and the agent tool refuse is never
- * sealed (the tool's `viewcheck.body_problem`).
+ * The body as written when it fits `body_view_profile` whole (`viewBodyProblem`, the agent tool's `body_problem`: the
+ * bounds of the ID lists, field filters, columns, display names and widths, and the forms of every key), else
+ * `request_invalid`: a body the contract and the agent tool refuse is never sealed.
  */
 function checkedBody(body: ReturnType<typeof viewBody>): ReturnType<typeof viewBody> {
-  const filters = body.filters as Readonly<Record<string, unknown>>;
-  const lists = LISTS.every(
-    (name) => !Array.isArray(filters[name]) || (filters[name] as unknown[]).length <= LIST_MAX[name],
-  );
-  const fields = (filters.fields ?? {}) as Readonly<Record<string, Readonly<Record<string, unknown>>>>;
-  const fieldsFit = Object.keys(fields).length <= FIELD_FILTERS_MAX && Object.values(fields).every(fieldFilterFits);
-  const titles = (body as { titles?: Record<string, string> }).titles ?? {};
-  const sized = [body.columns.length, Object.keys(body.widths).length, Object.keys(titles).length];
-  if (!lists || !fieldsFit || sized.some((size) => size > COLUMNS_MAX)) throw new SendError('request_invalid');
+  if (viewBodyProblem(body) !== null) throw new SendError('request_invalid');
   return body;
 }
 
@@ -411,26 +398,13 @@ export function saveView(context: TasksContext, org: string, view: ViewBody): Pr
     .then((body) => writeOrgEvent(context, org, VIEW_KIND, body));
 }
 
-/** The keys of `body_view_profile` this client writes; any other key of a stored body is kept as it is. */
-const BODY_KEYS = new Set([
-  'name',
-  'shared',
-  'mode',
-  'filters',
-  'columns',
-  'sort',
-  'widths',
-  'titles',
-  'group_by',
-  'collapsed',
-  'deleted',
-]);
-
 /**
  * Writes a newer version of the own view `id`: every event of the view is read from the hub to the start first
  * (`changeOrgEvent` with `all`: the owner is the person of the author of its first event, never decided on the bounded
  * pull; refused while unknown or locked), then `build` turns the newest version – parsed and as stored – into the body
- * written. A view the user does not see, or one of someone else, is `not_found` / `forbidden`.
+ * written. A view the user does not see, or one of someone else, is `not_found` / `forbidden`; a newest version that
+ * does not fit the contract whole (`viewBodyProblem`: a key of a newer client, say) is `view_locked`, as in the agent
+ * tool – nothing of it is dropped or sealed again unchecked.
  */
 async function writeOwnView(
   context: TasksContext,
@@ -448,7 +422,9 @@ async function writeOwnView(
       const view = selectViews(org, user)(state).find((item) => item.id === id);
       if (view === undefined) throw new SendError('not_found');
       if (view.author !== user) throw new SendError('forbidden');
-      return build(view, newestOwnBody(state, org, id));
+      const raw = newestOwnBody(state, org, id);
+      if (viewBodyProblem(raw) !== null) throw new SendError('view_locked');
+      return build(view, raw);
     },
     'all',
   );
@@ -456,32 +432,30 @@ async function writeOwnView(
 
 /** The newest body of `id` written by its owner's person (`selectViews`), as stored. */
 function newestOwnBody(state: StoreState, org: string, id: string): Readonly<Record<string, unknown>> {
-  const entries = refEntries(state.events[org]!, VIEW_KIND).get(id)!;
+  const scope = state.events[org]!;
   // a writer has a usable log of the org (`changeOrgEvent` checked it)
-  const person = personOf(orgEntry(state.orgs, org).log!.state);
-  const owner = person(entries[0]!);
-  return entries.filter((entry) => person(entry) === owner).at(-1)!.body as Record<string, unknown>;
+  const log = orgEntry(state.orgs, org).log!.state;
+  const person = personOf(log);
+  const owner = ownerOf(scope, log, id);
+  const own = refEntries(scope, VIEW_KIND)
+    .get(id)!
+    .filter((entry) => person(entry) === owner);
+  return own.at(-1)!.body as Record<string, unknown>;
 }
 
-/**
- * Changes the own view `id` (`writeOwnView`): `change` turns its newest version into the one written; keys of the stored
- * body this client does not know are kept.
- */
+/** Changes the own view `id` (`writeOwnView`): `change` turns its newest version into the one written. */
 export function changeView(
   context: TasksContext,
   org: string,
   id: string,
   change: (view: ViewBody) => ViewBody,
 ): Promise<void> {
-  return writeOwnView(context, org, id, (view, raw) => ({
-    ...Object.fromEntries(Object.entries(raw).filter(([key]) => !BODY_KEYS.has(key))),
-    ...namedBody(change(view)),
-  }));
+  return writeOwnView(context, org, id, (view) => namedBody(change(view)));
 }
 
 /**
- * Renames the own view `id` or shares it / makes it private (`writeOwnView`): the stored newest body with only the name
- * or the sharing changed – every other key as it is stored, also one this client does not know.
+ * Renames the own view `id` or shares it / makes it private (`writeOwnView`): the stored newest body (which fits the
+ * contract whole) with only the name or the sharing changed.
  */
 export function patchView(
   context: TasksContext,

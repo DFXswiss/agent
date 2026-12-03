@@ -422,7 +422,6 @@ function OptionsFilter({
   readonly testId: string;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
   const choices = options.map((option): FilterChoice => ({
     id: option.id,
     label: option.label,
@@ -430,6 +429,34 @@ function OptionsFilter({
     testId,
     onToggle: (checked) => onChange(checked ? [...values, option.id] : values.filter((id) => id !== option.id)),
   }));
+  return (
+    <FilterPopup label={label} chosen={values.length} testId={testId}>
+      <Picker
+        items={choices}
+        getKey={(item) => item.id}
+        text={(item) => item.label}
+        Row={FilterChoiceRow}
+        testId={`${testId}.picker`}
+        label={t('ticketing.table.filter-named', { name: label })}
+      />
+    </FilterPopup>
+  );
+}
+
+/** A filter's button ("All" or "N chosen") that opens its choices below it. */
+function FilterPopup({
+  label,
+  chosen,
+  testId,
+  children,
+}: {
+  readonly label: string;
+  readonly chosen: number;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   return (
     <div className="relative">
       <button
@@ -440,18 +467,11 @@ function OptionsFilter({
         onClick={() => setOpen(!open)}
         data-testid={testId}
       >
-        {values.length === 0 ? t('tickets.filter.any') : t('ticketing.table.chosen', { count: values.length })}
+        {chosen === 0 ? t('tickets.filter.any') : t('ticketing.table.chosen', { count: chosen })}
       </button>
       {open && (
         <div className="absolute z-10 mt-1 flex max-h-64 min-w-40 flex-col overflow-y-auto rounded border border-gray-300 bg-white p-2 shadow">
-          <Picker
-            items={choices}
-            getKey={(item) => item.id}
-            text={(item) => item.label}
-            Row={FilterChoiceRow}
-            testId={`${testId}.picker`}
-            label={t('ticketing.table.filter-named', { name: label })}
-          />
+          {children}
         </div>
       )}
     </div>
@@ -459,8 +479,9 @@ function OptionsFilter({
 }
 
 /**
- * The dashboard's label filter, in the table's header and above the list: every label not archived and every chosen
- * one (also archived, so it can be cleared), in a `Picker`; the button says "All" or "N chosen".
+ * The dashboard's label filter, in the table's header and above the list: the labels' own picker (`LabelPicker`, as
+ * a task's labels are chosen: every label not archived and every chosen one – also archived, so it can be cleared –,
+ * at most 20 at a time with a search); the button says "All" or "N chosen" (`<testId>.picker.option` its choices).
  */
 export function LabelFilter({
   label,
@@ -475,14 +496,11 @@ export function LabelFilter({
   readonly onChange: (values: readonly string[]) => void;
   readonly testId: string;
 }) {
-  const { t } = useI18n();
-  const options = labels
-    .filter((item) => !item.archived || values.includes(item.id))
-    .map((item) => ({
-      id: item.id,
-      label: item.archived ? t('ticketing.label.archived', { name: item.name }) : item.name,
-    }));
-  return <OptionsFilter label={label} options={options} values={values} onChange={onChange} testId={testId} />;
+  return (
+    <FilterPopup label={label} chosen={values.length} testId={testId}>
+      <LabelPicker labels={labels} chosen={values} onChange={onChange} disabled={false} testId={`${testId}.picker`} />
+    </FilterPopup>
+  );
 }
 
 /** The filter of one column in the header (module comment). */
@@ -1289,7 +1307,9 @@ export function TableView(props: TableViewProps) {
             {t('ticketing.table.more', { count: PAGE_SIZE })}
           </button>
         )}
-        {clientSort && view.binding !== null && (
+        {/* the browser's sort, and the groups (their counts are over the loaded rows, ADR-455 section 5a), want every
+            page: also in a hub order while grouped */}
+        {(clientSort || groups !== null) && view.binding !== null && (
           <button
             type="button"
             className={BUTTON}
@@ -1297,7 +1317,7 @@ export function TableView(props: TableViewProps) {
             onClick={() => void loadAll()}
             data-testid="table.load-all"
           >
-            {t('ticketing.table.load-all')}
+            {t(clientSort ? 'ticketing.table.load-all' : 'ticketing.table.load-all-groups')}
           </button>
         )}
       </div>

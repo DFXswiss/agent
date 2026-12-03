@@ -270,20 +270,24 @@ function LinkRow({ item }: RowProps<LinkItem>) {
   const found = useLinkedRow(other);
   const rows = useMemo(() => (found === null ? NO_ROWS : [found]), [found]);
   const name = useTaskNames(rows);
+  const side = t(`ticketing.link.${linkSide(link)}`);
+  const otherName = found === null ? t('ticketing.links.unknown') : name(found);
   return (
     <>
-      <span className="text-gray-700">{t(`ticketing.link.${linkSide(link)}`)}</span>
+      <span className="text-gray-700">{side}</span>
       <Link
         className="flex min-h-11 items-center text-blue-800 underline"
         to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(other)}`}
         data-testid="task.links.other"
       >
-        {found === null ? t('ticketing.links.unknown') : name(found)}
+        {otherName}
       </Link>
       {item.writer && (
         <button
           type="button"
           className={BUTTON}
+          // up to 200 "Remove" in a window: each names its link
+          aria-label={t('ticketing.links.remove-named', { link: `${side} ${otherName}` })}
           disabled={item.removing !== null}
           aria-busy={item.removing === link.link_id}
           onClick={() => item.onRemove(link.link_id)}

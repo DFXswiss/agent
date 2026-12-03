@@ -24,7 +24,8 @@ closes the task as usual) and `task.fields` (custom field values and labels).
   creating one; re-running the same file changes nothing. A row without a key value is an error (`key_empty`), a file
   without the key column while the topic has its one unique field is `key_column_missing`. A new task gets its values
   (the key among them) right after it is created and before its status. Without a key field every row creates a task.
-- **Writes** are repeated after a `429` or `5xx` (at most `RETRIES` times, waiting the hub's `Retry-After`); a write
+- **Writes** are repeated after a `429` or `5xx` (at most `RETRIES` times, waiting the hub's `Retry-After`, else one
+  refill of its bucket after a `429` and the client's capped backoff after a `5xx`: `retry_wait`); a write
   that still fails stops the run with `stopped_at_row`, `rows_done` and, when the task was created before its values,
   `orphan_task_id`. The next run completes such an orphan: an imported task of the topic in this workgroup without a
   key value whose title is the row's is found as if by its key.
@@ -49,6 +50,7 @@ from urllib.parse import urlencode
 from agent_platform import customfields, labels, tickets
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
+from agent_platform.community import RETRY_FALLBACK_S
 from agent_platform.customfields import folded, invalid
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import post_event, rows_of, seal, uuid_argument
@@ -56,6 +58,7 @@ from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from agent_runner.sync.backoff import Backoff
 
 STANDARD = ("title", "description", "status", "urgency", "assignee", "repo", "labels")
 STATUS_WORDS = {
@@ -175,8 +178,25 @@ ALIASES = {"name": "title", "titel": "title", "beschreibung": "description", "zu
 
 
 def header(text: str) -> str:
-    """The form headers are compared in: trimmed, any case, `ä`/`ae` alike."""
-    return folded(text).translate(UMLAUTS)
+    """The form headers are compared in: trimmed, any case (`folded`, the one rule of names)."""
+    return folded(text)
+
+
+def plain(name: str) -> str:
+    """A header with `ä`/`ae` alike: the form the standard columns and the aliases are found in (`Zuständig`)."""
+    return name.translate(UMLAUTS)
+
+
+def _field_matches(fields: Sequence[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
+    """The custom fields a header names: by ID or by its exact name (`header`); only when none is, by the name with
+    `ä`/`ae` alike - and then two of them (`Grösse` and `Groesse`) are `field_ambiguous`, never the first one taken."""
+    exact = [item for item in fields if header(item["name"]) == name or item["id"] == name]
+    if exact:
+        return exact
+    similar = [item for item in fields if plain(header(item["name"])) == plain(name)]
+    if len(similar) > 1:
+        raise invalid("field_ambiguous")
+    return similar
 
 
 FIELD_PREFIX = "field:"
@@ -188,15 +208,14 @@ def _target(name: str, fields: Sequence[Mapping[str, Any]]) -> str | None:
     """`name` (a header) as a standard column, a custom field (`field:<id>`; `field:<name>` explicitly) or an alias,
     None when it is none."""
     if name.startswith(FIELD_PREFIX):
-        wanted = name.removeprefix(FIELD_PREFIX).strip()
-        explicit = [item for item in fields if header(item["name"]) == wanted or item["id"] == wanted]
+        explicit = _field_matches(fields, name.removeprefix(FIELD_PREFIX).strip())
         return f"field:{explicit[0]['id']}" if explicit else None
-    if name in STANDARD:
-        return name
-    matches = [item for item in fields if header(item["name"]) == name or item["id"] == name]
+    if plain(name) in STANDARD:
+        return plain(name)
+    matches = _field_matches(fields, name)
     if matches:
         return f"field:{matches[0]['id']}"
-    return ALIASES.get(name)
+    return ALIASES.get(plain(name))
 
 
 def mapped_columns(columns: Sequence[str], fields: Sequence[Mapping[str, Any]], options: Options) -> dict[str, str]:
@@ -478,12 +497,16 @@ def orphans(context: Known, item: Planned, key: str) -> list[Held]:
     ]
 
 
-def keyed(context: Known, item: Planned, key: str | None, texts: Mapping[str, str]) -> Held | None:
+def keyed(
+    context: Known, item: Planned, key: str | None, texts: Mapping[str, str], claimed: frozenset[str] = frozenset()
+) -> Held | None:
     """The task the row's key finds (`key_ambiguous` when several hold it); without one, an orphan of a stopped run
-    with the row's title, which the row then completes."""
+    with the row's title, which the row then completes - one an earlier row of the file claimed (`claimed`, two rows
+    of one title) is not offered again, so each row ends with a task of its own."""
     if key is None or key not in texts:
         return None
-    found = holders(context, key, texts[key]) or orphans(context, item, key)
+    left = [held for held in orphans(context, item, key) if str(held[1].get("task_id")) not in claimed]
+    found = holders(context, key, texts[key]) or left
     if len(found) > 1:
         item.fail(context.by_id[key]["name"], "key_ambiguous")
     return found[0] if len(found) == 1 else None
@@ -499,6 +522,7 @@ def plan(
     unique = [item for item in context.fields if item.get("unique")]
     unchecked = any(stored.locked for _wg, _row, stored in context.tasks)
     seen: set[tuple[str, str]] = set()
+    claimed: set[str] = set()  # the tasks earlier rows update: each is claimed once
     for item in planned:
         texts = unique_texts(context, item, unique, unchecked)
         for field_id, text in list(texts.items()):
@@ -508,7 +532,7 @@ def plan(
             seen.add((field_id, text))
         if key is not None and key in item.values and item.values[key] is None:
             item.fail(context.by_id[key]["name"], "key_empty")  # it would create a new task on every run
-        held = keyed(context, item, key, texts)
+        held = keyed(context, item, key, texts, frozenset(claimed))
         for field_id, text in texts.items():
             others = [
                 row for _wg, row, _stored in holders(context, field_id, text) if held is None or row is not held[1]
@@ -519,6 +543,7 @@ def plan(
             item.fail(context.by_id[str(key)]["name"], "key_other_workgroup")
         elif held is not None:
             item.task_id = str(held[1]["task_id"])
+            claimed.add(item.task_id)
             compare(context, item, (held[1], held[2]))
         elif "title" not in item.meta and not item.errors:
             item.fail("title", "title_missing")
@@ -540,26 +565,30 @@ def _label_map(context: Known, planned: Sequence[Planned]) -> dict[str, str]:
 
 RETRIES = 3
 """How often a write of the import is repeated after a `429` or a `5xx` of the hub."""
-RETRY_WAIT_MAX_S = 30
-"""The longest wait before a repetition (the hub's `Retry-After`, else one second)."""
 
 
-def retry_wait(error: PlatformError) -> float | None:
-    """The seconds to wait before repeating a refused write (None: not to be repeated): a `429` or a `5xx`, waiting the
-    hub's `retry_after` (at most `RETRY_WAIT_MAX_S`)."""
+def retry_wait(error: PlatformError, backoff: Backoff) -> float | None:
+    """The seconds to wait before repeating a refused write (None: not to be repeated), by the client's shared rules:
+    the hub's `retry_after` (at most the backoff's cap); a `429` without one waits one refill of the hub's bucket
+    (`community.RETRY_FALLBACK_S`), a `5xx` the capped exponential backoff with jitter (`agent_runner.sync.backoff`)."""
     status = error.fields.get("status")
     if not isinstance(status, int) or not (status == 429 or status >= 500):
         return None
     after = error.fields.get("retry_after")
-    return float(min(after, RETRY_WAIT_MAX_S)) if isinstance(after, int) and after >= 0 else 1.0
+    if isinstance(after, int) and after >= 0:
+        return float(min(after, backoff.cap))
+    return float(RETRY_FALLBACK_S) if status == 429 else backoff.next()
 
 
 class Retrying:
     """The account of the import's writes: a call refused with `429` or `5xx` is repeated up to `RETRIES` times
-    (each write is idempotent: a task, an event and the fields carry their own IDs or the full set)."""
+    (`retry_wait`; each write is idempotent: a task, an event and the fields carry their own IDs or the full set)."""
 
-    def __init__(self, account: Account, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self, account: Account, sleep: Callable[[float], None] = time.sleep, backoff: Backoff | None = None
+    ) -> None:
         self._account, self._sleep = account, sleep
+        self._backoff = Backoff() if backoff is None else backoff
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._account, name)
@@ -568,13 +597,16 @@ class Retrying:
         attempt = 0
         while True:
             try:
-                return self._account.call(method, path, body)
+                answer = self._account.call(method, path, body)
             except PlatformError as error:
-                wait = retry_wait(error)
+                wait = retry_wait(error, self._backoff)
                 attempt += 1
                 if wait is None or attempt > RETRIES:
                     raise
                 self._sleep(wait)
+            else:
+                self._backoff.reset()
+                return answer
 
 
 def _create(context: Known, item: Planned, names: Mapping[str, str]) -> str:

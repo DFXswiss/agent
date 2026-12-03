@@ -267,7 +267,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
     ("hub_refused", "link_exists"): (
         "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "
-        "the reverse pair): see `agent-platform task links --task <task_id>`; nothing was changed."
+        "the reverse pair): the refusal names that link (`link_id`, `relation`, when it could be read), and "
+        "`agent-platform task links --task <task_id>` lists them all; nothing was changed."
     ),
     ("hub_refused", "link_limit"): (
         "The task has as many links as the platform allows: remove one it no longer needs with "

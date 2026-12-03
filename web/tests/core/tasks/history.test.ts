@@ -245,9 +245,21 @@ describe('the sealed events', () => {
       event(2, 'task.meta', { title: 'First', description: 'Text', github_org: 7 }),
       event(3, 'task.meta', 'broken'),
       event(4, 'task.meta', { title: 'Second', description: '' }, { author: BOT }),
-      event(5, 'task.fields', { values: { f1: 1, f2: ['o1'] }, labels: ['l1'] }),
-      event(6, 'task.fields', { values: { f1: 1, f3: 'x' }, labels: ['l1'] }),
-      event(7, 'task.fields', { values: { f1: 2, f3: 'x' }, labels: [] }),
+      event(5, 'task.fields', {
+        values: {
+          ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 1,
+          ['e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa']: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
+        },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
+      event(6, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 1, ['625e0f64-9de2-7780-80fc-3bcf4c118ef7']: 'x' },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
+      event(7, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 2, ['625e0f64-9de2-7780-80fc-3bcf4c118ef7']: 'x' },
+        labels: [],
+      }),
       event(8, 'task.fields', null, { status: 'locked' }),
     ];
     const entries = historyEntries([], events, people);
@@ -256,13 +268,41 @@ describe('the sealed events', () => {
       ['description', NONE, { type: 'text', text: 'Text' }],
       ['title', { type: 'text', text: 'First' }, { type: 'text', text: 'Second' }],
       ['description', { type: 'text', text: 'Text' }, NONE],
-      ['field:f1', NONE, { type: 'value', field: 'f1', value: 1 }],
-      ['field:f2', NONE, { type: 'value', field: 'f2', value: ['o1'] }],
-      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l1'] }],
-      ['field:f2', { type: 'value', field: 'f2', value: ['o1'] }, NONE],
-      ['field:f3', NONE, { type: 'value', field: 'f3', value: 'x' }],
-      ['field:f1', { type: 'value', field: 'f1', value: 1 }, { type: 'value', field: 'f1', value: 2 }],
-      ['labels', { type: 'labels', ids: ['l1'] }, { type: 'labels', ids: [] }],
+      [
+        'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
+        NONE,
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 1 },
+      ],
+      [
+        'field:e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa',
+        NONE,
+        {
+          type: 'value',
+          field: 'e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa',
+          value: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
+        },
+      ],
+      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }],
+      [
+        'field:e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa',
+        {
+          type: 'value',
+          field: 'e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa',
+          value: ['2352da72-80f1-7dec-8c3a-cf1ba84eb945'],
+        },
+        NONE,
+      ],
+      [
+        'field:625e0f64-9de2-7780-80fc-3bcf4c118ef7',
+        NONE,
+        { type: 'value', field: '625e0f64-9de2-7780-80fc-3bcf4c118ef7', value: 'x' },
+      ],
+      [
+        'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 1 },
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 2 },
+      ],
+      ['labels', { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }, { type: 'labels', ids: [] }],
       ['sealed', NONE, { type: 'locked' }],
     ]);
     expect(entries[2]).toMatchObject({
@@ -279,28 +319,49 @@ describe('the sealed events', () => {
     const LOCKED = { type: 'locked' };
     const events = [
       event(1, 'task.meta', { title: 'First', description: 'Kept' }),
-      event(2, 'task.fields', { values: { f1: 1, f2: 'x' }, labels: ['l1'] }),
+      event(2, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 1, ['e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa']: 'x' },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       event(3, 'task.meta', null, { status: 'locked' }),
       event(4, 'task.fields', null, { status: 'locked' }),
       // after the lock: every value the event holds, even an equal one, comes from "locked"; a value it does not hold
       // names no change ("locked → none" says nothing, as the tool); a task.meta without a field leaves it as it was
       event(5, 'task.meta', { title: 'First' }),
-      event(6, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
+      event(6, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 1 },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       // the lock is over: the next events compare as usual
       event(7, 'task.meta', { title: 'First' }),
-      event(8, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
+      event(8, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 1 },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
     ];
     expect(brief(historyEntries([], events, people))).toEqual([
       ['title', NONE, { type: 'text', text: 'First' }],
       ['description', NONE, { type: 'text', text: 'Kept' }],
-      ['field:f1', NONE, { type: 'value', field: 'f1', value: 1 }],
-      ['field:f2', NONE, { type: 'value', field: 'f2', value: 'x' }],
-      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l1'] }],
+      [
+        'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
+        NONE,
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 1 },
+      ],
+      [
+        'field:e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa',
+        NONE,
+        { type: 'value', field: 'e4ab4e3b-1493-7d5a-8997-b4e51cdefbaa', value: 'x' },
+      ],
+      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }],
       ['sealed', NONE, LOCKED],
       ['sealed', NONE, LOCKED],
       ['title', LOCKED, { type: 'text', text: 'First' }],
-      ['field:f1', LOCKED, { type: 'value', field: 'f1', value: 1 }],
-      ['labels', LOCKED, { type: 'labels', ids: ['l1'] }],
+      [
+        'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
+        LOCKED,
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 1 },
+      ],
+      ['labels', LOCKED, { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }],
     ]);
     // after a lock a task without labels names no label change; the labels compare as a set, not in order
     expect(
@@ -308,19 +369,36 @@ describe('the sealed events', () => {
         historyEntries(
           [],
           [
-            event(1, 'task.fields', { values: {}, labels: ['l1', 'l2'] }),
+            event(1, 'task.fields', {
+              values: {},
+              labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+            }),
             event(2, 'task.fields', null, { status: 'locked' }),
             event(3, 'task.fields', { values: {}, labels: [] }),
-            event(4, 'task.fields', { values: {}, labels: ['l2', 'l1'] }),
-            event(5, 'task.fields', { values: {}, labels: ['l1', 'l2'] }),
+            event(4, 'task.fields', {
+              values: {},
+              labels: ['8a1cee43-6cba-7c14-889a-1883c9d886fc', '2804bad6-fe94-7a55-8f18-b2b37e300919'],
+            }),
+            event(5, 'task.fields', {
+              values: {},
+              labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'],
+            }),
           ],
           people,
         ),
       ),
     ).toEqual([
-      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l1', 'l2'] }],
+      [
+        'labels',
+        { type: 'labels', ids: [] },
+        { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919', '8a1cee43-6cba-7c14-889a-1883c9d886fc'] },
+      ],
       ['sealed', NONE, LOCKED],
-      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l2', 'l1'] }],
+      [
+        'labels',
+        { type: 'labels', ids: [] },
+        { type: 'labels', ids: ['8a1cee43-6cba-7c14-889a-1883c9d886fc', '2804bad6-fe94-7a55-8f18-b2b37e300919'] },
+      ],
     ]);
   });
 
@@ -358,16 +436,26 @@ describe('the sealed events', () => {
   it('takes the oldest event of a partial reading as the first known state, not as a change from empty', () => {
     const events = [
       event(10, 'task.meta', { title: 'Known', description: 'Text', github_org: 7 }),
-      event(11, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
+      event(11, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 1 },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       event(12, 'task.meta', { title: 'Renamed', description: 'Text' }),
-      event(13, 'task.fields', { values: { f1: 2 }, labels: ['l1'] }),
+      event(13, 'task.fields', {
+        values: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: 2 },
+        labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'],
+      }),
       event(14, 'task.meta', null, { status: 'locked' }),
     ];
     expect(brief(historyEntries([], events, people, true))).toEqual([
       ['earliest', NONE, NONE],
       ['earliest', NONE, NONE],
       ['title', { type: 'text', text: 'Known' }, { type: 'text', text: 'Renamed' }],
-      ['field:f1', { type: 'value', field: 'f1', value: 1 }, { type: 'value', field: 'f1', value: 2 }],
+      [
+        'field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d',
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 1 },
+        { type: 'value', field: '3f524cdc-07a1-71d7-8c62-20bdb049fe8d', value: 2 },
+      ],
       ['sealed', NONE, { type: 'locked' }],
     ]);
     // a malformed oldest task.meta holds no field: the next one starts from nothing
@@ -391,7 +479,7 @@ describe('the sealed events', () => {
           [],
           [
             event(20, 'task.fields', null, { status: 'locked' }),
-            event(21, 'task.fields', { values: {}, labels: ['l1'] }),
+            event(21, 'task.fields', { values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }),
           ],
           people,
           true,
@@ -399,7 +487,7 @@ describe('the sealed events', () => {
       ),
     ).toEqual([
       ['sealed', NONE, { type: 'locked' }],
-      ['labels', { type: 'locked' }, { type: 'labels', ids: ['l1'] }],
+      ['labels', { type: 'locked' }, { type: 'labels', ids: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] }],
     ]);
   });
 

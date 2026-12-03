@@ -411,9 +411,11 @@ def test_saved_views(real: RealHub) -> None:
         topic,
         "--sort",
         "urgency:desc",
+        "--clear-filters",
     )
     assert replaced["view_id"] == shared["view_id"]
-    # a new version keeps what it is not given: columns and widths; the filters given replace the stored ones
+    # a new version keeps what it is not given: columns and widths; each filter given replaces only that filter, and
+    # `--clear-filters` drops the stored others (here the label)
     assert (replaced["columns"], replaced["widths"], replaced["filters"]) == (
         columns.split(","),
         {"title": 300},

@@ -47,16 +47,16 @@ describe('the links of a task', () => {
     const { t, own } = await world();
     // an older hub answers the oldest first: the page shows the newest first all the same
     let links = [
-      link('l3', FOURTH, TASK, 'relates', 'in', 1),
-      link('l1', TASK, OTHER, 'blocks', 'out', 3),
+      link('10dacdcc-fe87-77dc-8064-d57442e6fa7a', FOURTH, TASK, 'relates', 'in', 1),
+      link('2804bad6-fe94-7a55-8f18-b2b37e300919', TASK, OTHER, 'blocks', 'out', 3),
       { link_id: 'bad' },
-      link('l2', THIRD, TASK, 'blocks', 'in', 2),
+      link('8a1cee43-6cba-7c14-889a-1883c9d886fc', THIRD, TASK, 'blocks', 'in', 2),
     ];
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
     let refuse = true;
-    t.client.on(`DELETE /v1/tasks/${TASK}/links/l1`, () => {
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/2804bad6-fe94-7a55-8f18-b2b37e300919`, () => {
       if (refuse) throw new HubError('forbidden', 403);
-      links = links.filter((item) => item.link_id !== 'l1');
+      links = links.filter((item) => item.link_id !== '2804bad6-fe94-7a55-8f18-b2b37e300919');
       return {};
     });
     const { router } = show(t, own);
@@ -74,6 +74,10 @@ describe('the links of a task', () => {
     expect(t.client.of(`GET /v1/tasks/${FOURTH}`)).toHaveLength(1);
     expect(t.client.of(`GET /v1/tasks/${OTHER}`)).toHaveLength(0);
     expect(screen.queryByTestId('task.links.empty')).toBeNull();
+    // each "Remove" names the link it removes, so a screen reader tells the buttons apart
+    const names = screen.getAllByTestId('task.links.remove').map((node) => node.getAttribute('aria-label'));
+    expect(new Set(names).size).toBe(3);
+    expect(names[0]).toMatch(/^Remove the link: .*#12 Alpha invoices/);
 
     fireEvent.click(within(items()[0]!).getByTestId('task.links.remove'));
     expect(await screen.findByTestId('task.links.remove-error')).toHaveAttribute('data-code', 'forbidden');
@@ -303,7 +307,9 @@ describe('the links of a task', () => {
     expect(screen.queryByTestId('task.links.open')).toBeNull();
     second.view.unmount();
 
-    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [link('l1', TASK, OTHER, 'duplicates', 'out')] }));
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
+      links: [link('2804bad6-fe94-7a55-8f18-b2b37e300919', TASK, OTHER, 'duplicates', 'out')],
+    }));
     show(t, own, false);
     await waitFor(() => expect(items()).toHaveLength(1));
     expect(screen.queryByTestId('task.links.remove')).toBeNull();
@@ -352,11 +358,14 @@ describe('the links of a task', () => {
 
   it('reads the links again after a refused removal: a link removed elsewhere meanwhile is gone', async () => {
     const { t, own } = await world();
-    let links = [link('l1', TASK, OTHER, 'blocks', 'out', 3), link('l2', THIRD, TASK, 'blocks', 'in', 2)];
+    let links = [
+      link('2804bad6-fe94-7a55-8f18-b2b37e300919', TASK, OTHER, 'blocks', 'out', 3),
+      link('8a1cee43-6cba-7c14-889a-1883c9d886fc', THIRD, TASK, 'blocks', 'in', 2),
+    ];
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
-    t.client.on(`DELETE /v1/tasks/${TASK}/links/l1`, () => {
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/2804bad6-fe94-7a55-8f18-b2b37e300919`, () => {
       // removed by someone else in the meantime
-      links = links.filter((item) => item.link_id !== 'l1');
+      links = links.filter((item) => item.link_id !== '2804bad6-fe94-7a55-8f18-b2b37e300919');
       throw new HubError('not_found', 404);
     });
     show(t, own);

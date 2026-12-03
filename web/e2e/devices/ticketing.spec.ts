@@ -197,7 +197,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
   const labelFilter = page.getByTestId('tasks.filter.label');
-  const backend = page.getByTestId('tasks.filter.label.option').and(page.getByLabel('Backend'));
+  const backend = page.getByTestId('tasks.filter.label.picker.option').and(page.getByLabel('Backend'));
   await labelFilter.click();
   await backend.check();
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);

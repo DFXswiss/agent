@@ -244,6 +244,10 @@ class Join:
                 continue
             found = customfields.stored_values(body)
             if found is None:
+                # a body that does not fit the contract is as unknown as a locked one: its change is shown as locked,
+                # never credited to the author of the next event (the web's history alike)
+                self.add(at, actor, kind, (None, LOCKED), source="event")
+                locked[kind] = True
                 continue
             before = customfields.EMPTY if stored is None else stored
             self.values(at, actor, (before, found), locked[kind])
@@ -267,7 +271,8 @@ class Join:
                 shown_old = LOCKED if was_locked else None if old is None else self.value(field_id, old)
                 shown_new = None if new is None else self.value(field_id, new)
                 self.add(at, actor, name, (shown_old, shown_new), field_id=field_id, source="event")
-        if set(before.labels) != set(after.labels) or (was_locked and after.labels):
+        # labels change as a set; after a locked event only when the task has some (the web's rule, ADR-455 section 2)
+        if after.labels if was_locked else set(before.labels) != set(after.labels):
             old_labels: object = LOCKED if was_locked else self.label_names(before.labels)
             self.add(at, actor, "labels", (old_labels, self.label_names(after.labels)), source="event")
 
@@ -279,7 +284,8 @@ def task_events(account: Account, org: str, wg: str, task: str) -> tuple[list[di
     items += customfields.new_kind_events(account, wg, {"kinds": customfields.VALUES_KIND, "task": task})
     items.sort(key=scope_seq)
     opened = [open_item(account, org, (WG, wg), item, ring=ring) for item in items]
-    found = [event for event in opened if event is not None and event["task"] == task]
+    # only the two kinds asked for (a hub that answers another kind changes no history)
+    found = [event for event in opened if event is not None and event["task"] == task and event["kind"] in EVENT_KINDS]
     return found, len(items) - len(found)
 
 

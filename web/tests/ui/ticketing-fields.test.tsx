@@ -55,30 +55,36 @@ const tt = (key: string, params?: Readonly<Record<string, string | number>>) =>
   params === undefined ? key : `${key} ${JSON.stringify(params)}`;
 
 const PRIO: FieldDef = {
-  id: 'f-prio',
+  id: '013e576c-e83c-79d3-8023-324353a3fc2c',
   name: 'Priority',
   type: 'single',
   options: [
-    { id: 'o-a', label: 'Low' },
-    { id: 'o-b', label: 'High', archived: true },
+    { id: '16fa8f65-ff2d-7b0f-80d4-99f76fb8979f', label: 'Low' },
+    { id: 'a882be0a-8fea-7a98-8a05-67a10edd13a1', label: 'High', archived: true },
   ],
 };
 const AREAS: FieldDef = {
-  id: 'f-areas',
+  id: 'a505fa1b-a08f-7e9d-8fc9-0644a808bff5',
   name: 'Areas',
   type: 'multi',
   options: [
-    { id: 'o-x', label: 'Web' },
-    { id: 'o-y', label: 'Hub', archived: true },
+    { id: 'b1e31170-7075-7362-85e2-efefb3853d62', label: 'Web' },
+    { id: 'd293744b-0b08-759d-8739-6b7fc0ad36ef', label: 'Hub', archived: true },
   ],
 };
-const POINTS: FieldDef = { id: 'f-points', name: 'Points', type: 'integer', min: 0, max: 10 };
-const CODE: FieldDef = { id: 'f-code', name: 'Code', type: 'text', unique: true };
+const POINTS: FieldDef = {
+  id: '2925be74-42cf-7111-8e3a-b94aa95c3d3d',
+  name: 'Points',
+  type: 'integer',
+  min: 0,
+  max: 10,
+};
+const CODE: FieldDef = { id: '41dd274d-5b62-7d04-877d-e1fe953f54b9', name: 'Code', type: 'text', unique: true };
 
 describe('the field kit', () => {
   it('reads raw inputs, value texts and hints', () => {
-    expect(rawOf(AREAS, ['o-x'])).toEqual(['o-x']);
-    expect(rawOf(AREAS, 'o-x')).toEqual([]);
+    expect(rawOf(AREAS, ['b1e31170-7075-7362-85e2-efefb3853d62'])).toEqual(['b1e31170-7075-7362-85e2-efefb3853d62']);
+    expect(rawOf(AREAS, 'b1e31170-7075-7362-85e2-efefb3853d62')).toEqual([]);
     expect(rawOf(POINTS, undefined)).toBe('');
     expect(rawOf(POINTS, ['x'])).toBe('');
     expect(rawOf(POINTS, 3)).toBe('3');
@@ -86,17 +92,22 @@ describe('the field kit', () => {
 
     expect(valueText(tt, null, true)).toBe('ticketing.bool.yes');
     expect(valueText(tt, null, false)).toBe('ticketing.bool.no');
-    expect(valueText(tt, AREAS, ['o-x', 'o-z'])).toBe('Web, ticketing.option.unknown');
-    expect(valueText(tt, null, ['o-x'])).toBe('ticketing.option.unknown');
-    expect(valueText(tt, PRIO, 'o-b')).toBe('High');
+    expect(valueText(tt, AREAS, ['b1e31170-7075-7362-85e2-efefb3853d62', 'o-z'])).toBe('Web, ticketing.option.unknown');
+    expect(valueText(tt, null, ['b1e31170-7075-7362-85e2-efefb3853d62'])).toBe('ticketing.option.unknown');
+    expect(valueText(tt, PRIO, 'a882be0a-8fea-7a98-8a05-67a10edd13a1')).toBe('High');
     expect(valueText(tt, CODE, 'C-1')).toBe('C-1');
     expect(valueText(tt, null, 'free')).toBe('free');
     expect(valueText(tt, PRIO, 4)).toBe('4');
 
     expect(valueHints(POINTS, 3)).toEqual([]);
     expect(valueHints(POINTS, 30)).toEqual(['misfit']);
-    expect(valueHints({ ...PRIO, archived: true }, 'o-b')).toEqual(['archived-field', 'archived-option']);
-    expect(valueHints(AREAS, ['o-x', 'o-y'])).toEqual(['archived-option']);
+    expect(valueHints({ ...PRIO, archived: true }, 'a882be0a-8fea-7a98-8a05-67a10edd13a1')).toEqual([
+      'archived-field',
+      'archived-option',
+    ]);
+    expect(valueHints(AREAS, ['b1e31170-7075-7362-85e2-efefb3853d62', 'd293744b-0b08-759d-8739-6b7fc0ad36ef'])).toEqual(
+      ['archived-option'],
+    );
     expect(valueHints(CODE, 'C-1')).toEqual([]);
 
     expect(labelClass(undefined)).toContain('bg-gray-100');
@@ -114,18 +125,22 @@ describe('the field kit', () => {
     }
     expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
     expect(valueError(tt, title, 'values_too_many')).toBe('ticketing.value.too-many');
+    // the refusals of `writeTaskFields` before anything is sent (a set the panel reads never holds them: such a newest
+    // set is locked), named by their cause
+    expect(valueError(tt, title, 'labels_too_many')).toBe('ticketing.labels.too-many');
+    expect(valueError(tt, title, 'text_invalid')).toBe('ticketing.value.text-invalid');
     expect(valueError(tt, title, 'forbidden')).toBe('tickets.panel.failed {"reason":"title of forbidden"}');
   });
 
   it('selects the labels of several organizations, the same map while nothing changed', async () => {
     const { t } = await ticketWorld();
-    label(t, 10, 'l1', { name: 'Bug', color: 'red' });
+    label(t, 10, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug', color: 'red' });
     const select = selectLabelsOf(`${t.org},${STRANGER}`);
     const first = select(t.store.getState());
     expect(first.get(t.org)!.map((item) => item.name)).toEqual(['Bug']);
     expect(first.get(STRANGER)).toEqual([]);
     expect(select(t.store.getState())).toBe(first);
-    label(t, 11, 'l2', { name: 'Docs' });
+    label(t, 11, '8a1cee43-6cba-7c14-889a-1883c9d886fc', { name: 'Docs' });
     const second = select(t.store.getState());
     expect(second).not.toBe(first);
     expect(second.get(t.org)!.map((item) => item.name)).toEqual(['Bug', 'Docs']);
@@ -138,7 +153,7 @@ describe('the field kit', () => {
       throw new HubError('unavailable', 503);
     });
     defs(t, 20, TOPIC, [POINTS, CODE]);
-    label(t, 21, 'l1', { name: 'Bug' });
+    label(t, 21, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug' });
     const row = taskRow(t, { topic_id: TOPIC }) as TaskRow;
     function Probe() {
       const all = useDefsByTopic(t.org);
@@ -163,18 +178,21 @@ describe('the field kit', () => {
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)[0]!.target).toContain(`task=${TASK}`);
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${STRANGER}/events`).length).toBeGreaterThan(0));
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.org}/events`).length).toBeGreaterThan(0));
-    act(() => fieldSet(t, 30, TASK, { 'f-points': 3 }, ['l1']));
+    act(() =>
+      fieldSet(t, 30, TASK, { '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 3 }, ['2804bad6-fe94-7a55-8f18-b2b37e300919']),
+    );
     expect(screen.getByTestId('probe')).toHaveTextContent(
-      '{"set":{"values":{"f-points":3},"labels":["l1"]},"code":null}',
+      '{"set":{"values":{"2925be74-42cf-7111-8e3a-b94aa95c3d3d":3},"labels":["2804bad6-fe94-7a55-8f18-b2b37e300919"]},"code":null}',
     );
   });
 
   it('reads the set of the task page from the hub: a newer set, a failed read, a locked set', async () => {
     const { t } = await ticketWorld();
     // the bounded workgroup pull had an older set; the hub's read of the task (`task=`) brings a newer one
-    fieldSet(t, 10, TASK, { 'f-points': 1 }, ['old']);
+    fieldSet(t, 10, TASK, { '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 1 }, ['0190f000-0000-7000-8000-0000000000e6']);
     t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
-      if (target.includes(`task=${TASK}`)) fieldSet(t, 20, TASK, { 'f-points': 2 }, ['new']);
+      if (target.includes(`task=${TASK}`))
+        fieldSet(t, 20, TASK, { '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2 }, ['0190f000-0000-7000-8000-0000000000e7']);
       return { events: [], next_before: null };
     });
     const row = taskRow(t, { topic_id: TOPIC }) as TaskRow;
@@ -184,7 +202,9 @@ describe('the field kit', () => {
     const first = mount(t, <Probe of={row} />);
     expect(screen.getByTestId('probe')).toHaveTextContent('{"set":null,"code":null}');
     await waitFor(() =>
-      expect(screen.getByTestId('probe')).toHaveTextContent('{"set":{"values":{"f-points":2},"labels":["new"]}'),
+      expect(screen.getByTestId('probe')).toHaveTextContent(
+        '{"set":{"values":{"2925be74-42cf-7111-8e3a-b94aa95c3d3d":2},"labels":["0190f000-0000-7000-8000-0000000000e7"]}',
+      ),
     );
     first.view.unmount();
 
@@ -223,25 +243,56 @@ describe('the field kit', () => {
 
   it('offers the input of each type, an archived option only where it is held', () => {
     const multi = show(<Input def={AREAS} initial={[]} />);
-    expect(screen.getAllByTestId('in.option').map((node) => node.getAttribute('data-option'))).toEqual(['o-x']);
+    expect(screen.getAllByTestId('in.option').map((node) => node.getAttribute('data-option'))).toEqual([
+      'b1e31170-7075-7362-85e2-efefb3853d62',
+    ]);
     fireEvent.click(screen.getAllByTestId('in.option')[0]!);
-    expect(screen.getByTestId('out')).toHaveTextContent('["o-x"]');
+    expect(screen.getByTestId('out')).toHaveTextContent('["b1e31170-7075-7362-85e2-efefb3853d62"]');
     fireEvent.click(screen.getAllByTestId('in.option')[0]!);
     expect(screen.getByTestId('out')).toHaveTextContent('[]');
     multi.unmount();
 
-    const held = show(<Input def={AREAS} held={['o-y']} initial={['o-y']} />);
+    const held = show(
+      <Input
+        def={AREAS}
+        held={['d293744b-0b08-759d-8739-6b7fc0ad36ef']}
+        initial={['d293744b-0b08-759d-8739-6b7fc0ad36ef']}
+      />,
+    );
     expect(screen.getAllByTestId('in.option')).toHaveLength(2);
     held.unmount();
 
-    const single = show(<Input def={PRIO} held="o-b" initial="o-b" />);
+    // up to 100 options: the searchable picker, 20 at a time; a chosen option stays chosen while searched away
+    const many: FieldDef = {
+      id: '0190f000-0000-7000-8000-000000000501',
+      name: 'Many',
+      type: 'multi',
+      options: Array.from({ length: 25 }, (_, index) => ({
+        id: `0190f000-0000-7000-8000-0000000006${String(index).padStart(2, '0')}`,
+        label: `Option ${String(index).padStart(2, '0')}`,
+      })),
+    };
+    const searched = show(<Input def={many} initial={[]} />);
+    expect(screen.getAllByTestId('in.option')).toHaveLength(20);
+    expect(screen.getByTestId('in.picker.search')).toHaveAccessibleName('Search the options');
+    fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: 'option 24' } });
+    expect(screen.getAllByTestId('in.option')).toHaveLength(1);
+    fireEvent.click(screen.getAllByTestId('in.option')[0]!);
+    expect(screen.getByTestId('out')).toHaveTextContent('["0190f000-0000-7000-8000-000000000624"]');
+    fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: '' } });
+    expect(screen.getByTestId('out')).toHaveTextContent('["0190f000-0000-7000-8000-000000000624"]');
+    searched.unmount();
+
+    const single = show(
+      <Input def={PRIO} held="a882be0a-8fea-7a98-8a05-67a10edd13a1" initial="a882be0a-8fea-7a98-8a05-67a10edd13a1" />,
+    );
     expect(
       within(screen.getByTestId('in'))
         .getAllByRole('option')
         .map((node) => node.textContent),
     ).toEqual(['Empty', 'Low', 'High']);
-    fireEvent.change(screen.getByTestId('in'), { target: { value: 'o-a' } });
-    expect(screen.getByTestId('out')).toHaveTextContent('"o-a"');
+    fireEvent.change(screen.getByTestId('in'), { target: { value: '16fa8f65-ff2d-7b0f-80d4-99f76fb8979f' } });
+    expect(screen.getByTestId('out')).toHaveTextContent('"16fa8f65-ff2d-7b0f-80d4-99f76fb8979f"');
     single.unmount();
 
     const plain = show(<Input def={{ id: 'f', name: 'F', type: 'single' }} initial="" />);
@@ -277,45 +328,63 @@ describe('the field kit', () => {
   });
 
   it('shows an option the definition does not name as "Unknown option", which can be removed', () => {
-    const multi = show(<Input def={AREAS} held={['o-x', 'o-gone']} initial={['o-x', 'o-gone']} />);
+    const multi = show(
+      <Input
+        def={AREAS}
+        held={['b1e31170-7075-7362-85e2-efefb3853d62', 'af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1']}
+        initial={['b1e31170-7075-7362-85e2-efefb3853d62', 'af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1']}
+      />,
+    );
     const options = () =>
       screen
         .getAllByTestId('in.option')
         .map((node) => [node.getAttribute('data-option'), node.parentElement!.textContent]);
     expect(options()).toEqual([
-      ['o-x', 'Web'],
-      ['o-gone', 'Unknown option'],
+      ['b1e31170-7075-7362-85e2-efefb3853d62', 'Web'],
+      ['af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1', 'Unknown option'],
     ]);
     fireEvent.click(screen.getAllByTestId('in.option')[1]!);
-    expect(screen.getByTestId('out')).toHaveTextContent('["o-x"]');
+    expect(screen.getByTestId('out')).toHaveTextContent('["b1e31170-7075-7362-85e2-efefb3853d62"]');
     // removed, it is no longer offered: an unknown option is never chosen anew
-    expect(options()).toEqual([['o-x', 'Web']]);
+    expect(options()).toEqual([['b1e31170-7075-7362-85e2-efefb3853d62', 'Web']]);
     multi.unmount();
 
-    show(<Input def={PRIO} held="o-gone" initial="o-gone" />);
+    show(
+      <Input def={PRIO} held="af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1" initial="af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1" />,
+    );
     expect(
       within(screen.getByTestId('in'))
         .getAllByRole('option')
         .map((node) => [node.getAttribute('value'), node.textContent]),
     ).toEqual([
       ['', 'Empty'],
-      ['o-a', 'Low'],
-      ['o-gone', 'Unknown option'],
+      ['16fa8f65-ff2d-7b0f-80d4-99f76fb8979f', 'Low'],
+      ['af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1', 'Unknown option'],
     ]);
-    expect(screen.getByTestId('in')).toHaveValue('o-gone');
+    expect(screen.getByTestId('in')).toHaveValue('af8b6cd4-2b67-7d89-89c4-e00e01a1e2a1');
     fireEvent.change(screen.getByTestId('in'), { target: { value: '' } });
     expect(screen.getByTestId('out')).toHaveTextContent('""');
   });
 
   it('shows label chips: unknown, archived and named ones, nothing without labels', () => {
     const labels: Label[] = [
-      { id: 'l1', name: 'Bug', color: 'red', archived: false },
-      { id: 'l2', name: 'Old', color: null, archived: true },
+      { id: '2804bad6-fe94-7a55-8f18-b2b37e300919', name: 'Bug', color: 'red', archived: false },
+      { id: '8a1cee43-6cba-7c14-889a-1883c9d886fc', name: 'Old', color: null, archived: true },
     ];
     const empty = show(<LabelChips ids={[]} labels={labels} testId="chips" />);
     expect(screen.queryByTestId('chips')).toBeNull();
     empty.unmount();
-    show(<LabelChips ids={['l1', 'l2', 'l3']} labels={labels} testId="chips" />);
+    show(
+      <LabelChips
+        ids={[
+          '2804bad6-fe94-7a55-8f18-b2b37e300919',
+          '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+          '10dacdcc-fe87-77dc-8064-d57442e6fa7a',
+        ]}
+        labels={labels}
+        testId="chips"
+      />,
+    );
     expect(screen.getAllByTestId('chips.chip').map((node) => node.textContent)).toEqual([
       'Bug',
       'Old (archived)',
@@ -371,10 +440,10 @@ describe('fields of this topic', () => {
   async function dialog(topic: string) {
     const { t } = await ticketWorld();
     defs(t, 20, TOPIC, [
-      { id: 'f-points', name: 'Points', type: 'integer', min: 1, max: 5 },
+      { id: '2925be74-42cf-7111-8e3a-b94aa95c3d3d', name: 'Points', type: 'integer', min: 1, max: 5 },
       PRIO,
       CODE,
-      { id: 'f-old', name: 'Old', type: 'date', archived: true },
+      { id: '7fc9ef59-53b0-7071-8acf-b697ab7431da', name: 'Old', type: 'date', archived: true },
     ]);
     const close = vi.fn();
     mount(t, <FieldsDialog org={t.org} topic={topic} topicName="Billing" onClose={close} />);
@@ -394,32 +463,40 @@ describe('fields of this topic', () => {
     expect(screen.getByTestId('fields.save')).toBeDisabled();
 
     // rename, range of an integer
-    fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Story points' } });
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.name'), {
+      target: { value: 'Story points' },
+    });
     expect(screen.getByTestId('fields.save')).toBeEnabled();
-    expect(within(field('f-points')).getByTestId('fields.field.min')).toHaveValue(1);
-    fireEvent.change(within(field('f-points')).getByTestId('fields.field.min'), { target: { value: '' } });
-    expect(within(field('f-points')).getByTestId('fields.field.min')).toHaveValue(null);
-    fireEvent.change(within(field('f-points')).getByTestId('fields.field.max'), { target: { value: '8' } });
-    expect(within(field('f-points')).getByTestId('fields.field.max')).toHaveValue(8);
+    expect(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min')).toHaveValue(1);
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min'), {
+      target: { value: '' },
+    });
+    expect(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min')).toHaveValue(null);
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.max'), {
+      target: { value: '8' },
+    });
+    expect(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.max')).toHaveValue(8);
 
     // unique text off and on
-    const unique = within(field('f-code')).getByTestId('fields.field.unique');
+    const unique = within(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('fields.field.unique');
     expect(unique).toBeChecked();
     fireEvent.click(unique);
-    expect(within(field('f-code')).getByTestId('fields.field.unique')).not.toBeChecked();
-    fireEvent.click(within(field('f-code')).getByTestId('fields.field.unique'));
-    expect(within(field('f-code')).getByTestId('fields.field.unique')).toBeChecked();
+    expect(within(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('fields.field.unique')).not.toBeChecked();
+    fireEvent.click(within(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('fields.field.unique'));
+    expect(within(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('fields.field.unique')).toBeChecked();
 
     // archive and restore a field
-    expect(field('f-old')).toHaveAttribute('data-archived', 'true');
-    expect(within(field('f-old')).getByTestId('fields.field.archive')).toHaveTextContent('Restore');
-    fireEvent.click(within(field('f-old')).getByTestId('fields.field.archive'));
-    expect(field('f-old')).toHaveAttribute('data-archived', 'false');
-    fireEvent.click(within(field('f-old')).getByTestId('fields.field.archive'));
-    expect(field('f-old')).toHaveAttribute('data-archived', 'true');
+    expect(field('7fc9ef59-53b0-7071-8acf-b697ab7431da')).toHaveAttribute('data-archived', 'true');
+    expect(within(field('7fc9ef59-53b0-7071-8acf-b697ab7431da')).getByTestId('fields.field.archive')).toHaveTextContent(
+      'Restore',
+    );
+    fireEvent.click(within(field('7fc9ef59-53b0-7071-8acf-b697ab7431da')).getByTestId('fields.field.archive'));
+    expect(field('7fc9ef59-53b0-7071-8acf-b697ab7431da')).toHaveAttribute('data-archived', 'false');
+    fireEvent.click(within(field('7fc9ef59-53b0-7071-8acf-b697ab7431da')).getByTestId('fields.field.archive'));
+    expect(field('7fc9ef59-53b0-7071-8acf-b697ab7431da')).toHaveAttribute('data-archived', 'true');
 
     // options: rename, archive, restore, add
-    const options = () => within(field('f-prio')).getAllByTestId('fields.option');
+    const options = () => within(field('013e576c-e83c-79d3-8023-324353a3fc2c')).getAllByTestId('fields.option');
     fireEvent.change(within(options()[0]!).getByTestId('fields.option.label'), { target: { value: 'Lowest' } });
     expect(within(options()[0]!).getByTestId('fields.option.label')).toHaveValue('Lowest');
     expect(within(options()[0]!).getByTestId('fields.option.archive')).toHaveTextContent('Archive');
@@ -427,19 +504,28 @@ describe('fields of this topic', () => {
     expect(within(options()[0]!).getByTestId('fields.option.archive')).toHaveTextContent('Restore');
     fireEvent.click(within(options()[1]!).getByTestId('fields.option.archive'));
     expect(within(options()[1]!).getByTestId('fields.option.archive')).toHaveTextContent('Archive');
-    const add = within(field('f-prio')).getByTestId('fields.option.add');
+    const add = within(field('013e576c-e83c-79d3-8023-324353a3fc2c')).getByTestId('fields.option.add');
     expect(add).toBeDisabled();
-    fireEvent.change(within(field('f-prio')).getByTestId('fields.option.new'), { target: { value: '  Mid ' } });
+    fireEvent.change(within(field('013e576c-e83c-79d3-8023-324353a3fc2c')).getByTestId('fields.option.new'), {
+      target: { value: '  Mid ' },
+    });
     fireEvent.click(add);
     expect(options()).toHaveLength(3);
     expect(within(options()[2]!).getByTestId('fields.option.label')).toHaveValue('Mid');
-    expect(within(field('f-prio')).getByTestId('fields.option.new')).toHaveValue('');
+    expect(within(field('013e576c-e83c-79d3-8023-324353a3fc2c')).getByTestId('fields.option.new')).toHaveValue('');
 
     // a stored field keeps its type: shown, not offered
-    for (const id of ['f-points', 'f-prio', 'f-code', 'f-old']) {
+    for (const id of [
+      '2925be74-42cf-7111-8e3a-b94aa95c3d3d',
+      '013e576c-e83c-79d3-8023-324353a3fc2c',
+      '41dd274d-5b62-7d04-877d-e1fe953f54b9',
+      '7fc9ef59-53b0-7071-8acf-b697ab7431da',
+    ]) {
       expect(within(field(id)).queryByTestId('fields.field.type')).toBeNull();
     }
-    expect(within(field('f-code')).getByTestId('fields.field.type-fixed')).toHaveTextContent('Text');
+    expect(
+      within(field('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('fields.field.type-fixed'),
+    ).toHaveTextContent('Text');
 
     // a new field: its type can still change - a choice another choice (options kept), an integer, a text
     expect(screen.getByTestId('fields.new.add')).toBeDisabled();
@@ -472,7 +558,9 @@ describe('fields of this topic', () => {
     expect(await screen.findByTestId('fields.error')).toHaveAttribute('data-code', 'forbidden');
     expect(screen.getByTestId('fields.error')).toHaveTextContent('The fields could not be saved: No access');
     fireEvent.change(screen.getAllByTestId('fields.field.name').at(-1)!, { target: { value: 'points' } });
-    fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Points' } });
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.name'), {
+      target: { value: 'Points' },
+    });
     expect(screen.queryByTestId('fields.error')).toBeNull();
     refuse = false;
     fireEvent.click(screen.getByTestId('fields.save'));
@@ -506,7 +594,9 @@ describe('fields of this topic', () => {
           finish = () => resolve(accept(t.org)());
         }),
     );
-    fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Effort' } });
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.name'), {
+      target: { value: 'Effort' },
+    });
     fireEvent.click(screen.getByTestId('fields.save'));
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
     fireEvent.keyDown(box, { key: 'Escape' });
@@ -627,19 +717,22 @@ describe('the custom fields and labels of a task', () => {
     PRIO,
     AREAS,
     CODE,
-    { id: 'f-due', name: 'Due', type: 'date' },
-    { id: 'f-done', name: 'Done', type: 'bool' },
-    { id: 'f-old', name: 'Old', type: 'text', archived: true },
-    { id: 'f-gone', name: 'Gone', type: 'text', archived: true },
+    { id: 'bba8f316-66e6-7f43-84f0-ba287b87fbd1', name: 'Due', type: 'date' },
+    { id: '96b44ce9-245a-7c1d-851f-a085bc53dd6d', name: 'Done', type: 'bool' },
+    { id: '7fc9ef59-53b0-7071-8acf-b697ab7431da', name: 'Old', type: 'text', archived: true },
+    { id: '52c6acd2-f87d-77a4-8a00-c92486edfbda', name: 'Gone', type: 'text', archived: true },
   ];
 
-  async function world(values: Record<string, unknown>, labels: readonly string[] = ['l1', 'l-unknown']) {
+  async function world(
+    values: Record<string, unknown>,
+    labels: readonly string[] = ['2804bad6-fe94-7a55-8f18-b2b37e300919', '0190f000-0000-7000-8000-0000000000e8'],
+  ) {
     const { t, research } = await ticketWorld();
     defs(t, 20, TOPIC, FIELDS);
-    defs(t, 21, TOPIC2, [{ id: 'f-legacy', name: 'Legacy', type: 'text' }]);
-    label(t, 22, 'l1', { name: 'Bug', color: 'red' });
-    label(t, 23, 'l2', { name: 'Docs', color: 'blue' });
-    label(t, 24, 'l3', { name: 'Old', archived: true });
+    defs(t, 21, TOPIC2, [{ id: '593cb1e2-39c4-7875-81e1-b986189f65c9', name: 'Legacy', type: 'text' }]);
+    label(t, 22, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug', color: 'red' });
+    label(t, 23, '8a1cee43-6cba-7c14-889a-1883c9d886fc', { name: 'Docs', color: 'blue' });
+    label(t, 24, '10dacdcc-fe87-77dc-8064-d57442e6fa7a', { name: 'Old', archived: true });
     fieldSet(t, 30, TASK, values, labels);
     const row = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC, number: 7 }) as TaskRow;
     const other = taskRow(t, { task_id: OTHER, state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
@@ -664,49 +757,57 @@ describe('the custom fields and labels of a task', () => {
 
   it('shows the values with their hints, the values of other topics and the labels', async () => {
     const { t, row } = await world({
-      'f-points': 20,
-      'f-prio': 'o-b',
-      'f-code': 'C-1',
-      'f-done': true,
-      'f-old': 'kept',
-      'f-legacy': 'L',
-      'f-mystery': 'Z',
+      '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 20,
+      '013e576c-e83c-79d3-8023-324353a3fc2c': 'a882be0a-8fea-7a98-8a05-67a10edd13a1',
+      '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1',
+      '96b44ce9-245a-7c1d-851f-a085bc53dd6d': true,
+      '7fc9ef59-53b0-7071-8acf-b697ab7431da': 'kept',
+      '593cb1e2-39c4-7875-81e1-b986189f65c9': 'L',
+      'e261ca63-7b17-7b70-8fa0-a2a515f9a476': 'Z',
     });
-    fieldSet(t, 31, OTHER, { 'f-code': ' c-1 ' });
+    fieldSet(t, 31, OTHER, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': ' c-1 ' });
     await panel(t, row);
     expect(screen.getAllByTestId('task.custom.field').map((node) => node.getAttribute('data-field'))).toEqual([
-      'f-points',
-      'f-prio',
-      'f-areas',
-      'f-code',
-      'f-due',
-      'f-done',
-      'f-old',
+      '2925be74-42cf-7111-8e3a-b94aa95c3d3d',
+      '013e576c-e83c-79d3-8023-324353a3fc2c',
+      'a505fa1b-a08f-7e9d-8fc9-0644a808bff5',
+      '41dd274d-5b62-7d04-877d-e1fe953f54b9',
+      'bba8f316-66e6-7f43-84f0-ba287b87fbd1',
+      '96b44ce9-245a-7c1d-851f-a085bc53dd6d',
+      '7fc9ef59-53b0-7071-8acf-b697ab7431da',
     ]);
-    expect(within(line('f-points')).getByTestId('task.custom.value')).toHaveTextContent('20');
-    expect(hints('f-points')).toEqual(['misfit']);
-    expect(within(line('f-prio')).getByTestId('task.custom.value')).toHaveTextContent('High');
-    expect(hints('f-prio')).toEqual(['archived-option']);
-    expect(within(line('f-areas')).getByTestId('task.custom.value')).toHaveTextContent('–');
-    expect(hints('f-areas')).toEqual([]);
-    expect(within(line('f-done')).getByTestId('task.custom.value')).toHaveTextContent('Yes');
-    expect(line('f-old')).toHaveTextContent('Old (archived)');
-    expect(hints('f-old')).toEqual(['archived-field']);
-    expect(within(line('f-old')).queryByTestId('task.custom.edit')).toBeNull();
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.value')).toHaveTextContent(
+      '20',
+    );
+    expect(hints('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).toEqual(['misfit']);
+    expect(within(line('013e576c-e83c-79d3-8023-324353a3fc2c')).getByTestId('task.custom.value')).toHaveTextContent(
+      'High',
+    );
+    expect(hints('013e576c-e83c-79d3-8023-324353a3fc2c')).toEqual(['archived-option']);
+    expect(within(line('a505fa1b-a08f-7e9d-8fc9-0644a808bff5')).getByTestId('task.custom.value')).toHaveTextContent(
+      '–',
+    );
+    expect(hints('a505fa1b-a08f-7e9d-8fc9-0644a808bff5')).toEqual([]);
+    expect(within(line('96b44ce9-245a-7c1d-851f-a085bc53dd6d')).getByTestId('task.custom.value')).toHaveTextContent(
+      'Yes',
+    );
+    expect(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).toHaveTextContent('Old (archived)');
+    expect(hints('7fc9ef59-53b0-7071-8acf-b697ab7431da')).toEqual(['archived-field']);
+    expect(within(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).queryByTestId('task.custom.edit')).toBeNull();
     // another task of the topic holds the unique value already (trimmed, any case): opening the page scans nothing,
     // "Check uniqueness" scans the topic on request and shows it
     const topicReads = () =>
       t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes(`topic=${TOPIC}`));
     await act(async () => undefined);
     expect(topicReads()).toEqual([]);
-    expect(hints('f-code')).toEqual([]);
-    expect(within(line('f-points')).queryByTestId('task.custom.check')).toBeNull();
-    const check = within(line('f-code')).getByTestId('task.custom.check');
+    expect(hints('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toEqual([]);
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).queryByTestId('task.custom.check')).toBeNull();
+    const check = within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check');
     expect(check).toHaveAccessibleName('Check uniqueness of Code');
     fireEvent.click(check);
-    await waitFor(() => expect(hints('f-code')).toEqual(['duplicate']));
+    await waitFor(() => expect(hints('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toEqual(['duplicate']));
     expect(topicReads().length).toBeGreaterThan(0);
-    expect(within(line('f-code')).queryByTestId('task.custom.checked')).toBeNull();
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).queryByTestId('task.custom.checked')).toBeNull();
     const others = screen.getAllByTestId('task.custom.other');
     expect(others.map((node) => node.textContent)).toEqual(['LegacyL', 'Unknown fieldZ']);
     expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Bug', 'Label']);
@@ -714,45 +815,57 @@ describe('the custom fields and labels of a task', () => {
   });
 
   it('shows "not unique" from the tasks of the topic the browser holds, and says when a check finds none', async () => {
-    const { t, row } = await world({ 'f-code': 'C-1' });
-    fieldSet(t, 31, OTHER, { 'f-code': 'c-1' });
+    const { t, row } = await world({ '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1' });
+    fieldSet(t, 31, OTHER, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'c-1' });
     // the topic's list is in the store already (read by another screen): the hint shows without a scan
     await loadTasks(t.context, t.wg, filterKey({ topic: TOPIC }));
     const reads = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).length;
     await panel(t, row);
-    await waitFor(() => expect(hints('f-code')).toEqual(['duplicate']));
+    await waitFor(() => expect(hints('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toEqual(['duplicate']));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(reads);
     // the other task's value changes: no longer held twice; the check confirms it over the whole topic
-    act(() => fieldSet(t, 32, OTHER, { 'f-code': 'C-2' }));
-    await waitFor(() => expect(hints('f-code')).toEqual([]));
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
-    expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveTextContent('Checking …');
-    expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveAccessibleName('Checking …');
-    expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
-      'No other task of the topic holds this value.',
+    act(() => fieldSet(t, 32, OTHER, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-2' }));
+    await waitFor(() => expect(hints('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toEqual([]));
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check'));
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check')).toHaveTextContent(
+      'Checking …',
     );
-    expect(within(line('f-code')).getByTestId('task.custom.check')).toHaveTextContent('Check uniqueness');
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check')).toHaveAccessibleName(
+      'Checking …',
+    );
+    expect(
+      await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.checked'),
+    ).toHaveTextContent('No other task of the topic holds this value.');
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check')).toHaveTextContent(
+      'Check uniqueness',
+    );
     // a new value: the old result no longer applies
-    act(() => fieldSet(t, 33, TASK, { 'f-code': 'C-7' }));
-    await waitFor(() => expect(within(line('f-code')).queryByTestId('task.custom.checked')).toBeNull());
+    act(() => fieldSet(t, 33, TASK, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-7' }));
+    await waitFor(() =>
+      expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).queryByTestId('task.custom.checked')).toBeNull(),
+    );
   });
 
   it('says when a check could not read every task of the topic', async () => {
-    const { t, row } = await world({ 'f-code': 'C-1' });
+    const { t, row } = await world({ '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1' });
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
       throw new HubError('unavailable', 503);
     });
     await panel(t, row);
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
-    expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
-      'Not every task of the topic could be read, so the value could not be checked.',
-    );
-    expect(hints('f-code')).toEqual([]);
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check'));
+    expect(
+      await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.checked'),
+    ).toHaveTextContent('Not every task of the topic could be read, so the value could not be checked.');
+    expect(hints('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toEqual([]);
   });
 
   it('edits a value: saves, refuses what does not fit, a duplicate and a failed write, cancels', async () => {
-    const { t, row } = await world({ 'f-points': 2, 'f-prio': 'o-b', 'f-code': 'C-1' });
-    fieldSet(t, 31, OTHER, { 'f-code': 'C-9' });
+    const { t, row } = await world({
+      '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2,
+      '013e576c-e83c-79d3-8023-324353a3fc2c': 'a882be0a-8fea-7a98-8a05-67a10edd13a1',
+      '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1',
+    });
+    fieldSet(t, 31, OTHER, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-9' });
     let refuse = false;
     t.client.on('POST /v1/events', () => {
       if (refuse) throw new HubError('forbidden', 403);
@@ -764,78 +877,98 @@ describe('the custom fields and labels of a task', () => {
     const save = (id: string) => fireEvent.click(within(line(id)).getByTestId('task.custom.save'));
 
     // the integer: a valid value is written as the full set
-    expect(within(line('f-points')).getByTestId('task.custom.edit')).toHaveAccessibleName('Edit Points');
-    edit('f-points');
-    expect(input('f-points')).toHaveValue(2);
-    fireEvent.change(input('f-points'), { target: { value: '5' } });
-    save('f-points');
-    await waitFor(() => expect(within(line('f-points')).queryByTestId('task.custom.input')).toBeNull());
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.edit')).toHaveAccessibleName(
+      'Edit Points',
+    );
+    edit('2925be74-42cf-7111-8e3a-b94aa95c3d3d');
+    expect(input('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).toHaveValue(2);
+    fireEvent.change(input('2925be74-42cf-7111-8e3a-b94aa95c3d3d'), { target: { value: '5' } });
+    save('2925be74-42cf-7111-8e3a-b94aa95c3d3d');
+    await waitFor(() =>
+      expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).queryByTestId('task.custom.input')).toBeNull(),
+    );
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
 
     // a value out of range is refused before anything is sent; cancel leaves the form
-    edit('f-points');
-    fireEvent.change(input('f-points'), { target: { value: '11' } });
+    edit('2925be74-42cf-7111-8e3a-b94aa95c3d3d');
+    fireEvent.change(input('2925be74-42cf-7111-8e3a-b94aa95c3d3d'), { target: { value: '11' } });
     // the form leaves the range to the field's own check (`noValidate`), so the click submits
-    save('f-points');
-    expect(await within(line('f-points')).findByTestId('task.custom.error')).toHaveAttribute(
-      'data-code',
-      'request_invalid',
+    save('2925be74-42cf-7111-8e3a-b94aa95c3d3d');
+    expect(
+      await within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).findByTestId('task.custom.error'),
+    ).toHaveAttribute('data-code', 'request_invalid');
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.error')).toHaveTextContent(
+      'does not fit',
     );
-    expect(within(line('f-points')).getByTestId('task.custom.error')).toHaveTextContent('does not fit');
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.cancel'));
-    expect(within(line('f-points')).queryByTestId('task.custom.input')).toBeNull();
+    fireEvent.click(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.cancel'));
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).queryByTestId('task.custom.input')).toBeNull();
     // "Edit" again clears the error
-    edit('f-points');
-    expect(within(line('f-points')).queryByTestId('task.custom.error')).toBeNull();
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.cancel'));
+    edit('2925be74-42cf-7111-8e3a-b94aa95c3d3d');
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).queryByTestId('task.custom.error')).toBeNull();
+    fireEvent.click(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.cancel'));
 
     // the single choice keeps the archived option the task holds
-    edit('f-prio');
+    edit('013e576c-e83c-79d3-8023-324353a3fc2c');
     expect(
-      within(input('f-prio'))
+      within(input('013e576c-e83c-79d3-8023-324353a3fc2c'))
         .getAllByRole('option')
         .map((node) => node.getAttribute('value')),
-    ).toEqual(['', 'o-a', 'o-b']);
-    fireEvent.click(within(line('f-prio')).getByTestId('task.custom.cancel'));
+    ).toEqual(['', '16fa8f65-ff2d-7b0f-80d4-99f76fb8979f', 'a882be0a-8fea-7a98-8a05-67a10edd13a1']);
+    fireEvent.click(within(line('013e576c-e83c-79d3-8023-324353a3fc2c')).getByTestId('task.custom.cancel'));
 
     // a unique text another task holds is refused; a free one is written
-    edit('f-code');
-    fireEvent.change(input('f-code'), { target: { value: 'c-9' } });
-    save('f-code');
-    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code', 'duplicate');
-    expect(within(line('f-code')).getByTestId('task.custom.error')).toHaveTextContent('already');
-    fireEvent.change(input('f-code'), { target: { value: 'C-2' } });
-    save('f-code');
-    await waitFor(() => expect(within(line('f-code')).queryByTestId('task.custom.input')).toBeNull());
+    edit('41dd274d-5b62-7d04-877d-e1fe953f54b9');
+    fireEvent.change(input('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'c-9' } });
+    save('41dd274d-5b62-7d04-877d-e1fe953f54b9');
+    expect(
+      await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.error'),
+    ).toHaveAttribute('data-code', 'duplicate');
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.error')).toHaveTextContent(
+      'already',
+    );
+    fireEvent.change(input('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-2' } });
+    save('41dd274d-5b62-7d04-877d-e1fe953f54b9');
+    await waitFor(() =>
+      expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).queryByTestId('task.custom.input')).toBeNull(),
+    );
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
 
     // clearing a unique text needs no check; a refused write keeps the form with the reason
     refuse = true;
-    edit('f-code');
-    fireEvent.change(input('f-code'), { target: { value: '' } });
-    save('f-code');
-    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code', 'forbidden');
-    expect(within(line('f-code')).getByTestId('task.custom.input')).toBeInTheDocument();
+    edit('41dd274d-5b62-7d04-877d-e1fe953f54b9');
+    fireEvent.change(input('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: '' } });
+    save('41dd274d-5b62-7d04-877d-e1fe953f54b9');
+    expect(
+      await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.error'),
+    ).toHaveAttribute('data-code', 'forbidden');
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.input')).toBeInTheDocument();
   });
 
   it('clears the value of an archived field, which takes no new value', async () => {
-    const { t, row } = await world({ 'f-old': 'kept', 'f-points': 3 });
+    const { t, row } = await world({
+      '7fc9ef59-53b0-7071-8acf-b697ab7431da': 'kept',
+      '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 3,
+    });
     t.client.on('POST /v1/events', accept(t.wg));
     await panel(t, row);
-    expect(within(line('f-old')).queryByTestId('task.custom.edit')).toBeNull();
-    const clear = within(line('f-old')).getByTestId('task.custom.clear');
+    expect(within(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).queryByTestId('task.custom.edit')).toBeNull();
+    const clear = within(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).getByTestId('task.custom.clear');
     expect(clear).toHaveAccessibleName('Clear Old');
     fireEvent.click(clear);
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
-    await waitFor(() => expect(within(line('f-old')).getByTestId('task.custom.clear')).toBeEnabled());
-    expect(within(line('f-old')).queryByTestId('task.custom.error')).toBeNull();
+    await waitFor(() =>
+      expect(within(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).getByTestId('task.custom.clear')).toBeEnabled(),
+    );
+    expect(within(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).queryByTestId('task.custom.error')).toBeNull();
   });
 
   it('shows locked values, offers no edit and refuses a write when the newest set is locked', async () => {
-    const { t, row } = await world({ 'f-points': 2 });
+    const { t, row } = await world({ '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2 });
     t.client.on('POST /v1/events', accept(t.wg));
     await panel(t, row);
-    expect(within(line('f-points')).getByTestId('task.custom.value')).toHaveTextContent('2');
+    expect(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.value')).toHaveTextContent(
+      '2',
+    );
     // the newest set arrives locked (live): the values are unknown, nothing is shown as them and nothing can change
     act(() =>
       putEvents(t.store, t.wg, [
@@ -856,11 +989,13 @@ describe('the custom fields and labels of a task', () => {
   });
 
   it('writes nothing when the set became locked at the hub between showing and saving', async () => {
-    const { t, row } = await world({ 'f-points': 2 });
+    const { t, row } = await world({ '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2 });
     t.client.on('POST /v1/events', accept(t.wg));
     await panel(t, row);
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.edit'));
-    fireEvent.change(within(line('f-points')).getByTestId('task.custom.input'), { target: { value: '3' } });
+    fireEvent.click(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.edit'));
+    fireEvent.change(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.input'), {
+      target: { value: '3' },
+    });
     // the read before the write brings a locked newest set
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
       putEvents(t.store, t.wg, [
@@ -868,13 +1003,15 @@ describe('the custom fields and labels of a task', () => {
       ]);
       return { events: [], next_before: null };
     });
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.save'));
+    fireEvent.click(within(line('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('task.custom.save'));
     expect(await screen.findByTestId('task.custom.locked')).toBeInTheDocument();
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('shows "Loading" until the set is read and names a failed read', async () => {
-    const { t, row } = await world({ 'f-points': 2 }, ['l1']);
+    const { t, row } = await world({ '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2 }, [
+      '2804bad6-fe94-7a55-8f18-b2b37e300919',
+    ]);
     let fail = true;
     let release = () => undefined as void;
     const held = new Promise<void>((resolve) => {
@@ -903,28 +1040,32 @@ describe('the custom fields and labels of a task', () => {
   });
 
   it('offers a reader no "Clear" of an archived field', async () => {
-    const { t, row } = await world({ 'f-old': 'kept' });
+    const { t, row } = await world({ '7fc9ef59-53b0-7071-8acf-b697ab7431da': 'kept' });
     await panel(t, row, false);
-    expect(within(line('f-old')).queryByTestId('task.custom.clear')).toBeNull();
+    expect(within(line('7fc9ef59-53b0-7071-8acf-b697ab7431da')).queryByTestId('task.custom.clear')).toBeNull();
   });
 
   it('writes no unique text when not every task of the topic could be read', async () => {
-    const { t, row } = await world({ 'f-code': 'C-1' });
+    const { t, row } = await world({ '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1' });
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
       throw new HubError('unavailable', 503);
     });
     await panel(t, row);
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
-    fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-2' } });
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
-    const error = await within(line('f-code')).findByTestId('task.custom.error');
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.edit'));
+    fireEvent.change(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.input'), {
+      target: { value: 'C-2' },
+    });
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.save'));
+    const error = await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.error');
     expect(error).toHaveAttribute('data-code', 'unique_unchecked');
     expect(error).toHaveTextContent('could not be checked for uniqueness. Nothing was saved');
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('edits the labels, reports refusals and opens the dialogs', async () => {
-    const { t, row } = await world({ 'f-points': 2 }, ['l3']);
+    const { t, row } = await world({ '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 2 }, [
+      '10dacdcc-fe87-77dc-8064-d57442e6fa7a',
+    ]);
     let refuse: HubError | null = new HubError('forbidden', 403);
     t.client.on('POST /v1/events', () => {
       if (refuse !== null) throw refuse;
@@ -936,7 +1077,11 @@ describe('the custom fields and labels of a task', () => {
     expect(screen.queryByTestId('task.labels.chips')).toBeNull();
     expect(screen.queryByTestId('task.labels.edit')).toBeNull();
     const options = () => screen.getAllByTestId('task.labels.picker.option');
-    expect(options().map((node) => node.getAttribute('data-label'))).toEqual(['l1', 'l2', 'l3']);
+    expect(options().map((node) => node.getAttribute('data-label'))).toEqual([
+      '2804bad6-fe94-7a55-8f18-b2b37e300919',
+      '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+      '10dacdcc-fe87-77dc-8064-d57442e6fa7a',
+    ]);
     fireEvent.click(options()[0]!);
     fireEvent.click(options()[2]!);
     fireEvent.click(screen.getByTestId('task.labels.save'));
@@ -962,44 +1107,31 @@ describe('the custom fields and labels of a task', () => {
     expect(screen.queryByTestId('labels.dialog')).toBeNull();
   });
 
-  it('explains labels a task cannot take (a held text that no longer fits)', async () => {
-    const { t, row } = await world({ 'f-legacy': 'two\nlines' }, []);
-    t.client.on('POST /v1/events', accept(t.wg));
-    await panel(t, row);
-    expect(screen.getByTestId('task.labels.empty')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('task.labels.edit'));
-    expect(screen.queryByTestId('task.labels.empty')).toBeNull();
-    fireEvent.click(screen.getByTestId('task.labels.save'));
-    // the real cause: the held text, not the number of labels
-    const error = await screen.findByTestId('task.labels.error');
-    expect(error).toHaveAttribute('data-code', 'text_invalid');
-    expect(error).toHaveTextContent(
-      'Nothing was saved: a text value of this task has several lines or more than 1000 characters. Correct it first.',
-    );
-    expect(error).not.toHaveTextContent('at most 20 labels');
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
-  });
-
-  it('names too many labels, and a set the hub refuses, each by its cause', async () => {
+  it('treats a set outside the contract (a text of several lines, 21 labels) as locked: shown, never written over', async () => {
     const many = Array.from(
       { length: 21 },
       (_, index) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`,
     );
-    const { t, row } = await world({}, many);
-    t.client.on('POST /v1/events', accept(t.wg));
-    await panel(t, row);
-    fireEvent.click(screen.getByTestId('task.labels.edit'));
-    fireEvent.click(screen.getByTestId('task.labels.save'));
-    const error = await screen.findByTestId('task.labels.error');
-    expect(error).toHaveAttribute('data-code', 'labels_too_many');
-    expect(error).toHaveTextContent('A task carries at most 20 labels.');
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
-    // a set the hub refuses as invalid: said as such, not as too many labels
+    for (const [values, labels] of [
+      [{ '593cb1e2-39c4-7875-81e1-b986189f65c9': 'two\nlines' }, []],
+      [{}, many],
+    ] as const) {
+      cleanup();
+      const { t, row } = await world(values, labels);
+      t.client.on('POST /v1/events', accept(t.wg));
+      await panel(t, row);
+      expect(screen.getByTestId('task.custom.locked')).toBeInTheDocument();
+      expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+      expect(screen.queryByTestId('task.custom.edit')).toBeNull();
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    }
+  });
+
+  it('names a set the hub refuses as invalid as such, not as too many labels', async () => {
     const { t: u, row: other } = await world({}, []);
     u.client.on('POST /v1/events', () => {
       throw new HubError('request_invalid', 400);
     });
-    cleanup();
     await panel(u, other);
     fireEvent.click(screen.getByTestId('task.labels.edit'));
     fireEvent.click(screen.getByTestId('task.labels.save'));
@@ -1029,13 +1161,15 @@ describe('the custom fields and labels of a task', () => {
   });
 
   it('reads no other workgroups where the organization log is not known, and survives a failed check', async () => {
-    const { t } = await world({ 'f-code': 'C-1' });
+    const { t } = await world({ '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-1' });
     defs(t, 40, TOPIC, [CODE], STRANGER);
     const row = taskRow(t, { org_id: STRANGER, state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
     const first = await panel(t, row);
-    expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-1');
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.value')).toHaveTextContent(
+      'C-1',
+    );
     // no readable workgroup: nothing to check
-    expect(within(line('f-code')).queryByTestId('task.custom.check')).toBeNull();
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).queryByTestId('task.custom.check')).toBeNull();
     await act(async () => undefined);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
     first.view.unmount();
@@ -1047,21 +1181,24 @@ describe('the custom fields and labels of a task', () => {
       throw new HubError('unavailable', 503);
     });
     // a check that cannot read every task says the value could not be checked, and shows no hint
-    act(() => fieldSet(t, 50, TASK, { 'f-code': 'C-5' }));
+    act(() => fieldSet(t, 50, TASK, { '41dd274d-5b62-7d04-877d-e1fe953f54b9': 'C-5' }));
     await act(async () => undefined);
-    expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-5');
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.check'));
-    expect(await within(line('f-code')).findByTestId('task.custom.checked')).toHaveTextContent(
-      'Not every task of the topic could be read, so the value could not be checked.',
+    expect(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.value')).toHaveTextContent(
+      'C-5',
     );
-    expect(hints('f-code')).toEqual([]);
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
-    fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-3' } });
-    fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
-    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute(
-      'data-code',
-      'unique_unchecked',
-    );
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.check'));
+    expect(
+      await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.checked'),
+    ).toHaveTextContent('Not every task of the topic could be read, so the value could not be checked.');
+    expect(hints('41dd274d-5b62-7d04-877d-e1fe953f54b9')).toEqual([]);
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.edit'));
+    fireEvent.change(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.input'), {
+      target: { value: 'C-3' },
+    });
+    fireEvent.click(within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).getByTestId('task.custom.save'));
+    expect(
+      await within(line('41dd274d-5b62-7d04-877d-e1fe953f54b9')).findByTestId('task.custom.error'),
+    ).toHaveAttribute('data-code', 'unique_unchecked');
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 });

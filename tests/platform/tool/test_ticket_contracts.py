@@ -197,12 +197,20 @@ def test_new_versions_of_a_view_keep_its_body(
         titles=("title=Titel",),
     )
     replaced = taskviews.view_save(_account(), ORG, "Security 2", change, L1)
+    # each filter given replaces only that filter: the stored topic and title filters are kept (ADR-455 section 6)
     assert (replaced["shared"], replaced["mode"], replaced["filters"], replaced["columns"]) == (
         True,
         "list",
-        {"status": "todo"},
+        {"topic": TOPIC, "title": "keys", "status": "todo"},
         ["title"],
     )
+    # `--clear-filters` drops the stored ones: only the filters given are written
+    fresh = taskviews.ViewChange(filters={"status": "todo"}, cleared=frozenset({"filters"}))
+    assert taskviews.view_save(_account(), ORG, "Security", fresh, L1)["filters"] == {"status": "todo"}
+    assert taskviews.merged_filters({"fields": {F1: {"min": 1}}, "mine": True}, {"fields": {F2: {"text": "x"}}}) == {
+        "mine": True,
+        "fields": {F1: {"min": 1}, F2: {"text": "x"}},
+    }
     assert (replaced["widths"], replaced["collapsed"], replaced["titles"]) == (
         {"title": 100},
         ["inProgress"],

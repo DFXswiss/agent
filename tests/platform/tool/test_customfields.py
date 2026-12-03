@@ -4,13 +4,14 @@ and the refusal of an older hub."""
 
 from __future__ import annotations
 
+import unicodedata
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_platform import customfields as cf
-from agent_platform import labels
+from agent_platform import labels, taskviews
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.reader import Tail
@@ -110,6 +111,17 @@ def test_a_body_outside_the_contract_is_not_taken() -> None:
         {"name": 3},
     ):
         assert labels.stored_label(body) is None, body
+
+
+def test_text_searches_compare_in_nfkc() -> None:
+    """A custom text filter and a view's title filter compare as every title search does (ADR-455 section 2): NFKC,
+    lower case, trimmed."""
+    assert cf.matches_rule({"text": "ﬁx"}, "Fix the keys")
+    wide = "".join(unicodedata.lookup(f"FULLWIDTH LATIN CAPITAL LETTER {letter}") for letter in "SEC")
+    assert cf.matches_rule({"text": f" {wide} "}, "sec-001")
+    assert not cf.matches_rule({"text": "fix"}, 3)
+    assert taskviews.row_matches({"title": "ﬁx the KEYS"}, {"title": "Fix"})
+    assert not taskviews.row_matches({"title": "other"}, {"title": "fix"})
 
 
 def test_checked_definitions() -> None:
@@ -274,6 +286,11 @@ def test_new_and_changed_fields() -> None:
     assert (bounds.get("min"), bounds["max"], "options" in bounds) == (None, 5, False)
     _refused("nothing_to_change", cf.changed_field, SEVERITY, cf.FieldChange())
     _refused("field_range_invalid", cf.changed_field, SEVERITY, cf.FieldChange(min="one"))
+    # a bound or the uniqueness of a field of another type: refused, also as a clearing (no unchanged event posted)
+    _refused("field_range_invalid", cf.changed_field, KEY, cf.FieldChange(min=""))
+    _refused("field_range_invalid", cf.changed_field, PHASE, cf.FieldChange(max="3"))
+    _refused("unique_invalid", cf.changed_field, SEVERITY, cf.FieldChange(unique=False))
+    assert "unique" not in cf.changed_field(KEY, cf.FieldChange(unique=False))
     _refused("option_invalid", cf.changed_field, PHASE, cf.FieldChange(rename_options=("no-equals",)))
     _refused("option_unknown", cf.changed_field, PHASE, cf.FieldChange(archive_options=("missing",)))
 
@@ -317,6 +334,17 @@ def test_parse_value_of_every_type() -> None:
     # a spreadsheet's 5.0 is the integer 5
     assert cf.parse_value(SEVERITY, "5.0") == 5
     assert cf.integer_of(" -3 ") == -3
+    assert cf.integer_of("+7") == 7
+    # the web's one form of an integer: ASCII digits with a sign, never Python's other forms
+    for text in ("1_000", "1e3", "٣", "5.5", "", "--1", "0x10"):
+        _refused("value_invalid", cf.integer_of, text)
+    # an archived option the task holds stays a choice (as in the web's editor), but is never chosen anew
+    _refused("option_archived", cf.parse_value, PHASE, "Fix")
+    assert cf.parse_value(PHASE, "Fix", O2) == O2
+    several = {**PHASE, "type": "multi"}
+    assert cf.parse_value(several, "Analyse;Fix", [O2]) == [O1, O2]
+    _refused("option_archived", cf.parse_value, several, "Fix", [O1])
+    assert cf.assignment([PHASE], ["Phase=Fix"], {F3: O2}) == {F3: O2}
 
 
 def test_fits_and_display() -> None:

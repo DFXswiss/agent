@@ -137,6 +137,10 @@ def create(
                 raise HubError("id_conflict")
             unchanged()
             return {"link": link_json(stored, task_id)}
+        # a link that exists under another ID is a `conflict` also on a task with its links' bound reached: decided
+        # before the bound (the rows are locked, so the answer stays true until the insert)
+        if _pair_taken(connection, source.id, target.id, kind):
+            raise HubError("conflict")
         _check_room(connection, (task_id, to_task_id))
         # `task_link_pair` decides a link that exists under another ID, either way round (a concurrent create of this
         # ID ends here as well; its repetition then answers the stored link)
@@ -155,6 +159,16 @@ def _lock_tasks(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
     """Locks both task rows until the commit, in the order of their IDs: concurrent links of the same task are decided
     one after the other (the stored link and the bound of `_check_room` read after the one before committed)."""
     connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (sorted(tasks),))
+
+
+def _pair_taken(connection: Connection, source: UUID, target: UUID, kind: str) -> bool:
+    """Whether a link of `kind` between the two tasks exists, either way round (the rule of `task_link_pair`)."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.task_link WHERE LEAST(from_task_id, to_task_id) = LEAST(%s::uuid, %s::uuid)"
+        " AND GREATEST(from_task_id, to_task_id) = GREATEST(%s::uuid, %s::uuid) AND kind = %s",
+        (source, target, source, target, kind),
+    ).fetchone()
+    return found is not None
 
 
 def _check_room(connection: Connection, tasks: tuple[UUID, UUID]) -> None:

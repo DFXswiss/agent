@@ -87,6 +87,17 @@ def task_links(account: Account, task: str) -> dict[str, Any]:
     return {"task_id": task, "links": _listed(account, task)}
 
 
+def _existing(account: Account, task: str, other: str, kind: str) -> dict[str, str]:
+    """The link that makes a new one a `conflict` (ADR-455 section 4: the existing one is shown): of the task's links
+    to `other`, the one of the same relation, else any (the reverse pair of a kind); none when it cannot be read."""
+    try:
+        links = [link for link in _listed(account, task) if link["other_task_id"] == other]
+    except PlatformError:
+        return {}
+    links.sort(key=lambda link: link["relation"] != kind)
+    return {"link_id": links[0]["link_id"], "relation": links[0]["relation"]} if links else {}
+
+
 def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, Any]:
     """`task link`: a link between `task` and `other` of `kind`, always written on `task`: an inverse kind is the
     stored kind with `direction: in` (the link runs from the other task to this one; the right to write either task
@@ -109,7 +120,10 @@ def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, A
         pointers = error.detail.get("pointers")
         if _missing_route(error) or (isinstance(pointers, list) and "/direction" in pointers):
             raise outdated() from None
-        raise refused_link(error) from None
+        refused = refused_link(error)
+        if refused.fields.get("reason") == "link_exists":
+            refused.fields.update(_existing(account, task, other, kind))
+        raise refused from None
     link = answer.get("link")
     found = link_row({"direction": direction, **link}, task) if isinstance(link, dict) else None
     if found is None or found["link_id"] != body["link_id"] or found["other_task_id"] != other:

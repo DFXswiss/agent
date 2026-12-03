@@ -18,6 +18,10 @@ interface Allowed {
 const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/responsive/BottomNav.tsx': { count: 2, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
+  'src/ui/responsive/ToggleGroup.tsx': {
+    count: 1,
+    reason: 'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes)',
+  },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
@@ -158,10 +162,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // Jira-like tickets (ADR-455)
   'src/ui/screens/tasks/fieldkit.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the options of one custom field (at most 100 per field), the two answers of a yes/no field and the labels of ' +
-      'one task (at most 20)',
+      'the options of one single choice field (at most 100 per field; a multiple choice is a searchable Picker) and ' +
+      'the labels of one task (at most 20)',
   },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
     count: 5,
@@ -319,10 +323,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the three tiles of the open tasks (closed list), the two groupings "By situation | By person" (ADR-095 ' +
-      'section 5) and the other organisations of the user with tasks in the shown tile (a handful)',
+      'the three tiles of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
+      'shown tile (a handful); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
@@ -353,11 +357,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 6,
+    count: 5,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter) –, the two modes ' +
-      'of the view switch, and the active filters of the table in the list (at most one per column: the twelve ' +
+      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the two modes ' +
+      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: the twelve ' +
       'built-ins and the fields of one topic, at most 50)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
