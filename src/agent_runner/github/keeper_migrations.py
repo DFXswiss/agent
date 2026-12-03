@@ -598,10 +598,10 @@ def note(
     else:
         rest = list(findings)
         parts.append(f"the new migrations of this branch do not fit {base_ref}:")
-        named = {(item.series, item.file) for item in findings}
-        order = [_pair(old, new, held) for old, new in wanted if _key(old, series_of) not in named]
-        if order:
-            parts.append(f"to keep their order, rename also {_named(order)};")
+    named = {(item.series, item.file) for item in findings}
+    order = [_pair(old, new, held) for old, new in wanted if _key(old, series_of) not in named]
+    if order:
+        parts.append(f"to keep their order, rename also {_named(order)};")
     if plan.held and merged:
         what = "nothing of a numbered series" if plan.assessment.ids else "nothing"
         parts.append(

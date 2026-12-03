@@ -475,6 +475,11 @@ def test_a_numbered_series_next_to_an_id_series_keeps_its_hold() -> None:
     told = km.note(plan, "main", merged=False)
     assert "runner 0002_quota.sql: the name is not <id>_<name>.sql" in told
     assert f"rename it to {S}_quota.sql" in told
+    # a later held hub migration is named too, so the hub's order stays after the runner's conversion is merged
+    more = branch(db__runner__0002_quota_sql="r", db__hub__0002_quota_sql="h", db__hub__0003_more_sql="m")
+    plan = km.check(ID_SERIES, ORIGIN, more, taken, now=NOW)
+    done = km.note(plan, "main", merged=True, done=plan.renames)
+    assert "Still to fix: to keep their order, rename also db/hub/0003_more.sql -> db/hub/0004_more.sql;" in done
 
 
 class FakeGitHub:
