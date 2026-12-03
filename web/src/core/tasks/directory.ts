@@ -1,7 +1,8 @@
 // Names and titles for the task screens, read from verified events only (06-web.md section 1: unverifiable items are
 // shown as such, never as content):
 // - the org scope: `org.profile` (org name), `wg.profile` (workgroup names, `header.wg`), `member.profile` (display
-//   names, `ref` = author), `member.name` (a name an admin gave, `ref` = a member or an invitation, ADR-073); the
+//   names, `ref` = `acting(author)`: the author or, for an agent, its user - ADR-082, so a profile an agent writes for
+//   its user is the user's own), `member.name` (a name an admin gave, `ref` = a member or an invitation, ADR-073); the
 //   verified event with the highest `scope_seq` of each wins. A member's name is its own `member.profile` first, else
 //   the admin-given name of the member, else the admin-given name of the invitation its current membership started
 //   with (the log's `accept`); an agent of the verified log is named through its user (`agents`, "Agent of <name>",
@@ -78,28 +79,27 @@ const text = (body: unknown, field: string): string | null =>
 const verified = (scope: ScopeEvents): EventEntry[] =>
   [...scope.entries.values()].filter((entry) => entry.status === 'verified').sort((a, b) => a.scopeSeq - b.scopeSeq);
 
-/** A `member.profile` another principal wrote for a person (`ref`). */
-interface AgentProfile {
-  readonly name: string;
+/** A verified `member.profile`: the member it names (`ref`), its author and the name. */
+interface MemberProfile {
+  readonly ref: string;
   readonly author: string;
+  readonly name: string;
 }
 
 interface Profiles {
   readonly orgName: string | null;
   readonly workgroups: ReadonlyMap<string, string>;
-  readonly own: ReadonlyMap<string, string>;
+  /** The verified `member.profile` events in `scope_seq` order; which count is decided with the log (`ownNamesOf`). */
+  readonly profiles: readonly MemberProfile[];
   /** `ref` → the admin-given names in `scope_seq` order (the verifier checked E5: an admin at `lh`). */
   readonly given: ReadonlyMap<string, readonly GivenEvent[]>;
-  /** `ref` → the names other principals wrote for it, oldest first; only an agent of the person counts (`directoryOf`). */
-  readonly byAgent: ReadonlyMap<string, readonly AgentProfile[]>;
 }
 
 const profilesOf = memoize((scope: ScopeEvents): Profiles => {
   let orgName: string | null = null;
   const workgroups = new Map<string, string>();
-  const own = new Map<string, string>();
+  const profiles: MemberProfile[] = [];
   const given = new Map<string, GivenEvent[]>();
-  const byAgent = new Map<string, AgentProfile[]>();
   for (const entry of verified(scope)) {
     const header = entry.header!;
     if (header.kind === 'org.profile') orgName = text(entry.body, 'name') ?? orgName;
@@ -109,19 +109,15 @@ const profilesOf = memoize((scope: ScopeEvents): Profiles => {
     }
     const name = text(entry.body, 'display_name');
     if (name === null) continue;
-    if (header.kind === 'member.profile' && header.ref === header.author) own.set(header.ref as string, name);
-    // an agent with its own identity writes its person's name (`ref` = its user, ADR-082); whether the author is
-    // that agent is decided with the verified log (`directoryOf`), the person's own profile ranks first
-    else if (header.kind === 'member.profile') {
-      const person = header.ref as string;
-      byAgent.set(person, [...(byAgent.get(person) ?? []), { name, author: header.author as string }]);
+    if (header.kind === 'member.profile') {
+      profiles.push({ ref: header.ref as string, author: header.author as string, name });
     }
     if (header.kind === MEMBER_NAME) {
       const named = { name, by: header.author as string, lh: header.lh as number };
       given.set(header.ref as string, [...(given.get(header.ref as string) ?? []), named]);
     }
   }
-  return { orgName, workgroups, own, given, byAgent };
+  return { orgName, workgroups, profiles, given };
 });
 
 /** The newest of `events` by an admin of `state` written at `lh` ≥ `from` (any author without a verified log). */
@@ -135,17 +131,31 @@ function newest(
   return found === undefined ? undefined : { name: found.name, by: found.by };
 }
 
+/**
+ * The members' own names: the newest `member.profile` whose `ref` is `acting(author)` - the member itself or, with the
+ * verified log, an agent of the member (ADR-082 section 1); without the log only one the member wrote itself.
+ */
+function ownNamesOf(profiles: readonly MemberProfile[], state: OrgState | null): Map<string, string> {
+  const own = new Map<string, string>();
+  for (const { ref, author, name } of profiles) {
+    const agent = state?.principals.get(author);
+    if (author === ref || (agent?.kind === AGENT && agent.parent === ref)) own.set(ref, name);
+  }
+  return own;
+}
+
 /** The names of the org's users (module comment); without a verified log only the own and directly given names. */
 function directoryOf(profiles: Profiles, state: OrgState | null): Directory {
-  const members = new Map(profiles.own);
-  const sources = new Map<string, NameSource>([...profiles.own.keys()].map((id) => [id, { source: 'own', by: null }]));
+  const ownNames = ownNamesOf(profiles.profiles, state);
+  const members = new Map(ownNames);
+  const sources = new Map<string, NameSource>([...ownNames.keys()].map((id) => [id, { source: 'own', by: null }]));
   const invitations = new Map<string, GivenName>();
   const give = (id: string, name: GivenName | undefined, source: NameSource['source']) => {
     if (name === undefined || members.has(id)) return;
     members.set(id, name.name);
     sources.set(id, { source, by: name.by });
   };
-  const { orgName, workgroups, own: ownNames } = profiles;
+  const { orgName, workgroups } = profiles;
   if (state === null) {
     for (const [ref, events] of profiles.given) give(ref, newest(events, null, 0), 'admin');
     return { orgName, workgroups, members, ownNames, sources, invitations, agents: new Map() };
@@ -153,16 +163,6 @@ function directoryOf(profiles: Profiles, state: OrgState | null): Directory {
   for (const invite of state.invites.values()) {
     const name = newest(profiles.given.get(invite.inviteId), state, 0);
     if (invite.kind === USER && name !== undefined) invitations.set(invite.inviteId, name);
-  }
-  for (const [person, written] of profiles.byAgent) {
-    const isAgent = (author: string) => {
-      const agent = state.principals.get(author);
-      return agent?.kind === AGENT && agent.parent === person;
-    };
-    const found = written.filter((profile) => isAgent(profile.author)).at(-1);
-    if (members.has(person) || found === undefined) continue;
-    members.set(person, found.name);
-    sources.set(person, { source: 'own', by: null });
   }
   const users = [...state.principals.values()].filter((p) => p.kind === USER);
   for (const user of users) give(user.id, newest(profiles.given.get(user.id), state, user.joinedSeq), 'admin');

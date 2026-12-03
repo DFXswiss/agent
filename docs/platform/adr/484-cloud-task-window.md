@@ -5,8 +5,9 @@ Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7
 of a window prompt below are for the owner to confirm with the merge
 Changed 2026-12-03: the text log names every author by the name the web app shows (decision 5), never an agent's
 ID; the first use showed `member 01a23687` above the first prompt, the ID of the paired agent. The agent tool's and
-the web app's readers of names now take a `member.profile` for the person its `ref` names (an agent with its own
-identity writes its person's name; before, the agent tool filed it under the agent and the web app dropped it).
+the web app's readers of names now take a `member.profile` as the own name of the person its `ref` names, as
+ADR-082 defines the self rule (`ref == acting(author)`) and ADR-073 rank 1 now says: an agent with its own identity
+writes its person's name; before, the agent tool filed it under the agent and the web app dropped it.
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no

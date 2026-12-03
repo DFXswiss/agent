@@ -306,14 +306,3 @@ def test_naming_without_the_org_key_and_a_wrong_revocation_answer(
     hub.wraps = [wrap for wrap in hub.wraps if not (wrap["scope_id"] == org and wrap["recipient_id"] == account.id)]
     refused = tool.run("org", "member-name", "--org", org, "--user", bob.id, "--name", "Bob")[1]
     assert (refused["error"], refused["reason"]) == ("hub_refused", "key_missing")
-
-
-def test_a_name_an_agent_wrote_for_its_person_ranks_after_the_persons_own() -> None:
-    """An agent with its own identity writes its person's `member.profile` (`ref` = its user, ADR-082): the reader keeps
-    it apart (`by_agent`) and `resolve` takes it - with its history - only for a person without an own profile."""
-    state: Any = type("State", (), {"invites": {}, "principals": {}, "is_admin": staticmethod(lambda _who: False)})()
-    names = Names(own={"ada": "Ada"}, own_history={"ada": ["Ada"]}, by_agent={"ada": ["Bot's"], "bob": ["B", "Bob"]})
-    resolved = names.resolve(state)
-    assert resolved.members == {"ada": "Ada", "bob": "Bob"}
-    assert resolved.own_history == {"ada": ["Ada"], "bob": ["B", "Bob"]}
-    assert resolved.sources["bob"] == {"source": "own", "by": None}
