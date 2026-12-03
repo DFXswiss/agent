@@ -1,7 +1,7 @@
 # ADR-060: Admins admit existing accounts directly (`admit`), with the identity proven through the platform log
 
 Status: Accepted (2026-11-23); amended by ADR-073 (an admitted person's own display name is written when it opens
-the org; admins give a provisional name when admitting)
+the org; admins give a provisional name when admitting); decision 3 superseded for platform devices by ADR-470
 
 - [KONZEPT](../KONZEPT.md): [§1](../KONZEPT.md#k-1), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
@@ -59,7 +59,9 @@ Two facts shape the design:
    by its own `accept`). The devices of such an org are no recipients of that user's credential key (W2 for `cred`,
    04-crypto.md §6.3), in hub, runner and web alike: being admitted never sends the user's GitHub token or Claude
    login to devices an unknown admin controls. Reading, writing and leaving work as for every member; sessions of the
-   org use the org's own access (operator subscriptions, platform model access). Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
+   org use the org's own access (operator subscriptions, platform model access). Superseded for **platform devices** by
+   [ADR-470](470-platform-key.md) (rule [E-50](../KONZEPT.md#e-50)): they receive every person's `CK` through the
+   platform key; this decision stays for the devices of organizations.
 4. **Hub checks at append** (besides L1–L8): `pub` equals the subject's registered identity of an active user, the
    anchors are still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the
    subject (`log_admit`; other workgroup keys may follow by catch-up, §5.11). Audit `log.admit`; notification

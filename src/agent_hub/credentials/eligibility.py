@@ -12,6 +12,12 @@ For the `cred` scope of an **organization** (its company credentials, KM-35, ADR
 active devices that are active members of it and currently assigned to one of its workgroups (`org_device_ids`,
 `holds_org`); no user is eligible. `holder_ids` / `holds` answer for either kind of owner.
 
+**Platform devices (ADR-470, rule E-50).** Every active platform device may also *read* the records of every user it
+shares an organization with (`holds`; with ADR-471 every organization with platform access): it opens them with the
+user's `CK` sealed for the platform key, whatever its workgroup assignments and whether or not the user consented in an
+org (ADR-060's consent rule stays for devices of organizations). Writes, device requests and the device list of a user
+keep the eligibility rule above.
+
 The same set serves
 
 - `GET /v1/me/devices`: the devices a user may address with device requests, one row per device and org with the
@@ -30,6 +36,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.platformkey.store import platform_holders, readable_for_platform
 from agent_hub.wraps.rules import org_cred_readers
 
 Connection = psycopg.Connection[Any]
@@ -96,14 +103,18 @@ def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes) 
 
 
 def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) -> set[UUID]:
-    """The devices eligible for the credential key of an owner (a user or an organization)."""
+    """The devices that hold, or may hold, the credential key of an owner (a user or an organization): for a user also
+    every active platform device once the user's `CK` is sealed for the platform key (ADR-470), so they get the change
+    notices of the user's records like the eligible devices."""
     if is_org(connection, owner_id):
         return org_device_ids(connection, owner_id, root_key)
-    return eligible_device_ids(connection, owner_id)
+    return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
 
 
 def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
-    """The device is eligible for the credential key of an owner (a user or an organization)."""
+    """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
+    (ADR-470) an active platform device for a user's records, which it opens with the user's `CK` sealed for the
+    platform key. Writes keep the eligibility rule (`is_eligible`)."""
     if is_org(connection, owner_id):
         return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
-    return is_eligible(connection, device_id, owner_id)
+    return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)

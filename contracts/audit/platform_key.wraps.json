@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/platform_key.wraps.json",
+  "title": "audit detail platform_key.wraps",
+  "description": "detail of audit rows with action platform_key.wraps: a platform device stored wraps of the platform key for other platform devices or users' credential keys sealed for the platform key (ADR-470); the device is the actor, the detail counts the stored and the already present wraps. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "stored": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000
+    },
+    "ignored": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2000
+    }
+  },
+  "required": [
+    "stored",
+    "ignored"
+  ],
+  "additionalProperties": false
+}

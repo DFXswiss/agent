@@ -391,6 +391,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
+    # failed starts from a checkpoint (migration 0070_context_start_failures)
+    "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
         ("id", U),
@@ -598,6 +600,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it
+        # (migration 0071_sample_vm_values)
+        ("cpus", SI),
+        ("guest_mem_total_bytes", BI),
+        ("guest_mem_available_bytes", BI),
+        ("mem_reserve_bytes", BI),
+        ("swap_total_bytes", BI),
+        ("mem_psi_some_avg10", R),
+        ("mem_psi_some_avg60", R),
+        ("mem_psi_full_avg10", R),
+        ("mem_psi_full_avg60", R),
+        ("oom_kills", BI),
+        ("mem_state", T),
+        ("mem_alarms", A),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
@@ -918,6 +934,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the community (KOR-26, ADR-069, 14-community.md section 2, migration 0018)
     "community_epoch": [("epoch", INT), ("key_check", B), ("created_by", U), ("created_at", TS)],
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
+    # the platform key (ADR-470, migration 0071_platform_key)
+    "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
+    "platform_key_wrap": [
+        ("epoch", INT),
+        ("device_id", U),
+        ("wrap", B),
+        ("wrapped_by", U),
+        ("sig", B),
+        ("created_at", TS),
+    ],
+    "platform_cred_wrap": [
+        ("user_id", U),
+        ("cred_epoch", INT),
+        ("platform_epoch", INT),
+        ("wrap", B),
+        ("wrapped_by", U),
+        ("sig", B),
+        ("created_at", TS),
+    ],
     "community_request": [
         ("user_id", U),
         ("id", U),
@@ -1029,6 +1064,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "audit_checkpoint": ("hub_key_id", "seq"),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
+    "platform_key_wrap": ("epoch", "device_id"),
+    "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
 

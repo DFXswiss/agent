@@ -29,12 +29,13 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
     # session starts and the start timeouts (HOT-42) + the late platform calls (HOT-46) + the rejected outbox items
     # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
-    # + the five series of GitHub's quota (HOT-52) + the memory and the threads of both guest services (HOT-55)
+    # + the five series of GitHub's quota (HOT-52) + the eight series of the memory inside the VMs
+    # (08-monitoring.md section 1.1) + the memory and the threads of both guest services (HOT-55)
     # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
-    # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the
-    # failed steps of the work VM passes and the refused checks of the runner process and its restarts when it can no
-    # longer start threads or open files
-    assert len(names) == 86
+    # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
+    # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
+    # start threads or open files
+    assert len(names) == 94
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
@@ -52,6 +53,13 @@ def test_capacity_low_variant(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0, capacity_low=True).read_text(encoding="utf-8")
     assert values(text, "agent_runner_device_capacity_low") == [1]
     assert values(text, "agent_runner_device_vm_slots_free") == [0]
+    assert values(text, "agent_runner_vm_memory_alarm") == [1]  # the running VM below its memory reserve
+
+
+def test_the_running_vm_has_memory_inside_without_an_alarm(tmp_path: Path) -> None:
+    text = sample.write(tmp_path, 1.0).read_text(encoding="utf-8")
+    assert values(text, "agent_runner_vm_memory_alarm") == [0]
+    assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="ok"} 1' in text
 
 
 def test_repeated_writes_advance_time_and_counters(tmp_path: Path) -> None:

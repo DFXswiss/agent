@@ -131,7 +131,17 @@ def answers_for(*instances: Instance) -> dict[str, tuple[int, str]]:
         fixture("lsof.txt").replace("{VZ}", str(92995 + index)).replace("{LIMA}", item.dir)
         for index, item in enumerate(instances)
     )
-    return {"lsof": (1, lsof), "ps": (0, fixture("ps.txt")), "nettop": (0, fixture("nettop.txt"))}
+    return {
+        "lsof": (1, lsof),
+        "ps": (0, fixture("ps.txt")),
+        "top-mem": (0, fixture("top-mem.txt")),
+        "nettop": (0, fixture("nettop.txt")),
+    }
+
+
+MIB = 1024 * 1024
+FOOTPRINT = (8397 + 24) * MIB
+"""VZ and hostagent footprint of `top-mem.txt` (their RSS in `ps.txt` is 1.3 GiB + 140 MiB: not used)."""
 
 
 def test_host_values_of_running_instances(tmp_path: Path) -> None:
@@ -145,7 +155,7 @@ def test_host_values_of_running_instances(tmp_path: Path) -> None:
             vz_pid=92995,
             hostagent_pid=92989,
             cpu_ratio=0.375,
-            memory_bytes=(1383216 + 143376) * 1024,
+            memory_bytes=FOOTPRINT,
             uptime_seconds=93882,
             disk_used_bytes=blocks,
             net_rx_bytes=2940810,
@@ -154,7 +164,27 @@ def test_host_values_of_running_instances(tmp_path: Path) -> None:
     }
     assert run.calls[0] == ["/usr/sbin/lsof", "-F", "pn", f"{one.dir}/disk"]
     assert run.calls[1] == ["/bin/ps", "-o", "pid=,%cpu=,rss=,etime=", "-p", "92989,92995"]
-    assert run.calls[2] == list(vm.NETTOP_ARGV)
+    assert run.calls[2] == ["/usr/bin/top", "-l", "1", "-stats", "pid,mem", "-pid", "92989", "-pid", "92995"]
+    assert run.calls[3] == list(vm.NETTOP_ARGV)
+
+
+def test_the_memory_of_a_vm_is_its_footprint_never_its_rss(tmp_path: Path) -> None:
+    """Without the VZ footprint the memory is unknown (the RSS counts guest pages macOS never takes back); a missing
+    hostagent footprint counts 0."""
+    one = instance(tmp_path, "wp-test-arp-1")
+    answers = answers_for(one)
+    answers["top-mem"] = (0, "PID MEM\n92989 24M\n")
+    found = asyncio.run(vm.host_values(tools(FakeRun(answers)), [one]))["wp-test-arp-1"]
+    assert (found.cpu_ratio, found.memory_bytes) == (0.375, None)
+    answers["top-mem"] = (0, "PID MEM\n92995 8G\n")
+    found = asyncio.run(vm.host_values(tools(FakeRun(answers)), [one]))["wp-test-arp-1"]
+    assert found.memory_bytes == 8 * 1024 * MIB
+    answers["top-mem"] = (1, "")
+    assert asyncio.run(vm.host_values(tools(FakeRun(answers)), [one]))["wp-test-arp-1"].memory_bytes is None
+
+
+def test_top_argv_names_each_pid_once() -> None:
+    assert vm.top_argv([3, 1, 3]) == ("/usr/bin/top", "-l", "1", "-stats", "pid,mem", "-pid", "1", "-pid", "3")
 
 
 def test_host_values_without_running_instances_run_nothing(tmp_path: Path) -> None:
@@ -169,11 +199,11 @@ def test_host_values_when_the_probes_fail(tmp_path: Path) -> None:
     def failing_stat(path: str) -> os.stat_result:
         raise FileNotFoundError(path)
 
-    run = FakeRun({"lsof": (2, ""), "ps": (1, "garbage"), "nettop": (1, "")})
+    run = FakeRun({"lsof": (2, ""), "ps": (1, "garbage"), "top-mem": (0, "garbage"), "nettop": (1, "")})
     found = asyncio.run(vm.host_values(tools(run, stat=failing_stat), [one]))
     assert found["wp-test-arp-1"] == vm.HostVm(None, 92989, None, None, None, None, None, None)
-    # ps still runs for the hostagent; nettop for its bytes
-    assert [call[0] for call in run.calls] == ["/usr/sbin/lsof", "/bin/ps", "/usr/bin/nettop"]
+    # ps and top still run for the hostagent; nettop for its bytes
+    assert [call[0] for call in run.calls] == ["/usr/sbin/lsof", "/bin/ps", "/usr/bin/top", "/usr/bin/nettop"]
 
 
 def test_host_values_without_hostagent_pid(tmp_path: Path) -> None:
@@ -182,7 +212,7 @@ def test_host_values_without_hostagent_pid(tmp_path: Path) -> None:
     run = FakeRun(answers_for(one, two))
     found = asyncio.run(vm.host_values(tools(run), [one, two]))
     assert found["wp-test-arp-1"].hostagent_pid is None
-    assert found["wp-test-arp-1"].memory_bytes == 1383216 * 1024  # VZ only
+    assert found["wp-test-arp-1"].memory_bytes == 8397 * MIB  # VZ only
     assert found["wp-test-arp-1"].net_rx_bytes is None
     assert "/usr/bin/nettop" not in [call[0] for call in run.calls]
 

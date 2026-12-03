@@ -201,7 +201,8 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     vm_entry = next(entry for entry in second.vms if entry.vm_id == row.id)
     assert vm_entry.probe_ok is True
     assert vm_entry.cpu_ratio == 0.0  # guest delta of two answers (the fixture does not move)
-    assert vm_entry.memory_bytes == (1383216 + 143376) * 1024
+    # the memory is the footprints of VZ and hostagent, not their RSS
+    assert (vm_entry.memory_bytes, vm_entry.cpus, vm_entry.broken) == ((8397 + 24) * 1024 * 1024, row.cpus, False)
     assert vm_entry.sessions == {"working": 1, "idle": 1, "stopped": 1}
     assert vm_entry.disk_used_bytes is not None
     assert vm_entry.net_rx_bytes == 2940810
@@ -225,6 +226,31 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)
     assert getattr(ctx, ATTRIBUTE).pusher.notified == 2
+
+
+def test_a_vm_set_aside_is_sampled_broken_and_gone_vms_are_forgotten(harness: Harness) -> None:
+    """HOT-34: the sample of a VM set aside after a failed restart carries the state `broken` (the hub's group "set
+    aside"); the memory watch forgets the VMs that are gone."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> tuple[Any, list[dict[str, Any]], str, dict[str, Any]]:
+        row = await manager.ensure_vm(ORG, WG_B)
+        await manager.env.set_state(row, "stopped")
+
+        async def broken() -> list[Any]:
+            return [SimpleNamespace(vm_id=row.id)]
+
+        manager.broken = broken  # type: ignore[method-assign]
+        sampler = Sampler(context_for(harness, manager, None), tools(host_run()), wall=lambda: WALL)
+        sampler.memory.alarmed["vm-0000dead"] = ("reserve",)
+        found = await sampler.tick()
+        return found, await outbox_items(manager.env.db), row.id, dict(sampler.memory.alarmed)
+
+    found, items, vm_id, alarmed = harness.run(body)
+    entry = next(item for item in found.vms if item.vm_id == vm_id)
+    assert (entry.broken, found.device.vms_broken) == (True, 1)
+    assert [s["state"] for s in items[0]["samples"] if s["entity_id"] == vm_id] == ["broken"]
+    assert alarmed == {}  # the watch forgot the VM that is gone
 
 
 def test_sampling_goes_on_without_hub_textfile_or_lima(harness: Harness, tmp_path: Path) -> None:
@@ -377,7 +403,7 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
     guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1234}, 0.1, ())
     sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
-    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={})
+    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
 
 
@@ -402,9 +428,9 @@ def test_the_vm_entry_carries_the_guest_services() -> None:
 
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
     services = {"control": GuestService(30_000_000, 12), "api": GuestService(20_000_000, 5)}
-    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1}, 0.1, (), services)
+    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1}, 0.1, (), services=services)
     sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
-    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={})
+    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert entry.guest_services == services
-    unanswered = sampler._vm_entry(row=row, instance=None, host=None, guest=None, clock=1.0, states={})
+    unanswered = sampler._vm_entry(row=row, instance=None, host=None, guest=None, clock=1.0, states={}, broken=False)
     assert unanswered.guest_services == {}

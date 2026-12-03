@@ -471,6 +471,29 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
+  # Memory inside a VM (08-monitoring.md section 1.1): a work VM in alarm from the start fires at minute 5; a workgroup
+  # VM whose alarm lasts 2 minutes and one without an alarm never fire, checked after the window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_memory_alarm{server="test-device", vm="wvm-0000beef", kind="work"}'
+        values: '1x60'
+      - series: 'agent_runner_vm_memory_alarm{server="test-device", vm="vm-0a1b2c3d", kind="agent"}'
+        values: '1x8 0x52'
+      - series: 'agent_runner_vm_memory_alarm{server="test-device", vm="vm-0a1b2c3e", kind="agent"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-vm-memory
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-runner-vm-memory
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: wvm-0000beef, kind: work }
+      - eval_time: 14m
+        alertname: agent-runner-vm-memory
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: wvm-0000beef, kind: work }
+
   # Guest services memory high (HOT-55): 200 + 150 MB from the start fires at minute 15; a VM at 100 + 100 MB never
   # fires.
   - interval: 15s

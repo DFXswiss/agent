@@ -202,9 +202,16 @@ RULES: tuple[TableRule, ...] = (
     TableRule("community_member", ALL_ROWS),
     TableRule("community_moderator", ALL_ROWS),
     TableRule("community_message", ALL_ROWS),
+    # The platform key (ADR-470) is hub-wide like the platform log it is bound to: certificates, the wraps for the
+    # platform devices and the users' credential keys sealed for it (ciphertext only; no foreign key to a principal).
+    TableRule("platform_key", ALL_ROWS),
+    TableRule("platform_key_wrap", ALL_ROWS),
+    TableRule("platform_cred_wrap", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"),
+    # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
+    TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),

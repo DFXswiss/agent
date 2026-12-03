@@ -5,9 +5,10 @@ A scope key (`org`, `wg` or `cred`, one per epoch) is kept in `runner.scope_key`
 scope or epoch does not open. Keys are opened only into memory, for the duration of one use.
 
 `source` is `wrap` (an unwrapped key wrap, reconcile step 3), `former_agent` (a `CK` wrap a former agent of the owner
-made: it opens records, nothing new is sealed under it, ADR-082 section 9.5) or `package` (an invitation package, org
-devices, RUN-06). A stored key never changes: storing the same slot again is a no-op (`ON CONFLICT DO NOTHING`), so a
-repeated reconcile is idempotent.
+made: it opens records, nothing new is sealed under it, ADR-082 section 9.5), `package` (an invitation package, org
+devices, RUN-06) or `platform` (ADR-470: the platform key itself, scope `platform` with the nil scope ID, or a user's
+`CK` that came sealed for the platform key; platform devices only). A stored key never changes: storing the same slot
+again is a no-op (`ON CONFLICT DO NOTHING`), so a repeated reconcile is idempotent.
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from psycopg import AsyncConnection
 from agent_runner.crypto.storage import open_local, scope_key_context, seal_local
 
 FORMER_AGENT = "former_agent"
-SOURCES = frozenset({"package", "wrap", FORMER_AGENT})
+PLATFORM = "platform"
+SOURCES = frozenset({"package", "wrap", FORMER_AGENT, PLATFORM})
 Slot = tuple[str, str, int]
 """`(scope, scope_id, epoch)`."""
 

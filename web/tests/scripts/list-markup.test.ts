@@ -205,6 +205,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason: 'at most TABLE_ROWS buckets of a chart range, a real table (header cells, rows, cells)',
   },
+  'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
+    count: 4,
+    reason:
+      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the six fixed VM " +
+      "groups of one device, the VMs of one group (bounded by the device's VM limit) and the orgs one platform " +
+      'device serves (administrative assignments); the devices themselves are a WindowedList',
+  },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
     count: 1,
     reason: 'the charts of one entity kind (closed list)',

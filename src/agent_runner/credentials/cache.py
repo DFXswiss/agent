@@ -8,9 +8,10 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 
 - `fetch(context, owner, kind)`: `GET /v1/device/credentials/{owner}/{kind}`; the record is verified before it is
   cached: form and author signature, the header names the owner and kind asked for, the author is the owner, the
-  owner's active agent that is not revoked (ADR-082 section 9.5) or a device eligible for the owner's `CK` in an
-  acting org (`crypto.log.wraps.cred_readers`, decertified devices excluded; the keys come from the verified logs)
-  and its version is not older than the cached one (no rollback).
+  owner's active agent that is not revoked (ADR-082 section 9.5), a device eligible for the owner's `CK` in an
+  acting org (`crypto.log.wraps.cred_readers`, decertified devices excluded; the keys come from the verified logs) or
+  a platform device the verified platform log certifies now (ADR-470: it holds every user's `CK` through the platform
+  key; its key comes from that log), and its version is not older than the cached one (no rollback).
   `404` purges the cached record (deleted at the hub: disconnect, 03-api.md section 4.8). A refused record is not
   cached, logged, counted (`verify_failures`) and audited (`runner.inbound_rejected`, source `credential`, target
   `<owner>:<kind>`, metadata only; KOR-07); a hub refusal or transport error leaves the cache unchanged.
@@ -52,6 +53,8 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.platform import CERTIFIED
+from agent_runner.crypto.log.state import USER
 from agent_runner.crypto.log.wraps import CRED, cred_readers
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook, book_for
@@ -218,6 +221,12 @@ def author_key(context: Any, book: OrgBook, owner: str, author: str) -> bytes:
         return b64u_decode(identity.keys.sig_public)
     states = [log.state for org in book.acting_orgs() if (log := book.log(org)) is not None]
     excluded = {device for org in book.acting_orgs() for device in book.excluded(org)}
+    platform = book.platform_state
+    user = any((found := state.principals.get(owner)) is not None and found.kind == USER for state in states)
+    if platform is not None and user and platform.status(author) == CERTIFIED:
+        # ADR-470: a platform device the verified platform log certifies now holds every user's `CK` through the
+        # platform key; its key comes from that log (a user's records only, never an organization's)
+        return b64u_decode(platform.certifications[platform.devices[author]].sig)
     if author not in cred_readers(states, owner, excluded):
         former = next((p for state in states if (p := state.principals.get(author)) is not None), None)
         if former is None or former.parent != owner:

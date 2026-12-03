@@ -382,6 +382,19 @@ the next run, which fetches and verifies the organization's log; the devices and
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
 there (`keys_pending`).
 
+### 2.5b Platform key **(new, ADR-470)**
+
+Reconcile step 35 (`platformkey.reconcile`), on a certified platform device only: `GET /v1/device/platform-key` (page by
+page), the certificates verified under `AGENT_RUNNER_PLATFORM_ROOT_KEY`; the device's own wraps of the platform key
+are taken from the root or a platform device the verified platform log certifies now, with key confirmation against
+the certificate, and stored as scope `platform` (nil scope ID, source `platform`); every user's `CK` sealed for an
+epoch it holds is taken only from a platform device the verified platform log certifies now and stored as scope `cred` with source
+`platform`. Then the newest usable epoch (04-crypto.md §4.15) is wrapped for the platform devices the hub lists as
+missing (keys from the verified platform log) and every user `CK` the device holds is sealed for it
+(`POST /v1/device/platform-key/wraps`, at most 200 per run, each slot once per daemon; refused wraps are isolated by
+halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
+verified platform log (§2.6). A device of an organization never runs the step.
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
@@ -1457,8 +1470,23 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
   `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
-  `context_unavailable`, `version_incompatible`, `restore_failed`). A checkpoint whose restored agent failed inside
-  its start window is not used again on this device.
+  `context_unavailable`, `version_incompatible`, `restore_failed`). A start from a checkpoint that failed
+  (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
+  itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
+  it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
+  such failures it is never used again (a start refused before it got a VM does not count as the previous start). The
+  hub keeps the rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
+  `0070_context_start_failures`); as the previous start it skips only a session refused for lack of capacity before
+  it worked (`capacity_exhausted`, as for `resume_from`), so a start that failed otherwise before its restore may let
+  the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
+  (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
+  `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
+  waiting for a final checkpoint and without an older one. Every `restore_failed` adds the line to take the workspace
+  from the task's branch. `note` stays within the 4096 characters of the guest contract (the list of
+  rebuildable directories and pending repositories is shortened). A failed start names its cause in the log line and
+  in the `details` of its `session.status` event (the guest call, error code and status, the request fields a
+  `400 request_invalid` names, the checkpoint it restored); a refusal that names fields outside the initial prompt is
+  not taken for an older guest without the sender line.
 - Restore after a device failure (ADR-087 §3.5): a session the device state names in `failovers {session_id,
   from_session, cancelled_runs}` with `from_session` = its `resume_from` does not wait for the final checkpoint of
   `from_session` (the failed device never sends it); it restores the newest of the cache and the desired entry's

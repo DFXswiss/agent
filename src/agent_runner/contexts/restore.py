@@ -38,8 +38,15 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    `context.json` names the task and the manifest's session. Decryption and decompression run in the threads of
    `bulkio` (as every file step of a restore, HOT-49), the archive check in a worker process (`offload`, HOT-40). A
    cached checkpoint that fails these checks is read again from the hub when the hub holds it (review no. 18). A
-   checkpoint whose restore made an agent start fail on this device before (`store.restore_failed`) is not used
-   again (`restore_failed`).
+   checkpoint whose restore made the start fail on this device (`agent_start_failed` or `sandbox_failed` before the
+   restored agent ran, marked by `sessions.events.fail` - also when the guest refused the request itself) is not used
+   by the next start of the task, and never again after `store.RESTORE_FAILURES_MAX` such failures
+   (`store.restore_refused`, log `restore_skipped`): that start takes the reported emergency path (`restore_failed`),
+   with the workspace from the task's branch and its messages (`RESTORE_FAILED_LINE`, also for the other
+   `restore_failed` cases), and the task shows the one sentence of the web's `resume.reason.restore_failed`. The hub
+   keeps the same rule for every device (`agent_hub.contexts.start_failures`): a desired entry that names
+   `context_refused` takes that emergency path at once, without waiting for a final checkpoint and without an older
+   one (`refused_object`).
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
@@ -74,7 +81,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -104,7 +111,7 @@ HUB_STEP_S = 5.0
 READ_BYTES = 1024 * 1024
 TRANSIENT_CODES = frozenset({"unavailable", "rate_limited"})
 SETTLED_STATES = frozenset({"idle", "suspended", "stopped", "failed"})
-FAILED_START_REASONS = frozenset({"agent_start_failed", "sandbox_failed"})
+FAILED_START_REASONS = store.START_FAILURES
 STARTED_STATES = frozenset({"working", "idle", "suspended"})
 RESTORED = "session.context_restored"
 FALLBACK = "session.context_fallback"
@@ -119,6 +126,14 @@ STALE_TEXT = (
 )
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
 WORK_VM_TEXT = " A work VM you used before does not exist any more: request a new one when you need it."
+NOTE_MAX = 4096
+"""The longest `restore.note` the guest accepts (`contracts/guest/sessions-create.request.json`)."""
+RESTORE_FAILED_LINE = (
+    "- The saved state of the earlier session of this task could not be used (it could not be restored, or a start"
+    " from it failed), so this session starts without it: your workspace is empty. When the task has a branch or pull"
+    " request, check it out (github.checkout) and continue from there and from the task's messages."
+)
+"""The harness line of the emergency path `restore_failed`, after `RESTART_LINE`."""
 
 
 class RestoreFailed(Exception):
@@ -172,6 +187,24 @@ def pending_text(restored: Restored) -> str:
             + "."
         )
     return text
+
+
+def fit_note(line: str, restored: Restored, max_length: int = NOTE_MAX) -> str:
+    """`line` and `pending_text`, at most `max_length` characters (`restore.note` of the guest's request contract): a
+    longer text names the rebuildable directories only by their count, then cuts the list of repositories off with a
+    pointer to `restore-pending/`. Without the bound a workspace with many such directories or repositories made a
+    note the guest refuses (`400 request_invalid` at `/restore/note`), and every start from that checkpoint failed."""
+    note = line + pending_text(restored)
+    if len(note) <= max_length:
+        return note
+    count = len(restored.dropped)
+    note = line + pending_text(replace(restored, dropped=()))
+    if count:
+        note += f" {count} dependency and cache directories were not kept and must be installed or built again."
+    if len(note) <= max_length:
+        return note
+    tail = f" ... (cut; see {gitpart.PENDING}/ for every repository that was not restored)."
+    return note[: max(0, max_length - len(tail))].rstrip() + tail
 
 
 @dataclass(frozen=True)
@@ -317,6 +350,11 @@ class Restorer:
         failover = failover_of(env.sessions.desired, session.id)
         if failover is not None and failover.from_session != source:
             failover = None
+        refused = refused_object(entry)
+        if refused is not None:
+            # the hub refused the checkpoint after a failed start from it (on any device): no wait, no older one
+            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
+            return await self.fallback(session, request, "restore_failed")
         stale = False
         if source is not None and failover is None:
             ref, stale = await self.wait_final(session, source, ref)
@@ -334,7 +372,7 @@ class Restorer:
         request["restore"] = {
             "claude_session_id": restored.context.claude_session_id,
             "object_id": object_id,
-            "note": restored_line(restored, where=where, stale=stale, failover=failover) + pending_text(restored),
+            "note": fit_note(restored_line(restored, where=where, stale=stale, failover=failover), restored),
         }
         detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.workspace_state, "stale": stale}
         if where == "golden" and failover is None and "vm_switch" in (env.sessions.desired or {}):
@@ -374,9 +412,12 @@ class Restorer:
         harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + line
 
     async def fallback(self, session: LocalSession, request: dict[str, Any], reason: str) -> str:
-        """The reported emergency path: a fresh session told to read the task's messages."""
+        """The reported emergency path: a fresh session told to read the task's messages - when the checkpoint could
+        not be used (`restore_failed`) also to take the workspace from the task's branch (`RESTORE_FAILED_LINE`)."""
         env = self.env
         self._add_line(request, RESTART_LINE.format(task_id=session.task_id))
+        if reason == "restore_failed":
+            self._add_line(request, RESTORE_FAILED_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
         )
@@ -479,7 +520,8 @@ class Restorer:
     async def restore(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> Restored:
         env = self.env
         async with env.sessions.transaction() as conn:
-            if await store.restore_failed(conn, session.task_id, object_id):
+            if await store.restore_refused(conn, session.task_id, object_id, session.id):
+                self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=start_failed")
                 raise RestoreFailed("restore_failed")
         expanded: gitpart.Expanded | None = None
         scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
@@ -666,6 +708,17 @@ def _entry(answer: Mapping[str, object], session_id: str) -> Mapping[str, Any] |
         if isinstance(item, dict) and item.get("session_id") == session_id:
             return item
     return None
+
+
+def refused_object(entry: Mapping[str, Any] | None) -> str | None:
+    """The desired entry's `context_refused.object_id`: the checkpoint the hub does not let this session restore
+    (`agent_hub.contexts.start_failures`); None when absent or malformed (an older hub never sends it)."""
+    found = None if entry is None else entry.get("context_refused")
+    value = found.get("object_id") if isinstance(found, Mapping) else None
+    try:
+        return wire.uuid_text(value, "sessions")
+    except wire.ResponseInvalid:
+        return None
 
 
 def _source(session: LocalSession, entry: Mapping[str, Any] | None) -> str | None:

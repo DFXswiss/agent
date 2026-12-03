@@ -13,7 +13,9 @@ sessions) and `truncated` (ADR-086 section 2). The devices are those of the org'
 `devices_truncated` when it cut them).
 Work VMs (KOR-29): the work VMs of those sessions
 with a sample within `SESSION_GRACE` (the hub keeps no row per work VM; a work VM that was torn down disappears 15
-minutes after its last sample), under the device that sampled them, with the session's task and workgroup.
+minutes after its last sample), under the device that sampled them, with the session's task and workgroup. An ended
+session is kept by the sample of a starting or running work VM only: a runner reports stopped work VMs too (with
+their sizes, for the platform overview `agent_hub.platform.fleet`), which would otherwise keep it for good.
 
 **Overview.** Every entity carries its newest raw sample (`latest`, null without one within the raw retention) and
 `stale`: true when there is no sample or the newest one is more than `STALE_SECONDS` (60 s) older than the hub clock
@@ -86,7 +88,29 @@ USAGE_COLUMNS = (
     "last_provider",
     "updated_at",
 )
+MEMORY_COLUMNS = (
+    "guest_mem_total_bytes",
+    "guest_mem_available_bytes",
+    "mem_reserve_bytes",
+    "swap_total_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_some_avg60",
+    "mem_psi_full_avg10",
+    "mem_psi_full_avg60",
+    "oom_kills",
+    "mem_state",
+    "mem_alarms",
+)
+"""Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration `0071_sample_vm_values`): in
+`latest` only when the runner reported them (a device or session sample, an older runner or a VM whose guest did not
+answer has none)."""
+LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+"""What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
+with `mem_state`."""
 METRICS = frozenset(name for name in SAMPLE_COLUMNS if name != "state")
+_FLOATS = frozenset(
+    {"cpu_ratio", "mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
+)
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 _VM_ID_RE = re.compile(r"vm-[0-9a-f]{8}")
 _WORKVM_ID_RE = re.compile(r"wvm-[0-9a-f]{8}")
@@ -97,10 +121,19 @@ _STEP_RE = re.compile(r"[1-9][0-9]{1,6}")
 
 
 def sample_json(ts: datetime, values: Sequence[Any]) -> dict[str, Any]:
-    """A stored sample (`ts` and the values of `SAMPLE_COLUMNS`) as `objects.json#/$defs/metric_sample`."""
+    """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`; `cpus` only
+    when set, the memory columns only when the sample has them (`mem_state` set)."""
     found: dict[str, Any] = {"ts": format_time(ts)}
-    for name, value in zip(SAMPLE_COLUMNS, values, strict=True):
-        found[name] = float(value) if name == "cpu_ratio" and value is not None else value
+    named = dict(zip(LATEST_COLUMNS, values, strict=True))
+    if named["cpus"] is not None:
+        found["cpus"] = named["cpus"]
+    for name in SAMPLE_COLUMNS if named["mem_state"] is None else (*SAMPLE_COLUMNS, *MEMORY_COLUMNS):
+        value = named[name]
+        if name in _FLOATS and value is not None:
+            value = float(value)
+        elif name == "mem_alarms":
+            value = list(value or ())
+        found[name] = value
     return found
 
 
@@ -110,7 +143,7 @@ def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dic
     if not wanted:
         return {}
     rows = connection.execute(
-        f"SELECT e.id, s.ts, {', '.join(f's.{name}' for name in SAMPLE_COLUMNS)}"
+        f"SELECT e.id, s.ts, {', '.join(f's.{name}' for name in LATEST_COLUMNS)}"
         " FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
         " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s",
         (wanted, kind),
@@ -163,11 +196,12 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         " ORDER BY created_at DESC, id DESC",
         (wgs,),
     ).fetchall()
-    # an ended session stays while a work VM it requested still sends samples (the task VM other sessions use)
+    # an ended session stays while a work VM it requested still runs (the task VM other sessions use); a stopped work
+    # VM, which a runner keeps reporting with its sizes for the platform overview, keeps nothing
     sessions = connection.execute(
         "SELECT s.id, s.task_id, s.wg_id, s.state, count(*) OVER () FROM hub.session s WHERE s.org_id = %s"
         " AND s.wg_id = ANY(%s::uuid[]) AND (s.ended_at IS NULL OR s.ended_at > %s OR s.id IN (SELECT session_id"
-        " FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s))"
+        " FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s AND state IN ('starting', 'running')))"
         " ORDER BY COALESCE((SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
         " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %s",
         (org, wgs, now - SESSION_GRACE, now - SESSION_GRACE, SESSIONS_MAX),

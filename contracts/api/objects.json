@@ -4,6 +4,80 @@
   "title": "Shared API objects",
   "description": "Rows and nested objects shared by several browser endpoints and the live channels.",
   "$defs": {
+    "platform_epoch": {
+      "type": "integer",
+      "description": "an epoch of the platform key or of a user's credential key (ADR-470)",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "platform_wrap": {
+      "type": "string",
+      "description": "b64u of an HPKE seal of a 32-byte key (enc 32 bytes, ciphertext and tag 48 bytes; 04-crypto.md section 4.15)",
+      "pattern": "^[A-Za-z0-9_-]{64,128}$"
+    },
+    "platform_key_certificate": {
+      "type": "object",
+      "description": "the root-signed certificate of an epoch of the platform key (04-crypto.md section 4.15, ADR-470)",
+      "properties": {
+        "cert": {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "$ref": "#/$defs/platform_epoch"
+            },
+            "kem": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "epoch",
+            "kem",
+            "seq",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "cert",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    "platform_key_wrap_in": {
+      "type": "object",
+      "description": "an epoch of the platform key sealed to one platform device, signed by its wrapper (04-crypto.md section 4.15)",
+      "properties": {
+        "epoch": {
+          "$ref": "#/$defs/platform_epoch"
+        },
+        "device_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wrap": {
+          "$ref": "#/$defs/platform_wrap"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "epoch",
+        "device_id",
+        "wrap",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
     "settings": {
       "type": "object",
       "description": "plaintext user preferences (02-data-model.md section 2.1)",
@@ -1206,6 +1280,19 @@
       ],
       "additionalProperties": false
     },
+    "psi_percent": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "memory pressure inside a VM (PSI of /proc/pressure/memory, percent of wall time, averaged over 10 or 60 s); null on a kernel without PSI"
+    },
     "metric_sample": {
       "type": "object",
       "description": "latest metric sample of one entity (02-data-model.md section 2.8)",
@@ -1320,6 +1407,80 @@
               "type": "null"
             }
           ]
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "VM and work VM samples only, optional: the configured vCPUs"
+        },
+        "guest_mem_total_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "VM and work VM samples with memory inside the VM only (08-monitoring.md section 1.1): MemTotal inside the VM; the memory fields come together with mem_state"
+        },
+        "guest_mem_available_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "MemAvailable inside the VM"
+        },
+        "mem_reserve_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the RAM the VM always keeps free (the placement's reserve)"
+        },
+        "swap_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "swap set up inside the VM (0: none; null: not reported)"
+        },
+        "mem_psi_some_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_some_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "oom_kills": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "processes the VM's kernel ended for lack of memory since boot (null: not reported)"
+        },
+        "mem_state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "full"
+          ],
+          "description": "the memory light of the runner: ok (enough reserve), tight (below twice the reserve or some pressure), full (below the reserve, full pressure or a process ended for lack of memory within 15 min)"
+        },
+        "mem_alarms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "reserve",
+              "pressure",
+              "oom"
+            ]
+          },
+          "maxItems": 3,
+          "description": "why the VM needs attention, each at most once: below the reserve, memory pressure, a process ended for lack of memory"
         }
       },
       "required": [

@@ -145,7 +145,7 @@ agent_runner_vm_state{vm="vm-0000dead",wg="01930002-0000-7000-8000-00000000000a"
 # HELP agent_runner_vm_cpu_ratio CPU of the VM in cores.
 # TYPE agent_runner_vm_cpu_ratio gauge
 agent_runner_vm_cpu_ratio{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 0.75
-# HELP agent_runner_vm_memory_bytes Host memory of the VM (VZ and hostagent resident).
+# HELP agent_runner_vm_memory_bytes Host memory of the VM (VZ and hostagent physical footprint).
 # TYPE agent_runner_vm_memory_bytes gauge
 agent_runner_vm_memory_bytes{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1500000000
 # HELP agent_runner_vm_memory_limit_bytes Memory configured for the VM.

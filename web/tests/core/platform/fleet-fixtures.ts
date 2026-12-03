@@ -1,0 +1,64 @@
+// Fixtures of the platform overview suites (core and screen): items of `GET /v1/platform/fleet` as the hub sends them.
+import type { MetricSample } from '../../../src/core/monitoring/overview';
+
+export const DEVICE = '01930014-0000-7000-8000-000000000014';
+export const ORG = '01930001-0000-7000-8000-000000000001';
+export const GIB = 2 ** 30;
+
+export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSample {
+  return {
+    ts,
+    cpu_ratio: 1.5,
+    mem_used_bytes: 6 * GIB,
+    mem_limit_bytes: 8 * GIB,
+    disk_used_bytes: 10 * GIB,
+    disk_limit_bytes: 100 * GIB,
+    net_rx_bytes: 1000,
+    net_tx_bytes: 2000,
+    uptime_seconds: 3600,
+    reachable: true,
+    state: 'active',
+    free_vm_slots: null,
+    free_mem_bytes: null,
+    ...extra,
+  };
+}
+
+const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+
+export function deviceJson(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    device_id: DEVICE,
+    kind: 'platform',
+    state: 'active',
+    owner_org: null,
+    org_ids: [ORG],
+    online: true,
+    last_seen_at: '2026-12-01T10:00:00.000Z',
+    agent_version: '0.1.0',
+    capacity: { ...capacity, cpus: 24 },
+    capacity_low: false,
+    name_hint: 'Mac Studio M5 Ultra',
+    latest: sample('2026-12-01T10:00:00.000Z'),
+    stale: false,
+    ...extra,
+  };
+}
+
+export function vmJson(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    vm_id: id,
+    device_id: DEVICE,
+    kind: 'agent',
+    state: 'running',
+    broken: false,
+    size: { cpus: 4, memory_bytes: 8 * GIB, disk_bytes: 50 * GIB },
+    org_id: ORG,
+    wg_id: ORG,
+    sessions: 2,
+    session_id: null,
+    latest: sample('2026-12-01T10:00:00.000Z', { state: 'running' }),
+    stale: false,
+    ...extra,
+  };
+}
