@@ -321,8 +321,13 @@ def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
     """Two pull requests crossed on develop: one removed a definition the other began to use, and develop's guest
     contracts hold a `$ref` to a part that does not exist. A branch that cannot be read either fails with findings, not
     a traceback (also `--record`); the branch that repairs develop passes with a change file that names the broken
-    commit, and after its squash merge the history passes from the broken commit to the repair."""
+    commit, and after its squash merge the history passes from the broken commit to the repair - also for a branch
+    that began before the break and has not merged develop."""
     repo, _ = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "older").returncode == 0
+    write(repo / "images" / "note.txt", "Unrelated.\n")
+    commit(repo, "A branch that began before the break.")
+    assert git(repo, "checkout", "-q", "develop").returncode == 0
     gone = {"$ref": "../common.json#/$defs/gone"}
     edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].update(g=gone))
     broken = commit(repo, "Two pull requests crossed.")
@@ -362,6 +367,9 @@ def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
     assert git(repo, "checkout", "-q", "-b", "after").returncode == 0
     assert SCRIPT.main([], root=repo) == 0
     assert capsys.readouterr().out == "agent_guest 0.32.0\n"
+    assert git(repo, "checkout", "-q", "older").returncode == 0
+    assert SCRIPT.main([], root=repo) == 0  # its own change files cover nothing: the repair on develop counts
+    assert capsys.readouterr().out == "agent_guest 0.31.0\n"
 
 
 def test_a_develop_whose_guest_version_cannot_be_read(tmp_path: Path) -> None:

@@ -41,7 +41,8 @@ The check (exit 1 with one line per finding) fails when
 
 `--record NAME` writes `NAME.json` with the changed parts that no other added change file lists (its summary stays
 when `--summary` is left out of a later call, and `--covers` adds to its `covers`). Without git history to compare
-with it exits 2 and says what is missing: there is no state in which the check passes without the base.
+with it exits 2 and says what is missing: there is no state in which the check passes without the base. A tree whose
+guest contracts cannot be read exits 2 as well, with the reason.
 
 The guest's contracts are every bundled file below `contracts/guest/` and `contracts/mcp/` and every part of another
 bundled file they reference (`$ref`, followed transitively): a new definition in `common.json` that no guest contract
@@ -179,18 +180,21 @@ def merge_base(root: Path, ref: str = BASE_REF) -> str:
 
 def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     """The findings of develop's own newest `HISTORY` first-parent commits since its change files began that touch the
-    guest's contracts or the change files, each against the one before (module docstring); a commit `covered` names is
-    repaired. The watched files are those the guest contracts of develop's tip reference: between two consecutive
-    commits of that list they do not change, so each tree is read once (a file only an older commit's contracts
-    referenced is not watched). When develop's tip cannot be read, those of the tree `root` name them: a branch that
-    repairs develop; when neither can be read, that is the one finding."""
+    guest's contracts or the change files, each against the one before (module docstring); a commit `covered` names
+    (the change files of the branch) or a change file of develop's tip names is repaired, so a branch that began
+    before a repair passes without merging develop. The watched files are those the guest contracts of develop's tip
+    reference: between two consecutive commits of that list they do not change, so each tree is read once (a file
+    only an older commit's contracts referenced is not watched). When develop's tip cannot be read, those of the tree
+    `root` name them: a branch that repairs develop; when neither can be read, that is the one finding."""
     tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
     began = git(
         root, "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", f"{LEDGER.as_posix()}/base.json"
     )
     if not began.split():
         return []  # develop keeps the former rule: nothing of its history to check
-    newest = read_contracts(base_tree(root, tip, scratch / "tip"))
+    develop = base_tree(root, tip, scratch / "tip")
+    covered = covered | covers(develop)  # a repair merged since this branch began counts without develop merged
+    newest = read_contracts(develop)
     if isinstance(newest, str):
         own = read_contracts(root)
         if isinstance(own, str):

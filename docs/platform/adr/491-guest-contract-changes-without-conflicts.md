@@ -99,7 +99,8 @@ that it produces no conflicts."
   check asks only for a change file, which moves the version and names the commit that broke develop
   (`--record <NAME> --summary "<one sentence>" --covers <commit>`); further contract changes of that pull request ride
   on it without their parts being compared. After its merge develop's history passes from the broken commit to the
-  repair.
+  repair, also for a branch that began before it: the commits the change files of develop's tip name count as
+  repaired, as for a change that slipped through.
 - Change files that cannot be read (a changed `base.json`, a file whose name `contract_version` refuses) arrive only
   through a merge without the check: every pull request that breaks them fails it. Their repair changes or removes a
   file of the base, which the check always refuses, so it too is merged without the check, with a change file that
