@@ -154,8 +154,9 @@ class Capacity:
 
     @property
     def host_free_mib(self) -> int:
-        """The RAM the real host has free beyond its reserve (`memory_free_mib`, ADR-364); 0 for a runner that does not
-        report it."""
+        """The RAM the real host has free beyond its reserve, less what the work VMs waiting in its queue will take
+        (`memory_free_mib`, ADR-364, contracts/changes/DEVICE-CPU.md: a device with a queue ranks lower); 0 for a runner
+        that does not report it."""
         return self.optional.get("memory_free_mib", 0)
 
     @property
