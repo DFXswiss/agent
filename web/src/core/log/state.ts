@@ -271,6 +271,9 @@ export interface Principal {
   /** Agents: added next to the user's other agents (ADR-432); false: its addition replaced every earlier agent of
    *  the user (ADR-082 section 1), in this log and - through a higher generation - in every other log. */
   readonly alongside: boolean;
+  /** Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
+   *  platform log gives the org no platform access (`PlatformState.excluded`). */
+  readonly selfJoined?: boolean;
 }
 
 /** The fields of a new principal that only agents and agent-signed joins set. */

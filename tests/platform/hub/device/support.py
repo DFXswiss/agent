@@ -29,7 +29,13 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.keys import Identity
 from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_log_entry, sign_platform_entry
-from tests.platform.hub.conftest import HubHarness, SignedClient, SigningKey, root_private_key
+from tests.platform.hub.conftest import (
+    CURRENT_RUNNER_FEATURES,
+    HubHarness,
+    SignedClient,
+    SigningKey,
+    root_private_key,
+)
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
@@ -213,11 +219,13 @@ class Fleet:
         return len(self.platform.entries) - 1
 
     def platform_device(self) -> tuple[Actor, int]:
-        """An enrolled and certified platform device and the `seq` of its certification."""
+        """An enrolled and certified platform device and the `seq` of its certification, with the features a runner of
+        this release announces when it connects (`CURRENT_RUNNER_FEATURES`)."""
         device = new_device()
         found = self.platform_invite()
         response = self.enroll_platform(device, found)
         assert response.status_code == 200, response.text
+        self.execute("UPDATE hub.device SET features = %s WHERE id = %s", CURRENT_RUNNER_FEATURES, device.id)
         return device, self.certify(device, found)
 
     # --- rows ---

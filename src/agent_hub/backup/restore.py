@@ -16,8 +16,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    forms as written; header, rows in table order, trailer), its `sha256` and row count match, its rows are consistent
    with its header (the org's log head, the platform-log and audit heads);
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
-6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`, the
-   rollup cursor) is empty; the seeded rows are replaced by the exported ones;
+6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
+   rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
 7. `conflict`: no org appears twice (`file:duplicate_org`); the rows of all files are merged by primary key -
    identical rows are one row; for an append-only table two different rows with one key refuse the restore; for any
    other table the row of the newest export (`exported_at`) wins (exports of one restore should come from one state of

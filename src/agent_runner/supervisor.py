@@ -23,7 +23,9 @@ A failure is logged with its type, closed code, errno name and place (`failplace
 traceback), never its message (it may carry content, a path or a secret). A task that ran out of descriptors (`EMFILE`,
 `ENFILE`, also as the cause of another exception) has `errno=<code>` in its `task_failed` line and writes
 `runner.alert open_files_exhausted task=<name> errno=<code> reason=too_many_open_files open=<n> limit=<soft>` on every
-failure (HOT-61, `files`).
+failure (HOT-61, `files`). A task that failed because no thread could be started (`RuntimeError: can't start new
+thread`, also as the cause) has `reason=threads_exhausted` in its `task_failed` line and writes `runner.alert
+threads_exhausted task=<name> threads=<n>` on every failure (`threads`).
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from agent_runner import files
+from agent_runner import files, threads
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.registry import ShutdownHook, TaskSpec
@@ -140,6 +142,15 @@ class Supervisor:
             return
         self._recovered(state)
 
+    def _exhausted(self, name: str, code: str | None, exc: BaseException) -> None:
+        """The alarms of a task that ran out of descriptors (`code`, HOT-61) or could not start a thread (2026-12-02):
+        never a silent restart loop."""
+        if code is not None:
+            self._log.write(files.alert_line(name, code) + "\n")
+        if threads.exhausted(exc):
+            self._log.write(threads.alert_line(name) + "\n")
+        self._log.flush()
+
     @staticmethod
     def _unwatch(state: _TaskState) -> None:
         if state.watch is not None:
@@ -220,9 +231,7 @@ class Supervisor:
                 # HOT-61: out of descriptors also as the cause of another error (describe names a direct OSError's)
                 cause = "" if code is None or f"errno={code}" in described else f" errno={code}"
                 self._line(f"task_failed name={state.spec.name} {described} restarts={count}{cause}")
-                if code is not None:  # HOT-61: out of descriptors - never a silent restart loop
-                    self._log.write(files.alert_line(state.spec.name, code) + "\n")
-                    self._log.flush()
+                self._exhausted(state.spec.name, code, exc)
                 quick = count > self.policy.restart_limit
                 if (quick or steady) and not state.alerted:
                     state.alerted = True

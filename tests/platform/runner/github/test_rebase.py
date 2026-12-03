@@ -52,6 +52,7 @@ class Git:
         self.on_read_ref: Callable[[], None] | None = None
         self.wrong_tree = False  # answers a new tree with another SHA than git computes
         self.wrong_blob = False  # answers a new blob with another SHA than git computes
+        self.verify = True  # answers `GET /commits/{sha}` with GitHub's verification (FIX-03); False: 404
 
     def blob(self, text: str) -> tuple[str, str]:
         data = text.encode()
@@ -98,6 +99,10 @@ class Git:
             if rest.startswith("git/commits/") and method == "GET":
                 stored = self.commits[rest[len("git/commits/") :]]
                 return httpx.Response(200, json={"tree": {"sha": stored["tree"]}})
+            if rest.startswith("commits/") and method == "GET" and self.verify:  # FIX-03: GitHub's verification
+                signed = self.commits[rest[len("commits/") :]]["signature"] is not None
+                checked = {"verified": signed, "reason": "valid" if signed else "unsigned"}
+                return httpx.Response(200, json={"sha": rest[len("commits/") :], "commit": {"verification": checked}})
             if rest.startswith("git/trees/"):
                 return self._listing(rest[len("git/trees/") :])
             if rest.startswith("git/blobs/") and method == "GET":
@@ -253,6 +258,15 @@ def seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(commit, "signing_seed", signing_seed)
 
 
+def test_a_verification_github_does_not_answer_is_unknown_and_the_rebase_stands() -> None:
+    """FIX-03: the branch has moved when the verification is read; a read GitHub refuses never fails the rebase."""
+    git, _c = world()
+    git.verify = False
+    result = run(git)
+    assert git.refs[(FORK, "feat")] == result["new_sha"]
+    assert [item["verification"] for item in result["written"]] == [{"verified": False, "reason": "unknown"}] * 2
+
+
 def test_the_branch_is_replayed_signed_and_moved_with_the_lease() -> None:
     git, c = world()
     result = run(git)
@@ -267,7 +281,14 @@ def test_the_branch_is_replayed_signed_and_moved_with_the_lease() -> None:
         "commits": 2,
         "up_to_date": False,
         "url": f"https://github.example/{FORK}/tree/feat",
+        "written": result["written"],
     }
+    # FIX-03: GitHub's verification of both commits written, newest first
+    valid = {"verified": True, "reason": "valid"}
+    assert result["written"] == [
+        {"sha": new, "verification": valid},
+        {"sha": git.commits[new]["parents"][0], "verification": valid},
+    ]
     assert git.refs[(FORK, "feat")] == new
     assert git.patches == [{"sha": new, "force": True}]
     second = git.commits[new]

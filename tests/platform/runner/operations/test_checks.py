@@ -60,6 +60,7 @@ VALID: dict[str, dict[str, Any]] = {
     "github.list_repositories": {},
     "github.checkout": {"repo": REPO, "ref": "v1.2.3"},
     "github.bundle": {"repo": REPO, "ref": "feature/x", "base": "develop"},
+    "github.list_commits": {"repo": REPO, "number": 7},
     "github.get_pull_request": {"repo": REPO, "number": 7},
     "github.create_branch": {"repo": REPO, "branch": "feature/x", "from": "main"},
     "github.commit": {"repo": REPO, "branch": "feature/x", "message": "Fix it.", "paths": ["src/app.py"]},

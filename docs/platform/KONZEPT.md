@@ -378,7 +378,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   passkey anlegen, alles andere macht sein ki agent!“ – dazu: „ich weiss nicht was ein terminal ist“
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [agents.md](agents.md).
+- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
+  `https://agent.dfx.swiss/agents.md`, ADR-492).
 
 <a id="e-04"></a>
 
@@ -715,7 +716,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-04](#e-04) und [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – `agent-platform guide` (kurzer Einstieg), `search`, `guide --topic`, `--limit`/`--fields`
   und der lokale MCP-Server `mcp` mit `install-connector` (KOR-63, [Entscheidungen](decisions/KOR-63.md)),
-  Anleitung [agents.md](agents.md).
+  Anleitung [guide.md](../../src/agent_platform/guide.md).
 
 <a id="e-27"></a>
 
@@ -1215,7 +1216,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Sitzungen anderer Mitglieder konnten dort ihr eigenes GitHub-Konto nicht benutzen, Geheimnisse des Betreibers
   mussten von Hand von Gerät zu Gerät kopiert werden, und ein Wechsel des Haupt-Agenten machte die GitHub-Konten der
   Organisation für alle Aufgaben unbrauchbar.
-- **Umsetzung:** offen – jede Stelle, die heute widerspricht, steht unter [Offene Abweichungen](#d-offen).
+- **Umsetzung:** teils – ein zertifiziertes Plattform-Gerät tritt jeder Organisation mit Plattformzugang von selbst
+  bei, bekommt deren Schlüssel über den bestehenden Abgleich und nimmt Sitzungen nach freiem Platz auf, ohne
+  Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); jede Stelle, die
+  heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-51"></a>
 
@@ -1457,5 +1461,4 @@ Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien | Paket noch nicht vergeben |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50), [E-52](#e-52) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen dann Datensatz, Grund und den einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
-| [E-50](#e-50) Neues Plattform-Gerät nicht für alle Organisationen | Ein Plattform-Gerät dient einer Organisation erst, wenn ein Admin es einer Workgroup oder der ganzen Organisation zuweist ([ADR-075](adr/075-resource-choice.md) §5, [ADR-079](adr/079-no-approval-as-precondition.md) §3 a); erst dann bekommt es Schlüssel und Zugangsdaten. Ein neues Plattform-Gerät steht also nicht von selbst allen Organisationen zur Verfügung | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

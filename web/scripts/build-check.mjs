@@ -1,7 +1,8 @@
 // `npm run build:check` (06-web.md sections 10.2, 10.3, 12.2 and 13): builds twice into scratch directories and fails
 // unless both outputs are byte-identical, index.html satisfies the CSP/SRI rules (lazily loaded chunks included: the
 // asset table and the integrity-checking preload helper, KOR-04), the bundle contains no `__TEST__`
-// and assigns no globals, build-manifest.json describes exactly the files written and the initial JavaScript fits the
+// and assigns no globals, build-manifest.json describes exactly the files written, `agents.md` is the exact bytes of
+// src/agent_platform/guide.md (ADR-492) and the initial JavaScript fits the
 // budget (`INITIAL_JS_BUDGET`, 225 KiB gzip). Prints the build hash and the initial JS size. A release build
 // (`npm run build -- --release`) runs this script itself, so a pull request runs exactly the release checks (HOT-47).
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -9,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compiledRootKey, listFiles, MANIFEST_FILE, rootKeyFingerprint } from '../build/manifest.ts';
 import { budgetProblems, INITIAL_JS_BUDGET, initialScripts } from '../build/budget.ts';
+import { GUIDE_FILE, GUIDE_SOURCE } from '../build/guide.ts';
 import { assetIntegrityProblems, dynamicImportProblems, htmlProblems, listAssets, readFrom } from '../build/sri.ts';
 import { buildWeb, WEB } from './build.mjs';
 
@@ -60,6 +62,17 @@ export function bundleProblems(dir) {
   return problems;
 }
 
+/** `agents.md` of the output must be the exact bytes of the guide's one source (ADR-492). */
+export function guideProblems(dir, source = GUIDE_SOURCE) {
+  let built;
+  try {
+    built = readFileSync(join(dir, GUIDE_FILE));
+  } catch {
+    return [`${GUIDE_FILE} is missing from the output`];
+  }
+  return built.equals(readFileSync(source)) ? [] : [`${GUIDE_FILE} differs from src/agent_platform/guide.md`];
+}
+
 /** The manifest must list exactly the files on disk and carry the compiled key's fingerprint. */
 export function manifestProblems(dir, rootKey) {
   const manifest = JSON.parse(readFileSync(join(dir, MANIFEST_FILE), 'utf8'));
@@ -81,6 +94,7 @@ export function check(dir, rootKey) {
     ...bundleProblems(dir),
     ...absolutePathProblems(dir),
     ...manifestProblems(dir, rootKey),
+    ...guideProblems(dir),
     ...budgetProblems(dir),
   ];
 }

@@ -30,7 +30,7 @@ from agent_runner.sessions import records as session_records
 from .conftest import REPO, TOKEN, GitHub
 from .run10_kit import R10, run10
 from .test_client import Sleeps, answering, make, mock_client
-from .test_keeper import SIGNED, guest, item, ready
+from .test_keeper import MINE, SIGNED, THEIRS, guest, item, ready
 from .test_merge_base import advance, repo, root_of, world
 
 SHA = "a" * 40
@@ -566,8 +566,8 @@ def test_more_contents_than_any_merge_reads_are_size_exceeded(
 def test_the_keeper_leaves_a_low_quota_to_the_steps_people_wait_for(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    github = start_github(world=world())
-    advance(github, "main", {"docs/new.md": "new\n"})
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    advance(github, "main", {**THEIRS, "docs/new.md": "new\n"})  # a clean base the keeper merges (ADR-497)
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
@@ -630,14 +630,21 @@ def test_a_round_names_a_github_refusal(store_dsn: str, start_github: Any, tmp_p
 def test_the_keeper_merges_many_base_files_from_the_kept_archive(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    github = start_github(world=world())
-    advance(github, "main", {f"docs/{n:02d}.md": f"{n}\n" for n in range(merge_base.BLOB_READS_CHEAP + 5)})
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    many = {f"docs/{n:02d}.md": f"{n}\n" for n in range(merge_base.BLOB_READS_CHEAP + 5)}
+    advance(github, "main", {**THEIRS, **many})
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-        assert not any("/git/blobs/" in path for path in r.journal())
+        # none of the many base files is read one by one (only the few files of the migration finding are)
+        objects = repo(github).objects
+        docs = {e.sha for path, e in objects.files(objects.commit(repo(github).refs["refs/heads/main"]).tree).items()
+                if path.startswith("docs/")}  # fmt: skip
+        read = {path.rsplit("/", 1)[1] for path in r.journal() if "/git/blobs/" in path}
+        assert docs
+        assert not read & docs
         assert (root_of(r, sid) / "docs" / "07.md").read_text() == "7\n"
         assert repo(github).refs["refs/heads/feature"] != repo(github).refs["refs/heads/main"]
 
@@ -655,8 +662,8 @@ async def empty_archive(*args: Any) -> Path:
 def test_the_keeper_does_not_merge_what_it_cannot_read(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world())
-    advance(github, "main", {"docs/a.md": "a\n", "docs/b.md": "b\n"})
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    advance(github, "main", {**THEIRS, "docs/a.md": "a\n", "docs/b.md": "b\n"})
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:

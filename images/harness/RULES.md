@@ -176,9 +176,13 @@ Operation types and parameter examples:
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
-  repository"):
+  repository"). Every commit must be signed and verified by GitHub: a commit that cannot be signed is refused
+  (`identity_unavailable`) with the `github_identity` to use instead - commit again with it, never with
+  `"signing": "none"` (refused unless the workgroup allows unsigned commits):
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
-- `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only):
+- `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only). The result
+  names GitHub's `verification` (`verified`, `reason`) of every commit the push brought (`commits`): check it after
+  each push; a commit with `verified` false is a defect - tell the person and do not ask for a review of it:
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
 - `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
   for, a pull request without one is refused):
@@ -265,7 +269,8 @@ Operation types and parameter examples:
   company accounts of the organization, the operator's account), the one that applies now and the people you may name
   as co-authors; every other `github.*` type takes an optional `github_identity` (an `id` of this list), and
   `github.commit` also `author`, `committer` (account `id`s), `co_authors` (user IDs of this list) and `signing`
-  (`none` or `key`). Never write co-author, sign-off or committer lines into a commit message yourself:
+  (`key`, the default; `none` only where the workgroup allows unsigned commits). `signing` true in the list means the
+  identity's commits are signed; prefer such an identity. Never write co-author, sign-off or committer lines into a commit message yourself:
   `{"type": "github.list_identities", "params": {}}`
 - `github.merge_base` – bring a pull request up to date with its base: merges the base into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
@@ -311,7 +316,8 @@ Operation types and parameter examples:
   branch of the repository the fork was made from, signs every new commit and moves the branch with force only while
   it is still where it was read (a lease; `expected_sha` pins it). Only a branch whose head this task created; a
   conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
-  and `expected_sha` optional):
+  and `expected_sha` optional). The result names GitHub's `verification` of every commit it wrote (`written`): check
+  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person:
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 - `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
   one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
@@ -322,6 +328,9 @@ Operation types and parameter examples:
   output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base); never
   write or edit one yourself:
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
+- `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
+  check that all commits of your pull request are verified:
+  `{"type": "github.list_commits", "params": {"repo": "example-org/example-repo", "number": 42}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -364,6 +373,19 @@ to another task does not count). If the task already has a pull request your
 session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
 base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
 (`CONTRIBUTING.md` and the documents it names) apply in addition.
+
+## A moved target branch is never a reason to wait
+
+The target branch of your pull request (for example `develop`) moves all the time, because many tasks merge into it.
+A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work
+unfinished - in every repository, whatever another rule says. Merge the target into your branch only when GitHub
+reports a conflict for your pull request, when the platform names a migration number your branch must change, or when
+the owner orders it, and then go on with your work at once. "Final state", "final head" and "the end" always mean the
+state of your own change: your planned commits are made and the review findings are fixed - never a target branch that
+has stopped moving. When your change is finished, run its tests, reviews and reports now. The platform checks every
+turn end of a main session whose task opened a pull request through the platform: a turn that ends with a moved target
+branch as its reason while GitHub reports no conflict is counted, shown to the people of the workgroup and answered
+with this rule.
 
 ## Migrations and references in parallel branches
 
