@@ -1,9 +1,12 @@
 """Whether a task has read production logs, and whether its sessions may (ADR-440 section 3: logs stay with Anthropic).
 
-A task has read production logs once a `loki.query` of one of its sessions succeeded on this device: its row in
-`runner.operation` (state `succeeded`) is the mark - no column of its own, no runner migration. The lines then sit in
-the session's transcript and may reach every other session of the task (a subagent's answer, an instruction to a
-subagent, the context checkpoint a restarted session continues from), so the mark holds for the whole task.
+A task has read production logs once a `loki.query` of one of its sessions is executing or succeeded on this device:
+its row in `runner.operation` (state `executing` or `succeeded`) is the mark - no column of its own, no runner
+migration. The pipeline writes `succeeded` only after the query returned (`pipeline._finish`), so the mark already
+holds while the query runs: no session of the task is started, resumed or moved outside Anthropic that could still
+receive the lines; a query that ended `failed` stops counting. The lines then sit in the session's transcript and may
+reach every other session of the task (a subagent's answer, an instruction to a subagent, the context checkpoint a
+restarted session continues from), so the mark holds for the whole task.
 `model.access.walk` never starts, resumes or moves a session of such a task to a model access outside Anthropic
 (`ANTHROPIC_ACCESS`).
 
@@ -23,14 +26,15 @@ from agent_runner.sessions.records import FINAL
 
 TYPE = "loki.query"
 """The operation type (`loki.limits.TYPE`; not imported: `model.access` loads this module and nothing more)."""
-SUCCEEDED = "succeeded"
+READ_STATES = ("executing", "succeeded")
+"""The states of a `loki.query` whose lines may already sit in a transcript (module docstring)."""
 
 
 async def task_read(conn: AsyncConnection[Any], task_id: str) -> bool:
-    """A `loki.query` of a session of the task succeeded (module docstring)."""
+    """A `loki.query` of a session of the task is executing or succeeded (module docstring)."""
     cursor = await conn.execute(
-        "SELECT 1 FROM runner.operation WHERE task_id = %s AND type = %s AND state = %s LIMIT 1",
-        (task_id, TYPE, SUCCEEDED),
+        "SELECT 1 FROM runner.operation WHERE task_id = %s AND type = %s AND state = ANY(%s) LIMIT 1",
+        (task_id, TYPE, list(READ_STATES)),
     )
     return await cursor.fetchone() is not None
 

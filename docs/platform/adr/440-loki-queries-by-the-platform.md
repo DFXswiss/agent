@@ -64,8 +64,9 @@ at the execution, so a session switched to another model in between is refused t
 **After a read, the logs stay with Anthropic.** Log lines a session has read stay in its transcript and can reach the
 other sessions of its task (a subagent's answer, an instruction to a subagent, the context checkpoint a restarted
 session continues from). Once a
-`loki.query` of a task succeeded - its row in `runner.operation` is the mark (`agent_runner.loki.reads`), **no runner
-migration** - the model access selection never moves a session of that task to an access outside Anthropic: the step
+`loki.query` of a task is executing or succeeded - its row in `runner.operation` in one of these states is the mark
+(`agent_runner.loki.reads`), **no runner migration**; the runner records `succeeded` only after the query returned, so
+the mark already holds while it runs, and a query that ended `failed` stops counting - the model access selection never moves a session of that task to an access outside Anthropic: the step
 `platform` is left out of every start, resume and fallback (`model.access.walk`), whatever the owner's fallback
 settings (`operator_to_platform`, `own_to_dfx`) or the task's consent allow. What is left decides as for any used-up
 access: a running main session waits with `model_quota_exhausted` until an Anthropic access is free again, a subagent

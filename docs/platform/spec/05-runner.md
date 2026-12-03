@@ -2401,6 +2401,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   while every session of the task that has not ended (`stopped`, `failed`) is on such an access too, else
   `rights_denied` ("Production logs may only be read while every running session of this task runs on an Anthropic
   model ...", `loki.reads.task_outside`: the lines can reach a subagent or the main session).
+- **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a loki.query of a task is executing or succeeded
+  (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
+  fallback onto the platform access; a query that ended `failed` stops counting.
 - **Whose login**: the shared check of a task owner's released credential (`credentials.owner_access`, the same as
   12.3) on the record `loki` (the device route `/v1/device/credentials/{owner}/loki`); the refusals name
   `agent-platform credentials set-loki` and `release-loki`.

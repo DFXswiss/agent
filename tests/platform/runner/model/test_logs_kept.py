@@ -1,7 +1,7 @@
 """U-RUN-model (ADR-440 section 3): production logs stay with Anthropic after a model switch.
 
-Once a `loki.query` of a task succeeded (its row in `runner.operation`), no start, resume or fallback moves a session
-of that task to the platform access (OpenRouter), whatever the owner's fallback settings allow:
+Once a `loki.query` of a task is executing or succeeded (its row in `runner.operation`), no start, resume or fallback
+moves a session of that task to the platform access (OpenRouter), whatever the owner's fallback settings allow:
 
 - **fallback**: a running session on a used-up own subscription waits with `model_quota_exhausted` (no DFX choice)
   instead of being switched to the platform access;
@@ -9,7 +9,7 @@ of that task to the platform access (OpenRouter), whatever the owner's fallback 
   transcript on the platform access;
 - **subagent**: a child that requires a model of the platform access is refused with the plain reason, and its start
   fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`); a new subagent that prefers the
-  platform access is never started there;
+  platform access is never started there, already while the query executes; once it ended `failed` it may again;
 - **unaffected**: a query of another task, or one that did not succeed, changes nothing.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store."""
@@ -35,14 +35,16 @@ OWN = limits.own_key(ALICE)
 OTHER_TASK = "01930004-0000-7000-8000-000000000002"
 
 
-async def queried(pool: Any, *, task_id: str = TASK, op_state: str = "succeeded", op_type: str = "loki.query") -> None:
+async def queried(pool: Any, *, task_id: str = TASK, op_state: str = "succeeded", op_type: str = "loki.query") -> str:
     """A `loki.query` (or another type) of a session of the task, in `op_state`, as the pipeline records it."""
+    op_id = str(uuid.uuid4())
     async with pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params)"
             " VALUES (%s, %s, %s, %s, %s, %s, '{}')",
-            (str(uuid.uuid4()), session_id(1), task_id, WG, op_type, op_state),
+            (op_id, session_id(1), task_id, WG, op_type, op_state),
         )
+    return op_id
 
 
 UNAFFECTED = [
@@ -174,6 +176,30 @@ def test_a_new_subagent_never_starts_outside_anthropic_after_a_read(store_dsn: s
             assert f"model_logs_kept session_id={session_id(3)} to=-" in "\n".join(found.lines)
             # a subagent that may run on Anthropic still starts there
             assert (await access.resolve(senv, child(4, "auto"))).label == "subscription"
+
+    asyncio.run(main())
+
+
+def test_a_new_subagent_stays_off_the_platform_while_a_query_executes(store_dsn: str) -> None:
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            store_record(env, "claude_subscription", subscription_body())
+            found = await model_kit(env)
+            senv = found.session_env
+            senv.desired = state(api=True)
+
+            def child(n: int) -> Any:
+                return desired(n, depth=1, parent_session_id=session_id(1), model_access_pref="platform")
+
+            op_id = await queried(env.pool, op_state="executing")  # `succeeded` is written only after it returned
+            with pytest.raises(AccessRefused) as refused:
+                await access.resolve(senv, child(2))
+            assert refused.value.reason == "model_quota_exhausted"
+            assert f"model_logs_kept session_id={session_id(2)} to=-" in "\n".join(found.lines)
+            # the query ended failed: no line reached the transcript, the platform access is allowed again
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.operation SET state = 'failed' WHERE id = %s", (op_id,))
+            assert (await access.resolve(senv, child(3))).label == "platform"
 
     asyncio.run(main())
 

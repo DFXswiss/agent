@@ -10,8 +10,8 @@ Two rules, in this order:
   not yet known is refused with `rights_denied` before the login is opened. The lines may reach every session of
   the task (an instruction to a subagent, a subagent's answer), so the read is refused the same way
   (`TASK_NOT_ANTHROPIC`) while any session of the task that has not ended runs outside Anthropic or on an access not
-  yet known (`loki.reads.task_outside`). After a successful query the task's sessions never start on, resume on or
-  move to such an access either (`loki.reads.task_read`, `model.access.walk`).
+  yet known (`loki.reads.task_outside`). While a query executes and after it succeeded the task's sessions never
+  start on, resume on or move to such an access either (`loki.reads.task_read`, `model.access.walk`).
 - the shared rules of a task owner's own released credential (`credentials.owner_access`): only the owner's own
   instructions, a record that opens on this device, a sealed release naming the session's workgroup with the owner's
   explicit access to it, a usable body (an `https` URL, a user, a printable password).
