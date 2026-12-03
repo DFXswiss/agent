@@ -1,0 +1,624 @@
+"""U-HUB-consumption: what a task has consumed (ADR-477; `GET /v1/tasks/{task}/consumption`, the fold of the rollup
+pass and the task list ordered by a consumption figure).
+
+The scene is one task with a main session, a subagent and its own subagent, a failed-over main session with real
+charges, a session that was never measured, a work VM of the main session and two models (plus usage without a
+model). CPU and memory come from raw samples rolled up by the real rollup pass; the figures are checked against the
+monitoring series of the same sessions, before and after the totals are folded and after the monitoring retention.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.consumption import read
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.monitoring.rollup import (
+    FIGURE_NAMES,
+    NEVER,
+    RAW_RETENTION,
+    bucket_start,
+    fold,
+    prune_bound,
+    roll_up,
+)
+from tests.platform.hub.monitoring.support import Watch, insert_sample
+from tests.platform.hub.orgs.support import Actor, new_id
+
+OPUS = "claude-opus-5-5"
+SONNET = "claude-sonnet-5-5"
+WORKVM = "wvm-0a1b2c3d"
+GIB_HOUR = 2**30 * 3600
+AI = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
+
+
+@dataclass
+class Scene:
+    """The task of the module docstring; `start` is the first 5-minute bucket of its samples."""
+
+    watch: Watch
+    task: str
+    main: str
+    failed: str
+    child: str
+    grandchild: str
+    silent: str
+    start: datetime
+
+    @property
+    def hub(self) -> Any:
+        return self.watch.hub
+
+    def get(self, actor: Actor | None = None, task: str | None = None) -> Any:
+        response = (actor or self.watch.admin).browser.get(f"/v1/tasks/{task or self.task}/consumption")
+        return response
+
+    def body(self) -> dict[str, Any]:
+        response = self.get()
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    def roll(self, after: timedelta = timedelta(0)) -> int:
+        with self.hub.pool.connection() as connection:
+            return roll_up(connection, self.hub.clock() + after).folded
+
+
+def _execute(hub: Any, query: str, *params: object) -> None:
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(query, params)
+
+
+def _rows(hub: Any, query: str, *params: object) -> list[tuple[Any, ...]]:
+    with hub.pool.connection() as connection:
+        found: list[tuple[Any, ...]] = connection.execute(query, params).fetchall()
+    return found
+
+
+def add_task(watch: Watch, wg: str | None = None) -> str:
+    task, now = new_id(), watch.now()
+    _execute(
+        watch.hub,
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
+        task,
+        watch.mine.id,
+        wg or watch.mine.default_wg,
+        watch.admin.id,
+        now,
+        now,
+        now,
+    )
+    return task
+
+
+def add_session(
+    watch: Watch,
+    task: str,
+    *,
+    created: timedelta,
+    ended: timedelta | None,
+    parent: str | None = None,
+    depth: int = 0,
+    state: str = "stopped",
+    model: str | None = OPUS,
+    wg: str | None = None,
+) -> str:
+    session, now = new_id(), watch.now()
+    _execute(
+        watch.hub,
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at, ended_at, model_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        session,
+        task,
+        watch.mine.id,
+        wg or watch.mine.default_wg,
+        watch.admin.id,
+        watch.own.id,
+        parent,
+        depth,
+        state,
+        now - created,
+        None if ended is None else now - ended,
+        model,
+    )
+    return session
+
+
+def add_usage(hub: Any, session: str, values: tuple[int, ...], *, cost: int, basis: str, model: str | None) -> None:
+    _execute(
+        hub,
+        f"INSERT INTO hub.usage_counter (session_id, {', '.join(AI)}, cost_micro_usd, cost_basis, context_used_tokens,"
+        " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 200000,"
+        " NULL, now())",
+        session,
+        *values,
+        cost,
+        basis,
+    )
+    if model is not None:
+        _execute(
+            hub,
+            f"INSERT INTO hub.usage_model_counter (session_id, model_id, {', '.join(AI)}, cost_micro_usd)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            session,
+            model,
+            *values,
+            cost,
+        )
+
+
+def add_charge(watch: Watch, session: str, amount: int) -> None:
+    _execute(
+        watch.hub,
+        "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+        " amount_micro_usd, price_version, quantity) SELECT %s, org_id, wg_id, task_id, id, %s, %s, 'tokens', %s,"
+        " %s, 1, '{}' FROM hub.session WHERE id = %s",
+        new_id(),
+        watch.own.id,
+        len(_rows(watch.hub, "SELECT 1 FROM hub.charge")) + 1,
+        watch.now(),
+        amount,
+        session,
+    )
+
+
+def add_samples(
+    scene: Scene, kind: str, entity: str, at: datetime, values: list[tuple[Any, Any]], **extra: Any
+) -> None:
+    """One sample every 15 s from `at` with `(cpu_ratio, mem_used_bytes)`."""
+    for index, (cpu, memory) in enumerate(values):
+        ts = at + timedelta(seconds=15 * index)
+        insert_sample(scene.hub, kind, entity, ts, scene.watch.own.id, cpu_ratio=cpu, mem_used_bytes=memory, **extra)
+
+
+def build(watch: Watch) -> Scene:
+    hub = watch.hub
+    task = add_task(watch)
+    main = add_session(watch, task, created=timedelta(hours=1), ended=timedelta(minutes=10))
+    failed = add_session(watch, task, created=timedelta(minutes=10), ended=timedelta(minutes=5), state="failed")
+    child = add_session(
+        watch, task, created=timedelta(minutes=50), ended=timedelta(minutes=20), parent=main, depth=1, model=SONNET
+    )
+    grandchild = add_session(
+        watch, task, created=timedelta(minutes=40), ended=timedelta(minutes=30), parent=child, depth=2, model=None
+    )
+    silent = add_session(
+        watch, task, created=timedelta(minutes=5), ended=None, parent=main, depth=1, state="working", model=SONNET
+    )
+    add_usage(hub, main, (3, 1000, 200, 5000, 300, 50), cost=2000, basis="subscription_equivalent", model=OPUS)
+    add_usage(hub, child, (2, 400, 100, 1000, 0, 0), cost=500, basis="list_price", model=SONNET)
+    add_usage(hub, grandchild, (1, 10, 5, 0, 0, 0), cost=7, basis="list_price", model=None)
+    add_usage(hub, failed, (1, 100, 10, 0, 0, 0), cost=900, basis="provider", model=OPUS)
+    add_charge(watch, failed, 700)
+    scene = Scene(
+        watch, task, main, failed, child, grandchild, silent, bucket_start(watch.now() - timedelta(minutes=30))
+    )
+    start = scene.start
+    add_samples(scene, "session", main, start, [(0.5, 1000), (1.0, 2000), (1.5, 3000), (1.0, 2000)])
+    add_samples(scene, "session", main, start + timedelta(seconds=300), [(2.0, 4000)])
+    add_samples(scene, "session", child, start, [(0.25, 500), (0.25, 500)])
+    add_samples(scene, "session", grandchild, start, [(None, 100)])
+    add_samples(scene, "workvm", WORKVM, start, [(2.0, 8000)] * 4, session_id=main)
+    return scene
+
+
+@pytest.fixture
+def scene(watch: Watch) -> Scene:
+    built = build(watch)
+    built.roll()
+    return built
+
+
+CPU_MAIN = {"core_seconds": 90.0, "mean_cores": 1.2, "peak_cores": 2.0, "measured_seconds": 75}
+MEM_MAIN = {"mean_bytes": 2400, "peak_bytes": 4000, "gib_hours": 180000 / GIB_HOUR, "measured_seconds": 75}
+
+
+def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Equal figures, the CPU and memory up to the rounding of float sums in another order."""
+    plain = {key: value for key, value in a.items() if key not in ("cpu", "memory")}
+    other = {key: value for key, value in b.items() if key not in ("cpu", "memory")}
+    return plain == other and all(
+        (a[key] is None and b[key] is None) or a[key] == pytest.approx(b[key]) for key in ("cpu", "memory")
+    )
+
+
+def by_id(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
+    return {row[key]: row for row in rows}
+
+
+def test_the_summary_is_the_sum_of_the_sessions_and_work_vms(scene: Scene) -> None:
+    body = scene.body()
+    total = body["total"]
+    sessions = by_id(body["sessions"], "session_id")
+    assert [row["session_id"] for row in body["sessions"]] == [
+        scene.silent,
+        scene.failed,
+        scene.grandchild,
+        scene.child,
+        scene.main,
+    ]
+    for name in (*AI, "tokens", "value_micro_usd", "charged_micro_usd", "runtime_ms"):
+        assert total[name] == sum(row[name] for row in body["sessions"]), name
+    assert (total["tokens"], total["value_micro_usd"], total["charged_micro_usd"]) == (8125, 3407, 700)
+    assert total["runtime_ms"] == (50 + 5 + 30 + 10 + 5) * 60_000
+    assert total["value_bases"] == ["list_price", "provider", "subscription_equivalent"]
+    assert (total["sessions"], total["workvms"], total["workvm_measured_ms"]) == (5, 1, 60_000)
+    # the CPU and memory of every session and work VM, summed
+    measured = [row for row in [*body["sessions"], *body["workvms"]] if row["cpu"] is not None]
+    assert total["cpu"]["core_seconds"] == pytest.approx(sum(row["cpu"]["core_seconds"] for row in measured))
+    assert total["cpu"] == pytest.approx(
+        {"core_seconds": 217.5, "mean_cores": 217.5 / 165, "peak_cores": 2.0, "measured_seconds": 165}
+    )
+    assert total["memory"] == pytest.approx(
+        {"mean_bytes": 3758, "peak_bytes": 8000, "gib_hours": 676500 / GIB_HOUR, "measured_seconds": 180}
+    )
+    assert sessions[scene.main]["cpu"] == pytest.approx(CPU_MAIN)
+    assert sessions[scene.main]["memory"] == pytest.approx(MEM_MAIN)
+    assert sessions[scene.child]["cpu"] == pytest.approx(
+        {"core_seconds": 7.5, "mean_cores": 0.25, "peak_cores": 0.25, "measured_seconds": 30}
+    )
+    # a session whose CPU was never measured, and one never measured at all: not measured, never 0
+    assert sessions[scene.grandchild]["cpu"] is None
+    assert sessions[scene.grandchild]["memory"]["mean_bytes"] == 100
+    assert (sessions[scene.silent]["cpu"], sessions[scene.silent]["memory"]) == (None, None)
+    assert (sessions[scene.silent]["ended_at"], sessions[scene.silent]["runtime_ms"]) == (None, 300_000)
+    assert sessions[scene.silent]["cost_basis"] is None
+    # roles and the tree
+    assert [sessions[s]["role"] for s in (scene.main, scene.failed, scene.child, scene.grandchild)] == [
+        "main",
+        "main",
+        "subagent",
+        "subagent",
+    ]
+    assert (sessions[scene.grandchild]["parent_session_id"], sessions[scene.grandchild]["depth"]) == (scene.child, 2)
+    assert (sessions[scene.failed]["state"], sessions[scene.failed]["charged_micro_usd"]) == ("failed", 700)
+    [workvm] = body["workvms"]
+    assert workvm == {
+        "workvm_id": WORKVM,
+        "session_id": scene.main,
+        "measured_ms": 60_000,
+        "first_at": format_time(scene.start),
+        "last_at": format_time(scene.start + timedelta(seconds=300)),
+        "cpu": {"core_seconds": 120.0, "mean_cores": 2.0, "peak_cores": 2.0, "measured_seconds": 60},
+        "memory": {"mean_bytes": 8000, "peak_bytes": 8000, "gib_hours": 480000 / GIB_HOUR, "measured_seconds": 60},
+    }
+    assert (body["task_id"], body["at"], body["sample_seconds"]) == (scene.task, format_time(scene.watch.now()), 15)
+    assert body["measured_at"] == format_time(scene.start + timedelta(seconds=300))
+    assert "truncated" not in body
+
+
+def test_the_split_per_model_adds_up_with_the_rest_of_unknown_models(scene: Scene) -> None:
+    body = scene.body()
+    models = body["models"]
+    assert [row["model_id"] for row in models] == [OPUS, SONNET, None]
+    assert [(row["tokens"], row["requests"], row["value_micro_usd"]) for row in models] == [
+        (6610, 4, 2900),
+        (1500, 2, 500),
+        (15, 1, 7),
+    ]
+    for name in (*AI, "tokens", "value_micro_usd"):
+        assert sum(row[name] for row in models) == body["total"][name], name
+
+
+def test_the_cpu_and_memory_match_the_monitoring_series(scene: Scene) -> None:
+    """Acceptance: the figures of a session are those of its monitoring series (5-minute points of the raw samples:
+    the mean of a bucket, sample-weighted over the buckets, and the largest value)."""
+    sessions = by_id(scene.body()["sessions"], "session_id")
+    start = scene.start
+    for metric, figure in (("cpu_ratio", "mean_cores"), ("mem_used_bytes", "mean_bytes")):
+        response = scene.watch.admin.browser.get(
+            "/v1/monitoring/series",
+            params={
+                "entity_kind": "session",
+                "entity_id": scene.main,
+                "metric": metric,
+                "from": format_time(start),
+                "to": format_time(start + timedelta(seconds=600)),
+                "step": "300",
+            },
+        )
+        assert response.status_code == 200, response.text
+        first, second = (point[1] for point in response.json()["points"])
+        # 4 samples in the first bucket, 1 in the second
+        weighted = (first * 4 + second) / 5
+        value = sessions[scene.main]["cpu" if metric == "cpu_ratio" else "memory"][figure]
+        assert value == pytest.approx(weighted)
+    peaks = _rows(
+        scene.hub,
+        "SELECT max(cpu_ratio), max(mem_used_bytes) FROM hub.metric_sample WHERE entity_id = %s",
+        scene.main,
+    )
+    assert (sessions[scene.main]["cpu"]["peak_cores"], sessions[scene.main]["memory"]["peak_bytes"]) == peaks[0]
+
+
+def test_a_closed_task_keeps_its_totals_after_the_monitoring_retention(scene: Scene) -> None:
+    live = scene.body()
+    _execute(
+        scene.hub, "UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", scene.watch.now(), scene.task
+    )
+    assert scene.roll(timedelta(hours=8)) == 4  # main, child, grandchild and the work VM are folded
+    assert _rows(scene.hub, "SELECT count(*) FROM hub.metric_sample") == [(0,)]
+    folded = scene.body()
+    assert scene.roll(timedelta(days=91)) == 0  # the rollups are gone, the totals stay
+    assert _rows(scene.hub, "SELECT count(*) FROM hub.metric_rollup") == [(0,)]
+    after = scene.body()
+    for body in (folded, after):
+        assert same(body["total"], live["total"])
+        assert len(body["sessions"]) == len(live["sessions"])
+        assert all(same(a, b) for a, b in zip(body["sessions"], live["sessions"], strict=True))
+        assert body["workvms"] == live["workvms"]
+        # without raw samples the last measurement is the end of the newest bucket
+        assert body["measured_at"] == format_time(scene.start + timedelta(seconds=600))
+
+
+def test_a_running_task_grows_with_its_measurements(scene: Scene) -> None:
+    before = scene.body()
+    later = scene.start + timedelta(seconds=600)
+    add_samples(scene, "session", scene.silent, later, [(1.0, 1000), (1.0, 1000)])
+    add_samples(scene, "workvm", WORKVM, later, [(1.0, 9000)], session_id=scene.main)
+    scene.roll()
+    after = scene.body()
+    assert after["total"]["cpu"]["core_seconds"] == pytest.approx(before["total"]["cpu"]["core_seconds"] + 45.0)
+    assert after["total"]["memory"]["peak_bytes"] == 9000
+    assert after["measured_at"] == format_time(later + timedelta(seconds=15))
+    assert by_id(after["sessions"], "session_id")[scene.silent]["cpu"]["measured_seconds"] == 30
+
+
+def test_a_task_without_anything_measured(watch: Watch) -> None:
+    task = add_task(watch)
+    response = watch.admin.browser.get(f"/v1/tasks/{task}/consumption")
+    body = response.json()
+    assert (body["measured_at"], body["total"]["cpu"], body["total"]["memory"]) == (None, None, None)
+    assert (body["models"], body["sessions"], body["workvms"], body["total"]["value_bases"]) == ([], [], [], [])
+
+
+def test_rights_and_the_read_log(scene: Scene) -> None:
+    watch = scene.watch
+    assert scene.get(watch.member).status_code == 200
+    for actor, task in ((watch.other.founder, scene.task), (watch.admin, new_id()), (watch.admin, "not-an-id")):
+        response = scene.get(actor, task)
+        assert (response.status_code, response.json()["error"]) == (404, "not_found"), task
+    hidden = add_task(watch, watch.hidden)
+    add_session(watch, hidden, created=timedelta(minutes=1), ended=None, wg=watch.hidden)
+    assert scene.get(watch.member, hidden).status_code == 404
+    assert scene.get(watch.admin, hidden).status_code == 200
+    scene.hub.flush_read_log()
+    logged = "SELECT result, count(*) FROM hub.audit WHERE action = 'read.task.consumption' GROUP BY result"
+    assert dict(_rows(scene.hub, logged))["ok"] == 2
+
+
+def test_the_read_is_one_snapshot(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `usage` item committed between two statements of the read is in none of them: the split per model still adds
+    up to the total, with no negative rest."""
+    before = scene.body()
+    measured_at = read._measured_at
+
+    def committing(connection: Any, task: Any, entities: Any) -> Any:
+        for table in ("usage_counter", "usage_model_counter"):
+            _execute(
+                scene.hub,
+                f"UPDATE hub.{table} SET input_tokens = input_tokens + 1000 WHERE session_id = %s",
+                scene.main,
+            )
+        return measured_at(connection, task, entities)
+
+    monkeypatch.setattr(read, "_measured_at", committing)
+    body = scene.body()
+    for name in (*AI, "tokens", "value_micro_usd"):
+        assert sum(row[name] for row in body["models"]) == body["total"][name], name
+        assert all(row[name] >= 0 for row in body["models"]), name
+    assert body["total"]["input_tokens"] == before["total"]["input_tokens"]
+    monkeypatch.undo()
+    assert scene.body()["total"]["input_tokens"] == before["total"]["input_tokens"] + 1000
+
+
+def test_the_breakdown_is_capped(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(read, "ROWS_MAX", 2)
+    body = scene.body()
+    assert (len(body["sessions"]), len(body["workvms"]), body["truncated"]) == (2, 1, True)
+    assert body["total"]["sessions"] == 5
+
+
+def test_the_fold_takes_every_final_bucket_once(scene: Scene) -> None:
+    hub = scene.hub
+    assert scene.roll(timedelta(hours=8)) == 4
+    with hub.pool.connection() as connection, connection.transaction():
+        through = _rows(hub, "SELECT folded_through FROM hub.metric_rollup_cursor")[0][0]
+        assert fold(connection, through) == 0  # nothing new: no second fold of the same buckets
+    stored = _rows(hub, f"SELECT {', '.join(FIGURE_NAMES)} FROM hub.metric_total WHERE entity_id = %s", scene.main)
+    assert stored[0][:3] == (5, 75, 75)
+    # a work VM whose raw samples are gone keeps its session from its total; one without either is not attributable,
+    # nor is a session the hub does not know
+    later = bucket_start(scene.watch.now() + timedelta(hours=2))
+    for entity_kind, entity in (("workvm", WORKVM), ("workvm", "wvm-ffffffff"), ("session", new_id())):
+        _execute(
+            hub,
+            "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+            " cpu_ratio_max, mem_used_bytes_avg, mem_used_bytes_max, reachable, state)"
+            " VALUES (%s, %s, %s, %s, 2, 1.0, 1.0, 10, 10, true, 'running')",
+            entity_kind,
+            entity,
+            later,
+            scene.watch.own.id,
+        )
+    with hub.pool.connection() as connection, connection.transaction():
+        assert fold(connection, later + timedelta(seconds=300)) == 1
+    assert _rows(
+        hub, "SELECT entity_id, session_id::text, samples FROM hub.metric_total WHERE entity_kind = 'workvm'"
+    ) == [(WORKVM, scene.main, 6)]
+
+
+def test_raw_samples_go_only_after_their_bucket_was_folded(scene: Scene) -> None:
+    """The storage cleanup and the rollup pass prune raw samples only up to what the pass folded and the start of the
+    bucket at the raw retention's edge (`prune_bound`): before the first fold nothing, never a bucket not folded."""
+    hub = scene.hub
+    now = scene.watch.now()
+    edge = bucket_start(now - RAW_RETENTION)
+    _execute(hub, "UPDATE hub.metric_rollup_cursor SET folded_through = NULL")
+    with hub.pool.connection() as connection:
+        assert prune_bound(connection, now) == NEVER  # nothing folded yet
+    _execute(hub, "UPDATE hub.metric_rollup_cursor SET folded_through = %s", edge - timedelta(hours=1))
+    with hub.pool.connection() as connection:
+        assert prune_bound(connection, now) == edge - timedelta(hours=1)
+    _execute(hub, "UPDATE hub.metric_rollup_cursor SET folded_through = %s", now)
+    with hub.pool.connection() as connection:
+        assert prune_bound(connection, now) == edge
+
+
+def _egress_price(hub: Any, usd_pico: int, valid_from: datetime) -> int:
+    """A market price of egress (pico-USD per GiB) from `valid_from` on, written as a migration would (the operator's
+    `prices.add` refuses a past valid-from)."""
+    found = _rows(
+        hub,
+        "INSERT INTO hub.market_price (id, resource, unit, price_pico_usd, provider, product, region, price_page,"
+        " read_on, valid_from, created_at) SELECT max(id) + 1, 'egress', 'gib', %s, 'Example Cloud', 'Egress',"
+        " 'Test region', 'https://cloud.example/pricing', '2026-11-20', %s, %s FROM hub.market_price RETURNING id",
+        usd_pico,
+        valid_from,
+        valid_from,
+    )
+    return int(found[0][0])
+
+
+def _egress(watch: Watch, task: str) -> tuple[dict[str, Any] | None, int, int]:
+    """The egress of the task's equivalent, its total and the task list's figure `equivalent`."""
+    response = watch.admin.browser.get(f"/v1/tasks/{task}/consumption")
+    assert response.status_code == 200, response.text
+    equivalent = response.json()["total"]["equivalent"]
+    egress = next((item for item in equivalent["resources"] if item["resource"] == "egress"), None)
+    figures = read.order_figures(watch.hub.clock())
+    query = f"WITH {read.LIVE} SELECT {figures['equivalent']} FROM {read.ORDER_FROM} WHERE t.id = %s"
+    return egress, int(equivalent["total_micro_usd"]), int(_rows(watch.hub, query, task)[0][0])
+
+
+def test_the_egress_is_priced_at_its_time_live_and_once_folded(watch: Watch) -> None:
+    """ADR-477 section 7: the increase of the egress counter per bucket, at the price of the bucket's start; a restarted
+    counter counts from 0; live before the fold, the same after it, continued across two folds."""
+    hub, gib = watch.hub, 2**30
+    task = add_task(watch)
+    session = add_session(watch, task, created=timedelta(hours=1), ended=None, state="working")
+    start = bucket_start(watch.now() - timedelta(minutes=30))
+    scene = Scene(watch, task, session, session, session, session, session, start)
+    first = _egress_price(hub, 120_000_000_000, start - timedelta(hours=1))  # 0.12 USD per GiB
+    second = _egress_price(hub, 240_000_000_000, start + timedelta(seconds=300))  # from the second bucket on
+    # the session's counter: 0.5 GiB, then 1 GiB (+0.5), then restarted at 0.25 GiB (+0.25); its work VM: 1 GiB
+    for bucket, sent in enumerate((gib // 2, gib, gib // 4)):
+        add_samples(scene, "session", session, start + timedelta(seconds=300 * bucket), [(0.5, 10)], net_tx_bytes=sent)
+    add_samples(scene, "workvm", WORKVM, start, [(1.0, 10)], session_id=session, net_tx_bytes=gib)
+    add_samples(scene, "session", session, start + timedelta(seconds=900), [(0.5, 10)], net_tx_bytes=None)
+    # another task whose bucket lies before every egress price: shown without a price, left out of the total
+    other = add_task(watch)
+    early = add_session(watch, other, created=timedelta(hours=3), ended=None, state="working")
+    insert_sample(hub, "session", early, start - timedelta(hours=2), watch.own.id, net_tx_bytes=gib)
+    scene.roll()
+    # 0.5 GiB x 0.12 + 0.75 GiB x 0.24 + the work VM's 1 GiB x 0.12 = 0.06 + 0.18 + 0.12 USD
+    expected = {"resource": "egress", "unit": "gib", "quantity": 2.25, "amount_micro_usd": 360_000}
+    live = _egress(watch, task)
+    assert live == ({**expected, "unpriced_quantity": 0.0}, 360_000, 360_000)
+    unpriced = ({**expected, "quantity": 1.0, "amount_micro_usd": 0, "unpriced_quantity": 1.0}, 0, 0)
+    assert _egress(watch, other) == unpriced
+    assert _rows(hub, "SELECT count(*) FROM hub.reservation_counter WHERE resource = 'egress'") == [(0,)]
+    # the first bucket is folded; the rest stays live and continues from the folded counter
+    with hub.pool.connection() as connection, connection.transaction():
+        fold(connection, start + timedelta(seconds=300))
+    totals = "SELECT entity_id, net_tx_last FROM hub.metric_total WHERE task_id = %s ORDER BY entity_id"
+    assert _rows(hub, totals, task) == sorted([(session, gib // 2), (WORKVM, gib)])
+    assert (_egress(watch, task), _egress(watch, other)) == (live, unpriced)
+    scene.roll(timedelta(hours=8))
+    assert (_egress(watch, task), _egress(watch, other)) == (live, unpriced)
+    assert _rows(hub, totals, task) == sorted([(session, gib // 4), (WORKVM, gib)])
+    counters = _rows(
+        hub,
+        "SELECT vm_id, vm_kind, price_id, quantity FROM hub.reservation_counter"
+        " WHERE resource = 'egress' AND session_id = %s ORDER BY vm_id, price_id",
+        session,
+    )
+    assert counters == sorted(
+        [
+            (session, "session", first, gib // 2),
+            (session, "session", second, gib // 2 + gib // 4),
+            (WORKVM, "work", first, gib),
+        ]
+    )
+    assert _rows(hub, "SELECT price_id FROM hub.reservation_counter WHERE session_id = %s", early) == [(0,)]
+
+
+def test_combine_keeps_unmeasured_values_unmeasured() -> None:
+    at = datetime(2026, 11, 21, 11, 0)
+    base = dict.fromkeys(FIGURE_NAMES, 0) | {"first_at": at, "last_at": at}
+    none = base | dict.fromkeys(("cpu_core_seconds", "cpu_peak", "mem_byte_seconds", "mem_peak_bytes"), None)
+    some = base | {"cpu_core_seconds": 3.0, "cpu_peak": 1.5, "mem_byte_seconds": 2.0, "mem_peak_bytes": 7}
+    later = some | {"first_at": at + timedelta(minutes=5), "last_at": at + timedelta(minutes=5), "cpu_peak": 0.5}
+    assert read.combine(None, some) == some
+    assert read.combine(none, none) == none
+    assert read.combine(none, some) == some
+    assert read.combine(some, none) == some
+    both = read.combine(later, some)
+    assert (both["cpu_core_seconds"], both["cpu_peak"], both["first_at"], both["last_at"]) == (
+        6.0,
+        1.5,
+        at,
+        at + timedelta(minutes=5),
+    )
+    assert (read.cpu_json(None), read.memory_json(none)) == (None, None)
+
+
+def _list(watch: Watch, order: str, *, contract: bool = True, **query: str) -> Any:
+    return watch.admin.browser.get(
+        f"/v1/workgroups/{watch.mine.default_wg}/tasks",
+        params={"order": order, **query},
+        extensions={} if contract else {"contract": False},
+    )
+
+
+@pytest.mark.parametrize("order", read.ORDERS)
+def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
+    small = add_task(scene.watch)
+    add_session(scene.watch, small, created=timedelta(seconds=30), ended=timedelta(seconds=20), model=None)
+    empty = add_task(scene.watch)
+    first = _list(scene.watch, order, limit="1")
+    assert first.status_code == 200, first.text
+    seen = [row["task_id"] for row in first.json()["tasks"]]
+    page = first.json()
+    while page["next_before"] is not None:
+        page = _list(scene.watch, order, limit="1", before=page["next_before"]).json()
+        seen += [row["task_id"] for row in page["tasks"]]
+    tied = [scene.task, *sorted([small, empty], reverse=True)]
+    expected = [scene.task, small, empty] if order == "runtime" else tied
+    assert seen == expected
+    row = first.json()["tasks"][0]
+    totals = scene.body()["total"]
+    assert row["consumption"] == {
+        "tokens": totals["tokens"],
+        "value": totals["value_micro_usd"],
+        "core_time": round(totals["cpu"]["core_seconds"] * 1000),
+        "memory_peak": totals["memory"]["peak_bytes"],
+        "runtime": totals["runtime_ms"],
+        "equivalent": totals["equivalent"]["total_micro_usd"],
+    }
+    # a task never measured has no CPU and no memory (null, never 0) and comes after every measured one (above)
+    unmeasured = next(row for row in _list(scene.watch, order).json()["tasks"] if row["task_id"] == empty)
+    assert (unmeasured["consumption"]["core_time"], unmeasured["consumption"]["memory_peak"]) == (None, None)
+    assert unmeasured["consumption"]["tokens"] == 0
+    # without reserved VMs the equivalent is the tokens' comparison value, and the sessions add up to it
+    assert totals["equivalent"]["total_micro_usd"] == totals["value_micro_usd"]
+    assert totals["equivalent"]["total_micro_usd"] == sum(
+        session["equivalent"]["total_micro_usd"] for session in scene.body()["sessions"]
+    )
+
+
+def test_the_figure_order_refuses_a_foreign_cursor(scene: Scene) -> None:
+    # -1 names a figure never measured; below it nothing exists
+    for before in ("abc", read_cursor({"id": scene.task, "value": -2}), read_cursor({"id": scene.task, "value": 1.5})):
+        response = _list(scene.watch, "tokens", contract=False, before=before)
+        assert (response.status_code, response.json()["detail"]["pointers"]) == (400, ["/before"]), before
+    assert _list(scene.watch, "dearest", contract=False).status_code == 400
+
+
+def read_cursor(data: dict[str, Any]) -> str:
+    return b64u_encode(json.dumps(data, separators=(",", ":"), sort_keys=True).encode())

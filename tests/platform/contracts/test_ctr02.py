@@ -116,7 +116,10 @@ SPEC_GUEST_NESTED = {
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
     ("guest/objects.json", "/$defs/vm_metrics"): "cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes"
-    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1",
+    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1"
+    # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
+    " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
+    " oom_kills",
     # The optional counters after `state` were added by RUN-15 (contracts/changes/RUN-15.md), `sandbox_denials` by
     # KOR-60 (contracts/changes/KOR-60.md).
     ("guest/objects.json", "/$defs/session_metrics"): "session_id cpu_usage_usec mem_current_bytes mem_max_bytes"
@@ -712,7 +715,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo branch parent_sha tree_sha",
         86400,
     ),
-    "github.push": ("repo branch commit_sha github_identity", "branch sha url fork", "repo branch commit_sha", 86400),
+    "github.push": (
+        "repo branch commit_sha github_identity",
+        "branch sha url fork commits",
+        "repo branch commit_sha",
+        86400,
+    ),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
         "number url id draft existing fork",
@@ -841,12 +849,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # contracts/changes/FIX-02.md: the task's own fork branch replayed onto its upstream, moved with a lease
     "github.rebase": (
         "repo branch onto upstream expected_sha github_identity",
-        "branch onto upstream old_sha new_sha base_sha commits up_to_date url",
+        "branch onto upstream old_sha new_sha base_sha commits up_to_date url written",
         "",
         None,
     ),
     # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
     "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
+    # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
+    "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

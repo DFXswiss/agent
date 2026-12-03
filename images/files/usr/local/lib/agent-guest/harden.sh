@@ -3,12 +3,16 @@
 # cloud-init. Lima re-runs cloud-init on every clone, which writes the default user's sudo rule and the Lima
 # parameters; this script replaces the first with the image's own rule and consumes the second before the guest
 # services start.
-#  1. The Lima default user is the only member of `agent-ctl` and has root through sudo in every golden, production
-#     included (sudoers.in; ADR-465 section 6: the operator's root in every guest VM). The rule is the image's, not
-#     cloud-init's or a group's, and is written again at every boot, so a sudoers state lost in between is restored
-#     before the guest services start. A TEST_MODE golden (install.json "test_mode": true) still writes its own grant
-#     for the test hooks of the E2E suite (ADR-036), unchanged; it adds nothing to the rule above. Session users get no
-#     sudo rule either way.
+#  1. The Lima default user is the only member of `agent-ctl`. Its sudo rule is the image's, not cloud-init's or a
+#     group's, chosen at every boot from the parameter AGENT_GUEST_OPERATOR_ROOT the runner hands over (golden.yaml
+#     stages it; ADR-465 addendum): exactly `on` writes sudoers-operator-root.in (root: the operator's root, on by
+#     default only on platform devices); anything else - `off`, an unknown value, no parameter at all (a runner that
+#     does not know the setting) - writes sudoers.in (only restarting the guest services plus the two exact reads
+#     Lima's host agent runs at every start, HOT-34). Fail closed: a full grant of an earlier boot is removed before
+#     anything can fail on a boot that is not `on`. The rule is written again at every boot, so a sudoers state lost
+#     in between is restored before the guest services start.
+#     A TEST_MODE golden (install.json "test_mode": true) still writes its own grant for the test hooks of the E2E
+#     suite (ADR-036), unchanged and independent of the parameter. Session users get no sudo rule either way.
 #  2. The control token handed over by the Lima provisioning step (golden.yaml) is written to
 #     /etc/agent-guest/control-token (root 0600); the staged copy is removed.
 set -euo pipefail
@@ -16,22 +20,36 @@ umask 077
 
 CIDATA=/mnt/lima-cidata
 STAGED=/run/agent-guest-param/control-token
+STAGED_OPERATOR_ROOT=/run/agent-guest-param/operator-root
 TOKEN_FILE=/etc/agent-guest/control-token
 SUDOERS_TEMPLATE=/usr/local/lib/agent-guest/sudoers.in
+OPERATOR_ROOT_TEMPLATE=/usr/local/lib/agent-guest/sudoers-operator-root.in
 SUDOERS_FILE=/etc/sudoers.d/90-agent-guest
 TEST_SUDOERS_FILE=/etc/sudoers.d/91-agent-guest-test
 INSTALL_RECORD=/var/lib/agent-golden/install.json
 # Exit 0 only for an install record that says "test_mode": true (a missing or unreadable record fails).
 TEST_MODE_CHECK='import json, sys; sys.exit(json.load(open(sys.argv[1])).get("test_mode") is not True)'
+# Exit 0 only for a staged parameter that is exactly "on" (a missing, unreadable or other value fails).
+OPERATOR_ROOT_CHECK='import sys; sys.exit(open(sys.argv[1], "rb").read() != b"on")'
 
 log() { echo "agent-guest-harden: $*"; }
 
+operator_root=off
+if python3 -I -c "$OPERATOR_ROOT_CHECK" "$STAGED_OPERATOR_ROOT" 2>/dev/null; then
+  operator_root=on
+fi
+
 # cloud-init's grant goes first; the image's rule (step 1) takes its place. A boot that fails before step 1 keeps the
-# image's rule of the previous boot (/etc/sudoers.d/90-agent-guest stays on the disk).
+# image's rule of the previous boot (/etc/sudoers.d/90-agent-guest stays on the disk) - unless that was the operator's
+# root and this boot is not `on`: then it goes as well, so a failure never leaves a grant the device switched off.
 CLOUD_INIT_SUDOERS=/etc/sudoers.d/90-cloud-init-users
 if [ -e "$CLOUD_INIT_SUDOERS" ]; then
   rm -f "$CLOUD_INIT_SUDOERS"
   log "removed $CLOUD_INIT_SUDOERS"
+fi
+if [ "$operator_root" != on ] && [ -e "$SUDOERS_FILE" ] && grep -Eq 'NOPASSWD:[[:space:]]*ALL[[:space:]]*$' "$SUDOERS_FILE"; then
+  rm -f "$SUDOERS_FILE"
+  log "removed the operator's root of an earlier boot"
 fi
 # The TEST_MODE grant of the previous boot goes as well; it is written again below only for a TEST_MODE golden.
 rm -f "$TEST_SUDOERS_FILE"
@@ -50,14 +68,20 @@ for group in sudo admin wheel; do
   fi
 done
 for file in /etc/sudoers.d/*; do
-  [ -f "$file" ] && [ "$file" != "$SUDOERS_FILE" ] || continue
+  if [ ! -f "$file" ] || [ "$file" = "$SUDOERS_FILE" ]; then
+    continue
+  fi
   if grep -Eq "^[[:space:]]*${lima_user}[[:space:]]" "$file"; then
     rm -f "$file"
     log "removed $file"
   fi
 done
+template=$SUDOERS_TEMPLATE
+if [ "$operator_root" = on ]; then
+  template=$OPERATOR_ROOT_TEMPLATE
+fi
 rendered=$(mktemp /etc/sudoers.d/.agent-guest.XXXXXX)
-sed "s/@LIMA_USER@/$lima_user/g" "$SUDOERS_TEMPLATE" >"$rendered"
+sed "s/@LIMA_USER@/$lima_user/g" "$template" >"$rendered"
 chmod 0440 "$rendered"
 if ! visudo -cqf "$rendered"; then
   rm -f "$rendered"
@@ -65,6 +89,7 @@ if ! visudo -cqf "$rendered"; then
   exit 1
 fi
 mv -f "$rendered" "$SUDOERS_FILE"
+log "operator root: $operator_root"
 if python3 -I -c "$TEST_MODE_CHECK" "$INSTALL_RECORD" 2>/dev/null; then
   rendered=$(mktemp /etc/sudoers.d/.agent-guest-test.XXXXXX)
   printf '%s ALL=(root) NOPASSWD: ALL\n' "$lima_user" >"$rendered"

@@ -29,7 +29,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.monitoring.read import SAMPLE_COLUMNS, sample_json
+from agent_hub.monitoring.read import LATEST_COLUMNS, sample_json
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -66,7 +66,7 @@ def frames_of(items: Iterable[Item], limit: int = FRAME_BYTES) -> list[dict[str,
 def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str, Item]]:
     """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS`."""
     rows = connection.execute(
-        f"SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, {', '.join(SAMPLE_COLUMNS)}"
+        f"SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)}"
         " FROM hub.metric_sample WHERE ts > %s ORDER BY entity_kind, entity_id, ts DESC",
         (now - timedelta(seconds=FRESH_SECONDS),),
     ).fetchall()

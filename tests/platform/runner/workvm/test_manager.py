@@ -87,6 +87,56 @@ def test_request_clones_starts_and_returns_the_vm(world: World) -> None:
     assert any(line.startswith("runner.workvm created") for line in world.logs)
 
 
+def test_the_state_events_name_when_the_request_came(world: World) -> None:
+    """ADR-477 section 6: every state of a VM a request obtained names the request's time (`requested_at`, before
+    any wait in the capacity queue), until the VM is gone."""
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], bool]:
+        result = await request(vms)
+        await vms.release(session(), {})
+        return result, result["workvm_id"] in vms.requested
+
+    result, kept = world.run(body)
+    states = [body for _, kind, body in world.events if kind == "workvm.state"]
+    assert [state["state"] for state in states] == ["created", "deleted"]
+    assert {state["requested_at"] for state in states} == {manager_module._iso(START)}
+    assert all(state["workvm_id"] == result["workvm_id"] for state in states)
+    assert kept is False  # forgotten once the VM is gone
+
+
+def test_the_time_of_a_request_is_kept_only_for_a_vm_that_exists(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-477 section 6: a start that fails before its row exists, a VM that never was `created` and a VM of its own
+    session's run (which writes no `workvm.state`) leave no time of their request behind."""
+    seen: list[WorkVms] = []
+
+    async def taken(db: Any, vm: Any) -> Any:
+        raise RunnerError("workvm_exists")
+
+    async def asked(vms: WorkVms) -> dict[str, Any]:
+        seen.append(vms)
+        return await request(vms)
+
+    original = records.insert
+    monkeypatch.setattr(records, "insert", taken)
+    with pytest.raises(OperationFailed):
+        world.run(asked)
+    assert seen[-1].requested == {}
+    monkeypatch.setattr(records, "insert", original)
+    world.fail.add("start")
+    with pytest.raises(OperationFailed):
+        world.run(asked)
+    assert seen[-1].requested == {}
+    world.fail.clear()
+
+    async def run_vm(vms: WorkVms) -> bool:
+        run = await vms.obtain(session(), scope="run", size="standard")
+        held = run.id in vms.requested
+        await vms.delete(run, reason="released")
+        return held and vms.requested == {}
+
+    assert world.run(run_vm) is True
+
+
 def test_session_scope_gets_its_own_vm_and_its_commands_use_it(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, Any, Any]:
         task_vm = await request(vms)
@@ -1427,7 +1477,10 @@ def test_an_unhealthy_entry_is_removed_and_the_request_goes_cold(world: World) -
         await vms.pool_pass()
         world.helper_fail["list"] = ShellResult(255, b"", False)
         world.on_sleep = heal
-        return await request(vms)
+        result = await request(vms)
+        # only the cold VM keeps the time of its request (ADR-477 section 6), not the removed entry
+        assert set(vms.requested) == {result["workvm_id"]}
+        return result
 
     result = world.run(body)
     assert result["created"] is True
@@ -1721,15 +1774,21 @@ def test_a_file_system_error_of_one_instance_stops_neither_the_reconciliation_no
             return lima
 
         vms.deps.lima_for = lima_for
-        await WorkVms(vms.deps).reconcile()
+        restarted = WorkVms(vms.deps)
+        await restarted.reconcile()
+        counted.append(restarted.step_failures)
         world.instances["wp-t-wvm-c"] = "Stopped"
         world.slot_of["wp-t-wvm-c"] = 1
-        return await vms.sweep()
+        deleted = await vms.sweep()
+        counted.append(vms.step_failures)
+        return deleted
 
+    counted: list[int] = []
     assert world.run(body) == 1
     assert world.instances == {"wp-t-wvm-a": "Stopped"}
     failed = [line for line in world.logs if "step_failed" in line]
     assert len(failed) == 2
+    assert counted == [1, 1]  # each failed orphan deletion counts (alert agent-runner-workvm-steps-failing)
     for line in failed:
         assert line.startswith("runner.workvm step_failed step=")
         assert "error=PermissionError errno=EACCES at=" in line
@@ -1849,12 +1908,18 @@ def test_too_many_open_files_raises_the_alarm_once_and_names_the_errno(world: Wo
         for _ in range(3):
             assert not await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert not await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        counted.append(vms.step_failures)  # every failed step counts (alert agent-runner-workvm-steps-failing)
         vms.deps.lima_for, vms.deps.shell_for = plain_lima, plain_shell
         for _ in range(vms.alarm.CLEAN_PASSES):  # the alarm ends after clean passes in a row
             assert await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        counted.append(vms.step_failures)
 
+    counted: list[int] = []
     world.run(body)
+    steps = sum("step_failed" in line for line in world.logs)
+    assert counted == [steps, steps]
+    assert steps >= 3
     alerts = [line for line in world.logs if line.startswith("runner.alert pass_")]
     assert [line.split(" at=")[0] for line in alerts] == [
         "runner.alert pass_failing area=workvm pass=slot_pass error=OSError errno=EMFILE",

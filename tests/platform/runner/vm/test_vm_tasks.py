@@ -191,7 +191,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     config = SimpleNamespace(
         vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
         pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
-        cpu_load_max_percent=80,
+        cpu_load_max_percent=80, guest_operator_root=True,
     )  # fmt: skip
     ctx = context(fake_clock)
     ctx.config = config
@@ -204,6 +204,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.lima.prefix == PREFIX
     assert manager.env.tokens.directory == tmp_path / "home" / "vm"
     assert manager.env.settings.pool_size == POOL_SIZE == 1
+    assert manager.env.settings.operator_root is True  # the device's GUEST_OPERATOR_ROOT (ADR-465 addendum)
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
     assert manager.env.admission.cpu_load_max == 0.8
     assert manager.env.cpus() == os.cpu_count()
@@ -356,7 +357,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             ctx.config = SimpleNamespace(
                 vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, pool_size=POOL_SIZE,
                 memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
-                vm_load_max_percent=85, cpu_load_max_percent=85,
+                vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False,
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)

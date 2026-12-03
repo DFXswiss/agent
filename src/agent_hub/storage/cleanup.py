@@ -115,8 +115,11 @@ def _receipts(run: Run) -> Pruned:
 
 
 def _samples(run: Run) -> Pruned:
-    cutoff = run.now - rollup.RAW_RETENTION
-    return _rows(run, lambda connection, batch: rollup.prune_samples(connection, cutoff, batch))
+    # never the raw samples of a bucket the rollup pass has not folded yet: they name a work VM's session (ADR-477)
+    return _rows(
+        run,
+        lambda connection, batch: rollup.prune_samples(connection, rollup.prune_bound(connection, run.now), batch),
+    )
 
 
 def _browser(run: Run) -> Pruned:

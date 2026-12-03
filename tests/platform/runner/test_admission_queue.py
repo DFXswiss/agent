@@ -97,7 +97,8 @@ def test_the_cpu_refusal_is_named() -> None:
     async def body() -> str | None:
         async with gate.waits(CI, VM) as ticket:
             await gate.judge(Demand(CI, VM), Device(free_mib=10 * VM), ticket)
-            return gate.report(WALL)["entries"][0]["reason"]
+            reason: str | None = gate.report(WALL)["entries"][0]["reason"]
+            return reason
 
     assert asyncio.run(body()) == "cpu"
 

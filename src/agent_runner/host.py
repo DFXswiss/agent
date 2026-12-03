@@ -101,6 +101,8 @@ class Host:
     geteuid: Callable[[], int] = os.geteuid
     account: Callable[[str], Account | None] = lookup_account
     chown: Callable[[Path, int, int], None] = chown
+    hard_exit: Callable[[int], None] = os._exit
+    """How the daemon's exit watchdog ends the process (`lifecycle.ExitWatchdog`)."""
 
     @property
     def under_pytest(self) -> bool:

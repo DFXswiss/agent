@@ -7,7 +7,10 @@ The control process (root) reads everything itself; nothing here runs inside a s
   part of user) in microseconds, ``MemTotal - MemAvailable`` of ``/proc/meminfo``, the root filesystem from
   ``statvfs("/")``, the byte counters of every interface except ``lo`` from ``/proc/net/dev``, ``/proc/uptime`` and the
   1-minute load of ``/proc/loadavg``. A missing or malformed source fails the call (``503 unavailable``): the runner
-  then reports the VM's probe as failed instead of a made-up value.
+  then reports the VM's probe as failed instead of a made-up value. Memory pressure inside the VM (08-monitoring.md
+  section 1.1), each field only when its source has it: ``mem_free_bytes`` and ``swap_total_bytes`` of
+  ``/proc/meminfo``, ``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (PSI) and ``oom_kills``
+  (``oom_kill`` of ``/proc/vmstat``).
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -163,6 +166,55 @@ def parse_meminfo(text: str) -> tuple[int, int]:
     return _count(max(total - values["MemAvailable"], 0)), _count(total)
 
 
+_DIGITS_MAX = 20
+"""More digits than any counter of the kernel has: a longer number is no reading (and `int()` refuses 4300 digits)."""
+
+
+def _digits(value: str) -> bool:
+    """ASCII digits of a sane length only: `str.isdigit()` alone admits digits such as `²` that `int()` refuses."""
+    return value.isascii() and value.isdigit() and len(value) <= _DIGITS_MAX
+
+
+def parse_memory_extra(text: str) -> dict[str, int]:
+    """``mem_free_bytes`` (``MemFree``) and ``swap_total_bytes`` (``SwapTotal``) of ``/proc/meminfo``, those present."""
+    names = {"MemFree": "mem_free_bytes", "SwapTotal": "swap_total_bytes"}
+    found: dict[str, int] = {}
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if name in names and len(parts) == 2 and _digits(parts[0]) and parts[1] == "kB":
+            found[names[name]] = _count(int(parts[0]) * 1024)
+    return found
+
+
+_PSI_RE = re.compile(
+    r"^(some|full) avg10=(\d{1,20}(?:\.\d{1,20})?) avg60=(\d{1,20}(?:\.\d{1,20})?) avg300=\d+(?:\.\d+)? total=\d+$",
+    re.ASCII,
+)
+
+
+def parse_pressure(text: str | None) -> dict[str, float]:
+    """``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (percent of wall time); empty without PSI."""
+    found: dict[str, float] = {}
+    for line in (text or "").splitlines():
+        match = _PSI_RE.match(line.strip())
+        if match is not None:
+            kind = match.group(1)
+            found[f"mem_psi_{kind}_avg10"] = min(float(match.group(2)), 100.0)
+            found[f"mem_psi_{kind}_avg60"] = min(float(match.group(3)), 100.0)
+    return found
+
+
+def parse_vmstat_oom(text: str | None) -> dict[str, int]:
+    """``oom_kills``: ``oom_kill`` of ``/proc/vmstat`` (processes ended for lack of memory since boot); empty when the
+    kernel does not count it."""
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "oom_kill" and _digits(parts[1]):
+            return {"oom_kills": _count(int(parts[1]))}
+    return {}
+
+
 def parse_net_dev(text: str) -> tuple[int, int]:
     """Received and transmitted bytes of every interface except ``lo``."""
     received = transmitted = 0
@@ -214,13 +266,17 @@ class Sources:
 
 def vm_values(sources: Sources) -> dict[str, Any]:
     proc = sources.proc_root
-    used, total = parse_meminfo(_required(f"{proc}/meminfo"))
+    meminfo = _required(f"{proc}/meminfo")
+    used, total = parse_meminfo(meminfo)
     received, transmitted = parse_net_dev(_required(f"{proc}/net/dev"))
     try:
         fs = sources.statvfs(sources.root_fs)
     except OSError:
         raise MetricsUnavailable("statvfs") from None
     return {
+        **parse_memory_extra(meminfo),
+        **parse_pressure(read_text(f"{proc}/pressure/memory")),
+        **parse_vmstat_oom(read_text(f"{proc}/vmstat")),
         "cpu_usage_usec": parse_proc_stat(_required(f"{proc}/stat"), sources.clock_ticks),
         "mem_used_bytes": used,
         "mem_total_bytes": total,

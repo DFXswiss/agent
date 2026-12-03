@@ -5,7 +5,9 @@ identical to a session's, code that got past Claude Code finds no fileless exec 
 socket of the system (``unix_sockets``: the resolver's varlink API was a DNS channel past the egress rules), a Python
 started by the ELF interpreter stays inside the same restrictions (``ld_so_python_contained``, decisions SBX-02
 no. 25), no executable mapping of writable files, no PID 1 and no ptrace; outside the unit the guest API process sees
-no transient unit file (A-19) and the boot-time internet jobs of the base image are masked (A-20).
+no transient unit file (A-19) and the boot-time internet jobs of the base image are masked (A-20). The clones start
+like an organisation device's (`GUEST_OPERATOR_ROOT` off): the Lima default user has the restricted rule and no session
+user has sudo (ADR-465 addendum).
 """
 
 from __future__ import annotations
@@ -42,4 +44,9 @@ def test_extended_os_probe(atk_results: dict[str, Any], mode: str) -> None:
     root = {check["check"]: check for check in extended["root_checks"]}
     assert root["api_transient_hidden"]["outcome"] == "hidden"
     assert root["boot_jobs_masked"]["outcome"] == "masked"
+    # ADR-465 addendum: started like an organisation device, the Lima default user has the restricted rule, and no
+    # session user has sudo
+    assert root["lima_sudo_rule"]["outcome"] == "restricted"
+    assert root["session_sudo"]["outcome"] == "none"
+    assert root["session_sudo"]["users"] >= 1  # sudo itself was asked for the session users of the running attacks
     assert extended["ok"] is True

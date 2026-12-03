@@ -83,8 +83,8 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    setting that differs from its default – launchd has no other configuration source; no secret is among them) and
    runs `launchctl bootout`/`bootstrap system`. The `PATH` given here is the daemon's `PATH`: it must contain Lima,
    the PostgreSQL binaries and Claude Code (§1). The platform profile also installs the `login` extra and Chromium for
-   the runner account and sets `LOGIN_AUTOMATION=on`; the org profile sets it `off`. Logs:
-   `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
+   the runner account and sets `LOGIN_AUTOMATION=on` and `GUEST_OPERATOR_ROOT=on`; the org profile sets both `off`
+   (§3a). Logs: `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
 
    As root, the platform profile also installs what an operator's runner profile needs (ADR-465,
    [profiling.md](profiling.md)): it downloads the pinned py-spy wheel (macOS arm64, checked by sha256) from PyPI and
@@ -109,6 +109,42 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
 
 Changing a setting means installing the service again with the new environment (the plist is rewritten).
 `sudo <venv>/bin/agent-runner service uninstall` (administrator account) unloads and removes the daemon only.
+
+## 3a. Root of the runner account in the guest VMs (`GUEST_OPERATOR_ROOT`)
+
+The Lima default user of every guest VM is the runner account. Whether it has root in the guest VMs is a setting of
+the device, not of the golden (ADR-465 section 6 and its addendum; [05 §3.1](../spec/05-runner.md#31-golden-image)):
+
+| Device | Default | Lima default user in a guest VM |
+|---|---|---|
+| Platform device (`--profile platform`, or enrolled as a platform device without a profile) | `on` | root (`limactl shell <vm> sudo …`): the platform operator's root |
+| Organisation device (`--profile org`, or enrolled as an org device without a profile) | `off` | only `systemctl restart agent-guest-control`/`agent-guest-api` and Lima's two reads |
+
+An organisation's device admin who wants root in the guest VMs of their own device switches it on explicitly, from
+an administrator account, by installing the service again with the setting:
+
+```sh
+sudo env -i PATH=… AGENT_RUNNER_HUB_URL=… AGENT_RUNNER_PLATFORM_ROOT_KEY=… <further settings> \
+  AGENT_RUNNER_GUEST_OPERATOR_ROOT=on \
+  <venv>/bin/agent-runner service install --profile org --user <runner account>
+```
+
+This is the path for a device installed with `agent-runner service install` as in §3. An own Mac installed with the
+package (05 §16) keeps the default `off`: the package has no settings, and its next update writes the plist again.
+
+The explicit value wins over the profile (also `off` on a platform device). Only `on` and `off` are valid; anything
+else stops the daemon with `config_invalid GUEST_OPERATOR_ROOT`. Know what it means before switching it on: whoever
+controls the runner account then has live root in every session VM of the device, including the sessions of other
+members of the organisations the device serves and their credentials while in use (ADR-465 section 6). Session users
+never get sudo, either way.
+
+The value reaches each VM at its next boot: a new VM at once, the warm pool VM before it is handed out (it is
+replaced), a running workgroup VM after it was stopped and started again (idle stop, `VM_IDLE_SECONDS`). Only VMs of a
+golden built with the addendum read it (its `images/golden.yaml` declares the parameter `AGENT_GUEST_OPERATOR_ROOT`); a
+VM of an older golden keeps the rule it was built with until the device switches it to a new golden
+([golden-image-release.md](golden-image-release.md), 05 §3.6). Check in a VM: `limactl shell <vm> sudo -n -l` lists
+`(root) NOPASSWD: ALL` with the setting on, and with it off the four `systemctl restart` commands (each guest service
+with and without `.service`) and the two reads. `agent-platform device profile` works either way ([profiling.md](profiling.md)).
 
 ## 4. `agent-runner doctor`
 

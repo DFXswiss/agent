@@ -1,13 +1,17 @@
 """VM values: host side of every running Lima instance and the guest's `GET /v1/metrics` (08-monitoring.md section 1,
 VM column; Spike A `vm-metrics.sh`).
 
-Host side, three commands for all instances together (so the cost does not grow with the number of VMs):
+Host side, four commands for all instances together (so the cost does not grow with the number of VMs):
 
 - `lsof -F pn <dir>/disk ...`: the processes holding each instance's disk file; the VZ process is the holder that is
   not the hostagent (`<dir>/ha.pid`). `lsof` exits 1 when one of the files has no holder; its output still counts.
 - `ps -o pid=,%cpu=,rss=,etime= -p <VZ and hostagent PIDs>`: `cpu_ratio` = VZ `%cpu` / 100 (1.0 = one core),
-  `memory_bytes` = VZ RSS + hostagent RSS (what the VM costs the device; the VZ footprint is a high-water mark),
   `uptime_seconds` = VZ elapsed time. `ps` exits 1 when one PID is gone; the others still count.
+- `top -l 1 -stats pid,mem -pid <VZ PID> -pid <hostagent PID> ...`: `memory_bytes` = physical footprint of the VZ
+  process + that of the hostagent (`phys_footprint`, what the VM really costs the device). Not the resident set size:
+  the RSS of a VZ process keeps every guest page it touched once and showed a VM of 8 GiB at 15.3 GiB while its
+  footprint was 8.2 GiB (`agent_runner.metrics.parsers`). Without a footprint of the VZ process the value is None (never
+  the RSS); a missing hostagent footprint counts 0.
 - `nettop -P -L 1 -x -J bytes_in,bytes_out`: bytes of the hostagent process (usernet runs inside it) as the VM's
   network counters.
 
@@ -29,7 +33,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.metrics import parsers
 from agent_runner.metrics.parsers import GuestMetrics, ProbeError
-from agent_runner.metrics.probes import LSOF, NETTOP, PS, Tools, probe
+from agent_runner.metrics.probes import LSOF, NETTOP, PS, TOP, Tools, probe
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Instance
 from agent_runner.vm.records import VmRow
@@ -51,6 +55,14 @@ class HostVm:
     disk_used_bytes: int | None
     net_rx_bytes: int | None
     net_tx_bytes: int | None
+
+
+def top_argv(pids: Sequence[int]) -> tuple[str, ...]:
+    """`top` in logging mode, one sample, PID and footprint of each of `pids` (each once, ascending)."""
+    selected: list[str] = []
+    for pid in sorted(set(pids)):
+        selected += ["-pid", str(pid)]
+    return (TOP, "-l", "1", "-stats", "pid,mem", *selected)
 
 
 def _pid(text: str | None) -> int | None:
@@ -86,18 +98,20 @@ async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, 
         if wanted
         else None
     ) or {}
+    footprints = (await probe(tools, top_argv(wanted), parsers.parse_top_mem) if wanted else None) or {}
     traffic = (await probe(tools, NETTOP_ARGV, parsers.parse_nettop) if any(agents.values()) else None) or {}
     found: dict[str, HostVm] = {}
     for instance in running:
         agent, process = agents[instance.name], vz[instance.name]
         own = stats.get(process) if process is not None else None
-        helper = stats.get(agent) if agent is not None else None
+        footprint = footprints.get(process) if process is not None else None
+        helper = footprints.get(agent, 0) if agent is not None else 0
         net = traffic.get(agent) if agent is not None else None
         found[instance.name] = HostVm(
             vz_pid=process,
             hostagent_pid=agent,
             cpu_ratio=None if own is None else round(own.cpu_percent / 100.0, 4),
-            memory_bytes=None if own is None else own.rss_bytes + (helper.rss_bytes if helper is not None else 0),
+            memory_bytes=None if footprint is None else footprint + helper,
             uptime_seconds=None if own is None else own.etime_seconds,
             disk_used_bytes=await tools.blocking(_allocated, tools, _disk(instance)),
             net_rx_bytes=None if net is None else net[0],

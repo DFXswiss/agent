@@ -1,0 +1,14 @@
+{
+  "branch": "feature/x",
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "url": "https://github.example/example-org/example-repo/tree/feature/x",
+  "commits": [
+    {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "verification": {
+        "verified": true,
+        "reason": "Valid signature"
+      }
+    }
+  ]
+}

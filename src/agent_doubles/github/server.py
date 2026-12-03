@@ -1584,7 +1584,9 @@ class _Handler(DoubleHandler):
         head, base = repo.head_of(pull) or "", repo.branch(pull.base) or ""
         shas = repo.history(head, repo.ancestors(base)) if head and base else []
         page, headers = self._paginate(call, shas)
-        return 200, [render.git_commit(self.double.urls, repo, sha) for sha in page], headers
+        # GitHub lists REST commits here (`commit.verification` nested), as compare does (FIX-03)
+        world = self.double.world
+        return 200, [render.commit_summary(self.double.urls, world, repo, sha) for sha in page], headers
 
     def _r_list_reviews(self, call: Call) -> Result:
         repo, pull = call.the_repo, self._pull(call)

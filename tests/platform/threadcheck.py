@@ -9,7 +9,9 @@ one is still alive, the teardown of the test that started it fails, naming the t
 
 Exempt are the workers of the process-wide executors: a `ThreadPoolExecutor` held by a module attribute (for example
 the signal workers of the hub, `thread_name_prefix="scheduler"`). It starts its single worker on first use and keeps
-it for the life of the process by design, whichever test used it first.
+it for the life of the process by design, whichever test used it first. The same holds for the runner's pool for file
+work (`agent_runner.bulkio.GrowingPool`, module attribute `bulkio._pool`): its idle threads end after
+`bulkio.IDLE_S`, which is longer than the grace time.
 
 Not the test's either are the threads of fixtures wider than a function (module, package, session): the threads
 started while such a fixture sets up belong to it (`pytest_fixture_setup`), whichever test set it up first. A shared
@@ -33,6 +35,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from agent_runner.bulkio import GrowingPool
+
 GRACE_S = 10.0
 BEFORE = pytest.StashKey[frozenset[threading.Thread]]()
 # Threads owned by fixtures wider than a function, or handed over to them (`share`).
@@ -45,12 +49,15 @@ def share(thread: threading.Thread) -> None:
 
 
 def process_wide_workers(modules: Iterable[object] | None = None) -> set[threading.Thread]:
-    """The worker threads of the `ThreadPoolExecutor`s that module attributes hold."""
+    """The worker threads of the `ThreadPoolExecutor`s and `bulkio.GrowingPool`s that module attributes hold (the
+    runner's pool for file work keeps an idle thread for `bulkio.IDLE_S`, longer than `GRACE_S`)."""
     workers: set[threading.Thread] = set()
     for module in list(sys.modules.values()) if modules is None else modules:
         for value in list(getattr(module, "__dict__", {}).values()):
             if isinstance(value, ThreadPoolExecutor):
                 workers.update(value._threads)
+            elif isinstance(value, GrowingPool):
+                workers.update(list(value.threads))
     return workers
 
 
