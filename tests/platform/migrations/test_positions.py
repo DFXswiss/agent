@@ -4,7 +4,8 @@ Two databases with the same migrations can hold the columns of a table in anothe
 applied in another order), so the SQL of `src/agent_hub` and `src/agent_runner` - the string literals of the Python
 sources, f-strings with `{}` for their values, and the migration files - has no `INSERT INTO <table>` or `COPY
 <table>` without a column list (`DEFAULT VALUES` names no column), no `TABLE <name>`, no `RETURNING *` and no star in
-a list of columns (`SELECT *`, `SELECT f(a), <alias>.*`; the list is split at its commas outside parentheses) whose
+a list of columns (`SELECT *`, `SELECT f(a), <alias>.*`; the list is split at its commas outside parentheses and
+quoted text) whose
 columns a caller would read by position. A `SELECT *` in parentheses is a subquery whose outer query names its columns
 - unless the parentheses follow the column list of an `INSERT`, which takes its values by position - and `SELECT *
 FROM unnest(` yields the arrays the statement passes, in their order; any other one is listed in `ALLOWED` with its
@@ -39,13 +40,13 @@ several strings) or the shape of a statement in any case anywhere in it (`select
 <name> set`, `delete from`, `returning`, `copy ... from stdin`, `table <name>`); prose is no SQL."""
 INSERT_RE = re.compile(
     rf"\bINSERT\s+INTO\s+{NAME}(?:\s+AS\s+\w+(?!\w))?\s*"
-    rf"(?=(?:VALUES|SELECT|WITH|OVERRIDING)\b|TABLE\s+{NAME}\s*(?:$|[;)])|\(\s*(?:SELECT|WITH|VALUES|TABLE)\b|$)",
+    rf"(?=(?:VALUES|SELECT|WITH|OVERRIDING)\b|TABLE\s+{NAME}\s*(?:$|[;)])|\(\s*(?:SELECT|WITH|VALUES|TABLE)\b|$|\{{\}}|--)",
     re.IGNORECASE,
 )
 """An `INSERT INTO <table> [AS <alias>]` whose values follow the table directly (`VALUES`, a query, also in
-parentheses, `OVERRIDING`, the statement `TABLE <name>`) or come in another string (the string ends after the table)
-instead of a column list; `DEFAULT VALUES` names no column, and prose ("insert into the list", "insert into the table
-are signed") has no values after the name."""
+parentheses, `OVERRIDING`, the statement `TABLE <name>`), may follow it (a `{}` value of an f-string, a `--` comment)
+or come in another string (the string ends after the table) instead of a column list; `DEFAULT VALUES` names no column,
+and prose ("insert into the list", "insert into the table are signed") has no values after the name."""
 LIST_RE = re.compile(r"\b(?:SELECT(?:\s+DISTINCT(?:\s+ON\s*\([^)]*\))?)?|RETURNING)\s+", re.IGNORECASE)
 """Where a list of columns starts."""
 STAR_RE = re.compile(r"(?:(?:\w+|\"[^\"]+\")\.)?\*")
@@ -196,6 +197,8 @@ def test_every_allowed_select_star_is_still_there_and_examined() -> None:
         ("rows we insert into the table are signed", False),
         ("INSERT INTO hub.t", True),  # its values come in another string
         ("INSERT INTO hub.t AS o ", True),
+        ("INSERT INTO {} {}", True),  # the second value may be the values
+        ("INSERT INTO hub.t\n  -- the rows\n  VALUES (1)", True),
         ("INSERT INTO hub.t OVERRIDING SYSTEM VALUE VALUES (1)", True),
         ("INSERT INTO hub.t TABLE hub.s", True),
         ("Table rules: the rows a report selects from the table", False),
