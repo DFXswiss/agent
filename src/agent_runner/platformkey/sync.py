@@ -11,13 +11,16 @@ verified with its configured root key, never from the hub:
    source `platform`).
 2. The users' credential keys sealed for an epoch the device holds (the same answer, page by page): a wrap is taken
    when its wrapper is a platform device the verified log certifies now, the signature verifies and the key opens;
-   it is stored as the user's `CK` of that epoch (scope `cred`, source `platform`). A user's key from a membership log
-   is no wrapper: a key one organization's log names counts only inside that organization (the user as wrapper needs
-   the identity anchor of the platform log, ADR-470 section 6 b). A slot the device already holds is left as it is.
-   Only a row of a certified platform device counts as sealed; any other row is sealed anew (the hub replaces a row
-   whose wrapper is no active platform device any more).
-3. Catch-up: the newest epoch the device holds that is **usable** (the verified log reaches the certificate's `seq`
-   and has no `device_decertify` after it) is wrapped for every platform device the hub lists as `missing` that the
+   it is stored as the user's `CK` of that epoch (scope `cred`, source `platform`, with its wrapper). A user's key from
+   a membership log is no wrapper: a key one organization's log names counts only inside that organization (the user
+   as wrapper needs the identity anchor of the platform log, ADR-470 section 6 b). A slot the device already holds is
+   left as it is. Only a row of a certified platform device counts as sealed; any other row is sealed anew (the hub
+   replaces a row whose wrapper is no active platform device any more). Before that, every `CK` the device took this
+   way from a wrapper its verified log no longer certifies is dropped (`drop`): a wrong `CK` a device sealed ends with
+   its decertification and is never sealed again; the user's `CK` then comes again from a certified device's row.
+3. Catch-up: the newest epoch the device holds that is **usable** (the verified log reaches the certificate's `seq`,
+   has no `device_decertify` after it, and the epoch is one more than the number of device decertifications in the
+   log, as the operator derives it) is wrapped for every platform device the hub lists as `missing` that the
    verified log certifies now (its X25519 key from the log), and every `CK` the device holds for a user (not for an
    organization, not one only a former agent made) is sealed for that epoch unless the hub listed it already. At most
    `MAX_UPLOAD` wraps per run, each slot once per daemon (`done`); a refused request is halved until the refused wraps
@@ -41,7 +44,14 @@ from agent_runner.crypto.log.state import USER
 from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import FORMER_AGENT, PLATFORM, load_scope_key, store_scope_key
+from agent_runner.orgs.keys import (
+    FORMER_AGENT,
+    PLATFORM,
+    drop_platform_creds,
+    load_scope_key,
+    platform_cred_wrappers,
+    store_scope_key,
+)
 from agent_runner.sync.http import HubRefusal
 
 SCOPE = "platform"
@@ -103,12 +113,15 @@ def certificates(root: str, items: Iterable[object]) -> dict[int, dict[str, obje
 
 
 def usable(state: PlatformState, body: Mapping[str, object]) -> bool:
-    """New secrets may be sealed for the epoch: the verified log reaches the certificate's `seq` and has no
-    `device_decertify` after it."""
+    """New secrets may be sealed for the epoch: the verified log reaches the certificate's `seq`, has no
+    `device_decertify` after it, and the epoch is one more than the number of device decertifications (the operator
+    derives the epoch from the log, ADR-470 section 2): an old epoch certified again under a later `seq` never
+    counts."""
     seq = cast(int, body["seq"])
     if seq > state.seq:
         return False
-    return not any(c.decertified_seq is not None and c.decertified_seq > seq for c in state.certifications.values())
+    ended = [c.decertified_seq for c in state.certifications.values() if c.decertified_seq is not None]
+    return all(found <= seq for found in ended) and body["epoch"] == 1 + len(ended)
 
 
 def device_key(state: PlatformState, device: str, *, kem: bool = False) -> bytes | None:
@@ -164,11 +177,26 @@ async def _held(conn: Any) -> Held:
     return {(str(scope), str(owner), int(epoch)): str(source) for scope, owner, epoch, source in await cur.fetchall()}
 
 
-async def _store(run: Any, conn: Any, slot: tuple[str, str, int], key: bytes, held: Held) -> None:
+async def _store(
+    run: Any, conn: Any, slot: tuple[str, str, int], key: bytes, held: Held, *, wrapped_by: str | None = None
+) -> None:
     async with conn.transaction():
-        await store_scope_key(conn, run.sync.storage_key, slot, key, source=PLATFORM)
+        await store_scope_key(conn, run.sync.storage_key, slot, key, source=PLATFORM, wrapped_by=wrapped_by)
     held[slot] = PLATFORM
     _line(run.context, f"stored scope={slot[0]} scope_id={slot[1]} epoch={slot[2]}")
+
+
+async def drop(run: Any, conn: Any, held: Held) -> int:
+    """Step 2 of the module docstring, first part: drop every `CK` taken through the platform key whose wrapper the
+    verified log no longer certifies; the number dropped."""
+    state = cast(PlatformState, run.book.platform_state)
+    ended = [slot for slot, by in (await platform_cred_wrappers(conn)).items() if device_key(state, by) is None]
+    async with conn.transaction():
+        await drop_platform_creds(conn, ended)
+    for slot in ended:
+        held.pop(slot, None)
+        _line(run.context, f"dropped user={slot[1]} epoch={slot[2]} code=wrapper_decertified")
+    return len(ended)
 
 
 async def _take_key_wraps(run: Any, conn: Any, items: Iterable[object], seen: Seen, held: Held) -> int:
@@ -210,7 +238,7 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
         except CryptoError as refused:
             _line(run.context, f"cred_wrap_refused user={user} epoch={cred_epoch} code={refused.code}")
             continue
-        await _store(run, conn, (CRED, user, cred_epoch), key, held)
+        await _store(run, conn, (CRED, user, cred_epoch), key, held, wrapped_by=str(item.get("wrapped_by")))
         stored += 1
     return stored
 
@@ -223,6 +251,7 @@ async def sync(run: Any) -> int:
     stored, after, seen = 0, None, Seen()
     async with session(run.pool) as conn:
         held = await _held(conn)
+        await drop(run, conn, held)
         for page in range(MAX_PAGES):
             answer = await run.sync.client.request("GET", TARGET if after is None else f"{TARGET}?after={after}")
             if page == 0:

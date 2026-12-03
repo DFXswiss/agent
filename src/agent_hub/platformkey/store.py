@@ -10,11 +10,15 @@ disabled: the hub moves a device to `decertified` in the same transaction as the
 
 Root (`POST /v1/platform/key`, `put_root`):
 
-- a certificate verifies under the configured root key and names `current + 1` (or repeats a stored epoch with the same
-  bytes: idempotent) and a `seq` not beyond the stored platform-log head (`params_invalid` otherwise);
+- a certificate verifies under the configured root key and names an epoch above every stored one (or repeats a stored
+  epoch with the same bytes: idempotent) and a `seq` not beyond the stored platform-log head (`params_invalid`
+  otherwise). Epochs may leave gaps: the operator derives the epoch from the device decertifications of the log;
 - every wrap names a stored epoch and a platform device and is signed by the root (`wrapped_by` empty).
 
-A device (`POST /v1/device/platform-key/wraps`, `put_device`), which must be a platform device itself:
+A device (`POST /v1/device/platform-key/wraps`, `put_device`) and `GET /v1/device/platform-key` (`device_view`) are
+answered only for a validly certified platform device: `agent_hub.platformjoin.store.certified_seq` (ADR-471), which
+checks the device's certification against the verified platform log; everything else is `403 forbidden` or
+`404 not_found`. For a wrap:
 
 - `key_wraps`: the device holds the epoch (a wrap of it for the device is stored), the recipient is another platform
   device, the signature verifies under the sending device's key;
@@ -51,6 +55,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
+from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
 CredSlot = tuple[UUID, int, int]
@@ -97,7 +102,7 @@ def _store_certificate(connection: Connection, root: bytes, certificate: dict[st
             raise HubError("params_invalid")
         return False
     head = platform_log.stored_head(connection)
-    if epoch != max(_epochs(connection), default=0) + 1 or head is None or seq > head.seq:
+    if epoch <= max(_epochs(connection), default=0) or head is None or seq > head.seq:
         raise HubError("params_invalid")
     connection.execute(
         "INSERT INTO hub.platform_key (epoch, kem, seq, sig, created_at) VALUES (%s, %s, %s, %s, %s)",
@@ -211,10 +216,11 @@ def put_device(
     key_wraps: Sequence[dict[str, Any]],
     cred_wraps: Sequence[dict[str, Any]],
     now: datetime,
+    root_key: bytes,
 ) -> dict[str, int]:
     """`POST /v1/device/platform-key/wraps` (module docstring)."""
     devices = platform_devices(connection)
-    if device not in devices:
+    if certified_seq(connection, device, root_key) is None or device not in devices:
         raise HubError("forbidden")
     signer, held, epochs = devices[device][1], _held(connection, device), _epochs(connection)
     for item in key_wraps:
@@ -282,10 +288,11 @@ def _cred_page(
     return page, None if last is None else f"{last['user_id']}:{last['cred_epoch']}:{last['platform_epoch']}"
 
 
-def device_view(connection: Connection, device: UUID, after: str | None) -> dict[str, object]:
-    """`GET /v1/device/platform-key` (module docstring); `404 not_found` for anything but a platform device."""
+def device_view(connection: Connection, device: UUID, after: str | None, root_key: bytes) -> dict[str, object]:
+    """`GET /v1/device/platform-key` (module docstring); `404 not_found` for anything but a certified platform
+    device."""
     devices = platform_devices(connection)
-    if device not in devices:
+    if certified_seq(connection, device, root_key) is None or device not in devices:
         raise HubError("not_found")
     own = connection.execute(
         "SELECT epoch, wrap, wrapped_by, sig FROM hub.platform_key_wrap WHERE device_id = %s ORDER BY epoch", (device,)

@@ -104,8 +104,8 @@ def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes) 
 
 def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) -> set[UUID]:
     """The devices that hold, or may hold, the credential key of an owner (a user or an organization): for a user also
-    every active platform device once the user's `CK` is sealed for the platform key (ADR-470), so they get the change
-    notices of the user's records like the eligible devices."""
+    every active platform device sharing an organization with the user once the user's `CK` is sealed for the platform
+    key (ADR-470), so they get the change notices of the user's records like the eligible devices."""
     if is_org(connection, owner_id):
         return org_device_ids(connection, owner_id, root_key)
     return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
@@ -113,8 +113,8 @@ def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) ->
 
 def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
     """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
-    (ADR-470) an active platform device for a user's records, which it opens with the user's `CK` sealed for the
-    platform key. Writes keep the eligibility rule (`is_eligible`)."""
+    (ADR-470) an active platform device sharing an organization with the user for a user's records, which it opens with
+    the user's `CK` sealed for the platform key. Writes keep the eligibility rule (`is_eligible`)."""
     if is_org(connection, owner_id):
         return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
     return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)
