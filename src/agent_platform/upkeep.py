@@ -106,6 +106,11 @@ def prepare(account: Account, report: Report) -> None:
         waiting = []
     if waiting:  # the person is asked, org by org; nothing confirms by itself (ADR-082 section 9.1 as amended)
         report["unconfirmed_orgs"] = waiting
+    _credentials(account, report)
+
+
+def _credentials(account: Account, report: Report) -> None:
+    """The credential-key check, then the re-sign of a replaced agent's further records (module docstring)."""
     try:
         checked = credkey.rotate_if_owed(account)
     except PlatformError as error:
