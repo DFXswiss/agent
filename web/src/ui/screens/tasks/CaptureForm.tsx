@@ -93,7 +93,14 @@ export function CaptureForm({
         // the workgroups to check are unknown (no usable log of the org): refused, never captured unchecked
         if (state === null || userId === null) throw new SendError('unique_unchecked');
         const wgsOfOrg = readableWorkgroups(state, userId);
-        await checkUnique(app.tasks, { wgs: wgsOfOrg, topic: values.topic, field: def.id, value, task: null });
+        // a task captured already (its values failed before) does not count as a holder of its own value
+        await checkUnique(app.tasks, {
+          wgs: wgsOfOrg,
+          topic: values.topic,
+          field: def.id,
+          value,
+          task: captured?.task_id ?? null,
+        });
       }
       // a task captured already (its values failed before) is not captured a second time
       let row = captured;

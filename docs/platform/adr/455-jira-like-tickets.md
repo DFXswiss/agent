@@ -89,7 +89,15 @@ exactly like `topic.profile`. The body is the full set:
 - **One rule of case.** Names, option and label names and unique texts are compared trimmed and in lower case by the
   locale-independent rule of each language – `trim()` and `toLowerCase()` in the web, `strip()` and `lower()` in the
   agent tool – never with a locale or a case folding (`casefold()`), so both clients decide alike: `STRASSE` and
-  `straße` are different.
+  `straße` are different. Trimmed are exactly the characters Python's `str.strip()` removes (also U+0085 and
+  U+001C–U+001F, never U+FEFF), in both clients.
+- **One rule each where the clients could differ** (the agent tool's, in both): a search (the title search and the
+  text filters) compares NFKC-normalized texts in the rule of case above; texts sort in that rule by code point, never
+  by a locale (the table's sort, the order of groups, labels and views by name, then by ID); a date is `YYYY-MM-DD` of
+  the years 0001–9999 and a day the month has; a stored multiple choice that names an option twice still fits, a new
+  value names each option once; a range filter takes numbers and days only (a text, an option or a list lies in
+  none); a single-choice field groups also while it is archived; a status or urgency the client does not know is
+  grouped after the known ones.
 - **A body is used only when it is read completely.** A newest `topic.fields` or `task.fields` a client cannot read
   completely – a field of a type it does not know, a malformed option, value or label – is treated like a locked one
   and never written over (`definitions_locked`, `fields_locked`), so nothing another or newer client wrote is removed
@@ -151,12 +159,13 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique in
 
 - `POST /v1/tasks/{task}/links` `{link_id, to_task_id, kind, direction?}` (`direction` `out` by default; `in` stores
   the link from `to_task_id` to `task`, so "this task is blocked by X" is written from this task's side). Rights: read on
-  both tasks and write on either of them, as for `DELETE`; both in the same organization (`404 not_found` for an
+  both tasks and write on either of them; both in the same organization (`404 not_found` for an
   other task the caller cannot read, `400 request_invalid` for the same task or an unknown kind; a repetition with the
   same `link_id` and fields answers the stored link, other fields `409 id_conflict`; the same pair and kind under
   another ID is `409 conflict`). Answer `{link}`. The rows of both tasks are locked in the order of their IDs while a
   link is created, so the bound below holds under concurrent requests.
-- `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task of the link) answers `{link_id}`.
+- `DELETE /v1/tasks/{task}/links/{link}` (read on the path's task and write on either task of the link, below)
+  answers `{link_id}`.
 - `blocks` and `duplicates` in both directions between the same two tasks contradict each other: the second is
   `409 conflict`.
 - **Error code `conflict`.** The existing `id_conflict` means "this ID is taken by other content" – the client repeats
@@ -309,9 +318,13 @@ repository today.
 - `events/topic.fields.json`, `events/task.fields.json`, `events/label.profile.json`, `events/view.profile.json` and
   their bodies in `events/objects.json`; the four kinds in `events/kinds.json`, `enums/event-kinds.json` and the kind
   lists of `common.json`; the kind tables of the hub, the runner and the web client.
-- `api/task-links-*.{request,response}.json`, `api/INDEX.json` (three routes), `audit/task.link.json`,
-  `audit/task.unlink.json`, `enums/audit-actions.json`; `audit/task.create.json` (optional `urgency`, `assignee_id`,
-  `topic_id`, `imported`); `api/tasks-create.request.json` (optional `imported`).
+- `api/task-links.{request,response}.json`, `api/task-links-post.{request,response}.json`,
+  `api/task-link-delete.{request,response}.json` and `api/objects.json` (`task_link`); `api/INDEX.json` (three routes);
+  `audit/task.link.json`, `audit/task.unlink.json`, `audit/read.task.links.json` and the three actions in
+  `enums/audit-actions.json`; `audit/task.create.json` (optional `urgency`, `assignee_id`, `topic_id`, `imported`);
+  `api/tasks-create.request.json` (optional `imported`).
+- `common.json`: `task_link_kind`, `task_link_direction`, the quota scope `task` of `quota_exceeded`;
+  `enums/error-codes.json`: the new code `conflict` (§4); `enums/ui-views.json`: the view type `task.history` (§1).
 - `changes/TICKETS.md` notes the change. Everything is additive: an older client never asks for the new kinds and ignores
   the new audit fields; an older hub refuses the new kinds (`kind_not_allowed`) and the link routes (`404`), and the
   clients then say that the hub does not support it yet.

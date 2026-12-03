@@ -138,6 +138,35 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.queryByTestId('tickets.capture.captured')).toBeNull();
   });
 
+  it('does not count the captured task as a holder of its own unique value when the values are saved again', async () => {
+    const t = await world();
+    let refuse = true;
+    t.client.on('POST /v1/events', () => {
+      if (refuse) throw new HubError('unavailable', 503);
+      return accept(t.wg)();
+    });
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Keyed' } });
+    fireEvent.change(field('f-code'), { target: { value: 'C-7' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(await screen.findByTestId('tickets.capture.fields-error')).toHaveAttribute('data-code', 'unavailable');
+    // the hub kept the values although the answer was lost: the captured task holds "C-7" now
+    const task = (t.client.of('POST /v1/tasks')[0]!.body as { task_id: string }).task_id;
+    const captured = taskRow(t, { task_id: task, topic_id: TOPIC }) as TaskRow;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+      tasks: [taskRow(t, { task_id: OTHER, topic_id: TOPIC }), captured],
+      next_before: null,
+    }));
+    fieldSet(t, 31, task, { 'f-code': 'C-7' });
+    refuse = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
+    expect(screen.queryByTestId('tickets.capture.error')).toBeNull();
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
   it('refuses a unique text while the workgroups to check are unknown, never captures it unchecked', async () => {
     const t = await world();
     // the organization's log is not known: whose tasks hold the code cannot be checked

@@ -16,7 +16,7 @@ import { uuid7 } from '../encoding/ids';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, ORG } from '../log/state';
-import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { eventsBefore, type EventsBefore, type EventsQuery, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
 import { isRecord } from '../registry';
@@ -38,6 +38,34 @@ export const TICKETING_KINDS: ReadonlySet<string> = new Set([
   'label.profile',
   'view.profile',
 ]);
+
+/**
+ * A failed read of events of `kinds` as the screens name it (ADR-455 section 9): an older hub answers a query that
+ * names one of `TICKETING_KINDS` with `400 request_invalid` (the kind is unknown to it; `eventsBefore` passes it on
+ * without taking it for a hub without `before`) – that is `ticketing_unsupported`, as a refused write. Any other failure
+ * as it came. The one place every read of the new kinds goes through.
+ */
+export function ticketingRead(error: unknown, kinds: readonly string[]): unknown {
+  const unknownKind = error instanceof HubError && error.code === 'request_invalid';
+  return unknownKind && kinds.some((kind) => TICKETING_KINDS.has(kind))
+    ? new SendError('ticketing_unsupported')
+    : error;
+}
+
+/** `eventsBefore` of `kinds`, its refusal named by `ticketingRead`. */
+export async function readEvents(
+  context: TasksContext,
+  scopeId: string,
+  query: EventsQuery & { readonly kinds: readonly string[] },
+  before: number,
+  limit: number,
+): Promise<EventsBefore> {
+  try {
+    return await eventsBefore(context.client, scopeId, query, before, limit);
+  } catch (error) {
+    throw ticketingRead(error, query.kinds);
+  }
+}
 
 /**
  * Sends one sealed event (`POST /v1/events`) and returns the hub's result. A hub that refuses one of
@@ -65,7 +93,7 @@ function refOf(item: StoredEvent): string | null {
  * Reads the newest event of `kind` of every one of `refs` from the hub into the store: the kind's events of the org
  * newest first (`GET /v1/scopes/{org}/events?kinds=<kind>`), page by page until each `ref` was met or the start is
  * reached (a `ref` without any event is new). Any failure to read is passed on: nothing may build on an unknown event;
- * a page that does not lead further back (`next_before` not below its own `before`) is `unavailable`.
+ * a page that does not lead further back (`next_before` not below its own `before`) is `unavailable` (`eventsBefore`).
  */
 export async function readRefs(
   context: TasksContext,
@@ -75,10 +103,9 @@ export async function readRefs(
 ): Promise<void> {
   const wanted = new Set(refs);
   for (let before: number | null = NEWEST; before !== null && wanted.size > 0;) {
-    const read = await eventsBefore(context.client, org, { kinds: [kind] }, before, PAGE_MAX);
+    const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
     await context.ingest(org, org, read.events);
     for (const item of read.events) wanted.delete(refOf(item) ?? '');
-    if (read.nextBefore !== null && read.nextBefore >= before) throw new HubError('unavailable', 200);
     before = read.nextBefore;
   }
 }
@@ -87,13 +114,12 @@ export async function readRefs(
  * Reads every event of `kind` with `ref` from the hub into the store, newest first to the start
  * (`GET /v1/scopes/{org}/events?kinds=<kind>&ref=<ref>`): what is decided by the first event of a `ref` (the owner of a
  * view) is never decided on the bounded pull. Failures are passed on; a page that leads no further back is
- * `unavailable`.
+ * `unavailable` (`eventsBefore`).
  */
 export async function readRefToStart(context: TasksContext, org: string, kind: string, ref: string): Promise<void> {
   for (let before: number | null = NEWEST; before !== null;) {
-    const read = await eventsBefore(context.client, org, { kinds: [kind], ref }, before, PAGE_MAX);
+    const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
     await context.ingest(org, org, read.events);
-    if (read.nextBefore !== null && read.nextBefore >= before) throw new HubError('unavailable', 200);
     before = read.nextBefore;
   }
 }

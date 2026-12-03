@@ -282,8 +282,8 @@ describe('the sealed events', () => {
       event(2, 'task.fields', { values: { f1: 1, f2: 'x' }, labels: ['l1'] }),
       event(3, 'task.meta', null, { status: 'locked' }),
       event(4, 'task.fields', null, { status: 'locked' }),
-      // after the lock: every value the event holds, even an equal one, comes from "locked"; a value it no longer
-      // holds goes from "locked" to none; a task.meta without a field leaves it as it was
+      // after the lock: every value the event holds, even an equal one, comes from "locked"; a value it does not hold
+      // names no change ("locked → none" says nothing, as the tool); a task.meta without a field leaves it as it was
       event(5, 'task.meta', { title: 'First' }),
       event(6, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
       // the lock is over: the next events compare as usual
@@ -300,8 +300,27 @@ describe('the sealed events', () => {
       ['sealed', NONE, LOCKED],
       ['title', LOCKED, { type: 'text', text: 'First' }],
       ['field:f1', LOCKED, { type: 'value', field: 'f1', value: 1 }],
-      ['field:f2', LOCKED, NONE],
       ['labels', LOCKED, { type: 'labels', ids: ['l1'] }],
+    ]);
+    // after a lock a task without labels names no label change; the labels compare as a set, not in order
+    expect(
+      brief(
+        historyEntries(
+          [],
+          [
+            event(1, 'task.fields', { values: {}, labels: ['l1', 'l2'] }),
+            event(2, 'task.fields', null, { status: 'locked' }),
+            event(3, 'task.fields', { values: {}, labels: [] }),
+            event(4, 'task.fields', { values: {}, labels: ['l2', 'l1'] }),
+            event(5, 'task.fields', { values: {}, labels: ['l1', 'l2'] }),
+          ],
+          people,
+        ),
+      ),
+    ).toEqual([
+      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l1', 'l2'] }],
+      ['sealed', NONE, LOCKED],
+      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l2', 'l1'] }],
     ]);
   });
 
@@ -370,14 +389,17 @@ describe('the sealed events', () => {
       brief(
         historyEntries(
           [],
-          [event(20, 'task.fields', null, { status: 'locked' }), event(21, 'task.fields', { values: {}, labels: [] })],
+          [
+            event(20, 'task.fields', null, { status: 'locked' }),
+            event(21, 'task.fields', { values: {}, labels: ['l1'] }),
+          ],
           people,
           true,
         ),
       ),
     ).toEqual([
       ['sealed', NONE, { type: 'locked' }],
-      ['labels', { type: 'locked' }, { type: 'labels', ids: [] }],
+      ['labels', { type: 'locked' }, { type: 'labels', ids: ['l1'] }],
     ]);
   });
 
@@ -420,7 +442,7 @@ describe('loadHistory', () => {
           : { rows: [audit(2, 'task.close'), 'broken'], next_before: 'c1', actors: { nope: 1 } },
       )
       .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
-        target.includes(`before=${NEWEST}`)
+        target.includes('kinds=task.meta') && target.includes(`before=${NEWEST}`)
           ? { events: [stored], next_before: 3, head: 9 }
           : { events: [], next_before: null, head: 9 },
       );
@@ -428,15 +450,33 @@ describe('loadHistory', () => {
     expect(source.rows.map((row) => row.seq)).toEqual([2, 1]);
     expect(source).toMatchObject({ auditComplete: true, events: 1, eventsComplete: true });
     const events = t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => call.target);
-    const query = { kinds: ['task.meta', 'task.fields'], task: TASK };
+    // each kind on its own (an older hub without `task.fields` still gives the title's history)
+    const meta = { kinds: ['task.meta'], task: TASK };
     expect(events).toEqual([
-      eventsTarget(t.wg, query, { before: NEWEST }, PAGE_MAX),
-      eventsTarget(t.wg, query, { before: 3 }, PAGE_MAX),
+      eventsTarget(t.wg, meta, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.wg, meta, { before: 3 }, PAGE_MAX),
+      eventsTarget(t.wg, { kinds: ['task.fields'], task: TASK }, { before: NEWEST }, PAGE_MAX),
     ]);
     expect(t.ingested).toEqual([
       { org: t.org, scope: t.wg, items: [stored] },
       { org: t.org, scope: t.wg, items: [] },
+      { org: t.org, scope: t.wg, items: [] },
     ]);
+  });
+
+  it('reads the title history of a hub that does not know task.fields, and passes other failures on', async () => {
+    const t = await taskWorld();
+    const stored = { scope_seq: 3, received_at: null, event: { header: { id: 'x' } } };
+    let failure = new HubError('request_invalid', 400);
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        if (target.includes('kinds=task.fields')) throw failure;
+        return { events: [stored], next_before: null, head: 9 };
+      });
+    expect(await loadHistory(t.context, t.org, t.wg, TASK)).toMatchObject({ events: 1, eventsComplete: true });
+    failure = new HubError('unavailable', 503);
+    await expect(loadHistory(t.context, t.org, t.wg, TASK)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
   it('stops after the bounded number of pages and says which source was cut', async () => {
@@ -458,12 +498,13 @@ describe('loadHistory', () => {
         page += 1;
         return { events: [stored(1000 - page)], next_before: 1000 - page };
       });
+    // at most EVENT_PAGES pages of each kind
     expect(await loadHistory(u.context, u.org, u.wg, TASK)).toMatchObject({
       auditComplete: true,
-      events: EVENT_PAGES,
+      events: 2 * EVENT_PAGES,
       eventsComplete: false,
     });
-    expect(u.client.of(`GET /v1/scopes/${u.wg}/events`)).toHaveLength(EVENT_PAGES);
+    expect(u.client.of(`GET /v1/scopes/${u.wg}/events`)).toHaveLength(2 * EVENT_PAGES);
   });
 
   it('looks up the other tasks of link rows once: those the hub refuses are unreadable', async () => {

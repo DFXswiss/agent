@@ -8,6 +8,7 @@ import { knownGap } from './gaps.ts';
 export const COVERS = [
   'tab:terminal',
   'tab:details',
+  'list:task.links',
   'tab:history',
   'list:task.history',
   'tab:sessions',
@@ -36,13 +37,15 @@ test('tab:terminal', async ({ volume }, info) => {
   });
 });
 
-// the task itself as a ticket: the summary, the fields panel and the linked pull requests
+// the task itself as a ticket: the summary, the fields panel with its 1 000 task links (a window of them), and the
+// linked pull requests
 test('tab:details', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:details',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'details'),
-    ready: (page) => page.getByTestId('task.details.summary'),
+    ready: (page) => page.getByTestId('task.links.item').first(),
     primary: (page) => page.getByTestId('task.fields.status'),
+    also: ['list:task.links'],
   });
 });
 

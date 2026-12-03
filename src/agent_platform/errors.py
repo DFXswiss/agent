@@ -273,13 +273,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The task has as many links as the platform allows: remove one it no longer needs with "
         "`agent-platform task unlink --task <task_id> --link <link_id>`, then link again."
     ),
-    ("invalid_argument", "key_empty"): (
-        "A row of the import has no value in the key column, so it could not be matched to a task and would create a "
-        "new one on every run: fill in the key (or choose another key with `--key`), then run the import again."
+    ("invalid_argument", "link_other_org"): (
+        "The two tasks belong to different organizations, and a link joins two tasks of one organization only; "
+        "nothing was changed."
     ),
     ("invalid_argument", "key_column_missing"): (
-        "The topic has one unique field, the key of the import, and the file has no column for it: every run would "
-        "create every task again. Add the key column (or name it with `--map`), then run the import again."
+        "The file has no column for the key of the import (the topic's unique field, or the one `--key` names): every "
+        "run would create every task again. Add the key column (or name it with `--map`), then run the import again."
     ),
     ("invalid_argument", "unique_taken"): (
         "Another task of the topic already holds this value of a unique field; choose another value, or find that task "

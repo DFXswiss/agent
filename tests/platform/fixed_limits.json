@@ -548,7 +548,7 @@
    "MAX_ITEMS": "answer"
   },
   "src/agent_hub/tasks/links.py": {
-   "LIST_MAX": "page"
+   "LIST_MAX": "open"
   },
   "src/agent_hub/tasks/queue.py": {
    "QUEUE_MAX": "open",
@@ -1848,7 +1848,7 @@
    "/properties/transitions/maxItems": "answer"
   },
   "contracts/api/task-links.response.json": {
-   "/properties/links/maxItems": "page"
+   "/properties/links/maxItems": "open"
   },
   "contracts/api/task-operations.response.json": {
    "/properties/operations/maxItems": "answer"

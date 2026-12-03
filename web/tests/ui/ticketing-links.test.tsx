@@ -5,7 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { selectRows, TaskLinks } from '../../src/ui/screens/task/TaskLinks';
+import { TaskLinks } from '../../src/ui/screens/task/TaskLinks';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { meta, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld } from './ticketing-kit';
 
@@ -200,7 +200,9 @@ describe('the links of a task', () => {
     const reads = t.client.of(`GET /v1/tasks/${TASK}/links`).length;
     let error = await pick();
     expect(error).toHaveAttribute('data-code', 'conflict');
-    expect(error).toHaveTextContent('already linked this way. A "relates to" link counts in both directions.');
+    expect(error).toHaveTextContent(
+      'already linked this way, or the other way round: a "relates to" link counts in both directions, and a task cannot block or duplicate a task that blocks or duplicates it.',
+    );
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/links`)).toHaveLength(reads + 1));
     expect(t.client.of(`POST /v1/tasks/${TASK}/links`)).toHaveLength(1);
     refusal = new HubError('quota_exceeded', 413, { quota: { scope: 'task', limit: 1000 } });
@@ -286,7 +288,8 @@ describe('the links of a task', () => {
 
   it('explains an older hub, a failed reading, and shows links read-only to a reader', async () => {
     const { t, own } = await world();
-    // no route for the links: the hub answers 404
+    // no route for the links: the hub answers 404 while the task itself reads
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: own, sessions: [] }));
     const first = show(t, own);
     expect(await screen.findByTestId('task.links.unsupported')).toBeInTheDocument();
     expect(screen.queryByTestId('task.links.open')).toBeNull();
@@ -319,19 +322,50 @@ describe('the links of a task', () => {
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
   });
 
-  it('selects the stored rows of linked tasks, the same array while they are the same', async () => {
-    const { t } = await world();
-    const none = selectRows('');
-    expect(none(t.store.getState())).toEqual([]);
-    const select = selectRows(`${OTHER},${FOURTH}`);
-    const first = select(t.store.getState());
-    expect(first.map((item) => item.task_id)).toEqual([OTHER]);
-    putTasks(t.store, [taskRow(t, { task_id: THIRD }) as TaskRow]);
-    expect(select(t.store.getState())).toBe(first);
-    putTasks(t.store, [taskRow(t, { task_id: FOURTH }) as TaskRow]);
-    expect(select(t.store.getState()).map((item) => item.task_id)).toEqual([OTHER, FOURTH]);
-    putTasks(t.store, [taskRow(t, { task_id: OTHER, number: 13 }) as TaskRow]);
-    const changed = select(t.store.getState());
-    expect(changed[0]!.number).toBe(13);
+  it('renders a window of the links and reads only the other tasks of the links shown', async () => {
+    const { t, own } = await world();
+    const others = Array.from(
+      { length: 250 },
+      (_, index) => `0190f000-0000-7000-8000-000000006${String(index).padStart(3, '0')}`,
+    );
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
+      links: others.map((other, index) => link(`w${index}`, TASK, other, 'relates', 'out', index % 60)),
+    }));
+    for (const other of others) {
+      t.client.on(`GET /v1/tasks/${other}`, () => {
+        throw new HubError('not_found', 404);
+      });
+    }
+    const read = () => others.filter((other) => t.client.of(`GET /v1/tasks/${other}`).length > 0).length;
+    show(t, own);
+    await waitFor(() => expect(items()).toHaveLength(100));
+    expect(screen.getByTestId('task.links.list')).toHaveAttribute('data-total', '250');
+    expect(screen.getByTestId('task.links.list').closest('[data-list]')).toHaveAttribute('data-list', 'task.links');
+    await waitFor(() => expect(read()).toBe(100));
+    // the next ones: rendered and read as they are shown
+    fireEvent.click(screen.getByTestId('task.links.list.older'));
+    await waitFor(() => expect(items()).toHaveLength(150));
+    await waitFor(() => expect(read()).toBe(150));
+    // each other task is read once, also when its link is shown again
+    expect(Math.max(...others.map((other) => t.client.of(`GET /v1/tasks/${other}`).length))).toBe(1);
+  });
+
+  it('reads the links again after a refused removal: a link removed elsewhere meanwhile is gone', async () => {
+    const { t, own } = await world();
+    let links = [link('l1', TASK, OTHER, 'blocks', 'out', 3), link('l2', THIRD, TASK, 'blocks', 'in', 2)];
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/l1`, () => {
+      // removed by someone else in the meantime
+      links = links.filter((item) => item.link_id !== 'l1');
+      throw new HubError('not_found', 404);
+    });
+    show(t, own);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    const reads = t.client.of(`GET /v1/tasks/${TASK}/links`).length;
+    fireEvent.click(within(items()[0]!).getByTestId('task.links.remove'));
+    expect(await screen.findByTestId('task.links.remove-error')).toHaveAttribute('data-code', 'not_found');
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(t.client.of(`GET /v1/tasks/${TASK}/links`)).toHaveLength(reads + 1);
+    expect(items()[0]).toHaveAttribute('data-task', THIRD);
   });
 });

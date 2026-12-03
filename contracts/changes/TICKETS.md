@@ -32,7 +32,10 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     line; `mode` `list` or `table`; `columns` at most 100 column keys (`view_column`: `number`, `title`, `status`,
     `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels`, `workgroup`, `created`, `activity`,
     `field:<field ID>`); `sort {column, direction: asc|desc}`; `widths` column key → 20-2000 pixels;
-    `filters` (`view_filters`, every key optional): `orgs`, `workgroups` (ID lists), `state`, `overview`, `status`,
+    `filters` (`view_filters`, every key optional): `orgs`, `workgroups` (ID lists), `state`, `overview` (the three
+    overviews of the open tasks `working`, `waiting`, `no_agent` – the hub's query `overview` – or one of the finer
+    situations of the start page `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo` – the
+    hub's query `situation`, HOT-53; the web's dashboard filters by situations, the tool by either), `status`,
     `urgency`, `assignee` and `topic` (an ID or `none`), `github_org`, `github_repo`, `labels` (every one of them),
     `fields` (field ID → `view_field_filter {min?, max?, from?, to?, options?, bool?: yes|no|empty, text?}`, at
     least one key), `mine`, `search` (1-200 characters). Optional grouping (ADR-455 section 5a): `group_by`

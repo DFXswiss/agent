@@ -295,8 +295,9 @@ def _org_rows(
     hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
     sealed = query.filters is not None and query.filters.sealed()
     names = account.names(org).workgroups
-    # over several organizations a label or field another one lacks matches nothing here
-    custom = tickets.row_filter(account, org, query.filters, strict=False)
+    # over several organizations a label or field another one lacks matches nothing here; for the one organization
+    # asked for (`--org`) it is refused (`label_unknown`, `field_unknown`), as `task list --wg`
+    custom = tickets.row_filter(account, org, query.filters, strict=query.org is not None)
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)
@@ -357,7 +358,10 @@ def _counts(account: Account, org: str, query: Dashboard) -> dict[str, Any]:
 
 
 OVERVIEW_KEYS = ("working", "waiting", "no_agent")
-OVERVIEW_HELP = "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent)"
+OVERVIEW_HELP = (
+    "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent), or one"
+    " situation of the start page (answer, person, merge, decision, stuck, paused, result, todo)"
+)
 FIELD_FILTER_HELP = (
     "only tasks whose custom field has this value: NAME=VALUE (empty: no value), NAME>=VALUE or NAME<=VALUE for an"
     " integer or date field; repeatable"

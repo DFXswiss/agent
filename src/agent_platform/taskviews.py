@@ -40,7 +40,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
-from agent_platform.sessions import TASK_STATES, Dashboard, task_overview
+from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, task_overview
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -195,7 +195,9 @@ def newest_views(events: Iterable[Mapping[str, Any] | None], same: Any) -> dict[
             continue
         body = opened.get("body")
         view = stored_view(body) if isinstance(body, dict) else None
-        newest_usable[ref] = view is not None
+        # a version is changed from here only when its body fits the contract whole (`viewcheck.body_problem`): a key
+        # outside it, a flag of another type or an unknown grouping would be dropped silently by the next version
+        newest_usable[ref] = isinstance(body, dict) and view is not None and viewcheck.body_problem(body) is None
         if view is not None:
             found[ref] = {"owner_id": owner, **view}
     # the owner's newest event cannot be opened or does not fit: shown as it was, never changed from here
@@ -484,6 +486,14 @@ def own_view(account: Account, org: str, view: str) -> tuple[str, dict[str, Any]
     return ref, current
 
 
+def fresh_own_view(account: Account, org: str, view: str) -> tuple[str, dict[str, Any]]:
+    """`own_view` read past the command's read cache (`Account.fresh_reads`) right before a new version is built and
+    written (ADR-455 section 2, concurrent writers): a version another writer saved meanwhile is the one the change
+    starts from, never one read earlier in the command."""
+    with account.fresh_reads():
+        return own_view(account, org, view)
+
+
 def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[str, Any]:
     """Posts a version of the view; a body the contract refuses (a bound such as more than 20 labels or 50 field
     filters) is `view_invalid` with the key it names, and nothing is posted."""
@@ -521,14 +531,16 @@ def view_save(account: Account, org: str, name: str, change: ViewChange, view: s
     if NAME_RE.fullmatch(text) is None:
         raise invalid("view_name_invalid")
     uuid_argument(org)
-    ref, base = (uuid7(), {}) if view is None else own_view(account, org, view)
-    stored = {key: value for key, value in stored_body(base).items() if key not in change.cleared} if base else {}
     filters = change.filters or {}
+    given = checked_filters(account, org, filters) if any(filters.values()) or view is None else None
+    # an existing view is read again right before its new version is built (`fresh_own_view`)
+    ref, base = (uuid7(), {}) if view is None else fresh_own_view(account, org, view)
+    stored = {key: value for key, value in stored_body(base).items() if key not in change.cleared} if base else {}
     body: dict[str, Any] = {
         "name": text,
         "shared": change.shared or bool(stored.get("shared")),
         "mode": change.mode or stored.get("mode") or ("table" if change.columns is not None else "list"),
-        "filters": checked_filters(account, org, filters) if any(filters.values()) or not base else stored["filters"],
+        "filters": given if given is not None else stored["filters"],
         "columns": stored["columns"] if change.columns is None and base else parse_columns(change.columns),
         "sort": stored["sort"] if change.sort is None and base else parse_sort(change.sort),
     }
@@ -549,19 +561,19 @@ def view_rename(account: Account, org: str, view: str, name: str) -> dict[str, A
     text = name.strip()
     if NAME_RE.fullmatch(text) is None:
         raise invalid("view_name_invalid")
-    ref, current = own_view(account, org, view)
+    ref, current = fresh_own_view(account, org, view)
     return _write(account, org, ref, {**stored_body(current), "name": text})
 
 
 def view_share(account: Account, org: str, view: str, shared: bool) -> dict[str, Any]:
     """`task view share`: one of the user's own views listed for every member (or, `--private`, for the user only)."""
-    ref, current = own_view(account, org, view)
+    ref, current = fresh_own_view(account, org, view)
     return _write(account, org, ref, {**stored_body(current), "shared": shared})
 
 
 def view_delete(account: Account, org: str, view: str) -> dict[str, Any]:
     """`task view delete`: the user's own view, removed from every list."""
-    ref, current = own_view(account, org, view)
+    ref, current = fresh_own_view(account, org, view)
     _write(account, org, ref, {**stored_body(current), "deleted": True})
     return {"org_id": org, "view_id": ref, "deleted": True}
 
@@ -687,14 +699,15 @@ def cell(row: Mapping[str, Any], column: str, by_org: Mapping[str, Mapping[str, 
 
 
 def sort_key(value: object) -> tuple[int, Any]:
-    """A key that orders the values of one column: numbers, then texts (any case), lists by their joined text."""
+    """A key that orders the values of one column: numbers, then texts (any case: `customfields.folded`, the one rule of
+    case of both clients; then by code point, as the web sorts), lists by their joined text."""
     if isinstance(value, bool):
         return (0, int(value))
     if isinstance(value, int | float):
         return (0, value)
     if isinstance(value, list):
-        return (1, ", ".join(str(item) for item in value).casefold())
-    return (1, str(value).casefold())
+        return (1, folded(", ".join(str(item) for item in value)))
+    return (1, folded(str(value)))
 
 
 def projected(
@@ -903,7 +916,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--filter-org", action="append", metavar="ORG_ID", help="only these organizations, repeatable")
     sub.add_argument("--wg", action="append", metavar="WG_ID", help="only these workgroups, repeatable")
     sub.add_argument("--state", choices=TASK_STATES)
-    sub.add_argument("--overview", choices=tickets.OVERVIEWS)
+    sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
     sub.add_argument("--status", choices=tickets.STATUSES)
     sub.add_argument("--urgency", choices=tickets.URGENCIES)
     sub.add_argument("--assignee", help="a user ID, me, or none")

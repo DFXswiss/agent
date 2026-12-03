@@ -572,7 +572,12 @@ describe('values', () => {
     expect(isDate('2028-02-29')).toBe(true);
     expect(isDate('2026-02-29')).toBe(false);
     expect(isDate('2026-13-01')).toBe(false);
-    expect(isDate('0050-01-01')).toBe(false);
+    // the years 0001-9999, as the agent tool's `date.fromisoformat`; no year 0000
+    expect(isDate('0050-01-01')).toBe(true);
+    expect(isDate('0001-01-01')).toBe(true);
+    expect(isDate('0000-01-01')).toBe(false);
+    expect(isDate('0004-02-29')).toBe(true);
+    expect(isDate('0100-02-29')).toBe(false);
     expect(isDate('2026-1-01')).toBe(false);
     expect(isDate('tomorrow')).toBe(false);
   });
@@ -591,7 +596,7 @@ describe('values', () => {
       [SINGLE, ['s'], false],
       [{ id: 's', name: 'S', type: 'single' }, 's', false],
       [MULTI, ['a', 'z'], true],
-      [MULTI, ['a', 'a'], false],
+      [MULTI, ['a', 'a'], true],
       [MULTI, ['q'], false],
       [MULTI, 'a', false],
       [TEXT, 'Ref 1', true],
@@ -614,6 +619,8 @@ describe('values', () => {
     expect(inputValue(INT, ' ')).toBeNull();
     expect(inputValue(SINGLE, 'm')).toBe('m');
     expect(inputValue(MULTI, ['b', 'a'])).toEqual(['b', 'a']);
+    // an option named twice is taken once (the agent tool's `--field`)
+    expect(inputValue(MULTI, ['b', 'a', 'b'])).toEqual(['b', 'a']);
     expect(inputValue(MULTI, [])).toBeNull();
     expect(inputValue(TEXT, ' Ref 1 ')).toBe('Ref 1');
     expect(inputValue(DATE, '2026-12-01')).toBe('2026-12-01');
@@ -632,7 +639,6 @@ describe('values', () => {
       [SINGLE, 'xl', 's'],
       [SINGLE, ['s']],
       [MULTI, 'a'],
-      [MULTI, ['a', 'a']],
       [MULTI, ['q']],
       [MULTI, ['z']],
       [MULTI, ['z'], ['a']],
@@ -713,8 +719,11 @@ describe('writeTaskFields', () => {
     expect(await writeTaskFields(t.context, task, { values: {}, labels })).toBe(1);
     expect(await rejects(writeTaskFields(t.context, row(t, { wg_id: 'unknown' }), EMPTY_SET))).toBe('forbidden');
     // each refusal names its cause
+    const TOO_MANY_VALUES = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`f${index}`, index]));
     const invalid: [TaskFieldSet, string][] = [
       [{ values: {}, labels: [...labels, 'one more'] }, 'labels_too_many'],
+      // more than 100 values (also of fields of other topics), as the agent tool refuses them before writing
+      [{ values: TOO_MANY_VALUES, labels: [] }, 'values_too_many'],
       [{ values: {}, labels: ['l1', 'l1'] }, 'request_invalid'],
       [{ values: { a: '' }, labels: [] }, 'text_invalid'],
       [{ values: { a: 'x'.repeat(1001) }, labels: [] }, 'text_invalid'],

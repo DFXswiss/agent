@@ -322,6 +322,7 @@ export const selectMetaLocked =
 export async function readMeta(context: TasksContext, task: TaskRow): Promise<TicketMeta> {
   const query = { kinds: [TITLE_KIND], task: task.task_id };
   for (let before: number | null = NEWEST; before !== null;) {
+    // a page that leads no further back is `unavailable` (`eventsBefore`): the loop always ends
     const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
     await context.ingest(task.org_id, task.wg_id, read.events);
     before = metaComplete(ownMeta(context.store.getState(), task)) ? null : read.nextBefore;

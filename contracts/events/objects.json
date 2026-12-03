@@ -542,7 +542,7 @@
     },
     "ticket_date": {
       "type": "string",
-      "description": "a calendar date YYYY-MM-DD (ADR-455 section 2)",
+      "description": "a calendar date YYYY-MM-DD of the years 0001-9999 (ADR-455 section 2); the pattern checks the form only, the clients also refuse a day the month does not have (2024-02-31) and the year 0000",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
     },
     "ticket_integer": {
@@ -949,10 +949,19 @@
         },
         "overview": {
           "type": "string",
+          "description": "the open tasks of one overview of the start page (working, waiting, no_agent: the hub's query overview) or of one of its finer situations (HOT-53: the hub's query situation; each lies in exactly one overview)",
           "enum": [
             "working",
             "waiting",
-            "no_agent"
+            "no_agent",
+            "answer",
+            "person",
+            "merge",
+            "decision",
+            "stuck",
+            "paused",
+            "result",
+            "todo"
           ]
         },
         "status": {

@@ -4,6 +4,7 @@ with the contracts harness; and a view the web client saves is read by the tool.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -53,6 +54,8 @@ def _account() -> Any:
         user_id=USER,
         me=lambda: {"orgs": [{"org_id": ORG}]},
         org_log=lambda _org: SimpleNamespace(state=state),
+        # the re-read right before a write (`Account.fresh_reads`): these tests read no cache
+        fresh_reads=contextlib.nullcontext,
     )
 
 

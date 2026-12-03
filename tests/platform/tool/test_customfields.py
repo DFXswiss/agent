@@ -88,6 +88,30 @@ def test_checked_field_refuses(field: object, reason: str) -> None:
     _refused(reason, cf.checked_field, field)
 
 
+def test_a_body_outside_the_contract_is_not_taken() -> None:
+    """A key outside the contract or a flag that is no boolean: a writer building on such a body would drop or change
+    it, so the reader takes it as not fitting (ADR-455 section 2, the web's readers alike)."""
+    _refused("field_invalid", cf.checked_field, {**KEY, "color": "red"})
+    _refused("field_invalid", cf.checked_field, {**KEY, "archived": "yes"})
+    _refused("unique_invalid", cf.checked_field, {**KEY, "unique": 1})
+    _refused("option_invalid", cf.checked_field, {**PHASE, "options": [{"id": O1, "label": "A", "x": 1}]})
+    _refused("option_invalid", cf.checked_field, {**PHASE, "options": [{"id": O1, "label": "A", "archived": 1}]})
+    archived = cf.checked_field({**PHASE, "options": [{"id": O1, "label": "A", "archived": True}]})
+    assert archived["options"] == [{"id": O1, "label": "A", "archived": True}]
+    assert cf.stored_definitions({"fields": [SEVERITY], "x": 1}) is None
+    assert cf.stored_values({"values": {}, "labels": [], "x": 1}) is None
+    assert labels.stored_label({"name": "Bug", "color": "red"}) == {"name": "Bug", "color": "red", "archived": False}
+    assert labels.stored_label({"name": "Bug"}) == {"name": "Bug", "color": None, "archived": False}
+    for body in (
+        {"name": "Bug", "x": 1},
+        {"name": "Bug", "archived": "no"},
+        {"name": "Bug", "color": "teal"},
+        {"name": "Bug", "color": None},
+        {"name": 3},
+    ):
+        assert labels.stored_label(body) is None, body
+
+
 def test_checked_definitions() -> None:
     assert cf.checked_definitions([SEVERITY, KEY]) == [SEVERITY, KEY]
     _refused("field_name_taken", cf.checked_definitions, [SEVERITY, {**KEY, "name": "severity"}])

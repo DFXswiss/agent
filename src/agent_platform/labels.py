@@ -28,14 +28,21 @@ NAME_RE = re.compile("[^\r\n]{1,50}")
 Label = dict[str, Any]
 
 
+BODY_KEYS = frozenset(("name", "color", "archived"))
+"""The keys of `body_label_profile` (`additionalProperties: false`)."""
+
+
 def stored_label(body: Mapping[str, Any]) -> Label | None:
-    """`{name, color, archived}` of an opened `label.profile` body, None when it does not fit."""
-    name, color = body.get("name"), body.get("color")
+    """`{name, color, archived}` of an opened `label.profile` body, None when it does not fit the contract - also a key
+    outside it or an `archived` that is no boolean: a writer would drop it silently (`unusable`)."""
+    name, color, archived = body.get("name"), body.get("color"), body.get("archived", False)
+    if not BODY_KEYS.issuperset(body) or not isinstance(archived, bool):
+        return None
     if not isinstance(name, str) or NAME_RE.fullmatch(name) is None:
         return None
-    if color is not None and color not in COLORS:
+    if "color" in body and color not in COLORS:  # absent: no color; null is no color of the closed list
         return None
-    return {"name": name, "color": color, "archived": body.get("archived") is True}
+    return {"name": name, "color": color, "archived": archived}
 
 
 def newest_labels(events: Iterable[Mapping[str, Any] | None]) -> dict[str, Label]:

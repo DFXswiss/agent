@@ -110,14 +110,35 @@ def _integer(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= INTEGER_MAX
 
 
+OPTION_KEYS = frozenset(("id", "label", "archived"))
+"""The keys of `ticket_field_option` (`additionalProperties: false`)."""
+FIELD_KEYS = {
+    "integer": frozenset(("id", "name", "type", "min", "max", "archived")),
+    "single": frozenset(("id", "name", "type", "options", "archived")),
+    "multi": frozenset(("id", "name", "type", "options", "archived")),
+    "text": frozenset(("id", "name", "type", "unique", "archived")),
+    "date": frozenset(("id", "name", "type", "archived")),
+    "bool": frozenset(("id", "name", "type", "archived")),
+}
+"""The keys of a field definition by its type (`ticket_field_*`, each `additionalProperties: false`)."""
+
+
+def _flag(item: Mapping[str, Any], key: str, reason: str) -> bool:
+    """An optional boolean of a definition (`archived`, `unique`): absent is False, anything but a boolean `reason`."""
+    value = item.get(key, False)
+    if not isinstance(value, bool):
+        raise invalid(reason)
+    return value
+
+
 def _checked_option(option: object, strict: bool) -> dict[str, Any]:
-    if not isinstance(option, dict) or not is_uuid7(option.get("id")):
+    if not isinstance(option, dict) or not is_uuid7(option.get("id")) or not OPTION_KEYS.issuperset(option):
         raise invalid("option_invalid")
     label = option.get("label")
     if not isinstance(label, str) or NAME_RE.fullmatch(label) is None or (strict and not label.strip()):
         raise invalid("option_invalid")
     found: dict[str, Any] = {"id": option["id"], "label": label}
-    if option.get("archived") is True:
+    if _flag(option, "archived", "option_invalid"):
         found["archived"] = True
     return found
 
@@ -162,14 +183,17 @@ def checked_field(field: object, strict: bool = True) -> dict[str, Any]:
         raise invalid("field_name_invalid")
     if kind not in TYPES:
         raise invalid("field_type_invalid")
+    if not FIELD_KEYS[kind].issuperset(set(field) - {"min", "max", "options", "unique"}):
+        raise invalid("field_invalid")  # a key outside the contract (the type's own keys are checked below)
     found: dict[str, Any] = {"id": field["id"], "name": name, "type": kind}
     found.update(_checked_range(field, kind, strict))
     found.update(_checked_options(field, kind, strict))
-    if field.get("unique") is True:
+    if "unique" in field:
         if kind != "text":
             raise invalid("unique_invalid")
-        found["unique"] = True
-    if field.get("archived") is True:
+        if _flag(field, "unique", "unique_invalid"):
+            found["unique"] = True
+    if _flag(field, "archived", "field_invalid"):
         found["archived"] = True
     return found
 
@@ -189,9 +213,10 @@ def checked_definitions(fields: Sequence[object], strict: bool = True) -> list[d
 
 
 def stored_definitions(body: Mapping[str, Any]) -> list[dict[str, Any]] | None:
-    """The definitions of an opened `topic.fields` body as the contract allows them, None when it does not fit."""
+    """The definitions of an opened `topic.fields` body as the contract allows them, None when it does not fit (also a
+    key outside the contract: a writer building on it would drop it)."""
     fields = body.get("fields")
-    if not isinstance(fields, list):
+    if not isinstance(fields, list) or set(body) != {"fields"}:
         return None
     try:
         return checked_definitions(fields, strict=False)
@@ -456,8 +481,8 @@ def stored_value(value: object) -> bool:
 def stored_values(body: Mapping[str, Any]) -> Stored | None:
     """The values and labels of an opened `task.fields` body, None when it does not fit the contract (keys, value
     types and bounds)."""
-    values, labels = body.get("values"), body.get("labels")  # both required (`body_task_fields`)
-    if not isinstance(values, dict) or not isinstance(labels, list):
+    values, labels = body.get("values"), body.get("labels")  # both required (`body_task_fields`), nothing else
+    if not isinstance(values, dict) or not isinstance(labels, list) or set(body) != {"values", "labels"}:
         return None
     if len(values) > VALUES_MAX or len(labels) > LABELS_MAX:
         return None

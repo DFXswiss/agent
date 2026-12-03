@@ -17,7 +17,7 @@
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectTitle } from './directory';
-import { type FieldValue, knownTaskFields, selectFieldsLocked, selectTaskFields } from './fields';
+import { type FieldValue, folded, isDate, knownTaskFields, selectFieldsLocked, selectTaskFields } from './fields';
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
 
 export const BUILTIN_COLUMNS = [
@@ -103,8 +103,11 @@ export type ColumnFilter =
   | { readonly column: string; readonly kind: 'range'; readonly min: string; readonly max: string }
   | { readonly column: string; readonly kind: 'bool'; readonly value: 'yes' | 'no' | 'empty' };
 
-/** Normalized text for a search (the title search and the text filters). */
-export const searchText = (text: string): string => text.normalize('NFKC').toLocaleLowerCase().trim();
+/**
+ * Normalized text for a search (the title search and the text filters): NFKC, then the one rule of case and white space
+ * of both clients (`folded`) – the agent tool's `search_text` (NFKC, `lower()`, `strip()`), no locale.
+ */
+export const searchText = (text: string): string => folded(text.normalize('NFKC'));
 
 const two = (value: number) => String(value).padStart(2, '0');
 
@@ -135,11 +138,14 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
     }
     case 'range': {
       if (filter.min.trim() === '' && filter.max.trim() === '') return true;
-      if (typeof value !== 'number' && typeof value !== 'string') return false;
+      // a range takes numbers and days only (the agent tool's rule): a text, an option or a list lies in none
+      const day = typeof value === 'string' && (value.includes('T') || isDate(value));
+      if (typeof value !== 'number' && !day) return false;
       // a time (created, last activity) compares by its calendar day in the reader's time zone (the contract's
       // `view_date_range`), a date field by its day `YYYY-MM-DD`
-      const compared = typeof value === 'string' ? (value.includes('T') ? localDay(value) : value) : value;
-      const [min, max] = [bound(filter.min, value), bound(filter.max, value)];
+      const held = value as number | string;
+      const compared = typeof held === 'string' ? (held.includes('T') ? localDay(held) : held) : held;
+      const [min, max] = [bound(filter.min, held), bound(filter.max, held)];
       return (min === null || compared >= min) && (max === null || compared <= max);
     }
     default:
@@ -209,10 +215,9 @@ export function sortRows<T>(rows: readonly T[], key: (row: T) => SortKey, direct
   const keyed = rows.map((row, index) => ({ row, index, key: key(row) }));
   keyed.sort((a, b) => {
     if (a.key === null || b.key === null) return a.key === b.key ? a.index - b.index : a.key === null ? 1 : -1;
-    const order =
-      typeof a.key === 'number' && typeof b.key === 'number'
-        ? a.key - b.key
-        : String(a.key).localeCompare(String(b.key));
+    // texts in the one rule of case, then by code point – the agent tool's sort (`taskviews.sort_key`), no locale
+    const [x, y] = [folded(String(a.key)), folded(String(b.key))];
+    const order = typeof a.key === 'number' && typeof b.key === 'number' ? a.key - b.key : x < y ? -1 : x > y ? 1 : 0;
     return order === 0 ? a.index - b.index : sign * order;
   });
   return keyed.map((item) => item.row);

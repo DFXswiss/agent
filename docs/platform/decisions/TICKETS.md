@@ -17,15 +17,18 @@ Design in [ADR-455](../adr/455-jira-like-tickets.md); contract changes in
    further column needs a contract change, as for every closed list.
 4. **`409 conflict` is a new error code.** ADR-455 §4 names it for the same pair and kind under another link ID; no
    existing code meant "this relation exists already" (`id_conflict` is the same ID with other content).
-5. **One insert decides a new link.** A stored row with the link ID answers first (same fields: the repetition; other
-   fields: `id_conflict`). Otherwise both task rows are locked `FOR UPDATE` in the order of their IDs, the bound of
+5. **One insert decides a new link.** Both task rows are locked `FOR UPDATE` in the order of their IDs first; then a
+   stored row with the link ID answers (same fields: the repetition; other fields: `id_conflict`) – read under the
+   locks, so a concurrent create of the same ID is seen. Otherwise the bound of
    1000 links per task is counted under these locks, and `INSERT … ON CONFLICT DO NOTHING` either inserts or meets
    `task_link_pair` (the pair and kind exist either way round: `conflict`). A delete holds the link row `FOR UPDATE`,
    so a concurrent delete finds it gone.
 6. **`imported` lives in the audit row, not in a column.** A repetition of `POST /v1/tasks` compares it with the
    `task.create` row of the task (`detail ? 'imported'`); the task row stays as ADR-107 left it.
 7. **The history needs no new read.** `GET /v1/orgs/{org}/audit?task=` already gives a member the rows of the
-   workgroups the member reads, and `event.append` rows carry the task of the event's header. The answer also holds the
-   read rows of the task (`read.task`, `read.task.links`, …); the clients skip `read.*`.
+   workgroups the member reads. Both clients ask for the task's own actions only (`&action=task`: every `task.*` row,
+   ADR-455 §1) and take the changes of the sealed fields from the task's `task.meta` and `task.fields` events, so
+   neither the `event.append` rows (they carry the task of the event's header too) nor the read rows (`read.task`,
+   `read.task.links`, …) reach the history.
 8. **No live frame for links yet.** A task page reloads `GET /v1/tasks/{task}/links` after its own change; a frame for
    other open pages can follow without a contract break.

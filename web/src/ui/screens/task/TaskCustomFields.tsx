@@ -86,6 +86,7 @@ function useDuplicate(row: TaskRow, topic: string, def: FieldDef, value: FieldVa
   const found = checked?.key === key ? checked.found : null;
   const check = async () => {
     setChecking(true);
+    // `findHolders` never rejects: a list or a page that cannot be read leaves the check incomplete ("unchecked")
     try {
       const holders = await findHolders(app.tasks, {
         wgs,
@@ -98,8 +99,6 @@ function useDuplicate(row: TaskRow, topic: string, def: FieldDef, value: FieldVa
         key,
         found: holders.tasks.length > 0 ? 'duplicate' : holders.complete ? 'unique' : 'unchecked',
       });
-    } catch {
-      setChecked({ key, found: 'unchecked' });
     } finally {
       setChecking(false);
     }
@@ -335,6 +334,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
       </div>
       {dialog === 'fields' && topic !== null && (
         <FieldsDialog
+          key={`${org}|${topic}`}
           org={org}
           topic={topic}
           topicName={topicLabel(t, topics, topic)}
@@ -462,7 +462,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
             {/* each cause by name: too many labels, a stored text that does not fit, or a refused set */}
             {valueError(t, (failed) => error(failed).title, code, {
               invalid: 'ticketing.labels.refused',
-              failed: 'ticketing.value.failed',
+              failed: 'tickets.panel.failed',
             })}
           </p>
         )}

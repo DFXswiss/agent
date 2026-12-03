@@ -52,6 +52,22 @@ def test_locked_values_are_never_overwritten() -> None:
     assert tickets.custom_changes(None, ORG, TOPIC, locked, tickets.Ticket()) is None  # type: ignore[arg-type]
 
 
+def test_too_many_values_are_refused_before_anything_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task edit` checks the bounds of the new set (100 values, 20 labels) in `custom_changes`, before the task's
+    sealed and plaintext fields are written."""
+    field = {"id": F1, "name": "Points", "type": "integer"}
+    monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
+    full = customfields.Stored({uuid7(): 1 for _ in range(customfields.VALUES_MAX)}, [])
+    with pytest.raises(PlatformError) as error:
+        tickets.custom_changes(None, ORG, TOPIC, full, tickets.Ticket(fields=("Points=1",)))  # type: ignore[arg-type]
+    assert _reason(error) == "values_too_many"
+    monkeypatch.setattr(labels, "labels", lambda *_args: {L1: {"name": "a", "archived": False}})
+    crowded = customfields.Stored({}, [uuid7() for _ in range(customfields.LABELS_MAX)])
+    with pytest.raises(PlatformError) as error:
+        tickets.custom_changes(None, ORG, TOPIC, crowded, tickets.Ticket(labels=("a",)))  # type: ignore[arg-type]
+    assert _reason(error) == "labels_too_many"
+
+
 def test_an_older_hub_refuses_imported(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tickets, "seal", lambda *_args, **_kwargs: {})
 
@@ -530,6 +546,10 @@ def test_import_people_and_labels() -> None:
     with pytest.raises(PlatformError) as error:
         taskimport.label_names(known, ";".join(f"l{n}" for n in range(21)), True)  # type: ignore[arg-type]
     assert _reason(error) == "labels_too_many"
+    # a label to be created whose name no label can have (over 50 characters): the dry run names it
+    with pytest.raises(PlatformError) as error:
+        taskimport.label_names(known, "x" * 51, True)  # type: ignore[arg-type]
+    assert _reason(error) == "label_invalid"
 
 
 def test_task_show_refuses_a_page_out_of_range() -> None:
@@ -670,7 +690,7 @@ def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(PlatformError) as error:
             taskviews.checked_filters(None, ORG, given)  # type: ignore[arg-type]
         assert _reason(error) == reason
-    label = {"ref": L1, "author": "u1", "body": {"name": "a", "color": None, "archived": False}}
+    label = {"ref": L1, "author": "u1", "body": {"name": "a", "archived": False}}
     monkeypatch.setattr(labels, "_opened", lambda *_args: [label])
     with pytest.raises(PlatformError) as error:
         labels.label_edit(None, ORG, "a", color="teal")  # type: ignore[arg-type]

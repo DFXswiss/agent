@@ -8,7 +8,8 @@
 //    a newer hub records; without them those are "not recorded"), `task.fields` (status, urgency, person, topic: the new
 //    value; the old one is the previous value in the history), `task.close` (the status becomes completed; a later
 //    other status reads as a reopen), `task.link` and `task.unlink`.
-// 2. The task's signed `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=…&task=`), verified and
+// 2. The task's signed `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=…&task=`, each kind on
+//    its own: an older hub that does not know `task.fields` still gives the rest), verified and
 //    opened by the event reader like every event. Consecutive bodies are compared field by field: title, description,
 //    GitHub organisation and repository (a body without a field leaves it unchanged, as a device's title does), every
 //    custom value and the labels. An event the reader holds no key for shows as `locked`, never as empty, and the next
@@ -18,7 +19,7 @@
 //
 // Who: the audit row's actor or the event's signed author; `byAgent` marks the request of a user's agent, an agent
 // session and an agent principal.
-import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import { type AuditRow, parseAuditPage } from '../monitoring/audit';
 import { isRecord } from '../registry';
@@ -29,8 +30,9 @@ import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { type FieldValue, parseSet, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
+import { readEvents } from './org-events';
 import type { TasksContext } from './pull';
-import { loadTask } from './send';
+import { loadTask, sendErrorCode } from './send';
 
 /** Audit pages read at most, and rows per page (the hub's largest page). */
 export const HISTORY_PAGES = 20;
@@ -233,9 +235,13 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople, par
     for (const field of new Set([...Object.keys(set.values), ...Object.keys(next.values)])) {
       const [old, value] = [set.values[field], next.values[field]];
       if (!afterLock && JSON.stringify(old) === JSON.stringify(value)) continue;
+      // after a locked event a field without a value names no change ("locked → none" says nothing), as the tool
+      if (afterLock && value === undefined) continue;
       add(`field:${field}`, afterLock ? LOCKED : fieldValue(field, old), fieldValue(field, value));
     }
-    if (afterLock || set.labels.join() !== next.labels.join()) {
+    // labels change when their set changes (not their order); after a lock only when the task has some – the tool's rule
+    const sameLabels = set.labels.length === next.labels.length && set.labels.every((id) => next.labels.includes(id));
+    if (afterLock ? next.labels.length > 0 : !sameLabels) {
       add('labels', afterLock ? LOCKED : { type: 'labels', ids: set.labels }, { type: 'labels', ids: next.labels });
     }
     set = next;
@@ -362,14 +368,27 @@ export async function loadHistory(
     rows.push(...read.rows);
     next = read.next;
   }
-  let before: number | null = NEWEST;
-  let events = 0;
-  for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
-    const read = await eventsBefore(context.client, wg, { kinds: KINDS, task }, before, PAGE_MAX);
-    await context.ingest(org, wg, read.events);
-    events += read.events.length;
-    before = read.nextBefore;
+  // each kind on its own: a hub that does not know `task.fields` (ADR-455 section 9) still gives the title's history
+  const readKind = async (kind: string) => {
+    let before: number | null = NEWEST;
+    let count = 0;
+    for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
+      const read = await readEvents(context, wg, { kinds: [kind], task }, before, PAGE_MAX);
+      await context.ingest(org, wg, read.events);
+      count += read.events.length;
+      before = read.nextBefore;
+    }
+    return { count, complete: before === null };
+  };
+  const meta = await readKind(TITLE_KIND);
+  let values = { count: 0, complete: true };
+  try {
+    values = await readKind(TASK_FIELDS_KIND);
+  } catch (failure) {
+    // an older hub has no `task.fields`: the history holds none of them
+    if (sendErrorCode(failure) !== 'ticketing_unsupported') throw failure;
   }
   const unreadable = await unreadableOthers(context, rows);
-  return { rows, auditComplete: next === null, events, eventsComplete: before === null, unreadable };
+  const events = meta.count + values.count;
+  return { rows, auditComplete: next === null, events, eventsComplete: meta.complete && values.complete, unreadable };
 }

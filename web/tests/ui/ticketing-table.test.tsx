@@ -33,8 +33,8 @@ const L1 = '0190f000-0000-7000-8000-0000000000e1';
 const L2 = '0190f000-0000-7000-8000-0000000000e2';
 const F = {
   id: '0190f000-0000-7000-8000-0000000000f1',
-  dring: '0190f000-0000-7000-8000-0000000000f2',
-  aktiv: '0190f000-0000-7000-8000-0000000000f3',
+  severity: '0190f000-0000-7000-8000-0000000000f2',
+  active: '0190f000-0000-7000-8000-0000000000f3',
   phase: '0190f000-0000-7000-8000-0000000000f4',
   tags: '0190f000-0000-7000-8000-0000000000f5',
   due: '0190f000-0000-7000-8000-0000000000f6',
@@ -42,8 +42,8 @@ const F = {
 
 const FIELDS: FieldDef[] = [
   { id: F.id, name: 'ID', type: 'text', unique: true },
-  { id: F.dring, name: 'Dringlichkeit', type: 'integer', min: 1, max: 10 },
-  { id: F.aktiv, name: 'Aktiv', type: 'bool' },
+  { id: F.severity, name: 'Dringlichkeit', type: 'integer', min: 1, max: 10 },
+  { id: F.active, name: 'Aktiv', type: 'bool' },
   {
     id: F.phase,
     name: 'Phase',
@@ -138,8 +138,8 @@ async function world(options: { readonly more?: boolean; readonly bare?: boolean
       {
         values: {
           [F.id]: 'SEC-001',
-          [F.dring]: 12,
-          [F.aktiv]: true,
+          [F.severity]: 12,
+          [F.active]: true,
           [F.phase]: 'p2',
           [F.tags]: ['t1', 't2'],
           [F.due]: '2026-12-01',
@@ -154,7 +154,7 @@ async function world(options: { readonly more?: boolean; readonly bare?: boolean
             t,
             t.wg,
             { kind: 'task.fields', task: B },
-            { values: { [F.id]: 'SEC-002', [F.dring]: 3, [F.aktiv]: false }, labels: [] },
+            { values: { [F.id]: 'SEC-002', [F.severity]: 3, [F.active]: false }, labels: [] },
           ),
         ]),
   ]);
@@ -340,8 +340,8 @@ describe('the table view', () => {
     // the local time of 12:01 UTC (a zone may shift the minutes as well, e.g. +05:30)
     const created = new Date(at(1));
     expect(value(A, 'created')).toContain(`:${String(created.getMinutes()).padStart(2, '0')}:00`);
-    expect(value(A, fieldColumn(F.aktiv))).toBe('Yes');
-    expect(value(B, fieldColumn(F.aktiv))).toBe('No');
+    expect(value(A, fieldColumn(F.active))).toBe('Yes');
+    expect(value(B, fieldColumn(F.active))).toBe('No');
     expect(value(A, fieldColumn(F.phase))).toBe('Old');
     expect(value(A, fieldColumn(F.tags))).toBe('Red, Blue');
     expect(value(A, fieldColumn(F.due))).toBe('2026-12-01');
@@ -351,7 +351,7 @@ describe('the table view', () => {
     expect(value(B, 'labels')).toBe('–');
     expect(value(B, 'github_repo')).toBe('–');
     // hints of held values: 12 outside 1-10, an archived option
-    expect(within(cell(A, fieldColumn(F.dring))).getByTestId('table.hint')).toHaveAttribute('data-hint', 'misfit');
+    expect(within(cell(A, fieldColumn(F.severity))).getByTestId('table.hint')).toHaveAttribute('data-hint', 'misfit');
     expect(within(cell(A, fieldColumn(F.phase))).getByTestId('table.hint')).toHaveAttribute(
       'data-hint',
       'archived-option',
@@ -404,6 +404,15 @@ describe('the table view', () => {
     fireEvent.pointerUp(handle);
     expect(captured).toHaveLength(1);
     expect(seen.config.widths.title).toBe(190);
+    // a drag the browser cancels (a touch taken over for scrolling) or whose capture is lost ends as well
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 8 });
+    fireEvent.pointerCancel(handle);
+    fireEvent.pointerMove(handle, { clientX: 400 });
+    expect(seen.config.widths.title).toBe(190);
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 9 });
+    fireEvent.lostPointerCapture(handle);
+    fireEvent.pointerMove(handle, { clientX: 400 });
+    expect(seen.config.widths.title).toBe(190);
     fireEvent.click(screen.getByTestId('table.columns'));
     expect(screen.queryByTestId('table.columns.list')).toBeNull();
   });
@@ -421,7 +430,7 @@ describe('the table view', () => {
     await waitFor(() => expect(order()).toEqual([B, A]));
     const sortBy = (name: string) => fireEvent.click(within(header(name)).getByTestId('table.sort'));
     sortBy('Dringlichkeit');
-    expect(seen.config.sort).toEqual({ column: fieldColumn(F.dring), direction: 'asc' });
+    expect(seen.config.sort).toEqual({ column: fieldColumn(F.severity), direction: 'asc' });
     expect(header('Dringlichkeit')).toHaveAttribute('aria-sort', 'ascending');
     expect(order()).toEqual([B, A]);
     sortBy('Dringlichkeit');
@@ -470,8 +479,8 @@ describe('the table view', () => {
         {
           values: {
             [F.id]: 'SEC-002',
-            [F.dring]: 3,
-            [F.aktiv]: false,
+            [F.severity]: 3,
+            [F.active]: false,
             [F.phase]: 'p1',
             [F.tags]: ['t2'],
             [F.due]: '2026-11-01',
@@ -672,21 +681,21 @@ describe('the table view', () => {
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([B]));
     fireEvent.change(filter(fieldColumn(F.id)), { target: { value: '' } });
     // a range
-    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.min`), { target: { value: '5' } });
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.min`), { target: { value: '5' } });
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
-    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.max`), { target: { value: '4' } });
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.max`), { target: { value: '4' } });
     await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
     expect(screen.getByTestId('nothing')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.min`), { target: { value: '' } });
-    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.dring)}.max`), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.min`), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.severity)}.max`), { target: { value: '' } });
     await waitFor(() => expect(rows()).toHaveLength(2));
     // yes / no / empty
-    fireEvent.change(filter(fieldColumn(F.aktiv)), { target: { value: 'yes' } });
+    fireEvent.change(filter(fieldColumn(F.active)), { target: { value: 'yes' } });
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
-    expect(filter(fieldColumn(F.aktiv))).toHaveValue('yes');
-    fireEvent.change(filter(fieldColumn(F.aktiv)), { target: { value: 'empty' } });
+    expect(filter(fieldColumn(F.active))).toHaveValue('yes');
+    fireEvent.change(filter(fieldColumn(F.active)), { target: { value: 'empty' } });
     await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
-    fireEvent.change(filter(fieldColumn(F.aktiv)), { target: { value: '' } });
+    fireEvent.change(filter(fieldColumn(F.active)), { target: { value: '' } });
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(seen.config.filters).toEqual([]);
     // options: labels and a choice field
@@ -734,13 +743,12 @@ describe('the table view', () => {
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(option('workgroup', t.wg));
     expect(filter('workgroup')).toHaveTextContent('All');
-    // columns without a filter
-    expect(cell(A, 'number')).toBeTruthy();
-    expect(screen.queryByTestId('table.filter.number')).toBeNull();
-    expect(screen.queryByTestId('table.filter.created')).toBeNull();
+    // the number and creation columns filter by a range: a number range and a range of days
+    expect(screen.getByTestId('table.filter.number.min')).toHaveAttribute('type', 'number');
+    expect(screen.getByTestId('table.filter.created.max')).toHaveAttribute('type', 'date');
   });
 
-  it('shows "All" for a stored filter of another kind and "Any" of yes/no removes only that filter', async () => {
+  it('shows "All" for a stored filter of another kind and "All" of yes/no removes only that filter', async () => {
     const { t } = await world();
     const title = { column: 'title', kind: 'text' as const, text: 'o' };
     // filters of a kind the column does not take (a malformed or older view) narrow nothing in its control
@@ -750,17 +758,17 @@ describe('the table view', () => {
         filters: [
           title,
           { column: fieldColumn(F.phase), kind: 'text', text: 'x' },
-          { column: fieldColumn(F.aktiv), kind: 'text', text: 'x' },
+          { column: fieldColumn(F.active), kind: 'text', text: 'x' },
         ],
       },
     });
     await waitFor(() => expect(screen.getAllByTestId('table.header').length).toBeGreaterThan(0));
     expect(screen.getByTestId(`table.filter.${fieldColumn(F.phase)}`)).toHaveTextContent('All');
-    expect(screen.getByTestId(`table.filter.${fieldColumn(F.aktiv)}`)).toHaveValue('');
-    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.aktiv)}`), { target: { value: 'no' } });
-    expect(seen.config.filters).toContainEqual({ column: fieldColumn(F.aktiv), kind: 'bool', value: 'no' });
-    // "Any" drops the yes/no filter and keeps every other one
-    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.aktiv)}`), { target: { value: '' } });
+    expect(screen.getByTestId(`table.filter.${fieldColumn(F.active)}`)).toHaveValue('');
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.active)}`), { target: { value: 'no' } });
+    expect(seen.config.filters).toContainEqual({ column: fieldColumn(F.active), kind: 'bool', value: 'no' });
+    // "All" drops the yes/no filter and keeps every other one
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.active)}`), { target: { value: '' } });
     expect(seen.config.filters).toEqual([title, { column: fieldColumn(F.phase), kind: 'text', text: 'x' }]);
   });
 
@@ -887,16 +895,16 @@ describe('inline edit', () => {
     await waitFor(() => expect(within(cell(B, 'labels')).queryByTestId('table.edit')).toBeNull());
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
     // a number outside its range is refused, one inside written
-    const dring = fieldColumn(F.dring);
-    fireEvent.click(within(cell(B, dring)).getByTestId('table.edit.open'));
-    fireEvent.change(within(cell(B, dring)).getByTestId('table.edit.input'), { target: { value: '11' } });
-    fireEvent.click(within(cell(B, dring)).getByTestId('table.edit.save'));
+    const severity = fieldColumn(F.severity);
+    fireEvent.click(within(cell(B, severity)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, severity)).getByTestId('table.edit.input'), { target: { value: '11' } });
+    fireEvent.click(within(cell(B, severity)).getByTestId('table.edit.save'));
     await waitFor(() =>
-      expect(within(cell(B, dring)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'request_invalid'),
+      expect(within(cell(B, severity)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'request_invalid'),
     );
-    fireEvent.change(within(cell(B, dring)).getByTestId('table.edit.input'), { target: { value: '9' } });
-    fireEvent.click(within(cell(B, dring)).getByTestId('table.edit.save'));
-    await waitFor(() => expect(within(cell(B, dring)).queryByTestId('table.edit')).toBeNull());
+    fireEvent.change(within(cell(B, severity)).getByTestId('table.edit.input'), { target: { value: '9' } });
+    fireEvent.click(within(cell(B, severity)).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(B, severity)).queryByTestId('table.edit')).toBeNull());
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
     // a unique text no other task of the topic holds
     const id = fieldColumn(F.id);
@@ -921,12 +929,12 @@ describe('inline edit', () => {
     t.client.on('POST /v1/events', () => {
       throw new HubError('unavailable', 503);
     });
-    const aktiv = fieldColumn(F.aktiv);
-    fireEvent.click(within(cell(B, aktiv)).getByTestId('table.edit.open'));
-    fireEvent.change(within(cell(B, aktiv)).getByTestId('table.edit.input'), { target: { value: 'true' } });
-    fireEvent.click(within(cell(B, aktiv)).getByTestId('table.edit.save'));
+    const active = fieldColumn(F.active);
+    fireEvent.click(within(cell(B, active)).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, active)).getByTestId('table.edit.input'), { target: { value: 'true' } });
+    fireEvent.click(within(cell(B, active)).getByTestId('table.edit.save'));
     await waitFor(() =>
-      expect(within(cell(B, aktiv)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'unavailable'),
+      expect(within(cell(B, active)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'unavailable'),
     );
   });
 
@@ -944,7 +952,7 @@ describe('inline edit', () => {
               t.wg,
               { kind: 'task.fields', task: B },
               // someone else set the label L2 meanwhile
-              { values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [L2] },
+              { values: { [F.severity]: 7, [F.id]: 'SEC-007' }, labels: [L2] },
             ),
           ]);
         }
@@ -953,7 +961,7 @@ describe('inline edit', () => {
       .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 950 }] }));
     mount(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(value(B, fieldColumn(F.dring))).toBe('3');
+    expect(value(B, fieldColumn(F.severity))).toBe('3');
     fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.open'));
     fireEvent.click(within(cell(B, 'labels')).getAllByTestId('table.edit.labels.option')[0]!);
     fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.save'));
@@ -964,7 +972,7 @@ describe('inline edit', () => {
     const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
     // the hub's newer values are kept (7, SEC-007), not the shown ones (3, SEC-002, false); only the user's added
     // label L1 is applied, the label L2 set meanwhile stays
-    expect(body).toEqual({ values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [L2, L1] });
+    expect(body).toEqual({ values: { [F.severity]: 7, [F.id]: 'SEC-007' }, labels: [L2, L1] });
   });
 
   it('refuses a unique text another task of the topic holds', async () => {
@@ -1022,7 +1030,7 @@ describe('inline edit', () => {
     ]);
     mount(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    for (const column of ['labels', fieldColumn(F.aktiv)]) {
+    for (const column of ['labels', fieldColumn(F.active)]) {
       const shown = within(cell(B, column)).getByTestId('table.value');
       expect([shown.textContent, shown.dataset.pending]).toEqual(['locked', 'locked']);
       expect(shown).toHaveAttribute(
@@ -1086,13 +1094,13 @@ describe('inline edit', () => {
     );
     // labels and custom values not read yet: loading, never "empty", and not offered for an edit
     expect(value(B, 'labels')).toBe('Loading …');
-    expect(value(B, fieldColumn(F.aktiv))).toBe('Loading …');
+    expect(value(B, fieldColumn(F.active))).toBe('Loading …');
     expect(within(cell(B, 'labels')).queryByTestId('table.edit.open')).toBeNull();
     // the workgroup's task.fields read to the start hold none of B: B has no values (known, empty), never "Loading"
     // forever; they can be edited, and the edit reads the task's own set first
     await act(async () => release());
     await waitFor(() => expect(value(B, 'labels')).toBe('–'));
-    expect(value(B, fieldColumn(F.aktiv))).toBe('–');
+    expect(value(B, fieldColumn(F.active))).toBe('–');
     await save('labels', () => undefined);
     const phase = fieldColumn(F.phase);
     await save(phase, () =>
@@ -1101,7 +1109,7 @@ describe('inline edit', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
 
-  it('renders every one of 250 loaded rows, 200 at a time, each with its own key', async () => {
+  it('renders a window of 200 of 250 loaded rows at a time, never more, each row with its own key', async () => {
     const { t } = await world();
     // the ~220-row list of the owner and more: 250 tasks in one page, every one with its key "SEC-NNN"
     const many = Array.from(
@@ -1133,18 +1141,27 @@ describe('inline edit', () => {
     );
     mount(t, { config: { ...ALL, columns: ['number', 'status', fieldColumn(F.id)] } });
     await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
-    expect(screen.getByTestId('table.count')).toHaveTextContent('200 shown of 250 loaded');
-    expect(screen.getByTestId('table.show-more')).toHaveTextContent('Show 50 more');
-    fireEvent.click(screen.getByTestId('table.show-more'));
-    await waitFor(() => expect(rows()).toHaveLength(250));
-    expect(screen.queryByTestId('table.show-more')).toBeNull();
-    expect(screen.getByTestId('table.count')).toHaveTextContent('250 shown of 250 loaded');
-    // every row once, the last one with its own key
-    expect(new Set(rows().map((item) => item.dataset.task)).size).toBe(250);
+    expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 250');
+    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 1–200 of 250');
+    expect(screen.queryByTestId('table.previous')).toBeNull();
+    expect(screen.getByTestId('table.next')).toHaveTextContent('Next 50');
+    const first = rows().map((item) => item.dataset.task!);
+    // the next window: the 50 rows after them – the 200 before are no longer rendered
+    fireEvent.click(screen.getByTestId('table.next'));
+    await waitFor(() => expect(rows()).toHaveLength(50));
+    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–250 of 250');
+    expect(screen.queryByTestId('table.next')).toBeNull();
+    expect(screen.getByTestId('table.previous')).toHaveTextContent('Previous 200');
+    const second = rows().map((item) => item.dataset.task!);
+    // every row once over both windows, the last one with its own key
+    expect(new Set([...first, ...second]).size).toBe(250);
     expect(value(many[249]!.task_id, fieldColumn(F.id))).toBe('SEC-249');
+    fireEvent.click(screen.getByTestId('table.previous'));
+    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    expect(rows().map((item) => item.dataset.task)).toEqual(first);
   });
 
-  it('groups 250 rows: the counts of all of them, 200 rendered at a time, none from a collapsed group', async () => {
+  it('groups 250 rows: the counts of all of them, a window of 200 rendered at a time, none of a collapsed group', async () => {
     const { t } = await world();
     const many = Array.from(
       { length: 250 },
@@ -1163,10 +1180,13 @@ describe('inline edit', () => {
     await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
     const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
     expect(headers()).toEqual(['▾todo (220)', '▾completed (30)']);
-    fireEvent.click(screen.getByTestId('table.show-more'));
-    await waitFor(() => expect(rows()).toHaveLength(250));
+    // the next window: the last 20 of "todo" and the 30 of "completed"; the headers and counts stay
+    fireEvent.click(screen.getByTestId('table.next'));
+    await waitFor(() => expect(rows()).toHaveLength(50));
+    expect(headers()).toEqual(['▾todo (220)', '▾completed (30)']);
+    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–250 of 250');
     cleanup();
-    // "completed" collapsed: still counted, none of its 30 rows rendered, also after "Show more"
+    // "completed" collapsed: still counted, none of its 30 rows rendered in any window
     const completed = new Set(many.slice(220).map((item) => item.task_id));
     mount(t, {
       config: { ...ALL, columns: ['number', 'status'] },
@@ -1174,10 +1194,35 @@ describe('inline edit', () => {
     });
     await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
     expect(headers()).toEqual(['▾todo (220)', '▸completed (30)']);
-    fireEvent.click(screen.getByTestId('table.show-more'));
-    await waitFor(() => expect(rows()).toHaveLength(220));
+    fireEvent.click(screen.getByTestId('table.next'));
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–220 of 220');
     expect(rows().some((item) => completed.has(item.dataset.task!))).toBe(false);
-    expect(screen.queryByTestId('table.show-more')).toBeNull();
+    expect(screen.queryByTestId('table.next')).toBeNull();
+  });
+
+  it('keeps the window inside the rows when they become fewer', async () => {
+    const { t } = await world();
+    const many = Array.from(
+      { length: 450 },
+      (_, index) =>
+        taskRow(t, {
+          task_id: `0190f000-0000-7000-8000-${(0x800 + index).toString(16).padStart(12, '0')}`,
+          number: index + 1,
+          main_session_id: null,
+          state: 'idle',
+        }) as TaskRow,
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
+    mount(t, { config: { ...ALL, columns: ['number', 'status'] } });
+    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    fireEvent.click(screen.getByTestId('table.next'));
+    fireEvent.click(screen.getByTestId('table.next'));
+    await waitFor(() => expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 401–450 of 450'));
+    // a filter leaves 230 rows: the window moves back to the last whole window of them
+    fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '230' } });
+    await waitFor(() => expect(screen.getByTestId('table.window')).toHaveTextContent('Rows 201–230 of 230'));
+    expect(rows()).toHaveLength(30);
   });
 
   it('renders none of the rows of a collapsed group while counting them', async () => {
@@ -1197,7 +1242,7 @@ describe('inline edit', () => {
   it('loads the rows again after a reconnect and shows no column without a choice', async () => {
     const { t } = await world();
     mount(t, { config: { ...ALL, columns: [] } });
-    await waitFor(() => expect(screen.getByTestId('table.count')).toHaveTextContent('2 shown'));
+    await waitFor(() => expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 2'));
     expect(screen.queryAllByTestId('table.header')).toHaveLength(0);
     const before = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).length;
     await act(async () =>
@@ -1213,6 +1258,57 @@ describe('inline edit', () => {
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(screen.queryAllByTestId('table.edit.open')).toHaveLength(0);
   });
+
+  it('offers no edit while the user or the organization log is not known', async () => {
+    const { t } = await world();
+    t.store.update('me', (me) => ({ ...me, userId: null }));
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryAllByTestId('table.edit.open')).toHaveLength(0);
+    cleanup();
+    const user = (await world()).t;
+    user.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [user.org]: { ...orgs.byId[user.org]!, log: null } },
+    }));
+    mount(user);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryAllByTestId('table.edit.open')).toHaveLength(0);
+  });
+
+  it('clears a unique text without a check, and closes an editor whose column or row leaves', async () => {
+    const { t } = await world();
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 903 }] }));
+    const seen = mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const topicReads = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes(`topic=${TOPIC}`));
+    const id = fieldColumn(F.id);
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.open'));
+    const reads = topicReads().length;
+    fireEvent.change(within(cell(A, id)).getByTestId('table.edit.input'), { target: { value: '' } });
+    fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
+    await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.edit')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // an empty value holds no key: nothing was looked for beyond the scan of the editor
+    expect(topicReads().length).toBeLessThanOrEqual(reads + 1);
+    // an editor whose column is hidden is closed, and stays closed when the column comes back
+    fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.open'));
+    expect(within(cell(B, 'labels')).getByTestId('table.edit')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = () => screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === 'labels')!;
+    fireEvent.click(within(item()).getByTestId('table.columns.toggle'));
+    expect(seen.config.columns).not.toContain('labels');
+    fireEvent.click(within(item()).getByTestId('table.columns.toggle'));
+    await waitFor(() => expect(within(cell(B, 'labels')).queryByTestId('table.edit')).toBeNull());
+    // an editor whose row a filter leaves is closed as well
+    fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.open'));
+    fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '1' } });
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(within(cell(B, 'labels')).queryByTestId('table.edit')).toBeNull();
+  });
 });
 
 describe('paging', () => {
@@ -1220,14 +1316,14 @@ describe('paging', () => {
     const { t } = await world({ more: true });
     mount(t);
     await waitFor(() => expect(screen.getByTestId('table.more')).toBeInTheDocument());
-    expect(screen.getByTestId('table.count')).toHaveTextContent('1 shown of 1 loaded tasks');
+    expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 1');
     // no browser order: "Load all" is not offered
     expect(screen.queryByTestId('table.load-all')).toBeNull();
     fireEvent.click(screen.getByTestId('table.more'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     // the next page was asked for where the first one ended
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target).toContain('before=c1');
-    expect(screen.getByTestId('table.count')).toHaveTextContent('2 shown of 2 loaded tasks');
+    expect(screen.getByTestId('table.count')).toHaveTextContent('Tasks loaded: 2');
     expect(screen.queryByTestId('table.more')).toBeNull();
   });
 

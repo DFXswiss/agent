@@ -489,7 +489,8 @@ def test_the_history_of_a_task_through_the_org_audit(desk: Desk) -> None:
     link = _links(writer, task).json()["links"][0]["link_id"]
     assert writer.browser.delete(f"/v1/tasks/{task}/links/{link}").status_code == 200
     assert writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"}).status_code == 200
-    # the history reads the task's own actions (`action=task`: every `task.*`) and its events (`event.append`)
+    # the history of both clients reads the task's own actions (`action=task`: every `task.*`, ADR-455 section 1); the
+    # rows of its events (`event.append`) are filtered by the task as well, though no client reads them for it
     rows = _history(desk, reader, task, "task")
     assert all(row["task_id"] == task for row in rows)
     actions = [row["action"] for row in reversed(rows)]

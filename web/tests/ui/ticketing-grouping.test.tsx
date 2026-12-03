@@ -248,7 +248,7 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     expect(body.collapsed ?? []).toEqual([]);
   });
 
-  it('groups 250 loaded tasks of the list: counts over all of them, 200 rendered at a time', async () => {
+  it('groups 250 loaded tasks of the list: counts over all of them, a window of 200 rendered at a time', async () => {
     const t = await world();
     const many = Array.from(
       { length: 250 },
@@ -267,15 +267,20 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'status' } });
     await waitFor(() => expect(headers()).toEqual(['▾To do (220)', '▾Completed (30)']));
     expect(screen.getAllByTestId('tasks.row')).toHaveLength(200);
+    expect(screen.getByTestId('tasks.groups.window')).toHaveTextContent('Rows 1–200 of 250');
     // a collapsed group renders none of its rows, so the rest of the other group fits
     fireEvent.click(header('todo'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(30));
-    expect(screen.queryByTestId('tasks.show-more')).toBeNull();
+    expect(screen.queryByTestId('tasks.groups.next')).toBeNull();
     fireEvent.click(header('todo'));
-    expect(screen.getByTestId('tasks.show-more')).toHaveTextContent('Show 50 more');
-    fireEvent.click(screen.getByTestId('tasks.show-more'));
-    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(250));
-    expect(screen.queryByTestId('tasks.show-more')).toBeNull();
+    // the next window: the last 20 of "To do" and the 30 of "Completed" – never more than 200 rows
+    expect(screen.getByTestId('tasks.groups.next')).toHaveTextContent('Next 50');
+    fireEvent.click(screen.getByTestId('tasks.groups.next'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(50));
+    expect(screen.getByTestId('tasks.groups.window')).toHaveTextContent('Rows 201–250 of 250');
+    expect(screen.queryByTestId('tasks.groups.next')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.groups.previous'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(200));
   });
 
   it('loads more below the groups of the list', async () => {

@@ -231,7 +231,7 @@ export function valueError(
   code: string,
   keys: { readonly invalid: string; readonly failed: string } = {
     invalid: 'ticketing.value.invalid',
-    failed: 'ticketing.value.failed',
+    failed: 'tickets.panel.failed',
   },
 ): string {
   switch (code) {
@@ -251,6 +251,8 @@ export function valueError(
       return t('ticketing.unsupported');
     case 'labels_too_many':
       return t('ticketing.labels.too-many');
+    case 'values_too_many':
+      return t('ticketing.value.too-many');
     case 'text_invalid':
       return t('ticketing.value.text-invalid');
     case 'request_invalid':
@@ -333,7 +335,19 @@ export function FieldInput({
 }) {
   const { t } = useI18n();
   const holds = (option: string) => held === option || (Array.isArray(held) && held.includes(option));
-  const options = (def.options ?? []).filter((option) => option.archived !== true || holds(option.id));
+  // an option the definition does not name (removed by a writer of another client, or of another topic) that the
+  // input holds is shown as "Unknown option": it can be removed, and is never saved unseen
+  const named = new Set((def.options ?? []).map((option) => option.id));
+  const raw: readonly string[] =
+    def.type === 'multi'
+      ? (value as readonly string[])
+      : def.type === 'single' && value !== ''
+        ? [value as string]
+        : [];
+  const options = [
+    ...(def.options ?? []).filter((option) => option.archived !== true || holds(option.id)),
+    ...[...new Set(raw)].filter((id) => !named.has(id)).map((id) => ({ id, label: t('ticketing.option.unknown') })),
+  ];
   if (def.type === 'multi') {
     const chosen = value as readonly string[];
     return (

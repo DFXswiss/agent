@@ -92,7 +92,14 @@ describe('loadLinks', () => {
 
   it('is unsupported on an older hub and fails on other errors and malformed bodies', async () => {
     const t = await taskWorld();
+    // a 404 of the route while the task itself still reads: a hub without the route
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: {}, sessions: [] }));
     expect(await loadLinks(t.context, TASK)).toEqual({ supported: false });
+    // a task that no longer reads (deleted meanwhile): its 404 stays `not_found`, never "unsupported"
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await rejects(loadLinks(t.context, TASK))).toBe('not_found');
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => {
       throw new HubError('forbidden', 403);
     });

@@ -13,7 +13,7 @@
 //   most 200 keys of `view_group_key`: a status or urgency code, a UUIDv7 or `none`).
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import type { FieldDef } from './fields';
+import { type FieldDef, folded } from './fields';
 import { cellValue, fieldOf, sealedColumn, valuesKnown, valuesLocked } from './table';
 import { STATUSES, URGENCIES } from './tickets';
 
@@ -32,13 +32,14 @@ const GROUP_KEY_RE = new RegExp(`^(${[...STATUSES, ...URGENCIES, NO_VALUE].join(
 export const isGroupBy = (value: unknown): value is string => typeof value === 'string' && GROUP_BY_RE.test(value);
 
 /**
- * The grouping that applies: a field grouping only by a single-choice field of `fields` (the topic filter's) that is
- * not archived – any other field grouping (a stored view's of another type, or without its topic) groups nothing.
+ * The grouping that applies: a field grouping only by a single-choice field of `fields` (the topic filter's), archived
+ * or not – any other field grouping (a stored view's of another type, or without its topic) groups nothing.
  */
 export function groupingFor(by: string | null, fields: readonly FieldDef[]): string | null {
   const field = by === null ? null : fieldOf(by);
   if (field === null) return by;
-  return fields.some((def) => def.id === field && def.type === 'single' && def.archived !== true) ? by : null;
+  // an archived single-choice field still groups (its values stay): the agent tool's rule (ADR-455 section 5a)
+  return fields.some((def) => def.id === field && def.type === 'single') ? by : null;
 }
 
 /** Whether `value` is the key of a group of the contract (`view_group_key`). */
@@ -114,10 +115,14 @@ export function groupRows<T>(
   }
   const codes = CODE_ORDER[by];
   const rank = (key: string) => (key === UNKNOWN ? 3 : key === LOCKED ? 2 : key === NO_VALUE ? 1 : 0);
+  const byPoints = (a: string, b: string) => Number(a > b) - Number(a < b);
+  // the agent tool's order: codes in their order (a code it does not know after them), else the name in the one rule
+  // of case by code point (no locale); then the key
+  const place = (key: string) => (codes!.includes(key) ? codes!.indexOf(key) : codes!.length);
   const compare =
     codes === undefined
-      ? (a: string, b: string) => nameOf(a).localeCompare(nameOf(b))
-      : (a: string, b: string) => codes.indexOf(a) - codes.indexOf(b);
+      ? (a: string, b: string) => byPoints(folded(nameOf(a)), folded(nameOf(b))) || byPoints(a, b)
+      : (a: string, b: string) => place(a) - place(b) || byPoints(a, b);
   return [...found]
     .map(([key, list]) => ({ key, rows: list }))
     .sort((a, b) => rank(a.key) - rank(b.key) || compare(a.key, b.key));

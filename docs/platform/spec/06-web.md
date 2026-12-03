@@ -750,13 +750,17 @@ workgroups to check are unknown (no usable log of the organization) the capture 
 uniqueness").
 
 **Labels, table view and saved views ([ADR-455](../adr/455-jira-like-tickets.md) §3, §5, §6).** A filter "Label" (the
-organization's labels, sealed `label.profile`) filters the opened `task.fields` of the loaded rows with the bounded
-search above; "Manage labels" creates, renames, colors and archives them. A view switch "List | Table" (`tasks.mode`;
+organization's labels, sealed `label.profile`; the shared searchable picker, `LabelFilter`: every label not archived and
+every chosen one – an archived one as "… (archived)", so it can be cleared –, the button reads "All" or "N chosen",
+and a task matches when it carries every chosen label) filters the opened `task.fields` of the loaded rows with the
+bounded search above; "Manage labels" creates, renames, colors and archives them. A view switch "List | Table" (`tasks.mode`;
 the list is the default and unchanged) shows the table (`TableView`, a component of its own that another mode of the
 switch – a board – can sit beside):
 
-- Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut: 200 are rendered at a
-  time and "Show N more" (`table.show-more`) renders the next ones; columns are chosen and ordered by the user
+- Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
+  loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
+  them is rendered at a time (`RowWindow.tsx`: "Rows 1–200 of 650", "Previous 200" and "Next N" move it by a whole
+  window; never more than 200 rows); columns are chosen and ordered by the user
   ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
   empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
@@ -811,8 +815,9 @@ whose labels or custom values are locked and then "Loading …" (key `unknown`) 
 ever stored in a view's `collapsed`; status and urgency groups follow their code order (to do, begun, completed; urgent,
 high, normal, low), every other grouping is sorted by name; a task with several labels stands in the group of each of
 them. The groups are formed in the browser over every loaded row and count all of them (the names are sealed; "Load
-more" and the table's "Load all" complete them); 200 rows are rendered at a time ("Show N more", a collapsed group
-renders none); inside a group the rows keep the list's order or the table's sort; the list renders one section per
+more" and the table's "Load all" complete them); a sliding window of 200 rows is rendered at a time ("Rows 201–400 of
+650" with "Previous 200" and "Next N", `tasks.groups.*` and `table.*`; a task in two groups is two rows of the window,
+a collapsed group renders none, the window moves back when the rows become fewer); inside a group the rows keep the list's order or the table's sort; the list renders one section per
 group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group. A field grouping applies only by a
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
 
@@ -827,7 +832,11 @@ most 20 at a time, a search narrows them, ADR-086). Whenever a view is applied, 
 ("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
 its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on. The
 applied view stands in the address (`?view=<id>`): going back, forward or reloading applies it again once the views
-are read. While an own view is applied, its newest `view.profile` is read from the hub
+are read – the view the address names is read by its ref to the start (`&ref=<id>`), also beyond the bounded pull of
+the views; an address that names no view read applies nothing ("No saved view" is pressed). "No saved view" and "Save
+as …" change the address in the router's transition: until the address shows the new choice the old one applies
+nothing again, so the dashboard stays as it is (the view just saved is the applied one at once). While an own view is
+applied, its newest `view.profile` is read from the hub
 (`GET /v1/scopes/{org}/events?kinds=view.profile`, newest first until its `ref` is met or the start is reached; "Reading
 the newest version …", `views.loading`), and every change reads it again and is built on that newest version – never
 on the bounded pull; nothing is written while it is unknown (a failed read says "The newest version could not be
@@ -847,9 +856,12 @@ when none is chosen), and the grouping with its collapsed groups when one is cho
 `collapsed`: at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others
 left out). The list applies every
 browser filter of a view as the table does (custom fields, number, created and activity) and names each active one
-above the rows with a button to clear it (`tasks.active-filters`). In the table the title, GitHub organisation and
-repository filters stand in their column headers and are the view's `search`, `github_org` and `github_repo`; the
-inputs above the table are hidden while those columns are shown, so each filter has one control. A view's grouping is saved again as it is stored, also while it does not
+above the rows with a button to clear it (`tasks.active-filters`); the table names there the browser filters of the
+columns it does not show (hidden, or a field of another topic), which apply all the same – a filter in the header of a
+shown column is named only there. In the table the GitHub organisation and repository filters stand in their column
+headers and are the view's `github_org` and `github_repo` (the inputs above the table are hidden while those columns
+are shown, so each filter has one control); the title column's filter is the view's `title`, and the search above stays
+shown and is the view's `search` (both apply). A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
@@ -959,7 +971,9 @@ the task keeps working.
   new sealed `task.fields` with the full set of values and labels (`POST /v1/events`); integer (range), single and
   multiple choice, text, date, yes/no. An archived field shows only where the task holds a value; a value whose field
   or option is archived or that no longer fits the definition shows with a hint ("archived field", "archived option",
-  "does not match the field's definition") and is kept. An archived field takes no new value; "Clear"
+  "does not match the field's definition") and is kept; an option the definition does not name is shown as "Unknown
+  option" in the editor, where it can be removed and is never chosen anew. The panel, its editors and dialogs belong
+  to one task and topic: another task (a link followed) or a new topic starts them afresh. An archived field takes no new value; "Clear"
   (`task.custom.clear`) removes the one it holds. Every edit reads the task's own newest `task.fields` first
   (`GET /v1/scopes/{wg}/events?kinds=task.fields&task=`, newest first until one is found) and writes the full set over
   it, never over values it does not know. The panel itself shows that same read, never the bounded pull of the
@@ -970,7 +984,8 @@ the task keeps working.
   the topic in the readable workgroups is listed (hub filter `topic`, every page to the end) and their `task.fields`
   opened; a value another task holds (trimmed, any case) is refused, and when the scan cannot read every task of the
   topic – a list or a `task.fields` page fails, or another task's newest set is locked – nothing is written ("could not
-  be checked for uniqueness", also in "Capture task" and the table). Opening the page scans nothing: a value two tasks
+  be checked for uniqueness", also in "Capture task" and the table; a task "Capture task" captured already, whose values
+  are saved again, is no holder of its own value). Opening the page scans nothing: a value two tasks
   hold already shows "not unique" from the tasks of the topic the browser holds (`selectNotUnique`); "Check
   uniqueness" (`task.custom.check`) scans the whole topic on request and says "not unique", "No other task of the topic
   holds this value." or that not every task could be read (`task.custom.checked`). Values of
@@ -999,9 +1014,11 @@ the task keeps working.
   `topic.fields`, `task.fields`, `label.profile`, `view.profile` with `kind_not_allowed` does not support it yet: the
   screens say "The hub does not support this yet." (`ticketing_unsupported`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
-  "relates to", "duplicates", "is duplicated by"), newest first (at most 1000, the hub's bound per task), with the other
-  task's number and title (a linked task not loaded is read with `GET /v1/tasks/{task}`, at most 8 at a time); "Remove"
-  for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile);
+  "relates to", "duplicates", "is duplicated by"), newest first (at most 1000, the hub's bound per task) in the windowed
+  list `task.links` (100 rows at first, 50 per move, at most 200 rendered), with the other task's number and title (a
+  linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time); "Remove"
+  for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
+  links are read again after it, also after a refusal – the link may be gone already);
   "Add link": the kind and a
   task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
   bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most

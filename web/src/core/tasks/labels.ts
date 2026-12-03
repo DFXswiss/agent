@@ -6,7 +6,7 @@ import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
-import { folded } from './fields';
+import { codePoints, folded } from './fields';
 import { changeOrgEvent, newestByRef, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
@@ -27,6 +27,25 @@ export interface Label {
 
 const isColor = (value: unknown): value is LabelColor => (LABEL_COLORS as readonly unknown[]).includes(value);
 
+/** The keys of `body_label_profile` (`additionalProperties: false`). */
+const BODY_KEYS: ReadonlySet<string> = new Set(['name', 'color', 'archived']);
+
+/**
+ * Whether a `label.profile` body fits the contract whole – a name of 1–50 characters on one line, a color of the closed
+ * list when there is one, a boolean `archived`, no other key – as the agent tool reads it: a change never builds on a
+ * newest version that does not (`writeLabel`: `label_locked`), so nothing of another or newer client is dropped.
+ */
+export const labelComplete = (body: unknown): boolean =>
+  isRecord(body) &&
+  Object.keys(body).every((key) => BODY_KEYS.has(key)) &&
+  typeof body.name === 'string' &&
+  labelName(body.name) === body.name &&
+  (body.color === undefined || isColor(body.color)) &&
+  (body.archived === undefined || typeof body.archived === 'boolean');
+
+/** Code points of `a` before those of `b` (the agent tool's order of texts, no locale). */
+const byCodePoints = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 const labelsOf = memoize((newest: ReadonlyMap<string, EventEntry>): readonly Label[] =>
   [...newest]
     .flatMap(([id, entry]): Label[] => {
@@ -36,7 +55,8 @@ const labelsOf = memoize((newest: ReadonlyMap<string, EventEntry>): readonly Lab
         { id, name: body.name, color: isColor(body.color) ? body.color : null, archived: body.archived === true },
       ];
     })
-    .sort((a, b) => a.name.localeCompare(b.name) || Number(a.id > b.id) - Number(a.id < b.id)),
+    // by name in the one rule of case (`folded`), then by ID – the agent tool's `label list`
+    .sort((a, b) => byCodePoints(folded(a.name), folded(b.name)) || byCodePoints(a.id, b.id)),
 );
 
 const NO_LABELS: readonly Label[] = [];
@@ -57,7 +77,7 @@ export function loadLabels(context: TasksContext, org: string): Promise<number> 
 /** The trimmed label name, or null when it is empty, longer than 50 characters or not one line. */
 export function labelName(input: string): string | null {
   const name = input.trim();
-  return name.length >= 1 && name.length <= LABEL_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
+  return name.length >= 1 && codePoints(name) <= LABEL_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
 /** What a label is written with. */
@@ -72,7 +92,7 @@ export interface LabelInput {
  * returns the label ID. Any member of the org. A change takes only what the user changed from `base` (the label as the
  * form started from it) over the newest version: a name, color or archive mark someone else saved meanwhile stays. A
  * name another label of the organization has already (any case, archived ones included, as the agent tool checks) is
- * `duplicate`.
+ * `duplicate`; a newest version that does not fit the contract (`labelComplete`) is `label_locked`.
  */
 export async function writeLabel(
   context: TasksContext,
@@ -83,6 +103,10 @@ export async function writeLabel(
   const name = labelName(input.name);
   if (name === null || (input.color !== null && !isColor(input.color))) throw new SendError('request_invalid');
   const body = (state: StoreState) => {
+    const scope = state.events[org];
+    const stored = change && scope !== undefined ? newestByRef(scope, LABEL_KIND).get(change.id) : undefined;
+    // a newest version that does not fit the contract is like a locked one: nothing is written over it
+    if (stored !== undefined && !labelComplete(stored.body)) throw new SendError('label_locked');
     const newest = change && selectLabels(org)(state).find((label) => label.id === change.id);
     // what the user left as it was is taken from the newest version
     const pick = <K extends keyof LabelInput>(key: K, value: LabelInput[K]): LabelInput[K] =>

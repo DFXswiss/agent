@@ -10,7 +10,8 @@
 // `TasksContext` is what the task flows (`core/tasks/*`) need of the signed-in browser: the store, the signed client,
 // the log job of an org (refresh after `seq_conflict`) and the event reader (pulled events enter the store exactly like
 // streamed ones, 04-crypto.md section 5.12). `AppSession.tasks` provides it; tests pass doubles.
-import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { NEWEST, PAGE_MAX } from '../net/pages';
+import { readEvents } from './org-events';
 import type { SignedClient } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
 import type { Store } from '../store/store';
@@ -70,7 +71,8 @@ export async function pullPages(
   let before: number | null = NEWEST;
   let count = 0;
   for (let page = 0; page < (query.pages ?? 1) && before !== null; page += 1) {
-    const read = await eventsBefore(context.client, scopeId, filter, before, PAGE_MAX);
+    // a kind of ADR-455 an older hub does not know is `ticketing_unsupported` (`readEvents`)
+    const read = await readEvents(context, scopeId, filter, before, PAGE_MAX);
     await context.ingest(org, scopeId, read.events);
     count += read.events.length;
     before = read.nextBefore;

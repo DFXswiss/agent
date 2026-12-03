@@ -106,6 +106,7 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
 import { type GroupProps, GroupHeader } from './Grouping';
+import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
 import { type TicketFilterValues } from './TicketFilters';
@@ -207,7 +208,7 @@ function selectCells(
 }
 
 /** The ordered column keys that exist (a field column only while the topic defines the field). */
-function shownColumns(config: TableConfig, fields: readonly FieldDef[]): string[] {
+export function shownColumns(config: TableConfig, fields: readonly FieldDef[]): string[] {
   const known = new Set(fields.map((field) => fieldColumn(field.id)));
   return config.columns.filter((column) => fieldOf(column) === null || known.has(column));
 }
@@ -261,7 +262,7 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   if (column === 'created' || column === 'activity') return value as string;
   const field = names.field(column);
   if (field?.type === 'date' || field?.type === 'text' || column === 'title') return value as string;
-  return cellText(t, names, row, column, value).toLocaleLowerCase();
+  return cellText(t, names, row, column, value); // compared in the one rule of case by `sortRows`
 }
 
 /** `titles` with the display name of `column` set (an empty name gives the column its own name back). */
@@ -457,6 +458,33 @@ function OptionsFilter({
   );
 }
 
+/**
+ * The dashboard's label filter, in the table's header and above the list: every label not archived and every chosen
+ * one (also archived, so it can be cleared), in a `Picker`; the button says "All" or "N chosen".
+ */
+export function LabelFilter({
+  label,
+  labels,
+  values,
+  onChange,
+  testId,
+}: {
+  readonly label: string;
+  readonly labels: readonly Label[];
+  readonly values: readonly string[];
+  readonly onChange: (values: readonly string[]) => void;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  const options = labels
+    .filter((item) => !item.archived || values.includes(item.id))
+    .map((item) => ({
+      id: item.id,
+      label: item.archived ? t('ticketing.label.archived', { name: item.name }) : item.name,
+    }));
+  return <OptionsFilter label={label} options={options} values={values} onChange={onChange} testId={testId} />;
+}
+
 /** The filter of one column in the header (module comment). */
 function ColumnFilterInput({
   column,
@@ -543,15 +571,7 @@ function ColumnFilterInput({
   const field = names.field(column);
   if (column === 'labels') {
     // the dashboard's label filter (every chosen label), shared with the list
-    return (
-      <OptionsFilter
-        label={name}
-        options={labels.map((label) => ({ id: label.id, label: label.name }))}
-        values={labelFilter}
-        onChange={onLabelFilter}
-        testId={testId}
-      />
-    );
+    return <LabelFilter label={name} labels={labels} values={labelFilter} onChange={onLabelFilter} testId={testId} />;
   }
   if (field?.type === 'single' || field?.type === 'multi') {
     return (
@@ -654,12 +674,15 @@ function CellEditor({
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const id = useId();
-  const initial: RawValue =
+  // the value as the editor opened: the baseline of the user's change, kept while the live value moves on (a label
+  // someone else sets meanwhile is no removal of the user's)
+  const [initial] = useState<RawValue>(() =>
     field !== null
       ? rawOf(field, value ?? undefined)
       : column === 'labels'
         ? (value as readonly string[])
-        : ((value as string | null) ?? '');
+        : ((value as string | null) ?? ''),
+  );
   const [raw, setRaw] = useState<RawValue>(initial);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -809,7 +832,11 @@ function CellEditor({
 /** The drag handle and keyboard control of a column's width. */
 function Resizer({ width, onWidth }: { readonly width: number; readonly onWidth: (width: number) => void }) {
   const start = useRef<{ readonly x: number; readonly width: number } | null>(null);
-  // a pointer handle on the column's edge; the keyboard and touch way are "Narrower"/"Wider" of the column chooser
+  // a pointer handle on the column's edge; the keyboard and touch way are "Narrower"/"Wider" of the column chooser.
+  // A drag ends with the pointer's release, its cancel (a touch taken over by the browser) or a lost capture.
+  const end = () => {
+    start.current = null;
+  };
   return (
     <span
       aria-hidden="true"
@@ -821,9 +848,9 @@ function Resizer({ width, onWidth }: { readonly width: number; readonly onWidth:
       onPointerMove={(event) => {
         if (start.current !== null) onWidth(clampWidth(start.current.width + event.clientX - start.current.x));
       }}
-      onPointerUp={() => {
-        start.current = null;
-      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
       data-testid="table.resize"
     />
   );
@@ -849,10 +876,13 @@ export function TableView(props: TableViewProps) {
   );
   const filtersKey = JSON.stringify(filters);
   const wgsKey = JSON.stringify(wgs);
+  // the same array while the workgroups are the same: a filter change reloads no workgroup (and keeps the pages "Load
+  // all" read)
+  const listWgs = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
     () => ({
       org,
-      wgs: JSON.parse(wgsKey) as string[],
+      wgs: listWgs,
       state: listKey,
       mine,
       search,
@@ -860,7 +890,7 @@ export function TableView(props: TableViewProps) {
       githubRepo,
       columns: JSON.parse(filtersKey) as ColumnFilter[],
     }),
-    [org, wgsKey, listKey, mine, search, githubOrg, githubRepo, filtersKey],
+    [org, listWgs, listKey, mine, search, githubOrg, githubRepo, filtersKey],
   );
   const view = useStore(
     useMemo(() => selectOverview(query), [query]),
@@ -888,7 +918,10 @@ export function TableView(props: TableViewProps) {
   );
   const displayNames = config.titles;
   const names: Names = useMemo(() => {
-    const base = (column: string) => defs.get(column)?.name ?? t(`ticketing.column.${column}`);
+    // a field column of another topic (or none) names no field: "Unknown field"
+    const base = (column: string) =>
+      defs.get(column)?.name ??
+      (fieldOf(column) !== null ? t('ticketing.field.unknown') : t(`ticketing.column.${column}`));
     return {
       column: (column) => columnTitle(displayNames[column] ?? '') ?? base(column),
       base,
@@ -926,7 +959,14 @@ export function TableView(props: TableViewProps) {
   // and marks as the agent tool counts – the same set as the list's (`useNotUnique`: per topic of the rows, every task
   // of it in the organization's readable workgroups, independent of the shown columns)
   const notUnique = config.notUnique;
-  const editingUnique = editing !== null && names.field(editing.column)?.unique === true;
+  // an editor of a row or a column that left the table (a filter, a hidden column) is closed: it starts no scan
+  const live =
+    editing !== null && columns.includes(editing.column) && view.rows.some((row) => row.task_id === editing.task)
+      ? editing
+      : null;
+  // state derived during render (no effect): the closed editor stays closed when its row or column comes back
+  if (editing !== null && live === null) setEditing(null);
+  const editingUnique = live !== null && names.field(live.column)?.unique === true;
   const inTopic = useNotUnique(view.rows, notUnique || editingUnique);
   const doubled = useMemo(() => notUniqueTasks(inTopic), [inTopic]);
   const duplicates = useMemo(
@@ -941,12 +981,11 @@ export function TableView(props: TableViewProps) {
     [columns, names, cells, view.rows, inTopic],
   );
   // every loaded row that passes "Only not unique" (the tool's set, the same as the list's) – none is ever cut; the
-  // page renders `limit` of them at a time
+  // page renders a window of `TABLE_ROWS` of them at a time (`useRowWindow`)
   const filtered = useMemo(
     () => (notUnique ? sorted.filter((row) => doubled.has(row.task_id)) : sorted),
     [sorted, notUnique, doubled],
   );
-  const [limit, setLimit] = useState(TABLE_ROWS);
   // the rows whose labels and custom values are not known yet (not read, or locked): shown as loading, not as empty
   const unknown = useStore(
     useMemo(() => selectUnknown(view.rows), [view.rows]),
@@ -962,14 +1001,13 @@ export function TableView(props: TableViewProps) {
   );
   const groups =
     group === null ? null : groupRows(filtered, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
-  // the rows rendered: the first `limit` in the order shown (collapsed groups render none)
-  const visible = (
-    groups === null
-      ? [filtered]
-      : groups.filter((item) => !group!.collapsed.includes(item.key)).map((item) => item.rows)
-  ).flat();
-  const rendered = new Set(visible.slice(0, limit).map((row) => row.task_id));
-  const shownCount = rendered.size;
+  // the entries in the order shown – one per group and task (a task with two labels is two entries), collapsed groups
+  // have none – and the window of them rendered
+  const entries = (
+    groups === null ? [{ key: '', rows: filtered }] : groups.filter((item) => !group!.collapsed.includes(item.key))
+  ).flatMap((item) => item.rows.map((row) => `${item.key}|${row.task_id}`));
+  const at = useRowWindow(entries.length, TABLE_ROWS);
+  const rendered = new Set(entries.slice(at.first, at.end));
   // the listed workgroups by their names (the choices of the workgroup column's filter)
   const workgroupChoices = wgs.map((wg) => ({
     id: wg,
@@ -977,7 +1015,15 @@ export function TableView(props: TableViewProps) {
       [...directories.values()].map((directory) => directory.workgroups.get(wg)).find((name) => name !== undefined) ??
       t('tasks.wg.unnamed'),
   }));
-  const available = [...BUILTIN_COLUMNS, ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id))];
+  // the columns offered: the built-ins, the topic's fields that are not archived, and every column the table has – a
+  // column of a field archived since stays offered, so it can be hidden, moved, renamed and sized
+  const available = [
+    ...new Set([
+      ...BUILTIN_COLUMNS,
+      ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id)),
+      ...config.columns,
+    ]),
+  ];
   // the people a row's task may name: the members and agent accounts of its own organization (only asked for a row the
   // user writes: its log is known)
   const peopleOf = (row: TaskRow): Person[] =>
@@ -1038,7 +1084,7 @@ export function TableView(props: TableViewProps) {
             ...(duplicates.get(column)?.has(row.task_id) === true ? ['duplicate'] : []),
           ];
           const edit = !pending && writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
-          const open = editing?.task === row.task_id && editing.column === column;
+          const open = live?.task === row.task_id && live.column === column;
           return (
             <td key={column} className="break-words px-1 py-1" data-testid="table.cell" data-column={column}>
               {open ? (
@@ -1195,7 +1241,7 @@ export function TableView(props: TableViewProps) {
             </tr>
           </thead>
           {groups === null ? (
-            <tbody>{filtered.filter((row) => rendered.has(row.task_id)).map((row) => renderRow(row))}</tbody>
+            <tbody>{filtered.filter((row) => rendered.has(`|${row.task_id}`)).map((row) => renderRow(row))}</tbody>
           ) : (
             groups.map(({ key, rows: members }) => {
               const collapsed = group!.collapsed.includes(key);
@@ -1212,7 +1258,8 @@ export function TableView(props: TableViewProps) {
                       />
                     </th>
                   </tr>
-                  {!collapsed && members.filter((row) => rendered.has(row.task_id)).map((row) => renderRow(row))}
+                  {!collapsed &&
+                    members.filter((row) => rendered.has(`${key}|${row.task_id}`)).map((row) => renderRow(row))}
                 </tbody>
               );
             })
@@ -1223,24 +1270,13 @@ export function TableView(props: TableViewProps) {
       {view.status === 'ready' && view.code === null && filtered.length === 0 && !scan.loading && (
         <div data-testid="table.empty">{props.empty}</div>
       )}
+      <RowWindowNav at={at} size={TABLE_ROWS} testId="table" />
       <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
-        <span data-testid="table.count">
-          {t('ticketing.table.count', {
-            shown: formatNumber(shownCount, locale),
-            loaded: formatNumber(view.merged.length, locale),
-          })}
-        </span>
-        {visible.length > limit && (
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => setLimit(limit + TABLE_ROWS)}
-            data-testid="table.show-more"
-          >
-            {t('ticketing.table.show-more', {
-              count: formatNumber(Math.min(TABLE_ROWS, visible.length - limit), locale),
-            })}
-          </button>
+        {/* the loaded count once: while a browser filter searches, the search status below names it */}
+        {!filtering && (
+          <span data-testid="table.count">
+            {t('ticketing.table.count', { loaded: formatNumber(view.merged.length, locale) })}
+          </span>
         )}
         {!filtering && view.binding !== null && (
           <button

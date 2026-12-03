@@ -19,9 +19,10 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
-import { isDate } from './fields';
+import { codePoints, folded, isDate } from './fields';
+import { COARSE, OVERVIEWS } from './filters';
 import { collapsedKeys, isGroupBy } from './grouping';
-import { changeOrgEvent, refEntries, writeOrgEvent } from './org-events';
+import { changeOrgEvent, readRefToStart, refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
@@ -106,6 +107,14 @@ export interface SavedView extends ViewBody {
 
 const TEXTS = ['state', 'overview', 'status', 'urgency', 'assignee', 'topic', 'github_org', 'github_repo'] as const;
 const LISTS = ['orgs', 'workgroups', 'labels'] as const;
+/** `view_filters.overview`: the dashboard's situations and the overviews the agent tool filters by (ADR-455 §6). */
+export const VIEW_OVERVIEWS: readonly string[] = [...OVERVIEWS, ...COARSE];
+/** The bounds of `view_filters` (`maxItems`, `maxProperties`) and of a field filter's text. */
+const LIST_MAX: Readonly<Record<(typeof LISTS)[number], number>> = { orgs: 100, workgroups: 100, labels: 20 };
+const FIELD_FILTERS_MAX = 50;
+const FILTER_OPTIONS_MAX = 100;
+const FILTER_TEXT_MAX = 1000;
+const COLUMNS_MAX = 100;
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isText) : []);
@@ -166,6 +175,8 @@ export function parseFilters(value: unknown): ViewFilters {
   return {
     ...NO_VIEW_FILTERS,
     ...Object.fromEntries(TEXTS.flatMap((name) => (isText(value[name]) ? [[name, value[name]]] : []))),
+    // an overview outside the contract's closed list narrows nothing here (the hub would refuse it)
+    overview: isText(value.overview) && VIEW_OVERVIEWS.includes(value.overview) ? value.overview : '',
     ...Object.fromEntries(LISTS.map((name) => [name, texts(value[name])])),
     fields,
     ranges,
@@ -186,6 +197,8 @@ function fieldBody(filter: ColumnFilter): Record<string, unknown> | null {
     case 'bool':
       return { bool: filter.value };
     default: {
+      // a range bound must be a safe integer (`ticket_integer`): a larger one is no number the contract takes, and the
+      // body is refused before it is sealed (`checkedBody`)
       const [min, max] = [filter.min.trim(), filter.max.trim()];
       if ([min, max].every((bound) => bound === '' || INTEGER_RE.test(bound))) {
         const numbers = { ...(min !== '' && { min: Number(min) }), ...(max !== '' && { max: Number(max) }) };
@@ -228,8 +241,8 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
     ),
     ...(Object.keys(fields).length > 0 && { fields }),
     ...(filters.mine && { mine: true }),
-    ...(search !== '' && search.length <= SEARCH_MAX && !/[\r\n]/.test(search) && { search }),
-    ...(title !== '' && title.length <= SEARCH_MAX && !/[\r\n]/.test(title) && { title }),
+    ...(search !== '' && codePoints(search) <= SEARCH_MAX && !/[\r\n]/.test(search) && { search }),
+    ...(title !== '' && codePoints(title) <= SEARCH_MAX && !/[\r\n]/.test(title) && { title }),
     ...(filters.notUnique && { not_unique: true }),
   };
 }
@@ -249,7 +262,7 @@ export const COLUMN_TITLE_MAX = 60;
 /** A column's display name as kept (trimmed, 1-60 characters on one line), null for none. */
 export function columnTitle(input: string): string | null {
   const title = input.trim();
-  return title.length >= 1 && title.length <= COLUMN_TITLE_MAX && !/[\r\n]/.test(title) ? title : null;
+  return title.length >= 1 && codePoints(title) <= COLUMN_TITLE_MAX && !/[\r\n]/.test(title) ? title : null;
 }
 
 /** The display names of a body or a table (column keys and well-formed names only). */
@@ -323,7 +336,12 @@ export const selectViews =
         const body = parseView(own.at(-1)!.body);
         return body !== null && (owner === user || body.shared) ? [{ ...body, id, author: owner }] : [];
       })
-      .sort((a, b) => a.name.localeCompare(b.name) || Number(a.id > b.id) - Number(a.id < b.id));
+      // by name in the one rule of case, then by ID: the agent tool's `task view list` (no locale order)
+      .sort(
+        (a, b) =>
+          Number(folded(a.name) > folded(b.name)) - Number(folded(a.name) < folded(b.name)) ||
+          Number(a.id > b.id) - Number(a.id < b.id),
+      );
     byUser.set(user, { log, views });
     return views;
   };
@@ -333,17 +351,57 @@ export function loadViews(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [VIEW_KIND], pages: TOPIC_PAGES });
 }
 
+/**
+ * Reads every version of the view `id` by its ref (`readRefToStart`): a view the address names is applied on its own
+ * history – its author and newest version – also when the bounded pull of `loadViews` did not reach it.
+ */
+export function loadView(context: TasksContext, org: string, id: string): Promise<void> {
+  return readRefToStart(context, org, VIEW_KIND, id);
+}
+
 /** The trimmed view name, or null when it is empty, longer than 100 characters or not one line. */
 export function viewName(input: string): string | null {
   const name = input.trim();
-  return name.length >= 1 && name.length <= VIEW_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
+  return name.length >= 1 && codePoints(name) <= VIEW_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
-/** The body of `view` as written, or `request_invalid` for a name that is not one. */
+const safeInteger = (value: unknown): boolean => Number.isSafeInteger(value);
+
+/**
+ * Whether a `fields[<id>]` filter keeps the bounds of `view_field_filter` (options, text, integer bounds; a filter of no
+ * option is never written, `fieldBody`).
+ */
+function fieldFilterFits(filter: Readonly<Record<string, unknown>>): boolean {
+  const options = filter.options;
+  if (Array.isArray(options) && options.length > FILTER_OPTIONS_MAX) return false;
+  if (typeof filter.text === 'string' && codePoints(filter.text) > FILTER_TEXT_MAX) return false;
+  return ['min', 'max'].every((bound) => filter[bound] === undefined || safeInteger(filter[bound]));
+}
+
+/**
+ * The body as written when it keeps the bounds of `body_view_profile` – at most 100 organizations, 100 workgroups and
+ * 20 labels, 50 field filters (each with 1–100 options, a text of at most 1000 characters, safe integer bounds), 100
+ * columns, display names and widths – else `request_invalid`: a body the contract and the agent tool refuse is never
+ * sealed (the tool's `viewcheck.body_problem`).
+ */
+function checkedBody(body: ReturnType<typeof viewBody>): ReturnType<typeof viewBody> {
+  const filters = body.filters as Readonly<Record<string, unknown>>;
+  const lists = LISTS.every(
+    (name) => !Array.isArray(filters[name]) || (filters[name] as unknown[]).length <= LIST_MAX[name],
+  );
+  const fields = (filters.fields ?? {}) as Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  const fieldsFit = Object.keys(fields).length <= FIELD_FILTERS_MAX && Object.values(fields).every(fieldFilterFits);
+  const titles = (body as { titles?: Record<string, string> }).titles ?? {};
+  const sized = [body.columns.length, Object.keys(body.widths).length, Object.keys(titles).length];
+  if (!lists || !fieldsFit || sized.some((size) => size > COLUMNS_MAX)) throw new SendError('request_invalid');
+  return body;
+}
+
+/** The body of `view` as written, or `request_invalid` for a name that is not one or a bound the contract refuses. */
 function namedBody(view: ViewBody) {
   const name = viewName(view.name);
   if (name === null) throw new SendError('request_invalid');
-  return viewBody({ ...view, name });
+  return checkedBody(viewBody({ ...view, name }));
 }
 
 /** Saves the dashboard as a new view (a new ID); returns it. */

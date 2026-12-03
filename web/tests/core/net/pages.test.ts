@@ -102,12 +102,49 @@ describe('eventsBefore', () => {
     expect([seqsOf(page), page.nextBefore, page.head]).toEqual([[2, 3], 2, 3]);
     expect(hub.targets).toEqual([
       eventsTarget('wg', { kinds: ['prompt'] }, { before: NEWEST }, 2),
+      // one event without `before`: the hub knows the query itself, so it lacks `before`
+      eventsTarget('wg', { kinds: ['prompt'] }, { after: 0 }, 1),
       eventsTarget('wg', { kinds: ['prompt'] }, { after: 0 }, PAGE_MAX),
     ]);
     expect(lacksBefore(hub)).toBe(true);
     const rest = await eventsBefore(hub, 'wg', { kinds: ['prompt'] }, 2, 2);
     expect([seqsOf(rest), rest.nextBefore]).toEqual([[1], null]);
-    expect(hub.targets[2]).toBe(eventsTarget('wg', { kinds: ['prompt'] }, { after: 0 }, PAGE_MAX));
+    expect(hub.targets[3]).toBe(eventsTarget('wg', { kinds: ['prompt'] }, { after: 0 }, PAGE_MAX));
+  });
+
+  it('passes on a refusal of the query itself and keeps the hub one with `before`', async () => {
+    // a newer kind the hub does not know: refused with and without `before` (ADR-455 section 9)
+    const targets: string[] = [];
+    const refusing = {
+      request: async (_method: string, target: string) => {
+        targets.push(target);
+        throw new HubError('request_invalid', 400);
+      },
+    };
+    await expect(eventsBefore(refusing, 'org', { kinds: ['label.profile'] })).rejects.toMatchObject({
+      code: 'request_invalid',
+    });
+    expect(targets).toHaveLength(2);
+    expect(lacksBefore(refusing)).toBe(false);
+    // the probe failing otherwise (the hub unreachable for it): the refusal was `before`'s
+    let calls = 0;
+    const flaky = {
+      request: async () => {
+        calls += 1;
+        if (calls === 2) throw new HubError('unavailable', 503);
+        if (calls === 1) throw new HubError('request_invalid', 400);
+        return { events: [], next_after: null, head: 0 };
+      },
+    };
+    await eventsBefore(flaky, 'org', {});
+    expect(lacksBefore(flaky)).toBe(true);
+  });
+
+  it('refuses a page that leads no further back', async () => {
+    const looping = { request: async () => ({ events: [item(4)], next_before: 5 }) };
+    await expect(eventsBefore(looping, 'wg', {}, 5)).rejects.toMatchObject({ code: 'unavailable' });
+    const below = { request: async () => ({ events: [item(4)], next_before: 4 }) };
+    expect((await eventsBefore(below, 'wg', {}, 5)).nextBefore).toBe(4);
   });
 
   it('on an old hub reads a large scope in bounded windows below `before`', async () => {

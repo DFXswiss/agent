@@ -113,7 +113,8 @@ describe('the field kit', () => {
       expect(valueError(tt, title, code)).toBe('ticketing.ref.locked');
     }
     expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
-    expect(valueError(tt, title, 'forbidden')).toBe('ticketing.value.failed {"reason":"title of forbidden"}');
+    expect(valueError(tt, title, 'values_too_many')).toBe('ticketing.value.too-many');
+    expect(valueError(tt, title, 'forbidden')).toBe('tickets.panel.failed {"reason":"title of forbidden"}');
   });
 
   it('selects the labels of several organizations, the same map while nothing changed', async () => {
@@ -273,6 +274,37 @@ describe('the field kit', () => {
     expect(screen.getByTestId('in')).toHaveAttribute('type', 'text');
     expect(screen.getByTestId('in')).toHaveAttribute('maxlength', '1000');
     expect(screen.getByTestId('in')).not.toHaveAttribute('inputmode');
+  });
+
+  it('shows an option the definition does not name as "Unknown option", which can be removed', () => {
+    const multi = show(<Input def={AREAS} held={['o-x', 'o-gone']} initial={['o-x', 'o-gone']} />);
+    const options = () =>
+      screen
+        .getAllByTestId('in.option')
+        .map((node) => [node.getAttribute('data-option'), node.parentElement!.textContent]);
+    expect(options()).toEqual([
+      ['o-x', 'Web'],
+      ['o-gone', 'Unknown option'],
+    ]);
+    fireEvent.click(screen.getAllByTestId('in.option')[1]!);
+    expect(screen.getByTestId('out')).toHaveTextContent('["o-x"]');
+    // removed, it is no longer offered: an unknown option is never chosen anew
+    expect(options()).toEqual([['o-x', 'Web']]);
+    multi.unmount();
+
+    show(<Input def={PRIO} held="o-gone" initial="o-gone" />);
+    expect(
+      within(screen.getByTestId('in'))
+        .getAllByRole('option')
+        .map((node) => [node.getAttribute('value'), node.textContent]),
+    ).toEqual([
+      ['', 'Empty'],
+      ['o-a', 'Low'],
+      ['o-gone', 'Unknown option'],
+    ]);
+    expect(screen.getByTestId('in')).toHaveValue('o-gone');
+    fireEvent.change(screen.getByTestId('in'), { target: { value: '' } });
+    expect(screen.getByTestId('out')).toHaveTextContent('""');
   });
 
   it('shows label chips: unknown, archived and named ones, nothing without labels', () => {
@@ -1008,25 +1040,13 @@ describe('the custom fields and labels of a task', () => {
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
     first.view.unmount();
 
-    // a check that fails outright (the hub reads of `findHolders` never throw by themselves, so the tasks context of the
-    // screen – a double, not the module – cannot read its store while it is set): no hint, and a save says why
-    let fail = false;
-    const failing = new Proxy(t.store, {
-      get(target, key) {
-        if (key === 'getState' && fail) {
-          return () => {
-            throw new Error('boom');
-          };
-        }
-        const value: unknown = Reflect.get(target, key);
-        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-      },
-    });
-    (t.context as { store: unknown }).store = failing;
+    // the topic's list cannot be read (the hub refuses it): the check is incomplete – no hint, and a save says why
     const own = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
     await panel(t, own);
-    fail = true;
-    // a check that fails says the value could not be checked, and shows no hint
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    // a check that cannot read every task says the value could not be checked, and shows no hint
     act(() => fieldSet(t, 50, TASK, { 'f-code': 'C-5' }));
     await act(async () => undefined);
     expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-5');
@@ -1038,7 +1058,10 @@ describe('the custom fields and labels of a task', () => {
     fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
     fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-3' } });
     fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
-    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute(
+      'data-code',
+      'unique_unchecked',
+    );
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 });

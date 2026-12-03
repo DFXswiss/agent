@@ -276,8 +276,9 @@ export function TaskFields({
           })}
         </p>
       )}
-      <TaskCustomFields row={row} writer={writer} />
-      <TaskLinks row={row} writer={writer} />
+      {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
+      <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
+      <TaskLinks key={row.task_id} row={row} writer={writer} />
       {row.main_session_id === null && row.state !== 'closed' && (
         <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
       )}

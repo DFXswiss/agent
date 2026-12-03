@@ -128,6 +128,9 @@ def create(
         if not any(rights.can(connection, user, rights.TASK_WRITE, wg_id=row.wg_id) for row in (task, other)):
             raise HubError("forbidden")
         source, target = (task, other) if direction == OUT else (other, task)
+        # both task rows locked first: the stored link and the count of links are read after a concurrent create of
+        # the same ID or another link of these tasks has committed
+        _lock_tasks(connection, (task_id, to_task_id))
         stored = _stored(connection, link_id)
         if stored is not None:
             if (stored[2], stored[3], stored[4]) != (source.id, target.id, kind):
@@ -148,10 +151,15 @@ def create(
         return {"link": link_json(inserted, task_id)}
 
 
-def _check_room(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
-    """Each task holds fewer than `LIST_MAX` links (`413 quota_exceeded` otherwise), so the list never cuts. Both task
-    rows are locked first, in the order of their IDs, so concurrent links to the same task count one after the other."""
+def _lock_tasks(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
+    """Locks both task rows until the commit, in the order of their IDs: concurrent links of the same task are decided
+    one after the other (the stored link and the bound of `_check_room` read after the one before committed)."""
     connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (sorted(tasks),))
+
+
+def _check_room(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
+    """Each task holds fewer than `LIST_MAX` links (`413 quota_exceeded` otherwise), so the list never cuts; the task
+    rows are locked (`_lock_tasks`)."""
     for task in tasks:
         used = cast(
             tuple[int],

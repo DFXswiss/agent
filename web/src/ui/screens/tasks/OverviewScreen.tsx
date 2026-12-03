@@ -13,7 +13,7 @@
 // the list shows exactly the tasks of that situation, as the hub's
 // attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
 // give way to it.
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
@@ -30,7 +30,14 @@ import {
   isColumn,
   type TableConfig,
 } from '../../../core/tasks/table';
-import { RANGE_COLUMNS, type SavedView, type ViewBody, VIEW_MODES, type ViewMode } from '../../../core/tasks/views';
+import {
+  loadView,
+  RANGE_COLUMNS,
+  type SavedView,
+  type ViewBody,
+  VIEW_MODES,
+  type ViewMode,
+} from '../../../core/tasks/views';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -52,7 +59,7 @@ import { selectLogs, useTopicsOf } from './tickets';
 import { useFieldDefs, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
 import { LabelsDialog } from './LabelsDialog';
-import { labelFilters, TableView } from './TableView';
+import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
 import { useViews, ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
 
@@ -163,7 +170,6 @@ export function OverviewScreen() {
   const wgId = useId();
   const searchId = useId();
   const orderId = useId();
-  const labelFilterId = useId();
   const { state, userId } = useOrgView(org);
   const profile = useStore((store) => store.me.profile, app.store);
   // every organization of the user, the route's first
@@ -190,16 +196,22 @@ export function OverviewScreen() {
   const [grouping, setGrouping] = useState<Grouping>(NO_GROUPING);
   // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
   const activeView = params.get('view');
+  const [appliedId, setAppliedId] = useState<string | null>(null);
+  // the view the dashboard moved the address to, until the address shows it: the router changes the address in a
+  // transition, and until then the old address must not apply its view again (`undefined`: no move under way)
+  const [moving, setMoving] = useState<string | null | undefined>(undefined);
+  if (moving !== undefined && moving === activeView) setMoving(undefined);
   const setActiveView = (id: string | null) => {
-    // "No saved view": the next view in the address (also the same one, going back) is applied anew
-    if (id === null) setAppliedId(null);
+    // the dashboard's settings are those of `id` now (a view applied or just saved as new); "No saved view": none, so
+    // the next view in the address (also the same one, going back) is applied anew
+    setAppliedId(id);
     if (id === activeView) return;
     const changed = new URLSearchParams(params);
     if (id === null) changed.delete('view');
     else changed.set('view', id);
+    setMoving(id);
     setParams(changed);
   };
-  const [appliedId, setAppliedId] = useState<string | null>(null);
   const [dialog, setDialog] = useState(false);
   const labelsBy = useLabelsOf(all);
   const topicsBy = useTopicsOf(all);
@@ -293,7 +305,14 @@ export function OverviewScreen() {
   // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
   // views are read (state derived during render: the address names a view whose settings are not applied yet)
   const views = useViews(org, userId);
-  const pending = activeView === null || activeView === appliedId ? null : views.find((item) => item.id === activeView);
+  // the view the address names is read by its ref (its whole history), also beyond the bounded pull of the views
+  useEffect(() => {
+    if (activeView !== null) loadView(app.tasks, org, activeView).catch(() => undefined);
+  }, [app, org, activeView]);
+  const pending =
+    moving !== undefined || activeView === null || activeView === appliedId
+      ? null
+      : views.find((item) => item.id === activeView);
   if (pending !== null && pending !== undefined) applySettings(pending);
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
@@ -378,7 +397,8 @@ export function OverviewScreen() {
     groupBy: grouping.by,
     collapsed: grouping.collapsed,
   };
-  const labelOptions = [...labelsBy.values()].flat().filter((item) => !item.archived);
+  const allLabels = [...labelsBy.values()].flat();
+  const labelOptions = allLabels.filter((item) => !item.archived);
   // the table shows the filters of status, urgency, person, topic and labels in the header of their shown column: the
   // same filter is not offered twice above it
   const inHeader: ReadonlySet<string> =
@@ -395,6 +415,8 @@ export function OverviewScreen() {
           ),
         )
       : NO_COLUMNS;
+  // the columns whose filter the table shows in its header (none in the list)
+  const headerColumns: ReadonlySet<string> = mode === 'table' ? new Set(shownColumns(table, fields)) : NO_COLUMNS;
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
   const heading = (
@@ -497,7 +519,7 @@ export function OverviewScreen() {
               <option value="">{t('tasks.filter.org.all')}</option>
               {picks.length > 1 && (
                 <option value={SEVERAL} disabled>
-                  {t('ticketing.filter.several', { count: picks.length })}
+                  {t('ticketing.table.chosen', { count: picks.length })}
                 </option>
               )}
               {verified.map((id) => (
@@ -522,7 +544,7 @@ export function OverviewScreen() {
             <option value="">{t('tasks.filter.wg.all')}</option>
             {picked.length > 1 && (
               <option value={SEVERAL} disabled>
-                {t('ticketing.filter.several', { count: picked.length })}
+                {t('ticketing.table.chosen', { count: picked.length })}
               </option>
             )}
             {places.map((item) => (
@@ -562,26 +584,17 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        {labelOptions.length > 0 && !inHeader.has('labels') && (
+        {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
           <div className={FIELD}>
-            <label htmlFor={labelFilterId} className="text-sm">
-              {t('ticketing.labels.filter')}
-            </label>
-            <select
-              id={labelFilterId}
-              className={SELECT}
-              // one label here; the table's labels column chooses several (every one of them)
-              value={labels.length === 1 ? labels[0] : ''}
-              onChange={(event) => setLabels(event.target.value === '' ? [] : [event.target.value])}
-              data-testid="tasks.filter.label"
-            >
-              <option value="">{t('tickets.filter.any')}</option>
-              {labelOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
+            <span className="text-sm">{t('ticketing.labels.filter')}</span>
+            {/* every chosen label (the table's labels column chooses the same), bounded by its picker (ADR-086) */}
+            <LabelFilter
+              label={t('ticketing.labels.filter')}
+              labels={allLabels}
+              values={labels}
+              onChange={setLabels}
+              testId="tasks.filter.label"
+            />
           </div>
         )}
       </div>
@@ -616,17 +629,17 @@ export function OverviewScreen() {
         )}
       </div>
       {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
-      {mode === 'list' && (
-        <ActiveFilters
-          filters={table.filters.filter((item) => !HUB_COLUMNS.has(item.column))}
-          name={(column) => {
-            const field = fieldOf(column);
-            if (field === null) return t(`ticketing.column.${column}`);
-            return fields.find((def) => def.id === field)?.name ?? t('ticketing.field.unknown');
-          }}
-          onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
-        />
-      )}
+      {/* the list shows every browser filter here; the table those of a column it does not show (hidden, or a field of
+          another topic), which apply all the same */}
+      <ActiveFilters
+        filters={table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))}
+        name={(column) => {
+          const field = fieldOf(column);
+          if (field === null) return t(`ticketing.column.${column}`);
+          return fields.find((def) => def.id === field)?.name ?? t('ticketing.field.unknown');
+        }}
+        onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
+      />
       {mode === 'list' ? (
         <TaskTable
           org={org}

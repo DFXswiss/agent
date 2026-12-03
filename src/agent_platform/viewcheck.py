@@ -19,7 +19,8 @@ from agent_platform import customfields, tickets
 from agent_platform.sessions import TASK_STATES
 from agent_runner.crypto.ids import is_uuid7
 
-OVERVIEWS = ("working", "waiting", "no_agent")
+OVERVIEWS = ("working", "waiting", "no_agent", *tickets.SITUATIONS)
+"""`view_filters.overview`: the three overviews of the open tasks or one of their finer situations (HOT-53)."""
 LINE_200 = re.compile("[^\r\n]{1,200}")
 LINE_60 = re.compile("[^\r\n]{1,60}")
 LINE_100 = re.compile("[^\r\n]{1,100}")

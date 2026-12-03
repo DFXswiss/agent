@@ -7,7 +7,7 @@
 // loads the next page on request only (no automatic infinite scroll). Titles and owners come from one selector for the
 // list (`useRowInfo`); the rows are memoized on their content. The title search and "only mine" load at most
 // `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import { TASK_STATES } from '../../../core/tasks/countdown';
@@ -31,6 +31,7 @@ import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
 import { type GroupProps, GroupHeader } from './Grouping';
+import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 
 /** The most rows rendered at once. */
@@ -67,8 +68,9 @@ export interface TaskTableProps {
 }
 
 /**
- * Every loaded row in its groups (the counts of all of them), each group collapsible; `MAX_ROWS` rows are rendered at
- * a time and "Show more" renders the next ones (no loaded row is cut off); "Load more" below loads further pages.
+ * Every loaded row in its groups (the counts of all of them), each group collapsible; a sliding window of `MAX_ROWS`
+ * entries is rendered at a time (`useRowWindow`: a task in several groups is one entry in each; no loaded row is cut
+ * off, "Previous"/"Next" move the window); "Load more" below loads further pages.
  */
 function GroupedRows({
   group,
@@ -80,17 +82,18 @@ function GroupedRows({
   readonly more: ReactNode;
 }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const [limit, setLimit] = useState(MAX_ROWS);
   const rows = useMemo(() => items.map((item) => item.row), [items]);
   const keys = useStore(
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
   const groups = groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name);
-  // the rows rendered: the first `limit` in the order shown (collapsed groups render none)
-  const visible = groups.filter((item) => !group.collapsed.includes(item.key)).flatMap((item) => item.rows);
-  const rendered = new Set(visible.slice(0, limit).map((item) => item.row.task_id));
+  // the entries in the order shown (collapsed groups have none): one per group and task
+  const entries = groups
+    .filter((item) => !group.collapsed.includes(item.key))
+    .flatMap((item) => item.rows.map((row) => `${item.key}|${row.row.task_id}`));
+  const at = useRowWindow(entries.length, MAX_ROWS);
+  const rendered = new Set(entries.slice(at.first, at.end));
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
       {groups.map(({ key, rows: members }) => {
@@ -107,7 +110,7 @@ function GroupedRows({
             {!collapsed && (
               <ul className="flex flex-col">
                 {members
-                  .filter((item) => rendered.has(item.row.task_id))
+                  .filter((item) => rendered.has(`${key}|${item.row.task_id}`))
                   .map((item) => {
                     const { className, ...data } = taskRowAttributes(item);
                     return (
@@ -121,18 +124,7 @@ function GroupedRows({
           </section>
         );
       })}
-      {visible.length > limit && (
-        <button
-          type="button"
-          className="min-h-11 self-start rounded border border-gray-300 px-3 text-sm"
-          onClick={() => setLimit(limit + MAX_ROWS)}
-          data-testid="tasks.show-more"
-        >
-          {t('ticketing.table.show-more', {
-            count: formatNumber(Math.min(MAX_ROWS, visible.length - limit), locale),
-          })}
-        </button>
-      )}
+      <RowWindowNav at={at} size={MAX_ROWS} testId="tasks.groups" />
       {more}
     </div>
   );

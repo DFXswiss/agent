@@ -506,6 +506,20 @@ describe('loading, saving and deleting', () => {
     expect(other).not.toBe(id);
     expect(await sent(1)).toEqual({ ref: other, body: { ...WRITTEN, sort: DEFAULT_SORT } });
     expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: ' ' }))).toBe('request_invalid');
+    // a body beyond the bounds of `body_view_profile` is never sealed, as the agent tool refuses it (`body_problem`)
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, index) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`);
+    const filters = BODY.filters;
+    for (const view of [
+      { ...BODY, filters: { ...filters, labels: ids(21) } },
+      { ...BODY, filters: { ...filters, fields: [options(V1, ...ids(101))] } },
+      { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(1001))] } },
+      { ...BODY, filters: { ...filters, fields: [range(V1, '9007199254740993', '')] } },
+      { ...BODY, filters: { ...filters, fields: ids(51).map((id) => text(id, 'x')) } },
+      { ...BODY, columns: ids(101).map((id) => `field:${id}`) },
+    ]) {
+      expect(await rejects(() => saveView(t.context, t.org, view as ViewBody))).toBe('request_invalid');
+    }
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
     // the grouping with its collapsed groups (contract keys, each once, at most COLLAPSED_MAX = 200)
     const many = Array.from(

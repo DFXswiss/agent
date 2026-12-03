@@ -11,7 +11,8 @@ the task); `relation` is the kind as read from the task (`blocks` in, for exampl
 
 An older hub has none of the three routes: its `404` on a task this user reads is `hub_refused` with `reason`
 `hub_outdated` (the tool reads the task first, so a `404` of the routes cannot mean that the task is unknown; the
-unknown link of `task unlink` is told apart by reading the task's links).
+unknown link of `task unlink` is told apart by reading the task's links). Two tasks of different organizations are
+refused here (`link_other_org`) before the hub's `404` for them could be taken for an older hub.
 """
 
 from __future__ import annotations
@@ -95,8 +96,10 @@ def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, A
     if uuid_argument(task) == uuid_argument(other):
         raise invalid("link_self")
     direction = "in" if kind in INVERSE else "out"
-    task_row(account, task)
-    task_row(account, other)
+    # both tasks in one organization (ADR-455 section 4): the hub answers another organization's task with `404`, which
+    # must not read as an older hub
+    if task_row(account, task).get("org_id") != task_row(account, other).get("org_id"):
+        raise invalid("link_other_org")
     body = {"link_id": uuid7(), "to_task_id": other, "kind": INVERSE.get(kind, kind)}
     if direction == "in":
         body["direction"] = direction

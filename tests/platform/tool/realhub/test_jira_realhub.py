@@ -97,6 +97,10 @@ def test_field_refusals_and_label_changes(real: RealHub) -> None:
     assert _error(ada, "label", "edit", "--org", org, "--label", "ops") == ("invalid_argument", "nothing_to_change")
     plain = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--color", "", "--name", "Ops")
     assert (plain["name"], plain["color"], plain["archived"]) == ("Ops", None, True)
+    # the label filter of the lists: for the one organization asked for a label it lacks is refused; over every
+    # organization it matches nothing there
+    assert _error(ada, "task", "list", "--org", org, "--label", "nope") == ("invalid_argument", "label_unknown")
+    assert run_ok(ada.tool, "task", "overview", "--label", "nope")["tasks"] == []
 
 
 def test_custom_fields_and_labels(real: RealHub) -> None:
@@ -704,7 +708,7 @@ def test_import_refusals(real: RealHub, tmp_path: Path) -> None:
 
 def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: Path) -> None:
     org, wg, topic = place
-    # a file without some columns: only its columns count; a row without a key creates a task
+    # a file without some columns: only its columns count
     partial = tmp_path / "partial.json"
     rows = [{"ID": "SEC-003", "Dringlichkeit": "", "Aktiv": "yes"}, {"title": "No key", "urgency": "High"}]
     partial.write_text(json.dumps(rows), encoding="utf-8")

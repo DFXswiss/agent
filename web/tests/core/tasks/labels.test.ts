@@ -161,6 +161,18 @@ describe('labels', () => {
     expect(
       await rejects(() => writeLabel(t.context, t.org, { name: 'Bugs', color: null, archived: false }, change)),
     ).toBe('label_locked');
+    // a newest version outside the contract (a key or color this client does not know, an archive mark that is no
+    // boolean) is like a locked one: a change over it would drop what it holds
+    for (const [seq, body] of [
+      [7, { name: 'Bug', extra: 1 }],
+      [8, { name: 'Bug', color: 'teal' }],
+      [9, { name: 'Bug', archived: 'yes' }],
+    ] as const) {
+      putEvents(t.store, t.org, [entry(t, seq, A, body)]);
+      expect(
+        await rejects(() => writeLabel(t.context, t.org, { name: 'Bugs', color: null, archived: false }, change)),
+      ).toBe('label_locked');
+    }
     expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 

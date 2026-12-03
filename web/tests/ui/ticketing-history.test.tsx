@@ -197,8 +197,11 @@ describe('the history tab', () => {
       if (fail) throw new HubError('unavailable', 503);
       return { rows: [row(t, 1, 'task.create', { urgency: 'high' })], next_before: null, actors: {} };
     });
-    // the events have older pages than are read
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 5 }));
+    // the events have older pages than are read (each page leads further back)
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => ({
+      events: [],
+      next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 1000),
+    }));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />, 'de');
     expect(await screen.findByTestId('task.history.error')).toHaveTextContent(
       'Der Verlauf konnte nicht gelesen werden',

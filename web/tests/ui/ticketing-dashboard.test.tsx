@@ -16,6 +16,7 @@ import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { fieldColumn } from '../../src/core/tasks/table';
 import { DEFAULT_SORT, NO_VIEW_FILTERS } from '../../src/core/tasks/views';
 import { I18nProvider } from '../../src/ui/i18n';
+import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../src/ui/router';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -111,15 +112,17 @@ async function opened(t: TaskWorld, sealed: unknown): Promise<Record<string, unk
   return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
 }
 
+/** The dashboard under the app's own router flags: the address changes in a transition (`v7_startTransition`). */
 function mount(t: TaskWorld, search = '') {
   const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
     initialEntries: [`/o/${t.org}/tasks${search}`],
+    future: ROUTER_FUTURE,
   });
   const app = { store: t.store, tasks: t.context } as never;
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
-        <RouterProvider router={router} />
+        <RouterProvider router={router} future={PROVIDER_FUTURE} />
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -157,10 +160,18 @@ describe('the dashboard of ADR-455', () => {
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
     expect(screen.getByTestId('tasks.mode.list')).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.change(screen.getByTestId('tasks.filter.label'), { target: { value: LABEL } });
+    // the label filter is a picker of every label (bounded, ADR-086): "All", then the number chosen
+    expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('All');
+    fireEvent.click(screen.getByTestId('tasks.filter.label'));
+    const option = () =>
+      screen.getAllByTestId('tasks.filter.label.option').find((node) => node.getAttribute('data-option') === LABEL)!;
+    fireEvent.click(option());
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
-    fireEvent.change(screen.getByTestId('tasks.filter.label'), { target: { value: '' } });
+    expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('1 chosen');
+    fireEvent.click(option());
     await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('All');
+    fireEvent.click(screen.getByTestId('tasks.filter.label'));
     // the table without a topic filter has no field column to offer
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
@@ -650,6 +661,27 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
   });
 
+  it('names a filter of a column the table does not show above it, with a button to clear it', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    // a filter in the header of a shown column is named there only
+    fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'audit' } });
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    // the column hidden: its filter still applies and is named above the table
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === 'title')!;
+    fireEvent.click(within(item).getByTestId('table.columns.toggle'));
+    expect(screen.getAllByTestId('table.row')).toHaveLength(1);
+    expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-column', 'title');
+    fireEvent.click(screen.getByTestId('tasks.active-filters.clear'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+  });
+
   it('keeps the ranges of the number, creation and last activity and the workgroup filter in a view', async () => {
     const { t } = await world();
     mount(t);
@@ -815,6 +847,10 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(async () => expect(await written(t)).toHaveLength(1));
     expect((await written(t))[0]!.sort).toEqual({ column: 'activity', direction: 'desc' });
+    // the new view is the applied one at once: the address names it, and the dashboard is not reset to the view as
+    // read back (which keeps the latest activity first)
+    await waitFor(() => expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: By tokens'));
+    expect(screen.getByTestId('tasks.order')).toHaveValue('tokens');
     // an order the hub has is kept as before
     fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'urgency' } });
     expect(screen.queryByTestId('views.order-not-kept')).toBeNull();
@@ -901,10 +937,14 @@ describe('the dashboard of ADR-455', () => {
     chooseView(SHARED);
     await waitFor(() => expect(router.state.location.search).toBe(`?view=${SHARED}`));
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
-    // "No saved view" leaves the address without a view; going back applies it again
+    // "No saved view" leaves the address without a view and the dashboard as it is: a change made after applying the
+    // view stays (the old address, still there during the router's transition, applies nothing again)
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
     chooseView('');
     await waitFor(() => expect(router.state.location.search).toBe(''));
-    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+    expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
+    // going back applies it again
     await act(async () => router.navigate(-1));
     await waitFor(() => expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table'));
     expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: Team table (shared with you)');
@@ -914,5 +954,112 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table'));
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
     expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: Team table (shared with you)');
+  });
+
+  it('names a choice filter by the number chosen and a yes/no filter by its answer', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000dd';
+    const FLAG = '0190f000-0000-7000-8000-0000000000f3';
+    const SIZE = '0190f000-0000-7000-8000-0000000000f4';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        {
+          fields: [
+            { id: FLAG, name: 'Flag', type: 'bool' },
+            { id: SIZE, name: 'Size', type: 'single', options: [{ id: 'o-s', label: 'Small' }] },
+          ],
+        },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN },
+        {
+          name: 'Choices',
+          shared: false,
+          mode: 'list',
+          filters: { topic: TOPIC, fields: { [FLAG]: { bool: 'no' }, [SIZE]: { options: ['o-s'] } } },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    // "No saved view" while none is applied changes nothing, not the address either
+    chooseView('');
+    expect(router.state.location.search).toBe('');
+    chooseView(OWN);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.active-filters.item')).toHaveLength(2));
+    expect(
+      screen.getAllByTestId('tasks.active-filters.item').map((node) => node.firstElementChild!.textContent),
+    ).toEqual(['Flag: No', 'Size: 1 chosen']);
+  });
+
+  it('applies no view for an address that names none of the views read', async () => {
+    const { t } = await world();
+    const UNKNOWN = '0190f000-0000-7000-8000-0000000000d9';
+    mount(t, `?view=${UNKNOWN}`);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    // the view is looked for by its ref (beyond the bounded pull of the views): the hub has none
+    await waitFor(() =>
+      expect(t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes(`ref=${UNKNOWN}`))).toBe(
+        true,
+      ),
+    );
+    expect(viewChoices()).toEqual(['No saved view', 'Team table (shared with you)']);
+    expect(screen.getByTestId('views.none')).toHaveAttribute('aria-pressed', 'true');
+    expect(appliedView()).toBe('');
+    expect(screen.queryByTestId('views.applied')).toBeNull();
+    expect(screen.queryByTestId('views.save')).toBeNull();
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+  });
+
+  it('offers every chosen label in the label filter: several and archived ones, each to clear', async () => {
+    const { t } = await world();
+    const OLD = '0190f000-0000-7000-8000-0000000000e2';
+    const OWN = '0190f000-0000-7000-8000-0000000000dc';
+    putEvents(t.store, t.org, [
+      event(t, t.org, { kind: 'label.profile', ref: OLD }, { name: 'Legacy', color: 'gray', archived: true }),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN },
+        {
+          name: 'Two labels',
+          shared: false,
+          mode: 'list',
+          filters: { labels: [LABEL, OLD] },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    // the archived label is not offered while not chosen
+    fireEvent.click(screen.getByTestId('tasks.filter.label'));
+    const offered = () =>
+      screen
+        .getAllByTestId('tasks.filter.label.option')
+        .map((node) => [node.dataset.option, node.parentElement!.textContent]);
+    expect(offered()).toEqual([[LABEL, 'Backend']]);
+    fireEvent.click(screen.getByTestId('tasks.filter.label'));
+    chooseView(OWN);
+    // both labels chosen: "2 chosen", not "Any"; no task holds both
+    await waitFor(() => expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('2 chosen'));
+    fireEvent.click(screen.getByTestId('tasks.filter.label'));
+    expect(offered()).toEqual([
+      [LABEL, 'Backend'],
+      [OLD, 'Legacy (archived)'],
+    ]);
+    // the archived label is cleared like any other, and is then no longer offered
+    fireEvent.click(screen.getAllByTestId('tasks.filter.label.option').find((node) => node.dataset.option === OLD)!);
+    expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('1 chosen');
+    await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
+    expect(offered()).toEqual([[LABEL, 'Backend']]);
   });
 });

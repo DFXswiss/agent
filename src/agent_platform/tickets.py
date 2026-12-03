@@ -60,9 +60,13 @@ FIGURES = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent
 ORDERS = ("activity", "created", "urgency", *FIGURES)
 """The orders of `task list` and `task overview` (ADR-108 section 2): latest activity (default), newest
 creation, most urgent first, or the largest consumption figure first (ADR-477)."""
-OVERVIEWS = ("working", "waiting", "no-agent")
-"""The overview of the open tasks (the start page's three groups: in progress, waiting for a question, no agent; the
-hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records)."""
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "result", "todo")
+"""The finer situations of the open tasks (HOT-53, the web dashboard's tiles; the hub's query `situation`): each lies in
+exactly one of the three overviews (`agent_hub.attention.derive`); `working` is both."""
+OVERVIEWS = ("working", "waiting", "no-agent", *SITUATIONS)
+"""The overview of the open tasks: the start page's three groups (in progress, waiting for a question, no agent; the
+hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records) or one of the finer `SITUATIONS` - the
+closed list of `view_filters.overview` (ADR-455 section 6), so a view keeps what either client filters by."""
 
 
 def sort_key(order: str) -> Callable[[Mapping[str, Any]], tuple[Any, ...]]:
@@ -357,6 +361,8 @@ def custom_changes(
         defined = customfields.definitions(account, org, topic).get(topic, [])
         assigned = customfields.assignment(defined, ticket.fields)
     values = customfields.applied(current.values, assigned)
+    if len(values) > customfields.VALUES_MAX:  # refused before the task's other fields are written
+        raise _invalid("values_too_many")
     added: list[str] = []
     removed: list[str] = []
     found = list(current.labels)
@@ -764,6 +770,8 @@ class Filters:
 
 
 def list_query(account: Account, org: str, filters: Filters | None) -> str:
-    """The query string of the hub's filters, `&`-prefixed (empty without)."""
+    """The query string of the hub's filters, `&`-prefixed (empty without); a finer situation of the overview is the
+    hub's query `situation`, the three overviews its query `overview`."""
     found = {} if filters is None else filters.query(account, org)
-    return f"&{urlencode(found)}" if found else ""
+    hub = {("situation" if key == "overview" and value in SITUATIONS else key): value for key, value in found.items()}
+    return f"&{urlencode(hub)}" if hub else ""

@@ -71,7 +71,7 @@ export function ViewsBar({
   active,
   onApply,
   onActive,
-  orderKept = true,
+  orderKept,
 }: {
   readonly org: string;
   readonly userId: string;
@@ -82,7 +82,7 @@ export function ViewsBar({
   readonly onApply: (view: SavedView) => void;
   readonly onActive: (id: string | null) => void;
   /** The dashboard's order is one a view keeps (false: a list order by consumption, saved as the default order). */
-  readonly orderKept?: boolean;
+  readonly orderKept: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -163,12 +163,14 @@ export function ViewsBar({
             aria-labelledby={`${id}-view`}
             className="flex flex-col gap-1 sm:max-w-xs"
             data-testid="views.select"
-            data-active={active ?? ''}
+            data-active={chosen?.id ?? ''}
           >
+            {/* pressed while no view is applied: also while the address names a view that is not (or no longer) one
+                of the views read */}
             <button
               type="button"
               className={CHOICE}
-              aria-pressed={active === null}
+              aria-pressed={chosen === null}
               disabled={busy}
               onClick={() => pick(null)}
               data-testid="views.none"

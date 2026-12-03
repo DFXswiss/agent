@@ -173,8 +173,13 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   };
   const time = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
   return (
-    <section className="flex flex-col gap-3" data-testid="task.history" aria-busy={loaded.status === 'loading'}>
-      <h2 className="font-semibold">{t('ticketing.history.heading')}</h2>
+    // the tab names the section already ("History"): no heading repeats it, the section keeps it as its name
+    <section
+      className="flex flex-col gap-3"
+      aria-label={t('ticketing.history.heading')}
+      data-testid="task.history"
+      aria-busy={loaded.status === 'loading'}
+    >
       {loaded.status === 'loading' && (
         <p className="text-gray-600" data-testid="task.history.loading">
           {t('ticketing.history.loading')}

@@ -227,7 +227,8 @@ def mapped_columns(columns: Sequence[str], fields: Sequence[Mapping[str, Any]], 
 
 def key_field(fields: Sequence[Mapping[str, Any]], key: str | None, mapped: Mapping[str, str]) -> str | None:
     """The ID of the key field: `key` (a unique text field of the topic whose column the file has), or the topic's only
-    unique text field (`key_column_missing` when the file lacks its column); None when the topic has no single one."""
+    unique text field; `key_column_missing` when the file lacks the key's column (either way); None when the topic has
+    no single one."""
     unique = [item for item in fields if item.get("unique") and not item.get("archived")]
     targets = set(mapped.values())
     if key is not None:
@@ -235,7 +236,7 @@ def key_field(fields: Sequence[Mapping[str, Any]], key: str | None, mapped: Mapp
         if not chosen.get("unique") or chosen.get("archived"):
             raise invalid("key_invalid")
         if f"field:{chosen['id']}" not in targets:
-            raise invalid("key_missing")
+            raise invalid("key_column_missing")
         return str(chosen["id"])
     if len(unique) == 1:
         # the topic's only unique field is the key: a file without its column would create every task again
@@ -327,7 +328,8 @@ def repository(text: str, owner: str | None) -> str:
 
 
 def label_names(context: Known, text: str, create: bool) -> list[str]:
-    """The label names of a `labels` cell; each one the organization offers, or one to be created with `create`."""
+    """The label names of a `labels` cell; each one the organization offers, or one to be created with `create` - whose
+    name a label can have (`label_invalid` otherwise: the dry run names it, the apply never fails on it)."""
     names = [part.strip() for part in text.split(customfields.MULTI_SEPARATOR) if part.strip()]
     for name in names:
         try:
@@ -335,6 +337,8 @@ def label_names(context: Known, text: str, create: bool) -> list[str]:
         except PlatformError as error:
             if _reason(error) != "label_unknown" or not create:
                 raise
+            if labels.NAME_RE.fullmatch(name) is None:
+                raise invalid("label_invalid") from None
     if len(set(map(folded, names))) > customfields.LABELS_MAX:
         raise invalid("labels_too_many")
     return names

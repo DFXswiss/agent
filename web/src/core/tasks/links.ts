@@ -3,13 +3,14 @@
 // other side of `blocks` and `duplicates` (the inverse choices are sent with `direction: in`, `linkRequest`).
 //
 // - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task newest first (`direction` `out` or `in` seen from
-//   it); an older hub without the route answers 404, which is `unsupported` (the page says the hub does not support
-//   links yet).
+//   it); an older hub without the route answers 404 – `unsupported` (the page says the hub does not support links yet)
+//   only while the task itself still reads (`GET /v1/tasks/{task}`): a task deleted meanwhile stays `not_found`.
 // - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind, direction?}` (written on the task whose page
 //   adds it); the prepared
-//   request keeps its `link_id`, so a retry is the same link. `409 conflict`: the pair is linked so already (a
-//   `relates` link counts both ways); `413 quota_exceeded` with `detail.quota.scope` task: the 1000 links of a task.
-// - `removeLink`: `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task).
+//   request keeps its `link_id`, so a retry is the same link. `409 conflict`: the pair is linked so already, in this
+//   direction or the other way round (a `relates` link counts both ways, and mutual `blocks` or `duplicates` contradict
+//   each other); `413 quota_exceeded` with `detail.quota.scope` task: the 1000 links of a task.
+// - `removeLink`: `DELETE /v1/tasks/{task}/links/{link}` (read on the task, `task:write` on either task of the link).
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -59,7 +60,17 @@ export function linkSide(link: Pick<TaskLink, 'kind' | 'direction'>): LinkChoice
 /** The links of a task, or `unsupported` from an older hub. */
 export type Links = { readonly supported: true; readonly links: readonly TaskLink[] } | { readonly supported: false };
 
-const unsupported = (error: unknown): boolean => error instanceof HubError && error.status === 404;
+const missing = (error: unknown): boolean => error instanceof HubError && error.status === 404;
+
+/** Whether `task` reads (`GET /v1/tasks/{task}`): a 404 of its links route then means a hub without the route. */
+async function taskReads(context: TasksContext, task: string): Promise<boolean> {
+  try {
+    await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Newest first: the later `created_at`, then the later `link_id` (a UUIDv7). */
 const newestFirst = (a: TaskLink, b: TaskLink): number =>
@@ -67,14 +78,15 @@ const newestFirst = (a: TaskLink, b: TaskLink): number =>
 
 /**
  * The links of `task` newest first (malformed ones left out; the hub answers in that order, an older hub's other order
- * is sorted here), or `{supported: false}` from a hub without the route. At most 1000 (the hub's bound per task).
+ * is sorted here), or `{supported: false}` from a hub without the route (a 404 while the task itself reads; a task
+ * that no longer reads stays the hub's `not_found`). At most 1000 (the hub's bound per task).
  */
 export async function loadLinks(context: TasksContext, task: string): Promise<Links> {
   let body: unknown;
   try {
     body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/links`);
   } catch (error) {
-    if (unsupported(error)) return { supported: false };
+    if (missing(error) && (await taskReads(context, task))) return { supported: false };
     throw error;
   }
   if (!isRecord(body) || !Array.isArray(body.links)) throw new HubError('unavailable', 200);
@@ -117,7 +129,8 @@ const linkQuota = (error: unknown): boolean =>
 
 /**
  * Sends a prepared link (send it again unchanged to retry). The same pair and kind under another ID – also the reverse
- * pair of a `relates` link – is the hub's `409 conflict`; a task at its bound of links is `link_quota`.
+ * pair of any kind (`relates` reads the same both ways, mutual `blocks`/`duplicates` contradict) – is the hub's
+ * `409 conflict`; a task at its bound of links is `link_quota`.
  */
 export async function addLink(context: TasksContext, request: LinkRequest): Promise<void> {
   let answer: unknown;

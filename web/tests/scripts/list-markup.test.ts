@@ -174,9 +174,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the eight label colors (closed list); the labels themselves are a searchable Picker',
   },
   'src/ui/screens/tasks/TableView.tsx': {
-    count: 14,
+    count: 13,
     reason:
-      'a real table of every loaded row, rendered TABLE_ROWS (200) at a time ("Show more" renders the next 200): the ' +
+      'a real table of every loaded row, a sliding window of TABLE_ROWS (200) of them rendered at a time ' +
+      '(RowWindow.tsx: "Previous 200" and "Next 200" move it, never more than 200 rows): the ' +
       'columns to choose (the twelve built-ins and the fields of one ' +
       'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
       'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 100 ' +
@@ -196,10 +197,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'of one value (at most three)',
   },
   'src/ui/screens/task/TaskLinks.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the five link kinds (closed list), at most CANDIDATES (8) tasks to pick and the links of one task (at most ' +
-      "1000: the hub's bound per task, 413 quota_exceeded with detail.quota.scope task, ADR-455 section 4)",
+      'the five link kinds (closed list) and at most CANDIDATES (8) tasks to pick; the links themselves are a ' +
+      'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   'src/ui/composer/DeviceChoice.tsx': {
@@ -352,10 +353,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 7,
+    count: 6,
     reason:
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups, the orders (closed list) and the labels of the organizations (ADR-455), the two modes ' +
+      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter) –, the two modes ' +
       'of the view switch, and the active filters of the table in the list (at most one per column: the twelve ' +
       'built-ins and the fields of one topic, at most 50)',
   },
@@ -367,8 +368,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
-      'their rows: every loaded row, MAX_ROWS (200) rendered at a time ("Show more" renders the next 200, a ' +
-      'collapsed group none); "Load more" pages as the windowed list does',
+      'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
+      '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
+      'does',
   },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,

@@ -30,7 +30,7 @@
 //   rows still unknown after the bounded pages are read one by one (`task=`); `knownTaskFields` is what they know: a
 //   task without any `task.fields` is known as empty once its workgroup's list or its own was read to the start.
 import { uuid7 } from '../encoding/ids';
-import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+import { NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
@@ -40,7 +40,7 @@ import { taskList } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
-import { changeOrgEvent, newestByRef, postEvent } from './org-events';
+import { changeOrgEvent, newestByRef, postEvent, readEvents, readRefs } from './org-events';
 import { readableWorkgroups } from './overview';
 import { type PagedList, pagesKey } from './paged-list';
 import { setPage } from '../store/slices/pages';
@@ -59,6 +59,8 @@ export const FIELDS_MAX = 50;
 export const OPTIONS_MAX = 100;
 export const TEXT_MAX = 1000;
 export const LABELS_PER_TASK = 20;
+/** At most this many values in one `task.fields` (a task keeps the values of the topics it moved through). */
+export const VALUES_MAX = 100;
 /** `task.fields` pages one read takes at most per workgroup (ADR-086: bounded). */
 export const FIELD_PAGES = 10;
 
@@ -93,7 +95,10 @@ const isType = (value: unknown): value is FieldType => (FIELD_TYPES as readonly 
 const isText = (value: unknown): value is string => typeof value === 'string';
 const optionalFlag = (value: unknown): boolean => value === undefined || typeof value === 'boolean';
 const optionalInt = (value: unknown): boolean => value === undefined || Number.isSafeInteger(value);
-const oneLine = (text: string, max: number): boolean => text.length >= 1 && text.length <= max && !/[\r\n]/.test(text);
+/** The characters of a text as the contract counts them (code points, as JSON Schema and the agent tool). */
+export const codePoints = (text: string): number => [...text].length;
+const oneLine = (text: string, max: number): boolean =>
+  text.length >= 1 && codePoints(text) <= max && !/[\r\n]/.test(text);
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function parseOption(value: unknown): FieldOption | null {
@@ -328,7 +333,9 @@ export function parseSet(body: unknown): TaskFieldSet {
   if (!isRecord(body)) return EMPTY_SET;
   const values = isRecord(body.values) ? Object.entries(body.values).filter(([, value]) => isValue(value)) : [];
   const labels = Array.isArray(body.labels) ? body.labels.filter(isText) : [];
-  return { values: Object.fromEntries(values) as Record<string, FieldValue>, labels };
+  // without a prototype: a key of another client (`constructor`, `toString`) reads only when the body holds it
+  const record = Object.assign(Object.create(null) as Record<string, FieldValue>, Object.fromEntries(values));
+  return { values: record, labels };
 }
 
 /**
@@ -390,7 +397,7 @@ export async function readTaskFields(context: TasksContext, task: FieldsTarget):
   const query = { kinds: [TASK_FIELDS_KIND], task: task.task_id };
   let found = false;
   for (let before: number | null = NEWEST; before !== null;) {
-    const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
+    const read = await readEvents(context, task.wg_id, query, before, PAGE_MAX);
     await context.ingest(task.org_id, task.wg_id, read.events);
     found = read.events.length > 0;
     before = found ? null : read.nextBefore;
@@ -457,8 +464,10 @@ export function isDate(value: string): boolean {
   const match = DATE_RE.exec(value);
   if (match === null) return false;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  // the years 0001-9999 as the agent tool's `date.fromisoformat` (`Date.UTC` would read 0001-0099 as 1901-1999)
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return year >= 1 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
 /** Whether `value` fits the definition (module comment); an archived option still fits. */
@@ -475,7 +484,8 @@ export function valueFits(def: FieldDef, value: FieldValue): boolean {
     case 'single':
       return typeof value === 'string' && options.has(value);
     case 'multi':
-      return Array.isArray(value) && new Set(value).size === value.length && value.every((id) => options.has(id));
+      // an option named twice still fits (the agent tool's `fits`); a new input names each once (`inputValue`)
+      return Array.isArray(value) && value.every((id) => options.has(id));
     case 'text':
       return typeof value === 'string' && oneLine(value, TEXT_MAX);
     case 'date':
@@ -499,8 +509,8 @@ export function inputValue(def: FieldDef, raw: string | readonly string[], previ
     if (def.type !== 'multi') invalid();
     if (raw.length === 0) return null;
     if (def.archived === true) invalid();
-    if (!raw.every(kept) || new Set(raw).size !== raw.length) invalid();
-    return [...raw];
+    if (!raw.every(kept)) invalid();
+    return [...new Set(raw)]; // each option once, as the agent tool's `--field` makes it
   }
   const text = (raw as string).trim();
   if (text === '') return null;
@@ -540,11 +550,13 @@ export function sameSet(a: TaskFieldSet, b: TaskFieldSet): boolean {
 
 /**
  * Writes the full set as a new `task.fields` of `task` (a writer of the workgroup), read into the store at once;
- * returns its `scope_seq`. More than 20 labels are `labels_too_many`, a text value of more than 1000 characters or
+ * returns its `scope_seq`. More than 100 values are `values_too_many`, more than 20 labels `labels_too_many` (the
+ * contract's bounds, as the agent tool refuses them before writing), a text value of more than 1000 characters or
  * several lines (also one the set held already) `text_invalid`, a label twice `request_invalid`.
  */
 export async function writeTaskFields(context: TasksContext, task: TaskRow, set: TaskFieldSet): Promise<number> {
   writerState(context, task.org_id, task.wg_id);
+  if (Object.keys(set.values).length > VALUES_MAX) throw new SendError('values_too_many');
   if (set.labels.length > LABELS_PER_TASK) throw new SendError('labels_too_many');
   if (Object.values(set.values).some((value) => typeof value === 'string' && !oneLine(value, TEXT_MAX))) {
     throw new SendError('text_invalid');
@@ -628,12 +640,17 @@ export async function loadTaskFields(
   }
 }
 
+/** The white space Python's `str.strip()` removes (`str.isspace`): also U+0085 and U+001C–U+001F, never U+FEFF. */
+const SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]';
+const EDGE_SPACE = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g');
+
 /**
- * The form names, labels and unique texts are compared in: trimmed, any case by the locale-independent
- * `toLowerCase()` – the rule of the agent tool (`strip()` and `lower()`), so `STRASSE` and `straße` stay different in
- * both (ADR-455 section 2).
+ * The form names, labels and unique texts are compared in: trimmed of exactly the white space the agent tool's
+ * `strip()` removes (`EDGE_SPACE`; JavaScript's `trim()` would also remove U+FEFF and keep U+0085), any case by the
+ * locale-independent `toLowerCase()` – the tool's `lower()` – so `STRASSE` and `straße` stay different in both
+ * (ADR-455 section 2).
  */
-export const folded = (text: string): string => text.trim().toLowerCase();
+export const folded = (text: string): string => text.replace(EDGE_SPACE, '').toLowerCase();
 
 /** A text compared for uniqueness (`folded`). */
 export const uniqueText = folded;
@@ -818,7 +835,8 @@ export async function checkUnique(context: TasksContext, query: Parameters<typeo
  */
 export async function checkMove(context: TasksContext, task: TaskRow, topic: string | null): Promise<void> {
   if (topic === null || topic === taskTopic(task)) return;
-  await loadFieldDefs(context, task.org_id);
+  // the target topic's newest definitions read from the hub (`ref=`), never decided on the bounded pull
+  await readRefs(context, task.org_id, TOPIC_FIELDS_KIND, [topic]);
   const unique = (selectDefsByTopic(task.org_id)(context.store.getState()).get(topic) ?? []).filter(
     (def) => def.type === 'text' && def.unique === true,
   );

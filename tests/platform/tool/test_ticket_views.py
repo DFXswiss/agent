@@ -471,7 +471,7 @@ def test_columns_and_key() -> None:
     assert taskimport.key_field([*FIELDS, {**FIELDS[0], "id": C, "name": "Other"}], None, mapped) is None
     _refused("key_invalid", taskimport.key_field, FIELDS, "Severity", mapped)
     _refused("key_invalid", taskimport.key_field, [{**FIELDS[0], "archived": True}], "ID", mapped)
-    _refused("key_missing", taskimport.key_field, FIELDS, "ID", {"Title": "title"})
+    _refused("key_column_missing", taskimport.key_field, FIELDS, "ID", {"Title": "title"})
     assert taskimport.repository(" app ", "example-org") == "example-org/app"
     assert taskimport.repository("o/app", "example-org") == "o/app"
     assert taskimport.repository("app", None) == "app"
@@ -521,6 +521,14 @@ def _missing() -> PlatformError:
 
 def _tasks(*tasks: str) -> dict[tuple[str, str], Any]:
     return {("GET", f"/v1/tasks/{task}"): {"task": {"task_id": task, "wg_id": F1}} for task in tasks}
+
+
+def test_a_link_between_two_organizations_is_refused_before_it_is_sent() -> None:
+    """Two tasks of different organizations: refused here (`link_other_org`), never sent - the hub's `404` for them
+    would read as an older hub."""
+    apart = Hub({**_tasks(A, B), ("GET", f"/v1/tasks/{B}"): {"task": {"task_id": B, "wg_id": F1, "org_id": C}}})
+    _refused("link_other_org", tasklinks.task_link, apart, A, B, "relates")
+    assert [call[0] for call in apart.calls] == ["GET", "GET"]
 
 
 def test_links_on_an_older_hub_and_their_answers() -> None:

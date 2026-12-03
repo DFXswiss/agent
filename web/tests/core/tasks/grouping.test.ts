@@ -104,7 +104,7 @@ describe('groupKeys', () => {
     expect(collapsedKeys([LOCKED, UNKNOWN, NO_VALUE])).toEqual([NO_VALUE]);
   });
 
-  it('applies a field grouping only by a single-choice field of the topic that is not archived', () => {
+  it('applies a field grouping only by a single-choice field of the topic, archived or not', () => {
     const fields: FieldDef[] = [
       { id: TOPIC, name: 'Phase', type: 'single', options: [] },
       { id: PERSON, name: 'Tags', type: 'multi', options: [] },
@@ -114,7 +114,8 @@ describe('groupKeys', () => {
     expect(groupingFor('status', [])).toBe('status');
     expect(groupingFor(`field:${TOPIC}`, fields)).toBe(`field:${TOPIC}`);
     expect(groupingFor(`field:${PERSON}`, fields)).toBeNull();
-    expect(groupingFor(`field:${uuid(1)}`, fields)).toBeNull();
+    // an archived single-choice field still groups (the agent tool's rule)
+    expect(groupingFor(`field:${uuid(1)}`, fields)).toBe(`field:${uuid(1)}`);
     expect(groupingFor(`field:${TOPIC}`, [])).toBeNull();
   });
 
@@ -171,6 +172,21 @@ describe('groupRows', () => {
     expect(status[0]!.rows.map((item) => item.id)).toEqual([1, 3]);
     const urgency = groupRows(of(['low', 'urgent', 'normal', 'high']), 'urgency', (item) => [item.code], nameOf);
     expect(urgency.map((group) => group.key)).toEqual(['urgent', 'high', 'normal', 'low']);
+    // a code this client does not know comes after the known ones, by its key (as the agent tool orders it)
+    const newer = groupRows(of(['zeta', 'todo', 'alpha']), 'status', (item) => [item.code], nameOf);
+    expect(newer.map((group) => group.key)).toEqual(['todo', 'alpha', 'zeta']);
+  });
+
+  it('orders the groups by name in the one rule of case by code point, then by key (no locale)', () => {
+    const named: Record<string, string> = { k1: 'beta', k2: 'Alpha', k3: 'Äpfel', k4: 'alpha' };
+    const groups = groupRows(
+      Object.keys(named).map((key) => ({ key })),
+      'labels',
+      (item) => [item.key],
+      (key) => named[key]!,
+    );
+    // "alpha" twice (any case): by key; "äpfel" after "beta" by code point
+    expect(groups.map((group) => group.key)).toEqual(['k2', 'k4', 'k1', 'k3']);
   });
 });
 

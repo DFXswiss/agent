@@ -196,9 +196,13 @@ test('defines fields, labels and links, shows the history and the table of the l
   // the dashboard filters by label
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
-  await page.getByTestId('tasks.filter.label').selectOption({ label: 'Backend' });
+  const labelFilter = page.getByTestId('tasks.filter.label');
+  const backend = page.getByTestId('tasks.filter.label.option').and(page.getByLabel('Backend'));
+  await labelFilter.click();
+  await backend.check();
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);
-  await page.getByTestId('tasks.filter.label').selectOption('');
+  await backend.uncheck();
+  await labelFilter.click();
 
   // the table of the list: ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Security' });
@@ -232,11 +236,11 @@ test('defines fields, labels and links, shows the history and the table of the l
   await sortBy('Dringlichkeit');
   await expect(table.first()).toHaveAttribute('data-task', keys);
   // filter Aktiv: yes
-  const aktiv = page.locator('[data-testid^="table.filter.field:"]').last();
-  await aktiv.selectOption('yes');
+  const active = page.locator('[data-testid^="table.filter.field:"]').last();
+  await active.selectOption('yes');
   await expect(table).toHaveCount(1);
   await expect(table.first()).toHaveAttribute('data-task', keys);
-  await aktiv.selectOption('');
+  await active.selectOption('');
   await expect(table).toHaveCount(2);
   // a cell edited inline: the status of "Audit the logs"
   const logsRow = page.locator(`[data-testid="table.row"][data-task="${logs}"]`);
