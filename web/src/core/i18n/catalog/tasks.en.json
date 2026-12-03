@@ -46,7 +46,7 @@
   "order.memory_peak": "Highest memory peak",
   "order.runtime": "Longest runtime",
   "order.equivalent": "Highest USD equivalent",
-  "row.consumption": "USD equivalent {equivalent} · tokens {tokens} · comparison value {value} · CPU {cpu} · memory peak {memory} · runtime {runtime}",
+  "row.consumption": "USD equivalent {equivalent} · tokens: {tokens} · comparison value {value} · CPU {cpu} · memory peak {memory} · runtime {runtime}",
   "row.core": "{core} core time",
   "row.not-measured": "not measured",
   "dashboard.total": "Tasks: {count}",

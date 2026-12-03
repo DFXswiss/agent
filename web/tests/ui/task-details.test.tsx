@@ -190,7 +190,7 @@ describe('the tab Details', () => {
     // what the task consumed at one glance, a link to the tab Consumption (ADR-477)
     const glance = await screen.findByTestId('task.details.consumption.link');
     expect(glance).toHaveTextContent(
-      'USD equivalent $2.56 · tokens 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB' +
+      'USD equivalent $2.56 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB' +
         ' · runtime 1 h 20 min',
     );
     expect(glance).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);

@@ -198,7 +198,8 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   );
 }
 
-/** Number, title, workgroup, creation, last change, the agent's state and the charges (module comment). */
+/** Number, title, workgroup, creation, last change, the agent's state, the charges and what the task has consumed
+ * (`ConsumptionGlance`; module comment). */
 function Summary({ row, directory }: { readonly row: TaskRow; readonly directory: Directory }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();

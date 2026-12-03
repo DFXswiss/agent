@@ -78,8 +78,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.memory')).toHaveTextContent('mean 2.0 KiB · peak 4.0 KiB · 0.25 GiB-hours');
     expect(screen.getByTestId('consumption.measured-at')).not.toHaveTextContent('no measurement yet');
     expect(screen.getAllByTestId('consumption.model').map((node) => node.textContent)).toEqual([
-      'tokens 6,500 · requests 4 · comparison value $2.00',
-      'tokens 6,500 · requests 4 · comparison value $0.50',
+      'tokens: 6,500 · requests: 4 · comparison value $2.00',
+      'tokens: 6,500 · requests: 4 · comparison value $0.50',
     ]);
     expect(screen.getByText('Model not reported')).toBeVisible();
     const sessions = screen.getAllByTestId('consumption.session');
@@ -87,7 +87,7 @@ describe('the tab Consumption', () => {
     expect(sessions[0]).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
     expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
     expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
-    expect(sessions[1]).toHaveTextContent('USD equivalent $2.06 · tokens 6,500');
+    expect(sessions[1]).toHaveTextContent('USD equivalent $2.06 · tokens: 6,500');
     expect(sessions[1]).toHaveTextContent('charged $0.45 · CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
@@ -206,11 +206,11 @@ describe('the tab Consumption', () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent(
-        '1 (1 passed) · waited 12 min 16 s for a VM · ran 9 s',
+        '1 (passed: 1) · waited 12 min 16 s for a VM · ran 9 s',
       ),
     );
     expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
-      '2 (1 exited, 1 lost) · waited 2 min for a VM · ran 1 min 30 s',
+      '2 (exited: 1, lost: 1) · waited 2 min for a VM · ran 1 min 30 s',
     );
     // reserved: 4 cores and 8 GiB while the test ran and while the work VM is up (18 min); measured use apart
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
@@ -270,8 +270,20 @@ describe('the tab Consumption', () => {
     act(() => putEvents(t.store, t.wg, [verified(t, 'test.run', run, { seq: 1 })]));
     await waitFor(() =>
       expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent(
-        '1 (1 running) · waited 30 s for a VM · ran 2 min',
+        '1 (running: 1) · waited 30 s for a VM · ran 2 min',
       ),
+    );
+    // a count names its noun first, so any number reads right ("error: 2", never "2 error")
+    const failed = (id: string, seq: number) =>
+      verified(
+        t,
+        'test.run',
+        { ...run, run_id: id, state: 'error', ended_at: run.started_at, duration_ms: 1000 },
+        { seq },
+      );
+    act(() => putEvents(t.store, t.wg, [failed('tr-000000000003', 2), failed('tr-000000000004', 3)]));
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('3 (error: 2, running: 1)'),
     );
   });
 
@@ -305,7 +317,7 @@ describe('the tab Consumption', () => {
     act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.run', job, { seq: 1 })]));
     await waitFor(() =>
       expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
-        '1 (1 running) · waited 0 s for a VM · ran 1 min',
+        '1 (running: 1) · waited 0 s for a VM · ran 1 min',
       ),
     );
     expect(screen.getByTestId('consumption.job')).toHaveTextContent('running · dedicated Mac');
@@ -479,7 +491,7 @@ describe('a task list row ordered by consumption', () => {
     mount(t, [{ path: '/', element: <TaskItem item={item(figures)} /> }], '/');
     await waitFor(() =>
       expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        'USD equivalent $2.56 · tokens 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
+        'USD equivalent $2.56 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
           ' KiB · runtime 1 h 20 min',
       ),
     );
