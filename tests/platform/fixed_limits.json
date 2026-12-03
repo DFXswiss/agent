@@ -302,6 +302,7 @@
    "MAX_CT_CHARS": "size",
    "MAX_GITHUB_RECORDS": "open",
    "MAX_MAILBOXES": "open",
+   "MAX_PERSONAL_RULES": "open",
    "MAX_RECORDS": "open",
    "MAX_SUBSCRIPTIONS": "open"
   },
@@ -1757,6 +1758,9 @@
   },
   "contracts/api/people-agents.response.json": {
    "/properties/people/maxItems": "page"
+  },
+  "contracts/api/personal-rules-list.response.json": {
+   "/properties/personal_rules/maxItems": "open"
   },
   "contracts/api/platform-enrollments.response.json": {
    "/properties/enrollments/maxItems": "answer",
