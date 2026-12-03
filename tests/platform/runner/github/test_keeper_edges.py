@@ -510,9 +510,13 @@ def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.
     async def unreadable(*_args: Any, **_kwargs: Any) -> Any:
         raise GitHubError("server_error", status=502)
 
-    # the other pull requests cannot be read: the waiting notice is still named, without them
+    # the reads of `rivals` fail: a conflict notice is still named without them; a findings notice waits, since an
+    # empty note from a partial read would count as fixed
     monkeypatch.setattr(keeper_migrations, "rivals", unreadable)
-    assert run(keeper.recall(client, ITEM, PULL, row)) == told
+    conflict = keeper.Row(keeper.CONFLICT, None, ["src/app.py"], datetime(2026, 12, 3, tzinfo=UTC), False)
+    assert run(keeper.recall(client, ITEM, PULL, conflict)) == told
+    with pytest.raises(GitHubError):
+        run(keeper.recall(client, ITEM, PULL, row))
 
 
 def test_a_conflict_is_told_although_the_other_pull_requests_cannot_be_read(
