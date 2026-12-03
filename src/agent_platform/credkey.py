@@ -44,9 +44,9 @@ way (`subscriptions.resign_replaced`, `mailboxes.resign_replaced`; `subscription
 (ADR-082 sections 9.5 and 9.14). Another client may have rotated first (the browser rotates when it confirms the
 pairing): `follow_replacements`, in the checks around every writing command, runs the same steps once for every
 replaced agent of the user (`resign.replaced_agents`) this pairing has not handled yet and keeps them in `state.json`
-(`resigned_for`, all of them; a rotation that re-sealed everything keeps them too). These automatic steps re-sign
-for every replaced agent of the user, also one a pairing on another computer replaced (ADR-082 section 9.14, "never
-orphan"); the person's own `credentials rotate [--force]` does the same also for an agent handled before, and when no rotation
+(`resigned_for`; a rotation that re-sealed everything keeps them too). These automatic steps re-sign for every replaced
+agent of the user, also one a pairing on another computer replaced (ADR-082 section 9.14, "never orphan"); the
+person's own `credentials rotate [--force]` does the same also for an agent handled before, and when no rotation
 happens (not owed, or blocked) it still runs the further steps: the one-time repair of a record already affected.
 """
 
