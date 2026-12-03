@@ -9,6 +9,7 @@ import { navEntries, type NavEntry, useNavState } from '../nav';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useDirectory } from '../screens/tasks/hooks';
+import { APP_START } from '../screens/login/StartRedirect';
 import { useConnectionStatus } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { DfxLogo } from './DfxLogo';
@@ -76,7 +77,7 @@ export function Sidebar({
   return (
     <aside className="dw-side" data-testid="shell.sidebar">
       <div className="dw-brand">
-        <Link className="flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
+        <Link className="flex min-h-11 items-center gap-3" to={APP_START} data-testid="shell.brand">
           <DfxLogo label={t('shell.logo.alt')} />
           <span>{t('shell.brand')}</span>
         </Link>

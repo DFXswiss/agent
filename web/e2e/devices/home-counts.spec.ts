@@ -83,7 +83,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   const running = await working(await task('Run the nightly build'));
 
   // After sign-in the DFX Work page head is first; the overview is the first content and the only set of tiles.
-  await page.goto('/');
+  await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   expect(

@@ -1289,6 +1289,19 @@
   min-height: 44px;
 }
 
+/* Section 2.4a: the DFX logo of the public landing page; the signed-in shell draws `.dw-logo` (section 12.3a). */
+.dfx-logo {
+  display: inline-block;
+  width: 70px;
+  height: 22px;
+  background: url('./assets/dfx-logo.svg') no-repeat center / contain;
+}
+
+/* The same logo with white letters for the navy header of the landing page (section 2.4a). */
+.dfx-logo.dfx-logo-light {
+  background-image: url('./assets/dfx-logo-light.svg');
+}
+
 /*
  * The task tab "Claude Code" (KONZEPT E-43, E-46): the rows of the chat timeline in Claude Code's look – a terminal
  * font and the light text of the dark page (`ui/task-tabs/terminal/theme.ts`); the light cards of the chat items

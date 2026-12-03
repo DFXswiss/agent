@@ -10,7 +10,8 @@
 // client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
-// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`).
+// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
+// landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
