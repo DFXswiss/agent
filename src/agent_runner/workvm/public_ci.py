@@ -28,6 +28,7 @@ so a full suite of a public repository in `workvm_exec` is left to the session r
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Mapping
 from typing import Any
 
@@ -50,23 +51,48 @@ _NAME = r"[A-Za-z0-9_.-]{1,100}"
 _PATH_RE = re.compile(rf"(?<![A-Za-z0-9_.-])(?:repos|bundles)/({_NAME})/({_NAME})")
 _REPOSITORY_RE = re.compile(rf"--repository(?:=|\s+)['\"]?({_NAME})/({_NAME})")
 _PUBLIC_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--public(?![A-Za-z0-9_-])")
-_SEGMENT_RE = re.compile(r"&&|\|\||\$\(|[;&|()\n`'\"]")
-"""What separates the commands of a shell line - also the quotes of `bash -c "..."`, so a quoted command line counts."""
+_OPERATOR_CHARS = ";&|()<>"
+"""What separates the commands of a shell line (`;`, `&&`, `||`, `|`, `&`, subshells) and redirections."""
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
 _WRAPPERS = frozenset({"sudo", "env", "nohup", "time", "nice", "exec", "command", "xargs", "stdbuf", "timeout"})
 """Commands that run the command after their options (`timeout` also after its duration, `uv run` likewise)."""
-_VALUED_OPTIONS = frozenset({"-n", "-s", "-k", "-u", "-g", "-I"})
-"""Options of the wrappers that take the next word as their value (`nice -n 10`, `sudo -u user`, `timeout -s KILL`)."""
-_A38_RE = re.compile(
-    r"(?:\S*/)?(?:agent\s+a38|python3?(?:\.\d+)?\s+(?:-\S+\s+)*?"
-    r"(?:-m\s+agent_cli(?:\.main)?\s+a38|-m\s+agent_cli\.a38|\S*a38\.py))\s+run(?:\s|$)"
+_VALUED_OPTIONS = frozenset(
+    {"-n", "-s", "-k", "-u", "-g", "-I", "-p", "--with", "--python", "--project", "--directory", "--group", "--extra"}
 )
-"""`agent a38 run` (any path of `agent`), `python -m agent_cli.a38 run`, `python -m agent_cli[.main] a38 run` or
-`python .../a38.py run` as the command of a segment (`is_a38_run`)."""
+"""Options of the wrappers that take the next word as their value (`nice -n 10`, `sudo -u user`, `uv run --with x`)."""
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "su"})
+"""Commands whose `-c` argument is a command line of its own."""
+_PYTHON_RE = re.compile(r"python3?(?:\.\d+)?")
+_C_FLAG_RE = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
+"""The `-c` of a shell, also in a group of short options (`bash -lc`)."""
+_DEPTH = 3
+"""How deep `bash -c "..."` and `eval` are followed."""
 
 
-def _command(words: list[str]) -> str:
-    """The command of a segment without the assignments and wrappers in front of it."""
+def _words(line: str) -> list[str]:
+    """The words of a shell line with quotes removed and every operator a word of its own (unbalanced quotes: the
+    plain split)."""
+    lexer = shlex.shlex(line.replace("\n", " ; "), posix=True, punctuation_chars=_OPERATOR_CHARS)
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:
+        return line.split()
+
+
+def _commands(words: list[str]) -> list[list[str]]:
+    """The commands of a line: the words between operators."""
+    found: list[list[str]] = [[]]
+    for word in words:
+        if word and all(char in _OPERATOR_CHARS for char in word):
+            found.append([])
+        else:
+            found[-1].append(word)
+    return [command for command in found if command]
+
+
+def _unwrapped(words: list[str]) -> list[str]:
+    """The command without the assignments and wrappers in front of it."""
     while words:
         word = words[0]
         if _ASSIGNMENT_RE.fullmatch(word):
@@ -79,7 +105,44 @@ def _command(words: list[str]) -> str:
                 words = words[1:]  # the duration
         else:
             break
-    return " ".join(words)
+    return words
+
+
+def _runs_a38(words: list[str], depth: int) -> bool:
+    """Whether one command runs `agent a38 run`, `python -m agent_cli.a38 run`, `python -m agent_cli[.main] a38 run` or
+    `python .../a38.py run` (any path of the program), or a shell or `eval` whose command line does."""
+    words = _unwrapped(words)
+    if not words:
+        return False
+    program = words[0].rsplit("/", 1)[-1]
+    rest = words[1:]
+    if program == "agent":
+        return rest[:2] == ["a38", "run"]
+    if _PYTHON_RE.fullmatch(program):
+        return _python_a38(rest)
+    line = _shell_line(program, rest)
+    return line is not None and depth < _DEPTH and is_a38_run(line, depth + 1)
+
+
+def _python_a38(rest: list[str]) -> bool:
+    """Whether the arguments of a Python interpreter run the A38 report (`_runs_a38`)."""
+    while rest and rest[0].startswith("-") and rest[0] != "-m":
+        rest = rest[1:]
+    return (
+        rest[:3] == ["-m", "agent_cli.a38", "run"]
+        or (rest[:1] == ["-m"] and rest[1:2] in (["agent_cli"], ["agent_cli.main"]) and rest[2:4] == ["a38", "run"])
+        or (bool(rest) and rest[0].endswith("a38.py") and rest[1:2] == ["run"])
+    )
+
+
+def _shell_line(program: str, rest: list[str]) -> str | None:
+    """The command line a shell runs with `-c` (also in a group such as `-lc`), or the one of `eval`; else None."""
+    if program == "eval":
+        return " ".join(rest)
+    if program not in _SHELLS:
+        return None
+    flag = next((index for index, word in enumerate(rest) if _C_FLAG_RE.fullmatch(word)), None)
+    return None if flag is None or flag + 1 >= len(rest) else rest[flag + 1]
 
 
 def concerned(command: str, cwd: str) -> frozenset[str]:
@@ -97,12 +160,13 @@ def a38_target(command: str) -> str | None:
     return None if found is None else f"{found.group(1)}/{found.group(2)}".lower().removesuffix(".git")
 
 
-def is_a38_run(command: str) -> bool:
-    """Whether a command of the shell line runs the A38 local CI report (`_A38_RE`): the line is cut at `;`, `&`, `|`,
-    `(`, `)`, `$(`, newlines, backquotes and quotes, and each part counts with the assignments and wrappers in front of
-    its command removed (`PYTHONPATH=src timeout 1800 agent a38 run`). Words inside an argument (`grep 'a38 run' docs`)
-    are no command."""
-    return any(_A38_RE.match(_command(part.split())) for part in _SEGMENT_RE.split(command))
+def is_a38_run(command: str, depth: int = 0) -> bool:
+    """Whether a command of the shell line runs the A38 local CI report (`_runs_a38`): the line is read like a shell
+    reads it (quotes, `;`, `&&`, `||`, `|`, `&`, subshells, redirections, newlines), each command counts with the
+    assignments and wrappers in front of it removed (`PYTHONPATH=src timeout 1800 agent a38 run`), and the command line
+    of `bash -c`, `su -c` or `eval` counts as well. A quoted argument of any other command is no command
+    (`grep -rn "agent a38 run" docs`)."""
+    return any(_runs_a38(words, depth) for words in _commands(_words(command)))
 
 
 async def visibility(conn: Any, task_id: str) -> dict[str, bool]:

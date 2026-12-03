@@ -150,13 +150,27 @@ def test_a38_target(command: str, target: str | None) -> None:
         # the CLI module of the package
         ("/opt/v/bin/python -m agent_cli.main a38 run --public", True),
         ("python3 -m agent_cli a38 run", True),
+        # a quoted argument of another command is no command; a shell's -c and eval are
+        ('grep -rn "agent a38 run" docs', False),
+        ('git commit -m "agent a38 run fix"', False),
+        ("bash -lc 'cd /root/pr && agent a38 run'", True),
+        ("eval agent a38 run", True),
+        ('bash -c \'bash -c "bash -c \\"bash -c agent\\""\'', False),
+        ("bash -c", False),
+        # redirections and uv options with a value
+        ("agent a38 run>log 2>&1", True),
+        ("uv run --with x agent a38 run", True),
+        # unbalanced quotes: the plain words
+        ("agent a38 run 'x", True),
         ("A=1 B=2", False),
         ("timeout", False),
         ("uv sync", False),
         # words inside an argument are no command
         ("grep -rn 'a38 run' docs", False),
         ('git log --grep "a38 run"', False),
-        ("agent 'a38' run", False),
+        ("agent 'a38' run", True),  # the shell removes the quotes
+        ("python3", False),
+        ("python3 -m pytest", False),
         ("agent a38 verify --report r.md", False),
         ("agent a38 runner", False),
         ("echo ba38 run", False),
