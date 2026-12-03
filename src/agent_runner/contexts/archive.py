@@ -20,7 +20,8 @@ the host):
   its first turn is never sealed, and restoring one could only fail the agent's start (`agent_start_failed`), so a
   restore takes the reported emergency path (`context_invalid`) instead. `Context.turn_ended` tells whether the last
   record of that file (`user` or `assistant`, side chains left out) is a final answer of the agent - an `assistant`
-  record without a `tool_use` block: the agent waits for input (`checkpoint`, a missed end of a turn).
+  record without a `tool_use` block: the agent waits for input (`checkpoint`, a missed end of a turn), and
+  `Context.conversation_sha256` hashes that file alone.
   `Context.content_sha256` is the
   SHA-256 over the transcript and workspace members only (path, kind, executable bit, link target, content) - not
   over `context.json`, whose `created_at` differs in every export - so an unchanged conversation is recognised
@@ -123,6 +124,9 @@ class Context:
     """The archive leaves out what git holds and names it in `git.json` (`agent_runner.contexts.gitpart`)."""
     turn_ended: bool = False
     """The last record of the conversation file is a final answer of the agent (`inspect`): it waits for input."""
+    conversation_sha256: str = ""
+    """SHA-256 of the conversation file's content alone (`inspect`): unchanged while the agent writes nothing, whatever
+    happens in the workspace."""
 
     @property
     def workspace_state(self) -> str:
@@ -333,6 +337,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     found: Context | None = None
     highest: tuple[int, ...] | None = None
     digest = hashlib.sha256()
+    spoken = hashlib.sha256()
     conversation = ""
     kinds: set[str] = set()
     ended: list[bool] = []
@@ -356,7 +361,11 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
             if top == TRANSCRIPT and entry.path.endswith(".jsonl"):
                 own = entry.path == conversation
                 version = transcript_version(
-                    entry.reader, entry.size, digest, kinds if own else None, ended if own else None
+                    entry.reader,
+                    entry.size,
+                    _Tee(digest, spoken) if own else digest,
+                    kinds if own else None,
+                    ended if own else None,
                 )
                 if version is not None and (highest is None or version > highest):
                     highest = version
@@ -367,8 +376,25 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         raise ArchiveInvalid(refused.code) from None
     if found is None or kinds != TURN_KINDS:
         raise ArchiveInvalid("context_invalid" if found is None else "context_incomplete")
-    turn_ended = bool(ended and ended[0])
-    return replace(found, max_version=highest, content_sha256=digest.hexdigest(), git=git, turn_ended=turn_ended)
+    return replace(
+        found,
+        max_version=highest,
+        content_sha256=digest.hexdigest(),
+        git=git,
+        turn_ended=bool(ended and ended[0]),
+        conversation_sha256=spoken.hexdigest(),
+    )
+
+
+class _Tee:
+    """`update` of two digests at once (the archive's and the conversation file's)."""
+
+    def __init__(self, *digests: Any) -> None:
+        self.digests = digests
+
+    def update(self, data: bytes) -> None:
+        for digest in self.digests:
+            digest.update(data)
 
 
 def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int:

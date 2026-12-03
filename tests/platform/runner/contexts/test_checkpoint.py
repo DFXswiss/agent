@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest import contract_version
 from agent_runner.contexts import store, vm_retire
 from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, Checkpointer, current_key, retry_delay
 from agent_runner.contexts.session_state import OBSERVERS
@@ -20,6 +21,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.prompts import session_state as prompt_state
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import HANDLERS
+from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
@@ -199,21 +201,32 @@ def test_a_refusal_names_its_cause(rig: Rig) -> None:
     run(rig, body)
 
 
+async def guest_changes(ck: CKit, *changes: str) -> None:
+    """The golden of the VMs holds a guest with these changes (`guest_features.Change`)."""
+    async with ck.pk.env.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE runner.golden SET guest_version = %s, guest_changes = %s",
+            (contract_version.version(), list(changes)),
+        )
+
+
 def test_a_working_session_whose_turn_ended_unseen_is_ended_by_its_guest(rig: Rig) -> None:
     """2026-12-03: resumed sessions stood `working` for hours while their agents waited at the input and their
     instructions waited too. A working session whose conversation ends with a final answer and did not change since
-    the last checkpoint: the guest is asked to end the turn (`end_turn`); it decides, and its `idle` comes through the
-    journal - nothing changes here."""
+    its export before: the guest is asked to end the turn (`end_turn`); it decides, and its `idle` comes through the
+    journal - nothing changes here. A workspace that changes meanwhile hides nothing; an older guest is not asked."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
         worker = Checkpointer(ck.contexts)
         assert await worker.take(await due_now(ck, sid)) == "taken"
-        assert not any(call[0] == "control" for call in ck.guest.calls)  # changed since the last one: nothing missed
+        ck.guest.archives[sid] = archive(work={"build.log": b"more"})  # the workspace changes, the conversation not
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        assert not any(call[0] == "control" for call in ck.guest.calls)  # an older guest is not asked
+        await guest_changes(ck, guest_features.END_TURN.name)
         outcomes = [
             (GuestUnreachable("control"), "turn_end_failed", "code=guest_unreachable"),
             (GuestRefused("control", 409, "state_conflict"), "turn_end_refused", "error=state_conflict"),
-            (GuestRefused("control", 400, "request_invalid"), "turn_end_unsupported", "error=request_invalid"),
             (GuestRefused("control", 503, "unavailable"), "turn_end_failed", "error=unavailable"),
         ]
         for failure, fact, detail in outcomes:
@@ -227,6 +240,14 @@ def test_a_working_session_whose_turn_ended_unseen_is_ended_by_its_guest(rig: Ri
         async with env.pool.connection() as conn:
             cur = await conn.execute("SELECT state FROM runner.session WHERE id = %s", (sid,))
             assert await cur.fetchone() == ("working",)  # the guest's journal reports the end
+        # a session that does not work is forgotten; working again, its first export only records the conversation
+        await ck.pk.set_state(sid, "idle")
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        assert sid not in ck.contexts.conversations
+        await ck.pk.set_state(sid, "working")
+        asked = len([call for call in ck.guest.calls if call[0] == "control"])
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        assert len([call for call in ck.guest.calls if call[0] == "control"]) == asked
 
     run(rig, body)
 

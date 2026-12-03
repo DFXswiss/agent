@@ -157,7 +157,7 @@ def test_end_turn_ends_a_turn_that_waits_for_input_without_a_key(
     assert post(control_client, "end_turn") == (409, {"error": "state_conflict"})
 
 
-@pytest.mark.parametrize("case", ["written", "busy", "no-input-box", "pane-gone", "ended-meanwhile"])
+@pytest.mark.parametrize("case", ["written", "busy", "no-input-box", "text-in-box", "pane-gone", "ended-meanwhile"])
 def test_end_turn_leaves_a_turn_that_still_runs(
     context: ControlContext,
     control_client: ControlClient,
@@ -173,7 +173,8 @@ def test_end_turn_leaves_a_turn_that_still_runs(
         return case != "written"
 
     monkeypatch.setattr(contexts, "waits_for_input", waits)
-    screen.screen = {"busy": BUSY_SCREEN, "no-input-box": "answer only"}.get(case, IDLE_SCREEN)
+    typed = IDLE_SCREEN.replace(f"{delivery.PROMPT_MARK} ", f"{delivery.PROMPT_MARK} half a prompt")
+    screen.screen = {"busy": BUSY_SCREEN, "no-input-box": "answer only", "text-in-box": typed}.get(case, IDLE_SCREEN)
     if case == "pane-gone":
         screen.error = tmux.TmuxError("gone")
     expected = "idle" if case == "ended-meanwhile" else "working"

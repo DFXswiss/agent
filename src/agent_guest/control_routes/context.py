@@ -9,10 +9,10 @@
   (``context.json`` ``workspace: "omitted_too_large"``). The export first waits, bounded, for a quiet transcript -
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
   (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
-  export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``transcript_changed`` (a transcript file
+  export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``file_changed`` (a ``.jsonl`` file
   became shorter while it was read), ``owner_unknown``, the error number of a failed file operation (``enospc``,
-  ``emfile``, ``eio``, ...) or ``out_of_memory``; any other error stays a bare ``unavailable`` of the router, with
-  its traceback in the control process's log.
+  ``emfile``, ``eio``, ...) or ``out_of_memory``, each with its traceback in the control process's log; any other
+  error stays a bare ``unavailable`` of the router (the runner logs ``cause=unknown``).
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
@@ -27,7 +27,9 @@
 from __future__ import annotations
 
 import errno
+import sys
 import time
+import traceback
 
 from agent_guest import contexts, sessions
 from agent_guest.clock import iso_ms
@@ -57,9 +59,12 @@ def export_context(context: ControlContext, request: Request) -> Response:
         raise HttpError(error.code, cause=error.cause) from None
     except OSError as error:
         # the stage could not be written or a file not read (a full disk, too many open files, an I/O error): named
-        # by its error number, so the runner's log tells why the checkpoint failed (before: a bare `unavailable`)
+        # by its error number, so the runner's log tells why the checkpoint failed (before: a bare `unavailable`);
+        # the traceback stays in this process's log, as the router writes it for any other error
+        traceback.print_exc(file=sys.stderr)
         raise HttpError("unavailable", cause=os_cause(error)) from None
     except MemoryError:
+        traceback.print_exc(file=sys.stderr)
         raise HttpError("unavailable", cause="out_of_memory") from None
     return Response(body=stream, content_type="application/x-tar")
 

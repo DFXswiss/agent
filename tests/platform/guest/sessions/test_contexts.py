@@ -420,7 +420,7 @@ def test_export_refusals(
 @pytest.mark.parametrize(
     ("failure", "cause"),
     [
-        (FilesError("unavailable", cause="transcript_changed"), "transcript_changed"),
+        (FilesError("unavailable", cause="file_changed"), "file_changed"),
         (OSError(errno.ENOSPC, "No space left on device"), "enospc"),
         (OSError("no number"), "oserror"),
         (MemoryError(), "out_of_memory"),
@@ -511,7 +511,7 @@ def test_a_file_that_shrinks_while_it_is_read_is_unavailable(tmp_path: Path) -> 
         assert reader.read(2) == b"ab"
         with pytest.raises(FilesError) as error:
             reader.read()
-        assert (error.value.code, error.value.cause) == ("unavailable", "transcript_changed")
+        assert (error.value.code, error.value.cause) == ("unavailable", "file_changed")
         assert contexts._Reader(fd, 0).read(3) == b""
     finally:
         os.close(fd)

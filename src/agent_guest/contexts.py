@@ -148,7 +148,7 @@ class _Reader:
         size = self._left if size < 0 else min(size, self._left)
         data = os.read(self._fd, size) if size else b""
         if len(data) != size:
-            raise FilesError("unavailable", cause="transcript_changed")
+            raise FilesError("unavailable", cause="file_changed")
         self._left -= size
         return data
 

@@ -37,7 +37,7 @@
         },
         "cause": {
           "$ref": "../common.json#/$defs/error_code",
-          "description": "why the request failed, as a code (a context export answered unavailable: transcript_changed, owner_unknown, out_of_memory or the error number of a file operation such as enospc; a stage: stage_root_invalid); an older guest sends none"
+          "description": "why the request failed, as a code (a context export answered unavailable: file_changed, owner_unknown, out_of_memory or the error number of a file operation such as enospc; a stage: stage_root_invalid); an older guest sends none"
         }
       },
       "minProperties": 1,

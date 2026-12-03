@@ -18,7 +18,7 @@ of the request that failed its schema, `agent_guest.routing`). They name fields 
 value; only pointers of `POINTER_RE` are kept, at most `POINTERS_MAX`, so they may be logged and shown.
 
 `GuestRefused.cause`: the guest's `detail.cause`, a code that names why it failed (a context export that answers
-`unavailable` names the error behind it, for example `enospc` or `transcript_changed`); None from an older guest or
+`unavailable` names the error behind it, for example `enospc` or `file_changed`); None from an older guest or
 when it is not a code of the form of an error code, so it may be logged as it is.
 """
 

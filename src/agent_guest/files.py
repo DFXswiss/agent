@@ -138,7 +138,7 @@ class FilesError(Exception):
         self.code = code
         self.link = link
         self.cause = cause
-        """Why, as a code, where the code alone does not tell (`unavailable`: `transcript_changed`, ...)."""
+        """Why, as a code, where the code alone does not tell (`unavailable`: `file_changed`, ...)."""
 
 
 @dataclass(frozen=True)
