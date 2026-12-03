@@ -23,7 +23,7 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
 `MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` or whose `SKILL.md` holds a backtick run longer
 than `harness.MAX_BACKTICK_RUN` or a copy of a line only the platform writes (`imitates`, `PLATFORM_LINES`: the sender
-line, a session notice), and a set whose harness block (`harness.skills_block`
+line, a session notice, the ping notice), and a set whose harness block (`harness.skills_block`
 of the `SKILL.md` texts) is over `MAX_BLOCK_CHARS`; the contract already bounds the counts and the path characters. The
 runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so a set the guest
 would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
@@ -65,12 +65,14 @@ _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 PLATFORM_LINES = (
     "agent dfx swiss instruction from",
     "agent dfx swiss session notice",
+    "agent dfx swiss notice",
     "an instruction waits for this session",
     "hook additional context",
     "system reminder",
 )
 """Lines only the platform writes, in the form of `fold`: the sender line and the look-alikes the runner marks in a
-prompt (`agent_runner.prompts.speaker.IMITATIONS`), the session notices (`harness.NOTICE_PREFIX`, `waiting`). A skill's
+prompt (`agent_runner.prompts.speaker.IMITATIONS`), the session notices (`harness.NOTICE_PREFIX`, `waiting`) and the
+ping notice (`pings.NOTICE`), which share the hook answer of a resumed conversation with the skill pieces. A skill's
 text reaches the harness and, on a resumed conversation, the hook context right after the real sender line, so a
 `SKILL.md` holding one of them is refused (review 1 of #433)."""
 _SEPARATORS_RE = re.compile(r"[\W_]+")

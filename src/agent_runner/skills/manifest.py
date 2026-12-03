@@ -19,7 +19,7 @@ directories are read - never hooks, settings, commands, agents, MCP servers or a
 `check_skill(planned, contents)` then checks the read files: `SKILL.md` is UTF-8 and starts with a frontmatter of
 exactly `name` (the skill's name) and `description` (1 to `MAX_DESCRIPTION` characters) - any other key (such as
 `allowed-tools`, which would widen what the session may do) is `skill_invalid`, and so is a `SKILL.md` that copies a
-line only the platform writes (`agent_guest.skills.imitates`: the sender line, a session notice), since its text
+line only the platform writes (`agent_guest.skills.imitates`: the sender line, a session or ping notice), since its text
 reaches the hook context next to the real sender line.
 
 `fits_guest(skill_set)` finally runs the guest's own check (`agent_guest.skills.check`, also the size of the harness

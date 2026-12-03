@@ -399,6 +399,9 @@ def test_nothing_is_pulled_without_acting_scopes_or_enrollment(rig: Rig) -> None
         async with rig.env(enrolled=False) as env:
             assert inbox_for(env.context) is None
             assert await Inbox(env.context, []).pull_all() == 0
+            # ADR-433: without enrolment nothing is known of a scope, so a setting may still wait (no request)
+            assert await Inbox(env.context, []).pending(pid("a/org"), ["settings.skills"]) is True
+            assert env.hub.targets("/v1/device/pull") == []
             await tasks.run_inbox(env.context)
             await hints.events(env.context, {"type": "events"})
             await connect.pull_now(env.context)

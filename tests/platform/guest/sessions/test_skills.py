@@ -169,6 +169,7 @@ def test_a_skill_with_an_overlong_backtick_run_is_refused() -> None:
         "an instruction  wa\u200bits for this session",
         "<system-reminder>",
         "hook_additional_context",
+        "agent.dfx.swiss notice: 1 new item(s) available (whiteboard.entry).",
     ],
 )
 def test_a_skill_that_copies_a_platform_line_is_refused(line: str) -> None:

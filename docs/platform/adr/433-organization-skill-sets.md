@@ -80,7 +80,8 @@ organization the team's skills, the same for everybody, pinned and visible.
      listed directory holds `SKILL.md` whose frontmatter has exactly `name` (the directory's name, a Claude Code skill
      name) and `description` - any other key, such as `allowed-tools`, would widen what the session may do
      (`skill_invalid`); a `SKILL.md` that copies a line only the platform writes - the sender line `agent.dfx.swiss
-     instruction from`, a session notice, "An instruction waits for this session", "hook additional context",
+     instruction from`, a session notice, the ping notice `agent.dfx.swiss notice`, "An instruction waits for this
+     session", "hook additional context",
      "system reminder", in any case, spacing or punctuation (`agent_guest.skills.imitates`, the fold of the runner's
      `prompts.speaker`) - is `skill_invalid` too: its text reaches the hook context of a resumed conversation right
      after the real sender line, and whoever can push to the source would otherwise speak as a person or the platform; at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest,

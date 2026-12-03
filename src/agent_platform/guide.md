@@ -709,7 +709,7 @@ for one workgroup. There is no default: without a setting no session gets skills
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
 GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
 each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
-platform writes (the sender line, a session notice). The session's chat and the org audit
+platform writes (the sender line, a session or ping notice). The session's chat and the org audit
 (`session.skills`) name the commit; a source that cannot be read fails the session `skills_unavailable` and notifies
 the admins - a session never starts without the skills. `show` lists the newest starts with their commit or error.
 
