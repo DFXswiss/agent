@@ -297,9 +297,10 @@ web. That holds for every level a person may edit:
 5. web: organization page, workgroup section, per-workgroup personal rules;
 6. agent tool: `--level`.
 
-Each new migration takes the next free number of its series on `develop` when its pull request is opened
-([ADR-386](386-migration-numbers-of-parallel-pull-requests.md)): pull request 2 one hub migration, pull request 3 one
-runner migration.
+Each new migration follows the rules of its series on `develop`: a numbered series takes the next free number
+([ADR-386](386-migration-numbers-of-parallel-pull-requests.md)), a series switched to IDs takes an ID
+([ADR-504](504-migration-ids-instead-of-numbers.md), `scripts/new_migration.py`). Pull request 2 ships one hub
+migration, pull request 3 one runner migration.
 
 ## What is reused and what is added
 Reused, with the place it is defined at (paths from the repository root, lines at the base of this decision):
