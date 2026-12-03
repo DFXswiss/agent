@@ -59,8 +59,9 @@ for **platform devices**; it stays for devices of organizations.
    epoch (the verified log reaches the certificate's `seq`, has no device decertification after it, and the epoch is one
    more than the device decertifications of the log) - automatically, on its reconcile run, without anybody's step.
    Every platform device reads the sealed `CK` of every user and stores it like a wrapped one, together with its
-   wrapper; once its verified log no longer certifies that wrapper it drops the key and never seals it again, and takes
-   the user's `CK` again from a certified device's row. The simplest secure way to reach the users whose `CK` no platform device holds yet (for example a person
+   wrapper and the wrapper's certification; once its verified log no longer holds that certification valid (a
+   decertification, also one followed by a new certification of the same device, ADR-471) it drops the key and never
+   seals it again, and takes the user's `CK` again from a certified device's row. The simplest secure way to reach the users whose `CK` no platform device holds yet (for example a person
    admitted with `admit` whose own organizations have no platform device): the person's own browser seals it on the
    next unlock and the agent tool on its next start, as the user (section 6, next step); the readers then take the
    user's key from the identity anchor of the platform log (`user_certify` or the invitation proof of ADR-060), never
@@ -121,10 +122,16 @@ for **platform devices**; it stays for devices of organizations.
 ## Rollout on running devices
 
 Hub first (new tables, nothing existing changes; an older runner never calls the new routes), then
-`agent-hub platform key` once by the operator (epoch 1 for every certified device), then the runners. A runner that
-holds `CK` of persons seals them for the platform key on its first run; every other platform device opens them on its
-next run. Existing wraps, records and epochs are untouched. Way back: an older runner ignores the platform key; emptying
-the three tables removes it completely.
+`agent-hub platform key` once by the operator (the epoch the log calls for, for every certified device), then the
+runners. A runner that holds `CK` of persons seals them for the platform key on its first run; every other platform
+device opens them on its next run. Existing wraps, records and epochs are untouched. Way back: an older runner ignores
+the platform key; emptying the three tables removes it completely.
+
+The first release of this decision numbered epochs `newest + 1`; the epoch rule of section 2 (one more than the device
+decertifications of the log) came with the next one. An epoch certified under the first rule while the log already held
+decertifications is not usable for the runners of the next release, so they seal nothing new for it: after that release
+the operator runs `agent-hub platform key` once, which certifies the epoch the log calls for (the hub accepts the gap)
+and wraps it for every certified device. Until then nothing that was sealed is lost; only new sealing waits.
 
 ## Consequences
 

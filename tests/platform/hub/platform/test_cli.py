@@ -136,6 +136,26 @@ def cli_hub(
         yield harness, path
 
 
+def assert_the_epoch_follows_the_log(hub: HubHarness, key: Callable[[], tuple[int, str, str]], renewed: str) -> None:
+    """ADR-470 section 2, after one device decertification (epoch 2 stored): the epoch follows the log, never the hub's
+    list."""
+    # an epoch of the first rule (`newest + 1`) that does not match the decertifications of the log: the next `key`
+    # certifies the epoch the log calls for, above it (the release step of ADR-470 "Rollout")
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.platform_key_wrap WHERE epoch = 2")
+        connection.execute("DELETE FROM hub.platform_key WHERE epoch = 2")
+    assert key() == (0, renewed, "")
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT epoch FROM hub.platform_key ORDER BY epoch").fetchall() == [(1,), (2,)]
+    # a hub that hides its certificates never gets an old epoch certified again
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.platform_key_wrap")
+        connection.execute("DELETE FROM hub.platform_key")
+    assert key() == (0, renewed, "")
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT epoch FROM hub.platform_key").fetchall() == [(2,)]
+
+
 def test_operator_flow_end_to_end(cli_hub: tuple[HubHarness, Path]) -> None:
     hub, path = cli_hub
 
@@ -175,13 +195,7 @@ def test_operator_flow_end_to_end(cli_hub: tuple[HubHarness, Path]) -> None:
     assert call("grant-org-access", "--org", org, "--revoke")[0] == 0
     renewed = "platform key epoch 2 created; wraps stored 0 ignored 0\n"
     assert call("decertify", "--device", device.device_id) == (0, f"appended device_decertify (seq 8)\n{renewed}", "")
-    # a hub that hides its certificates never gets an old epoch certified again: the epoch follows the log
-    with hub.pool.connection() as connection, connection.transaction():
-        connection.execute("DELETE FROM hub.platform_key_wrap")
-        connection.execute("DELETE FROM hub.platform_key")
-    assert call("key") == (0, renewed, "")
-    with hub.pool.connection() as connection:
-        assert connection.execute("SELECT epoch FROM hub.platform_key").fetchall() == [(2,)]
+    assert_the_epoch_follows_the_log(hub, lambda: call("key"), renewed)
     with hub.pool.connection() as connection:
         assert connection.execute("SELECT state FROM hub.device").fetchall() == [("decertified",)]
         rows = connection.execute("SELECT type FROM hub.platform_entry ORDER BY seq").fetchall()

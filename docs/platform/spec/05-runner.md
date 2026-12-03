@@ -368,7 +368,8 @@ page), the certificates verified under `AGENT_RUNNER_PLATFORM_ROOT_KEY`; the dev
 are taken from the root or a platform device the verified platform log certifies now, with key confirmation against
 the certificate, and stored as scope `platform` (nil scope ID, source `platform`); every user's `CK` sealed for an
 epoch it holds is taken only from a platform device the verified platform log certifies now and stored as scope `cred` with source
-`platform` and its wrapper (`wrapped_by`); first, every such `CK` whose wrapper the verified log no longer certifies is
+`platform`, its wrapper and the wrapper's certification (`wrapped_by`, `wrapper_seq`); first, every such `CK` whose
+wrapper certification the verified log no longer holds valid (also after a new certification of the same device) is
 dropped (`runner.platform_key dropped user=… epoch=… code=wrapper_decertified`) and never sealed again. Then the newest usable epoch (04-crypto.md §4.15) is wrapped for the platform devices the hub lists as
 missing (keys from the verified platform log) and every user `CK` the device holds from its own source (a wrap or a
 package, never one taken through the platform key) is sealed for it

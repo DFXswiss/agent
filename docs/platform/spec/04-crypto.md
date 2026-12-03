@@ -481,7 +481,8 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   only inside its organization). The user as wrapper (ADR-470 §6 b) will take its key from the identity anchor of the
   platform log. Only a row of a certified platform device counts as sealed; the hub replaces a row whose wrapper is no
   active platform device any more. A reader keeps the wrapper with the `CK` it took and drops that `CK` once its
-  platform log no longer certifies the wrapper (it never seals such a `CK` again).
+  platform log no longer holds the wrapper's certification valid - also after a new certification of the same device
+  (it never seals such a `CK` again).
 - Recipients are platform devices only (`hub.device.kind = platform`, certified); a device of an organization never
   receives `PK` (the hub refuses, its runner never asks). Every platform device seals each user `CK` it holds from its
   own source (a wrap or a package, never one it took through the platform key) for the newest usable epoch and opens

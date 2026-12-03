@@ -16,7 +16,8 @@ verified with its configured root key, never from the hub:
    as wrapper needs the identity anchor of the platform log, ADR-470 section 6 b). A slot the device already holds is
    left as it is. Only a row of a certified platform device counts as sealed; any other row is sealed anew (the hub
    replaces a row whose wrapper is no active platform device any more). Before that, every `CK` the device took this
-   way from a wrapper its verified log no longer certifies is dropped (`drop`): a wrong `CK` a device sealed ends with
+   way under a wrapper certification its verified log no longer holds valid (also after a new certification of the
+   same device) is dropped (`drop`): a wrong `CK` a device sealed ends with
    its decertification and is never sealed again; the user's `CK` then comes again from a certified device's row.
 3. Catch-up: the newest epoch the device holds that is **usable** (the verified log reaches the certificate's `seq`,
    has no `device_decertify` after it, and the epoch is one more than the number of device decertifications in the
@@ -180,19 +181,20 @@ async def _held(conn: Any) -> Held:
 
 
 async def _store(
-    run: Any, conn: Any, slot: tuple[str, str, int], key: bytes, held: Held, *, wrapped_by: str | None = None
+    run: Any, conn: Any, slot: tuple[str, str, int], key: bytes, held: Held, *, wrapper: tuple[str, int] | None = None
 ) -> None:
     async with conn.transaction():
-        await store_scope_key(conn, run.sync.storage_key, slot, key, source=PLATFORM, wrapped_by=wrapped_by)
+        await store_scope_key(conn, run.sync.storage_key, slot, key, source=PLATFORM, wrapper=wrapper)
     held[slot] = PLATFORM
     _line(run.context, f"stored scope={slot[0]} scope_id={slot[1]} epoch={slot[2]}")
 
 
 async def drop(run: Any, conn: Any, held: Held) -> int:
-    """Step 2 of the module docstring, first part: drop every `CK` taken through the platform key whose wrapper the
-    verified log no longer certifies; the number dropped."""
+    """Step 2 of the module docstring, first part: drop every `CK` taken through the platform key whose wrapper's
+    certification the verified log no longer holds valid - also when the wrapper was certified again since, with new
+    keys (a new certification never makes the old one valid again, ADR-471); the number dropped."""
     state = cast(PlatformState, run.book.platform_state)
-    ended = [slot for slot, by in (await platform_cred_wrappers(conn)).items() if device_key(state, by) is None]
+    ended = [slot for slot, seq in (await platform_cred_wrappers(conn)).items() if not state.valid(seq)]
     async with conn.transaction():
         await drop_platform_creds(conn, ended)
     for slot in ended:
@@ -240,7 +242,8 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
         except CryptoError as refused:
             _line(run.context, f"cred_wrap_refused user={user} epoch={cred_epoch} code={refused.code}")
             continue
-        await _store(run, conn, (CRED, user, cred_epoch), key, held, wrapped_by=str(item.get("wrapped_by")))
+        by = str(item.get("wrapped_by"))  # open_cred_wrap verified it under the key of its current certification
+        await _store(run, conn, (CRED, user, cred_epoch), key, held, wrapper=(by, state.devices[by]))
         stored += 1
     return stored
 
