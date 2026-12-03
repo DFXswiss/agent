@@ -1422,7 +1422,7 @@ describe('the page', () => {
 
   it('lists the subscriptions of other owners apart, counts them in the total and shows the own use (ADR-528)', async () => {
     const t = await world();
-    const use = (tokens: number, estimated: number | null) => ({
+    const mineOf = (tokens: number, estimated: number | null) => ({
       since: FRESH,
       until: iso(NOW),
       measured: null,
@@ -1439,7 +1439,7 @@ describe('the page', () => {
       reading: { fetched_at: FRESH, unreadable: false, windows: [win('five_hour', 50, NOW + 3600_000)] },
       state: state(true, 'five_hour'),
       fable_state: state(true, 'five_hour'),
-      mine: { five_hour: use(4000, 12.5), week: use(0, null) },
+      mine: { five_hour: mineOf(4000, 12.5), week: mineOf(0, null) },
       tasks,
     });
     const both = {
@@ -1466,10 +1466,11 @@ describe('the page', () => {
     );
     expect(within(apart).getByRole('list')).toHaveAccessibleName('Used by your tasks, owned by others');
     expect(within(apart).queryByText(/Team/)).toBeNull();
-    expect(within(apart).getAllByTestId('subscriptions.account').map((found) => found.dataset.key)).toEqual([
-      id(70),
-      id(71),
-    ]);
+    expect(
+      within(apart)
+        .getAllByTestId('subscriptions.account')
+        .map((found) => found.dataset.key),
+    ).toEqual([id(70), id(71)]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.toggle')).toHaveTextContent('Team');
     const pooled = within(account(id(70)));
     expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent('Shared subscription 00000570');

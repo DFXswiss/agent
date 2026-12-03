@@ -48,8 +48,8 @@ The user decided (2026-12-03):
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,
    the caller's tasks (with their organization, for the link) and their sessions on it in the running week, the newest
    use first. No owner ID, no name, no note, no address, no device, nothing of other people but the measured
-   percentage of the whole subscription, which the provider reports for everybody together. The record itself (`GET
-   /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
+   percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The history counts them.** `GET /v1/me/subscriptions/history` gives the samples of the same subscriptions as
    `shared` (readings without the device), so the chart "net free" (ADR-091 §3c) and its preview stay the figure the
    page shows.

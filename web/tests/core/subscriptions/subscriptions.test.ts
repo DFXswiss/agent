@@ -384,7 +384,7 @@ describe('loadSubscriptions', () => {
 
   it('lists the subscriptions of other owners the sessions may use after the own ones (ADR-528)', async () => {
     const t = await credWorld();
-    const use = (tokens: number, estimated: number | null) => ({
+    const mineOf = (tokens: number, estimated: number | null) => ({
       since: EARLIER,
       until: AT,
       measured: null,
@@ -401,8 +401,15 @@ describe('loadSubscriptions', () => {
       reading: { fetched_at: AT, unreadable: false, windows: [win('five_hour', 40), win('seven_day', 20)] },
       state: { usable: true, binding: 'five_hour', release: null },
       fable_state: { usable: true, binding: 'five_hour', release: null },
-      mine: { five_hour: use(4000, 10), week: use(0, null) },
-      tasks: [task, { ...task, org_id: 1 }, { ...task, task_id: 2 }, { ...task, sessions: null }, { task_id: id(82) }, 'x'],
+      mine: { five_hour: mineOf(4000, 10), week: mineOf(0, null) },
+      tasks: [
+        task,
+        { ...task, org_id: 1 },
+        { ...task, task_id: 2 },
+        { ...task, sessions: null },
+        { task_id: id(82) },
+        'x',
+      ],
     };
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [item(1)],
@@ -466,10 +473,10 @@ describe('loadSubscriptions', () => {
     for (const [body, windows] of [
       [{ subscriptions: [] }, null],
       [{ subscriptions: [], shared: 'x' }, null],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...use(1, 1), since: 'x' } } }] }, []],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...use(1, 'x' as never) } } }] }, []],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...use(1, 1), tokens: -1 } } }] }, []],
-      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...use(1, 1), token_share: '1' } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), since: 'x' } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 'x' as never) } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), tokens: -1 } } }] }, []],
+      [{ subscriptions: [], shared: [{ ...shared, mine: { five_hour: { ...mineOf(1, 1), token_share: '1' } } }] }, []],
     ] as const) {
       const found = sharedRows(body);
       expect(windows === null ? found : found[0]!.shared!.windows).toEqual(windows ?? []);
