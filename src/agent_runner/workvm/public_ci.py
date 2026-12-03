@@ -49,14 +49,37 @@ FETCH_TYPES = ("github.checkout", "github.bundle", "github.merge_base")
 _NAME = r"[A-Za-z0-9_.-]{1,100}"
 _PATH_RE = re.compile(rf"(?<![A-Za-z0-9_.-])(?:repos|bundles)/({_NAME})/({_NAME})")
 _REPOSITORY_RE = re.compile(rf"--repository(?:=|\s+)['\"]?({_NAME})/({_NAME})")
-_A38_RE = re.compile(
-    r"(?:^|[;&|(\n`'\"])\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\S+=\S*\s+)*)?(?:\S*/)?"
-    r"(?:agent\s+a38|python3?(?:\.\d+)?\s+(?:-\S+\s+)*?(?:-m\s+agent_cli\.a38|\S*a38\.py))\s+run(?![\w-])"
-)
-"""`agent a38 run` (any path of `agent`) or `python -m agent_cli.a38 run` / `python .../a38.py run` at the position of
-a command: at the start, after `;`, `&`, `|`, `(`, a newline, a backquote or the quote of `bash -c "..."`, behind an
-optional `sudo` or `env`. The words inside an argument (`grep 'a38 run' docs`) are no command."""
 _PUBLIC_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--public(?![A-Za-z0-9_-])")
+_SEGMENT_RE = re.compile(r"&&|\|\||\$\(|[;&|()\n`'\"]")
+"""What separates the commands of a shell line - also the quotes of `bash -c "..."`, so a quoted command line counts."""
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
+_WRAPPERS = frozenset({"sudo", "env", "nohup", "time", "nice", "exec", "command", "xargs", "stdbuf", "timeout"})
+"""Commands that run the command after their options (`timeout` also after its duration, `uv run` likewise)."""
+_VALUED_OPTIONS = frozenset({"-n", "-s", "-k", "-u", "-g", "-I"})
+"""Options of the wrappers that take the next word as their value (`nice -n 10`, `sudo -u user`, `timeout -s KILL`)."""
+_A38_RE = re.compile(
+    r"(?:\S*/)?(?:agent\s+a38|python3?(?:\.\d+)?\s+(?:-\S+\s+)*?"
+    r"(?:-m\s+agent_cli(?:\.main)?\s+a38|-m\s+agent_cli\.a38|\S*a38\.py))\s+run(?:\s|$)"
+)
+"""`agent a38 run` (any path of `agent`), `python -m agent_cli.a38 run`, `python -m agent_cli[.main] a38 run` or
+`python .../a38.py run` as the command of a segment (`is_a38_run`)."""
+
+
+def _command(words: list[str]) -> str:
+    """The command of a segment without the assignments and wrappers in front of it."""
+    while words:
+        word = words[0]
+        if _ASSIGNMENT_RE.fullmatch(word):
+            words = words[1:]
+        elif word in _WRAPPERS or (word == "uv" and words[1:2] == ["run"]):
+            words = words[2:] if word == "uv" else words[1:]
+            while words and (words[0].startswith("-") or _ASSIGNMENT_RE.fullmatch(words[0])):
+                words = words[2:] if words[0] in _VALUED_OPTIONS else words[1:]
+            if word == "timeout" and words:
+                words = words[1:]  # the duration
+        else:
+            break
+    return " ".join(words)
 
 
 def concerned(command: str, cwd: str) -> frozenset[str]:
@@ -75,8 +98,11 @@ def a38_target(command: str) -> str | None:
 
 
 def is_a38_run(command: str) -> bool:
-    """Whether the command runs the A38 local CI report (`_A38_RE`)."""
-    return _A38_RE.search(command) is not None
+    """Whether a command of the shell line runs the A38 local CI report (`_A38_RE`): the line is cut at `;`, `&`, `|`,
+    `(`, `)`, `$(`, newlines, backquotes and quotes, and each part counts with the assignments and wrappers in front of
+    its command removed (`PYTHONPATH=src timeout 1800 agent a38 run`). Words inside an argument (`grep 'a38 run' docs`)
+    are no command."""
+    return any(_A38_RE.match(_command(part.split())) for part in _SEGMENT_RE.split(command))
 
 
 async def visibility(conn: Any, task_id: str) -> dict[str, bool]:

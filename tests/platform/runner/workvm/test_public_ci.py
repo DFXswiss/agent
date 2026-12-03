@@ -136,6 +136,23 @@ def test_a38_target(command: str, target: str | None) -> None:
         ('su agenttest -c "cd /root/pr && agent a38 run --public"', True),
         ("x=1; (agent a38 run)", True),
         ("/root/venv/bin/python3.12 -u -m agent_cli.a38 run", True),
+        # assignments and wrappers in front of the command
+        ("PYTHONPATH=src python3 -m agent_cli.a38 run --public", True),
+        ("timeout 1800 agent a38 run --public", True),
+        ("timeout -s KILL 30m agent a38 run", True),
+        ("nohup agent a38 run &", True),
+        ("time agent a38 run", True),
+        ("nice -n 10 agent a38 run", True),
+        ("sudo -u agenttest agent a38 run", True),
+        ("uv run agent a38 run", True),
+        ("uv run --frozen agent a38 run", True),
+        ("echo x | xargs agent a38 run", True),
+        # the CLI module of the package
+        ("/opt/v/bin/python -m agent_cli.main a38 run --public", True),
+        ("python3 -m agent_cli a38 run", True),
+        ("A=1 B=2", False),
+        ("timeout", False),
+        ("uv sync", False),
         # words inside an argument are no command
         ("grep -rn 'a38 run' docs", False),
         ('git log --grep "a38 run"', False),

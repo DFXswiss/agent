@@ -30,8 +30,9 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    for example in a clone outside `/workspace`). A run that names a private repository is never refused, also when it
    installs a public one.
 2. **A38 in the work VM** (`WorkVms.call`): a `workvm_exec` whose command runs the A38 local CI report
-   (`agent a38 run`, also `python -m agent_cli.a38 run`, at the position of a command - not words inside an argument
-   such as `grep 'a38 run'`) is the tool error `params_invalid` before any VM is used or started, by the same rule; its
+   (`agent a38 run`, also `python -m agent_cli.a38 run` and `python -m agent_cli[.main] a38 run`, as the command of
+   any part of the shell line, also behind assignments and wrappers such as `PYTHONPATH=src`, `timeout 1800`,
+   `nohup`, `sudo` or `uv run` - not words inside an argument such as `grep 'a38 run'`) is the tool error `params_invalid` before any VM is used or started, by the same rule; its
    `--repository` alone decides, and `--public` is refused as well.
 3. **Everything else in `workvm_exec` stays allowed**: building, trying things out and debugging a single test of a
    public repository. A command cannot be told apart reliably from a full suite (`pytest tests/x.py` is both), so a
