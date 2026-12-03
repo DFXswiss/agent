@@ -269,6 +269,15 @@ def test_each_session_in_a_transaction_of_its_own(rig: Rig, monkeypatch: pytest.
         assert [session.id async for _conn, session in svc._each()] == [ids[0], ids[3]]
         assert vm_id is not None
         assert [session.id async for _conn, session in svc._each(vm_id)] == [ids[0]]  # `ids[3]` moved meanwhile
+        # one session row at a time: the row the change of the session before locked is free again
+        before: str | None = None
+        async for conn, session in svc._each():
+            await conn.execute("SELECT 1 FROM runner.session WHERE id = %s FOR UPDATE", (session.id,))
+            if before is not None:
+                async with env.pool.connection() as other, other.transaction():
+                    await other.execute("SELECT 1 FROM runner.session WHERE id = %s FOR UPDATE NOWAIT", (before,))
+            before = session.id
+        assert before == ids[3]
 
     run(rig, body)
 

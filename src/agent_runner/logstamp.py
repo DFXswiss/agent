@@ -13,7 +13,8 @@ itself writes to the stream (a traceback of a crash) is left as it is.
 loop's thread, and a write to a stream whose disk or reader is slow held the whole daemon
 (`runner.loop stalled at=logstamp.py:48`, 2026-12-03). `write` hands the text to the thread and returns at once;
 `flush` asks for nothing (the thread flushes after every batch). At most `MAX_PENDING` texts wait; beyond, a text is
-dropped and the next batch reports `runner.log dropped count=<n>`. `close` writes what waits (within `CLOSE_S`) and
+dropped and the next batch that ends a line reports them in a stamped line of its own,
+`ts=... runner.log dropped count=<n>`. `close` writes what waits (within `CLOSE_S`) and
 ends the thread; it runs when the daemon ends and from the exit watchdog before it ends the process
 (`lifecycle.ExitWatchdog`). A text written after `close`, or while no writer thread runs (a daemon that cannot start
 one more thread, HOT-61), is written directly, as before. What a process killed from outside (`SIGKILL`) had not
@@ -74,13 +75,22 @@ _END = None
 class Background:
     """A text stream that writes to `target` in a thread of its own (module docstring)."""
 
-    def __init__(self, target: TextIO, *, max_pending: int = MAX_PENDING, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        target: TextIO,
+        *,
+        max_pending: int = MAX_PENDING,
+        clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+    ) -> None:
         self.target = target
         self.clock = clock
+        self.wall = wall
         self.pending: queue.Queue[str | None] = queue.Queue(max_pending)
         self.dropped = 0
         self.closing = False
         self._lock = threading.Lock()
+        """Orders `write` and `close`: a text is queued before the end or written directly, never behind the end."""
         self.thread: threading.Thread | None = threading.Thread(target=self._run, name="daemon-log", daemon=True)
         try:
             self.thread.start()
@@ -88,16 +98,17 @@ class Background:
             self.thread = None
 
     def write(self, text: str) -> int:
-        if self.thread is None or self.closing or not self.thread.is_alive():
+        with self._lock:
+            queued = self.thread is not None and not self.closing and self.thread.is_alive()
+            if queued:
+                try:
+                    self.pending.put_nowait(text)
+                except queue.Full:
+                    self.dropped += 1
+        if not queued:
             # no writer thread (any more): written here, never queued where nobody reads
             self.target.write(text)
             self.target.flush()
-            return len(text)
-        try:
-            self.pending.put_nowait(text)
-        except queue.Full:
-            with self._lock:
-                self.dropped += 1
         return len(text)
 
     def flush(self) -> None:
@@ -115,11 +126,13 @@ class Background:
                 ended = True
             else:
                 parts.append(item)
-        with self._lock:
-            dropped, self.dropped = self.dropped, 0
-        if dropped:
-            parts.append(f"runner.log dropped count={dropped}\n")
-        return "".join(parts), ended
+        text = "".join(parts)
+        if text.endswith("\n"):  # never inside a line that is written in parts: the count waits for its end
+            with self._lock:
+                dropped, self.dropped = self.dropped, 0
+            if dropped:
+                text += f"{stamp(self.wall())}runner.log dropped count={dropped}\n"
+        return text, ended
 
     def _run(self) -> None:
         ended = False
@@ -138,7 +151,8 @@ class Background:
         if self.thread is None:
             return
         deadline = self.clock() + timeout
-        self.closing = True
+        with self._lock:
+            self.closing = True
         try:
             self.pending.put(_END, timeout=timeout)
         except queue.Full:

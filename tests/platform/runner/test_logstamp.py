@@ -126,13 +126,29 @@ def test_the_end_of_an_idle_writer() -> None:
 
 def test_a_full_queue_drops_and_counts() -> None:
     target = Slow()
-    out = Background(target, max_pending=2)
+    out = Background(target, max_pending=2, wall=lambda: WALL)
     held(target, out)
     for n in range(5):
         out.write(f"line {n}\n")  # two wait, three are dropped
     target.gate.set()
     out.close()
-    assert target.getvalue() == "first\nline 0\nline 1\nrunner.log dropped count=3\n"
+    dropped = "ts=2026-12-01T11:25:03.127Z runner.log dropped count=3\n"
+    assert target.getvalue() == f"first\nline 0\nline 1\n{dropped}"
+
+
+def test_the_count_of_dropped_lines_waits_for_the_end_of_a_line() -> None:
+    """A line written in parts is never cut by the count."""
+    target = Slow()
+    out = Background(target, max_pending=1, wall=lambda: WALL)
+    held(target, out)
+    out.write("runner.vm ")  # waits
+    out.write("lost\n")  # dropped
+    target.gate.set()
+    until(lambda: target.getvalue() == "first\nrunner.vm ")
+    out.write("placement\n")
+    out.close()
+    dropped = "ts=2026-12-01T11:25:03.127Z runner.log dropped count=1\n"
+    assert target.getvalue() == f"first\nrunner.vm placement\n{dropped}"
 
 
 def test_without_a_thread_the_log_is_written_directly(monkeypatch: pytest.MonkeyPatch) -> None:

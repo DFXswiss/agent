@@ -21,7 +21,8 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   whether one is in force, `billing.active`), so it cannot split at a price list change; a version whose
   `valid_from` falls inside a window prices at most the `WINDOW_S` of requests before it with the newer list.
 - `flush(conn, env, every=False)`: writes the outbox items of the rows whose first delta is `WINDOW_S` old or whose
-  session has ended (`stopped`, `failed`, or no longer known), all rows with `every`. The daemon task `usage_merge`
+  session has ended (`stopped`, `failed`, or no longer known), all rows with `every` - each that no journal page holds
+  at that moment (below). The daemon task `usage_merge`
   runs it every `TICK_S`; rows left by a stopped daemon are written by the next one.
 
 Both take the outbox's transaction lock before a row lock (the lock order of `sessions.records`), or last in a
