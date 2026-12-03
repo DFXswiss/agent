@@ -12,6 +12,8 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.monitoring.read import parse_job
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor
 
@@ -87,6 +89,20 @@ def test_only_a_reader_of_the_sessions_workgroup_reads_it(watch: Watch) -> None:
             response = get(reader, ident)
             assert (response.status_code, response.json()) == (404, {"error": "not_found"})
     assert get(watch.admin, JOB).status_code == 200
+
+
+@pytest.mark.parametrize("params", [{}, {"id": None}, {"id": "x"}, {"id": "s-0a1b2c3d4e5f"}, {"id": "j-0A1B2C3D4E5F"}])
+def test_a_missing_or_malformed_id_is_request_invalid(params: dict[str, str | None]) -> None:
+    """The signed client checks `id` against the contract before it sends, so the hub's own check is tested directly:
+    anything but a job ID or a test run ID is `400 request_invalid` at `/id`."""
+    with pytest.raises(HubError) as caught:
+        parse_job(params)
+    assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/id"]})
+
+
+@pytest.mark.parametrize("ident", [JOB, RUN])
+def test_a_job_id_or_run_id_is_taken(ident: str) -> None:
+    assert parse_job({"id": ident}) == ident
 
 
 def test_an_unknown_id(watch: Watch) -> None:

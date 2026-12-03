@@ -14,8 +14,8 @@ idle and iowait - in microseconds; with `cpu_usage_usec` it gives the busy share
 `cpu_psi_some_total_usec` (its stall time in microseconds). A kernel without PSI leaves the pressure out; an older guest
 sends none of them, and the runner then reports the VM's CPU health as `unavailable`. The guest version for these
 fields is not written by hand: under ADR-491 it follows from the change file
-`src/agent_guest/contract_changes/CPU-HEALTH.json` (`python scripts/guest_version.py` reports 0.35.0 with it on a
-base that has the platform overview's change file `FLEET.json`).
+`src/agent_guest/contract_changes/CPU-HEALTH.json` (0.35.0 when it was recorded, on a base with the platform
+overview's change file `FLEET.json`; `python scripts/guest_version.py` derives the version of the current tree).
 
 ## Metric samples: CPU health of VMs and work VMs (additive)
 
