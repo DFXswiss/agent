@@ -1,5 +1,5 @@
 -- 0075_prompt_steps_by_time: since when a step of a main session delivers only a prompt the hub received before it
--- (`agent_hub.sessions.prompts`, "Delivery"; 03-api.md section 6.1).
+-- (`agent_hub.sessions.prompts`, "Delivery"; 03-api.md section 4.6.4).
 --
 -- One row: the time this migration ran. Steps received before it are counted as before (each takes the next prompt),
 -- so the routing of every session recorded under the counting rule stays as it was - a session whose history holds a
