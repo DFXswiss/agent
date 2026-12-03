@@ -804,6 +804,8 @@ describe('file changes, tool calls and hooks', () => {
     expect(protocol().getAllByTestId('chat.hook')).toHaveLength(1);
     const run = items('tool-group')[0]!;
     expect(run).toHaveTextContent('Read 1 file, searched for 1 pattern, ran 1 shell command');
+    // while closed the toggle names no list: the list is not on the page
+    expect(within(run).getByTestId('claude.tools.summary')).not.toHaveAttribute('aria-controls');
     fireEvent.click(within(run).getByTestId('claude.tools.summary'));
     expect(within(run).getByTestId('claude.tools.summary')).toHaveAttribute('aria-expanded', 'true');
     // the toggle names the list of calls it opened

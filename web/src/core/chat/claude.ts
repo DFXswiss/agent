@@ -328,24 +328,37 @@ function turnKey(item: TimelineItem): string | null {
 }
 
 /**
- * The timeline with every prompt that stands inside a turn of Claude Code – between two answers of the same turn: it
- * was written while the turn ran and then delivered after it (a queued one) or withdrawn – moved right after the last
- * answer of that turn, where Claude Code shows a queued message once it is sent. Without turn numbers nothing moves.
+ * The timeline with every prompt that was written while a turn of Claude Code ran – delivered after it (a queued one) or
+ * withdrawn – moved right after the last answer of that turn, where Claude Code shows a queued message once it is
+ * sent. Such a prompt is one whose next answer belongs to the same turn as the next answer of an earlier prompt (the
+ * turn's own prompt came first), or one that stands between two answers of the same turn (when the turn's own prompt is
+ * on an earlier page). Without turn numbers nothing moves.
  */
 export function deliveredOrder(items: readonly TimelineItem[]): TimelineItem[] {
   const lastAnswer = new Map<string, number>();
-  items.forEach((item, index) => {
-    const turn = turnKey(item);
-    if (turn !== null) lastAnswer.set(turn, index);
-  });
+  const nextAnswer: (string | null)[] = new Array<string | null>(items.length).fill(null);
+  let following: string | null = null;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const turn = turnKey(items[index]!);
+    if (turn !== null && !lastAnswer.has(turn)) lastAnswer.set(turn, index);
+    nextAnswer[index] = following;
+    following = turn ?? following;
+  }
   const out: TimelineItem[] = [];
   const moved = new Map<number, TimelineItem[]>();
-  let turn: string | null = null;
+  const started = new Set<string>();
+  let previous: string | null = null;
   items.forEach((item, index) => {
-    turn = turnKey(item) ?? turn;
-    const until = turn === null ? -1 : lastAnswer.get(turn)!;
-    if (PROMPTS.has(item.kind) && until > index) moved.set(until, [...(moved.get(until) ?? []), item]);
-    else out.push(item, ...(moved.get(index) ?? []));
+    previous = turnKey(item) ?? previous;
+    const next = nextAnswer[index]!;
+    if (!PROMPTS.has(item.kind) || next === null) out.push(item, ...(moved.get(index) ?? []));
+    else if (started.has(next) || previous === next) {
+      const until = lastAnswer.get(next)!;
+      moved.set(until, [...(moved.get(until) ?? []), item]);
+    } else {
+      started.add(next);
+      out.push(item);
+    }
   });
   return out;
 }
@@ -404,11 +417,12 @@ function walkTurns(items: readonly TimelineItem[], working: boolean, withdrawn: 
 
 /**
  * The timeline with a `turn` item after each finished turn (a later prompt came, or the main session no longer works),
- * as Claude Code ends a turn with "✻ Worked for … · done …": from its prompt to the end of the session's last own work
- * in it, drawn right after that work. A prompt written while a turn ran is first moved after that turn
- * (`deliveredOrder`) and counts from its end; a withdrawn prompt (`withdrawn`, event IDs) starts no turn. Platform
- * events that come later (a work VM or browser stopped for idleness, a late operation result) neither lengthen the turn
- * nor move its line; a turn without own work gets none.
+ * as Claude Code ends a turn with "✻ Worked for … · done …": from its prompt to the end of the main session's last own
+ * work in it, drawn right after that work. A prompt written while a turn ran, as far as the turn numbers of the answers
+ * show it (`deliveredOrder`), is first moved after that turn and counts from its end; a withdrawn prompt
+ * (`withdrawn`, event IDs) starts no turn. Platform events that come later (a work VM or browser stopped for idleness,
+ * a late operation result) and a platform subagent's work neither lengthen the turn nor move its line; a turn without
+ * own work gets none.
  */
 export function turns(
   items: readonly TimelineItem[],

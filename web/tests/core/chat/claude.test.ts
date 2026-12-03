@@ -388,6 +388,11 @@ describe('turns', () => {
     expect(turnSince(items, new Set(['p3']))).toBe(a2.at);
     expect(turnSince([first, a1])).toBe(first.at);
     expect(turnSince([a1])).toBeNull();
+    // a turn that begins with tool calls: a prompt written before its first answer waits for it as well
+    const startsWithTools = [first, read, queued, call('Bash'), a1, b1];
+    expect(deliveredOrder(startsWithTools)).toEqual([first, read, startsWithTools[3], a1, queued, b1]);
+    // the turn's own prompt on an earlier page: a prompt between two answers of the turn still waited for it
+    expect(deliveredOrder([a1, queued, a2, b1])).toEqual([a1, a2, queued, b1]);
     // without turn numbers, after a turn's last answer, and for a subagent's answers nothing moves
     const plain = [first, item('session.output'), queued, item('session.output')];
     expect(deliveredOrder(plain)).toEqual(plain);

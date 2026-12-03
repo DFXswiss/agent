@@ -151,9 +151,11 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   12s · done 21:22", measured from its prompt to the end of the main session's own last work in it (platform events
   that come later, such as a work VM stopped for idleness, and a platform subagent's work, which runs on as a session of
   its own, do not count). A prompt written while a turn ran stands, once
-  delivered, after that turn as in Claude Code (`deliveredOrder`: it stood between two answers of the same turn of
-  Claude Code, `session.output` `turn`) and its turn counts from the end of the one it waited for; a withdrawn prompt
-  starts no turn. While the session works the spinner line, counted from the start of the running turn, stands above
+  delivered, after that turn as in Claude Code (`deliveredOrder`, by the turn numbers of the answers, `session.output`
+  `turn`: its next answer belongs to the turn an earlier prompt started, or it stands between two answers of one turn)
+  and its turn counts from the end of the one it waited for; a withdrawn prompt starts no turn. A tool call after a
+  turn's last answer and before the next prompt's first answer counts to the next turn: the timeline cannot tell it
+  from that turn's start, and Claude Code ends a turn with an answer. While the session works the spinner line, counted from the start of the running turn, stands above
   the input; the lines above the input take at most 40 % of the height and scroll on their own, so a long queued
   prompt never pushes the input out of view. Below the input the status line names the permission mode the platform
   runs Claude Code in ("⏵⏵ don't ask on", `agent_guest/driver.py`), "esc to interrupt" and "ctrl+o to expand".

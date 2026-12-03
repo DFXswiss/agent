@@ -78,7 +78,7 @@ function ToolGroup({ item }: ChatItemProps) {
           className={`${LINE_BUTTON} min-w-0 flex-1`}
           style={{ color: CLAUDE.inactive }}
           aria-expanded={open}
-          aria-controls={calls}
+          aria-controls={open ? calls : undefined}
           onClick={() => setOpen(!open)}
           data-testid="claude.tools.summary"
         >
