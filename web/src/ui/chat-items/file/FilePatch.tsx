@@ -1,6 +1,7 @@
 // The patch of a file change (06-web.md section 5.2, HOT-05): a button "Show changes" (`aria-expanded`); the patch is
 // rendered only while open – a closed patch is not in the DOM – and at most `CLIP_CHARS` characters at a time, the
 // rest behind "Show more".
+import '../../../core/i18n/lazy/chat-list';
 import { useId, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { Clipped, MORE } from '../../lists/Clipped';

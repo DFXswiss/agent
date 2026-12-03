@@ -1036,8 +1036,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zwingend ein Fable 5.2 agent bauen, er soll sich dabei ansehen was agent kann und selber entscheiden wir man das am
   besten vermakrtet und präsentiert“
 - **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran. Einzelheiten: Auslegung [A23](#a-23).
-- **Umsetzung:** in Arbeit – Aufgabe auf agent mit Fable 5.2. Die Plattform kennt noch keine Modellwahl je Task; das
-  Modell kam über die Modellvorgabe des Auftraggebers, die Sitzung hat es bestätigt.
+- **Umsetzung:** teils – die Seite ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page));
+  der Weg in die App liegt unter `/app`. Wer sie mit welchem Modell baut, regelt seit 2026-12-03 [E-53](#e-53); die
+  Überarbeitung mit Fable 5.2 ist offen. Die Plattform kennt noch keine Modellwahl je Task.
 
 <a id="e-43"></a>
 
@@ -1275,6 +1276,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
   wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
+
+<a id="e-53"></a>
+
+### E-53 – Die Landing-Page entsteht zuerst mit Opus 5.5, Fable 5.2 verbessert sie danach
+
+- **Datum:** 2026-12-03
+- **Regel:** Die Landing-Page von [E-42](#e-42) wird mit dem Modell Opus 5.5 fertiggestellt; danach überarbeitet sie
+  ein Agent mit Fable 5.2 in einer eigenen Aufgabe.
+- **Wortlaut:** „mach es mit opus fertig, danach soll wenn der pr merged ist fable es nochmals verbessern“
+- **Bezug:** ändert [E-42](#e-42) („Bauen muss sie ein Agent mit dem Modell Fable 5.2“): Fable 5.2 baut nicht die
+  erste Fassung, sondern verbessert die fertige Seite; dass dieser Agent sich ansieht, was agent kann, und selbst
+  entscheidet, wie man es vermarktet und präsentiert, gilt für die Überarbeitung weiter.
+- **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
+  Überarbeitung mit Fable 5.2 ist offen.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

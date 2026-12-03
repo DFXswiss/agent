@@ -39,5 +39,13 @@
   "dialog.cleaning": "Removing the agent from your organizations …",
   "runs.ownComputer": "Runs on its computer with its own key",
   "held": "Received a copy of your account key when it was connected",
-  "runs.session": "On DFX hardware, in a session of one of your tasks"
+  "runs.session": "On DFX hardware, in a session of one of your tasks",
+  "unconfirmed.title": "Organizations to confirm",
+  "unconfirmed.about": "An agent you replaced or disconnected had joined these organizations for you. Their devices get your credentials again only after you confirm each organization. Confirm only organizations you know and joined yourself.",
+  "unconfirmed.confirm": "Confirm",
+  "unconfirmed.dialog.title": "Confirm {name}?",
+  "unconfirmed.dialog.body": "You confirm that you are a member of {name} on purpose. Its devices then receive your credentials again. If you do not know this organization, do not confirm it and leave it instead.",
+  "unconfirmed.dialog.confirm": "Confirm {name}",
+  "unconfirmed.dialog.failed": "The organization could not be confirmed: {reason}",
+  "unconfirmed.unnamed": "Loading the organization's name…"
 }

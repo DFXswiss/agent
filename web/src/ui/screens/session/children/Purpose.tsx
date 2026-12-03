@@ -2,6 +2,7 @@
 // of the `subagent.request` that created it (the child's `origin_operation_id`), decrypted in the browser; unverifiable
 // ones are shown with their code. Shown by the session detail's children, the task's sessions tab and the agent tree of
 // the situation view.
+import '../../../../core/i18n/lazy/children';
 import { useMemo } from 'react';
 import { purposeOf, selectOperation } from '../../../../core/operations/view';
 import type { SessionEntry } from '../../../../core/store/slices/tasks';

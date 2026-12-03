@@ -448,6 +448,7 @@ class GitHubClient:
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:
+            quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
         return response.status_code, response.headers, b"".join(chunks)
 
@@ -455,6 +456,7 @@ class GitHubClient:
         message = _message(data)
         retry_after = _header_number(headers, "retry-after")
         if status >= 500:
+            quota.unavailable()
             return GitHubError("server_error", status=status, retryable=True, message=message)
         if status in (403, 429):
             if exhausted is not None:
@@ -609,6 +611,7 @@ class GitHubClient:
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:
+            quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
 
     async def upload_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
@@ -653,6 +656,7 @@ class GitHubClient:
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:
+            quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
 
 

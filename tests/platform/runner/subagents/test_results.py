@@ -308,6 +308,74 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
     run(rig, body)
 
 
+def test_waiting_reads_take_no_place(rig: Rig) -> None:
+    """HOT-52: reads that wait (`wait_seconds`) never use a place - an agent following its pending operations is not
+    refused, and the other reads keep their four."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, _child = await working_child(found)
+        controller = found.controller
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        gate = asyncio.Event()
+
+        async def slow(call: QueryCall) -> QueryOutcome:
+            await gate.wait()
+            return QueryOutcome(result={}, result_count=0)
+
+        controller.tools["list_tasks"] = slow
+        controller.tools["get_operation"] = slow
+        lines = len(found.lines)
+        for n in range(8):
+            controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
+        for n in range(4):
+            controller.spawn_query(row, session, f"v-{n}", "list_tasks", {})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not any("query_refused" in line for line in found.lines[lines:])
+        assert controller.reading == {parent: 4}
+        assert controller.waiting == {parent: 8}
+        gate.set()
+        await found.settle_queries()
+        assert controller.reading == {}
+        assert controller.waiting == {}
+        assert controller.places == {}
+
+    run(rig, body)
+
+
+def test_waiting_reads_have_a_limit_of_their_own(rig: Rig) -> None:
+    """HOT-52, review of stage 3b: at most `MAX_WAITING_READS_PER_SESSION` (16) waiting reads of one session at a time;
+    the 17th is refused, the other reads keep their four."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, _child = await working_child(found)
+        controller = found.controller
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        gate = asyncio.Event()
+
+        async def slow(call: QueryCall) -> QueryOutcome:
+            await gate.wait()
+            return QueryOutcome(result={}, result_count=0)
+
+        controller.tools["get_operation"] = slow
+        for n in range(17):
+            controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert controller.waiting == {parent: 16}
+        assert f"runner.subagents query_refused tool=get_operation session_id={parent}" in found.lines
+        assert controller.reading == {}
+        gate.set()
+        await found.settle_queries()
+        assert controller.waiting == {}
+
+    run(rig, body)
+
+
 def test_a_failing_tool_is_answered_unavailable_and_recorded(rig: Rig) -> None:
     async def body(env: Any) -> None:
         async def broken(_call: QueryCall) -> QueryOutcome:

@@ -6,7 +6,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
 
 test('anonymous visitors see the sign-in link and are sent to the sign-in page', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/app');
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByTestId('shell.signin')).toBeVisible();
   await expect(page.getByTestId('shell.settings')).toHaveCount(0);

@@ -69,7 +69,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -307,10 +307,38 @@ class Capture:
 
         return guard
 
+    def change_guard(self, session: Session) -> files.ChangeGuard:
+        """The ``guard`` of ``files.import_changes`` (HOT-52 stage 4): the written files become known, the deleted
+        ones are forgotten, nothing is reported."""
+
+        def guard(directory: str, tree: int, written: Sequence[str], deleted: Sequence[str]) -> Any:
+            try:
+                running = self.ensure_scanner(session.id).scanner
+            except StateError:
+                transient = WorkspaceScanner(self.context.journal, session.id, self.base(session), session.uid)
+                survey = transient.survey_paths(tree, directory, written)
+                return self._transient(transient, lambda scanner: scanner.changing(directory, survey, deleted, written))
+            return running.changing(directory, running.survey_paths(tree, directory, written), deleted, written)
+
+        return guard
+
     @contextmanager
-    def _transient(self, scanner: WorkspaceScanner, directory: str, survey: Survey) -> Iterator[None]:
+    def _transient(
+        self,
+        scanner: WorkspaceScanner,
+        directory: str | Callable[[WorkspaceScanner], AbstractContextManager[object]],
+        survey: Survey | None = None,
+    ) -> Iterator[None]:
         """The import into a session without capture owns the session's index like a start (``_starting``): a start
-        of the capture waits for it, and it waits for a start in progress."""
+        of the capture waits for it, and it waits for a start in progress. `directory` is the imported directory
+        (``materializing`` with `survey`) or, for an import of changes (HOT-52 stage 4), the function that gives the
+        scanner's context of it (``changing``)."""
+
+        def body(owner: WorkspaceScanner) -> AbstractContextManager[object]:
+            if callable(directory):
+                return directory(owner)
+            return owner.materializing(directory, survey if survey is not None else Survey({}))
+
         session_id = scanner.session_id
         while True:
             with self._lock:
@@ -323,12 +351,12 @@ class Capture:
                     break
             pending.wait()
         if running is not None:
-            with running.scanner.materializing(directory, survey):
+            with body(running.scanner):
                 yield
             return
         try:
             scanner.start(walking=partial(self.walks.turn, urgent=True))
-            with scanner.materializing(directory, survey):
+            with body(scanner):
                 yield
         finally:
             with self._lock:

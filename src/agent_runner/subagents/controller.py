@@ -51,11 +51,12 @@
   `read_wg_id`/`triggered_by`) and - when the tool checked the arguments - as `platform.read` event, then answered to
   the guest - once per pending call, at most `MAX_READS_PER_SESSION` at a time per session: a further read waits up to
   `PLACE_WAIT_S` for a place (a read with `wait_seconds` then waits that much less) and only then is refused
-  (`query_refused`, HOT-51 stage 2). The event body must match `events/platform.read.json`, whose `arguments` are the
-  tool's input schema, so arguments no tool vouched for are never sealed (decisions KOR-03, AUD-01 A-18): a call the
-  tool refused as `params_invalid` or that failed inside the tool gets only the audit (`failed`) and a fact line
-  (`query_arguments_refused` / `query_failed`). A read of a tool without provider is left to the guest's timeout. The
-  read waits for its audit and event at most `RECORD_WAIT_S` (they take the device's outbox lock); then
+  (`query_refused`, HOT-51 stage 2); a waiting read of `WAITING_TOOLS` takes no place but counts against
+  `MAX_WAITING_READS_PER_SESSION` (HOT-52). The event body must match `events/platform.read.json`, whose `arguments`
+  are the tool's input schema, so arguments no tool vouched for are never sealed (decisions KOR-03, AUD-01 A-18): a
+  call the tool refused as `params_invalid` or that failed inside the tool gets only the audit (`failed`) and a fact
+  line (`query_arguments_refused` / `query_failed`). A read of a tool without provider is left to the guest's timeout.
+  The read waits for its audit and event at most `RECORD_WAIT_S` (they take the device's outbox lock); then
   it is answered first and they are written when the lock comes (`query_audit_late`, HOT-46). With the journal
   record's time (`requested_at`) the answer is measured for the alarm of slow reads (`sessions.readwatch`).
 - **Reconcile** (`reconcile`, step 55): what RUN-04's step leaves to this area for `depth` > 0 - stop a child the hub
@@ -132,8 +133,28 @@ limit of 10 s (`agent_guest.mcp_tools._forward.READ_WAIT_SECONDS`). A read with 
 after a wait for its place, so it still answers within the guest's limit."""
 BUSY = (
     f"Too many reads of this session run at once; this one waited {PLACE_WAIT_S:g} s for a free place. Wait until one "
-    "of your running reads (waits of get_operation or get_subagent_result) has ended, then try again."
+    "of your running reads has ended, then try again."
 )
+BUSY_WAITING = (
+    "Too many waiting reads (get_operation or get_subagent_result with wait_seconds) of this session run at once. "
+    "Wait until one of them has ended, then try again."
+)
+MAX_WAITING_READS_PER_SESSION = 16
+"""Waiting reads (`waits`) of one session at a time: a limit of their own, so a session following its pending
+operations is never refused by its own waits and still cannot hold the read lane with any number of them."""
+WAITING_TOOLS = frozenset({"get_operation", "get_subagent_result"})
+"""Reads that mostly wait (`wait_seconds`, up to 30 s each): they count against `MAX_WAITING_READS_PER_SESSION`,
+not against `MAX_READS_PER_SESSION`
+(HOT-52: an agent that followed its pending operations with `get_operation` was refused "Too many reads of this
+session run at once" while its own waits held every slot; a waiting read polls the read lane once a second)."""
+
+
+def waits(tool: str, arguments: Mapping[str, Any]) -> bool:
+    """A read of `WAITING_TOOLS` with a positive `wait_seconds`."""
+    seconds = arguments.get("wait_seconds", 0)
+    return tool in WAITING_TOOLS and type(seconds) is int and seconds > 0
+
+
 PENDING_MEMORY = 4096
 WAIT_POLL_S = 0.5
 MAX_WAIT_S = 30
@@ -254,9 +275,11 @@ class Subagents:
         self.heads: dict[str, int] = {}
         self.answered: dict[str, None] = {}
         self.reading: Counter[str] = Counter()
-        """The reads of each session under way, those waiting for a place included."""
+        """The reads of each session under way that take a place (not `waits`), those waiting for one included."""
         self.places: dict[str, asyncio.Semaphore] = {}
         """The `MAX_READS_PER_SESSION` places of each session with a read under way (`_query`)."""
+        self.waiting: Counter[str] = Counter()
+        """Waiting reads per session (`MAX_WAITING_READS_PER_SESSION`)."""
         self.queries: set[asyncio.Task[None]] = set()
         self.records: set[asyncio.Task[None]] = set()
         """Audits of answered reads still waiting for the outbox lock (`_recorded`)."""
@@ -632,15 +655,15 @@ class Subagents:
         actor_id: str | None,
         requested_at: str | None = None,
     ) -> None:
-        self.reading[session.id] += 1
-        places = self.places.setdefault(session.id, asyncio.Semaphore(MAX_READS_PER_SESSION))
+        waiting = waits(tool_name, arguments)
+        places = self._enter(session.id, waiting)
         placed = False
         try:
-            waited = await self._place(places)
-            placed = waited is not None
+            waited = await self._admit(session.id, places)
+            placed = places is not None and waited is not None
             if waited is None:
                 self.line(f"query_refused tool={tool_name} session_id={session.id}")
-                outcome = failure("unavailable", BUSY)
+                outcome = failure("unavailable", BUSY_WAITING if waiting else BUSY)
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
@@ -668,13 +691,38 @@ class Subagents:
         except Exception as exc:
             self.line(f"query_unanswered tool={tool_name} error={type(exc).__name__}")
         finally:
-            if placed:
-                places.release()
-            self.reading[session.id] -= 1
-            if self.reading[session.id] <= 0:
-                # no read of the session holds or awaits a place any more
-                del self.reading[session.id]
-                self.places.pop(session.id, None)
+            self._leave(session.id, places, placed)
+
+    def _enter(self, session_id: str, waiting: bool) -> asyncio.Semaphore | None:
+        """Count a read of the session under way: a waiting read (`waits`) against `MAX_WAITING_READS_PER_SESSION`
+        (None: it takes no place, HOT-52), any other read in `reading`; then the session's places it waits for."""
+        if waiting:
+            self.waiting[session_id] += 1
+            return None
+        self.reading[session_id] += 1
+        return self.places.setdefault(session_id, asyncio.Semaphore(MAX_READS_PER_SESSION))
+
+    async def _admit(self, session_id: str, places: asyncio.Semaphore | None) -> float | None:
+        """The seconds the read waited for its place, or None when it is refused: a waiting read (`places` None) is
+        refused at once beyond `MAX_WAITING_READS_PER_SESSION`, any other read waits for a place (`_place`)."""
+        if places is None:
+            return 0.0 if self.waiting[session_id] <= MAX_WAITING_READS_PER_SESSION else None
+        return await self._place(places)
+
+    def _leave(self, session_id: str, places: asyncio.Semaphore | None, placed: bool) -> None:
+        """The end of a read counted by `_enter`: its place given back (`placed`) and the counts of the session."""
+        if places is None:
+            self.waiting[session_id] -= 1
+            if self.waiting[session_id] <= 0:
+                del self.waiting[session_id]
+            return
+        if placed:
+            places.release()
+        self.reading[session_id] -= 1
+        if self.reading[session_id] <= 0:
+            # no read of the session holds or awaits a place any more
+            del self.reading[session_id]
+            self.places.pop(session_id, None)
 
     @staticmethod
     async def _place(places: asyncio.Semaphore) -> float | None:
