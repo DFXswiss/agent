@@ -146,6 +146,8 @@ VmId = Annotated[str, StringConstraints(pattern=r"^vm-[0-9a-f]{8}$")]
 LabelText = Annotated[str, StringConstraints(pattern=r"^[ -~]{1,64}$")]
 StateText = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
+Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+"""Memory pressure (PSI) in percent of wall time."""
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
 Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
@@ -255,15 +257,28 @@ class SessionTransitionBody(Strict):
     """KOR-50, ADR-081 section 3: DFX access would be available but the owner's setting does not allow it."""
     resync: Literal[True] | None = None
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
+    restored_object: Uuid7 | None = None
+    """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
         _absent_not_null(
             self,
-            ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice", "resync"),
+            (
+                "agent_version",
+                "model_access",
+                "model_id",
+                "claude_session_id_present",
+                "vm_id",
+                "dfx_choice",
+                "resync",
+                "restored_object",
+            ),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
+        if self.state != "failed" and "restored_object" in self.model_fields_set:
+            raise ValueError("only a failed start names its restored checkpoint")
         return self
 
 
@@ -597,6 +612,20 @@ class MetricSample(Strict):
     state: StateText
     free_vm_slots: Int4Count | None
     free_mem_bytes: Count | None
+    cpus: Annotated[int, Field(strict=True, ge=1, le=1024)] | None = None
+    """VMs and work VMs only (platform overview): the configured vCPUs."""
+    # memory inside a VM or work VM and its light (08-monitoring.md section 1.1), all optional
+    guest_mem_total_bytes: Count | None = None
+    guest_mem_available_bytes: Count | None = None
+    mem_reserve_bytes: Count | None = None
+    swap_total_bytes: Count | None = None
+    mem_psi_some_avg10: Psi | None = None
+    mem_psi_some_avg60: Psi | None = None
+    mem_psi_full_avg10: Psi | None = None
+    mem_psi_full_avg60: Psi | None = None
+    oom_kills: Count | None = None
+    mem_state: Literal["ok", "tight", "full"] | None = None
+    mem_alarms: list[Literal["reserve", "pressure", "oom"]] | None = Field(default=None, max_length=3)
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
 
@@ -608,6 +637,31 @@ class MetricSample(Strict):
             raise ValueError("the entity ID does not fit the entity kind")
         if (self.entity_kind == "workvm") != (self.session_id is not None):
             raise ValueError("a work VM sample names its session, no other sample does")
+        if self.cpus is not None and self.entity_kind not in ("vm", "workvm"):
+            raise ValueError("only a VM or work VM sample names its vCPUs")
+        memory = [self.guest_mem_total_bytes, self.guest_mem_available_bytes, self.mem_reserve_bytes, self.mem_state]
+        if any(value is not None for value in memory):
+            if self.entity_kind not in ("vm", "workvm"):
+                raise ValueError("only a VM or work VM sample has memory inside a VM")
+            if any(value is None for value in memory) or self.mem_alarms is None:
+                raise ValueError("the memory inside a VM comes with its total, available, reserve, light and alarms")
+            if len(set(self.mem_alarms)) != len(self.mem_alarms):
+                raise ValueError("each memory alarm at most once")
+            available, total = self.guest_mem_available_bytes, self.guest_mem_total_bytes
+            if available is not None and total is not None and available > total:
+                raise ValueError("the memory available inside a VM is at most its total")
+        elif self.mem_alarms is not None or any(
+            value is not None
+            for value in (
+                self.swap_total_bytes,
+                self.mem_psi_some_avg10,
+                self.mem_psi_some_avg60,
+                self.mem_psi_full_avg10,
+                self.mem_psi_full_avg60,
+                self.oom_kills,
+            )
+        ):
+            raise ValueError("the parts of the memory inside a VM come only with its light")
         if self.vm_queue is not None and self.entity_kind != "device":
             raise ValueError("only a device sample carries the VM start queue")
         return self

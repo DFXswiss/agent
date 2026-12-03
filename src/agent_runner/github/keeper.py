@@ -163,7 +163,7 @@ CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
 FINDINGS = "findings"
 """A clean base with a finding of the branch's migrations the keeper renames nothing for (step 4b): told, never merged
-(runner migration `0059_keeper_findings`)."""
+(runner migration `0061_keeper_findings`)."""
 FORKED = "forked"
 """The key of the notice of a conflict GitHub reports for a pull request from a fork (step 7): its row is `conflict`."""
 QUIET = "quiet"

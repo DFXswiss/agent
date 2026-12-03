@@ -47,6 +47,7 @@ from tests.platform.hub.agents.support import (
 from tests.platform.hub.agents.test_accounts import register
 from tests.platform.hub.auth.authenticator import seed_invite
 from tests.platform.hub.conftest import HubDatabase, HubHarness, uuid7
+from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 NO_CONTRACT = {"contract": False}
@@ -450,6 +451,37 @@ def test_an_agent_alongside_waits_for_every_device_of_the_organization(world: Wo
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.device SET features = '{log.agents_alongside}' WHERE id = %s", (device.id,))
     assert session.post("/v1/me/agents", json=body).status_code == 200
+
+
+def test_a_device_joins_an_organization_with_an_agent_alongside_only_with_a_current_runner(world: World) -> None:
+    """ADR-432 rollout, the second half of the gate: once the log holds an agent added `alongside`, a batch that adds a
+    device other than by the device's own `accept` is `409 peer_outdated` while that device has not announced
+    `log.agents_alongside`; once it has, the same batch goes through. A device that joins by its own `accept` is never
+    refused: its runner verified the log before it accepted."""
+    hub = world.hub
+    draft = world.private_org()
+    user = draft.founder
+    own_agent(hub, user, [draft])
+    older, older_seq = Fleet(world).platform_device()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = '{log.org_assign}' WHERE id = %s", (older.id,))
+    draft.add("device_assign", user, device=older.id, wg=draft.default_wg, platform_seq=older_seq)
+    wraps = draft.wraps(user, "wg", draft.default_wg, 1, [older])
+    refused = draft.post(user, wraps)
+    assert (refused.status_code, refused.json()) == (409, {"error": "peer_outdated", "detail": {"devices": [older.id]}})
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device SET features = '{log.org_assign,log.agents_alongside}' WHERE id = %s", (older.id,)
+        )
+    added = draft.post(user, wraps)
+    assert added.status_code == 200, added.text
+    late = world.device()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (late.id,))
+    found = draft.invite(user, kind="device")
+    draft.append(user)
+    draft.accept(late, found)
+    draft.append(late)
 
 
 def test_a_member_without_admin_right_revokes_one_of_its_agents_with_the_rotations_it_owes(world: World) -> None:

@@ -91,7 +91,22 @@ that it produces no conflicts."
   `test_legacy_untouched.py`. Develop moving between that run and the merge is the window every pre-merge check has;
   what slips through it fails every later pull request's check while it is among develop's newest 30 commits that touch
   the guest's contracts (about a week), and is repaired with one change file that names it. After that window it is
-  no longer seen - the price of a bounded check.
+  no longer seen - the price of a bounded check; the history watches the files that develop's tip's guest contracts
+  reference, so a change of a file only older contracts referenced is not seen either.
+- Two pull requests can also cross so that develop's guest contracts cannot be read (one removes a definition the
+  other begins to use). That commit is a finding of every check, and so is every branch that cannot be read either.
+  The pull request that repairs develop is readable against a base that is not: its parts cannot be compared, so the
+  check asks only for a change file, which moves the version and names the commit that broke develop
+  (`--record <NAME> --summary "<one sentence>" --covers <commit>`); further contract changes of that pull request ride
+  on it without their parts being compared. After its merge develop's history passes from the broken commit to the
+  repair, also for a branch that began before it: the commits the change files of develop's tip name count as
+  repaired, as for a change that slipped through.
+- Change files that cannot be read (a changed `base.json`, a file whose name `contract_version` refuses) arrive only
+  through a merge without the check: every pull request that breaks them fails it. Their repair changes or removes a
+  file of the base, which the check always refuses, so it too is merged without the check, with a change file that
+  names the breaking merge; a later change file names the repair commit.
+- A revert on `develop` adds a change file listing exactly the parts it restores (none if it restores none) instead of
+  deleting one: a change file of the base that was removed fails the check.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`
   (the conflict in those two lines is its last), runs `--record <NAME> --summary "<one sentence>"` and turns its gate
   constant into `Change("<NAME>")`; a version gate it kept fails its tests (`VERSION_GATES`).

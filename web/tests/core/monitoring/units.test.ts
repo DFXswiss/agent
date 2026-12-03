@@ -43,4 +43,10 @@ describe('units', () => {
     expect(share(1, null)).toBeNull();
     expect(share(1, 0)).toBeNull();
   });
+
+  it('shows no share above 100 %: such values do not fit together', () => {
+    expect(share(4, 4)).toBe(1);
+    // the reported case: a VM of 8 GiB measured as RSS (16 GiB) once showed "203.4 %"
+    expect(share(16 * 2 ** 30, 8 * 2 ** 30)).toBeNull();
+  });
 });

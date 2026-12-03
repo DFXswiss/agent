@@ -4,6 +4,7 @@ where the probes reach them, the runtime otherwise, and the `workvm` samples for
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -16,11 +17,13 @@ from agent_guest.schema import SchemaSet
 from agent_runner.metrics import outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
+from agent_runner.metrics.memory import Watch
 from agent_runner.metrics.vm import HostVm
 from agent_runner.metrics.workvm import GIB, MIB, WorkvmEntry, entries
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records
+from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.service import install
 
@@ -98,7 +101,11 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         uptime_seconds=120,
         net_rx_bytes=700,
         net_tx_bytes=800,
+        cpus=first.cpus,
     )
+    assert first.cpus is not None
+    assert second.cpus is not None
+    assert second.cpus >= first.cpus >= 1
     # the probes did not reach the second VM: sizes, state and runtime only
     assert (second.workvm_id, second.session_id, second.cpu_ratio, second.memory_bytes) == (
         own["workvm_id"],
@@ -138,6 +145,35 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     assert lines == ["workvm_list_failed slot=0 code=timeout"]
 
 
+def test_a_stopped_work_vm_is_an_entry_with_its_sizes_only(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stopped work VM keeps its disk: the platform overview lists it with its sizes; it is not probed and has no
+    runtime."""
+    probed: list[list[str]] = []
+
+    async def host_values(_tools: Any, instances: Any) -> dict[str, HostVm]:
+        probed.append([instance.name for instance in instances])
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        await vms.request(session(), {})
+        vm = (await records.live(vms.deps.db))[0]
+        async with vms.deps.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.workvm SET state = 'stopped', stopped_at = %s WHERE id = %s", (START, vm.id)
+            )
+        return await entries(context, None, START + timedelta(minutes=5), lambda _: None)  # type: ignore[arg-type]
+
+    [entry] = world.run(body)
+    assert (entry.state, entry.uptime_seconds, entry.cpu_ratio, entry.memory_bytes) == ("stopped", None, None, None)
+    assert (entry.memory_limit_bytes, entry.disk_limit_bytes) == (8192 * MIB, 50 * GIB)
+    assert entry.cpus is not None
+    assert probed == [[]]  # no slot is listed for a VM that does not run
+
+
 def test_a_deleted_work_vm_is_no_entry(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
@@ -148,6 +184,100 @@ def test_a_deleted_work_vm_is_no_entry(world: World) -> None:
         return await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
 
     assert world.run(body) == ()
+
+
+PROC = (
+    "MemTotal:        8000000 kB\nMemFree:          100000 kB\n"
+    "MemAvailable:    6000000 kB\nSwapTotal:             0 kB\n"
+    "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    "pgfault 1\noom_kill 0\n"
+)
+
+
+def answering(returncode: int, stdout: str, truncated: bool = False) -> Any:
+    calls: list[tuple[Any, dict[str, Any]]] = []
+
+    async def shell(argv: Any, **kwargs: Any) -> ShellResult:
+        calls.append((tuple(argv), kwargs))
+        return ShellResult(returncode, stdout.encode(), truncated)
+
+    shell.calls = calls  # type: ignore[attr-defined]
+    return shell
+
+
+def test_read_memory_of_a_work_vm() -> None:
+    """08-monitoring.md section 1.1, ADR-059 addendum 7: one `cat` of three kernel files, bounded; a kernel without PSI
+    (`cat` exits 1) still counts; a failing, cut or empty answer and a VM that does not answer have no values."""
+    shell = answering(0, PROC)
+    found = asyncio.run(workvm_metrics.read_memory(shell))
+    assert found is not None
+    assert (found.total_bytes, found.available_bytes, found.swap_total_bytes, found.oom_kills) == (
+        8000000 * 1024,
+        6000000 * 1024,
+        0,
+        0,
+    )
+    assert found.psi_some_avg60 == 0.0
+    assert shell.calls == [
+        (workvm_metrics.PROC_ARGV, {"stdin": None, "timeout": workvm_metrics.MEMORY_TIMEOUT_S, "limit": 64 * 1024})
+    ]
+    without_psi = asyncio.run(workvm_metrics.read_memory(answering(1, PROC.replace("some", "x").replace("full", "y"))))
+    assert without_psi is not None
+    assert without_psi.psi_some_avg60 is None
+    assert asyncio.run(workvm_metrics.read_memory(answering(2, PROC))) is None
+    assert asyncio.run(workvm_metrics.read_memory(answering(0, PROC, truncated=True))) is None
+    assert asyncio.run(workvm_metrics.read_memory(answering(0, "nothing\n"))) is None
+
+    async def silent(argv: Any, **kwargs: Any) -> ShellResult:
+        raise TimeoutError
+
+    assert asyncio.run(workvm_metrics.read_memory(silent)) is None
+
+
+def test_entries_judge_the_memory_inside_running_work_vms(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a watch the memory inside every running work VM is read and judged; a stopped one is not read, and
+    without a watch nothing is read."""
+
+    async def host_values(_tools: Any, instances: Any) -> dict[str, HostVm]:
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+    asked: list[str] = []
+    alerts: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        running = await vms.request(session(), {})
+        stopped = await vms.request(session(CHILD), {"scope": "session"})
+        async with vms.deps.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.workvm SET state = 'stopped', stopped_at = %s WHERE id = %s",
+                (START, stopped["workvm_id"]),
+            )
+
+        def shell_for(vm: Any) -> Any:
+            asked.append(vm.id)
+            return answering(0, PROC.replace("6000000", "500000"))
+
+        vms.deps.shell_for = shell_for
+        plain = await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
+        assert asked == []
+        watch = Watch(lambda: 0.0, alerts.append)
+        judged = await entries(context, None, START, lambda _: None, watch)  # type: ignore[arg-type]
+        return running, stopped, plain, judged
+
+    running, stopped, plain, judged = world.run(body)
+    assert all(entry.memory is None for entry in plain)
+    by_id = {entry.workvm_id: entry for entry in judged}
+    assert asked == [running["workvm_id"]]
+    assert by_id[stopped["workvm_id"]].memory is None
+    memory = by_id[running["workvm_id"]].memory
+    assert memory is not None
+    # 500 000 kB available of 8 000 000 kB: below the reserve of 10 %
+    assert (memory.state, memory.alarms, memory.memory.available_bytes) == ("full", ("reserve",), 500000 * 1024)
+    assert len(alerts) == 1
+    assert alerts[0].startswith(f"alert vm_memory vm_id={running['workvm_id']} state=full alarms=reserve")
 
 
 def test_work_vm_samples_match_the_outbox_contract() -> None:

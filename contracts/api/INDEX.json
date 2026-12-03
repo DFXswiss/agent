@@ -3270,6 +3270,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/fleet",
+      "name": "platform-fleet",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-fleet.request.json",
+      "response": "api/platform-fleet.response.json",
+      "read_resource": "platform.fleet",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",
@@ -3791,6 +3808,74 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-56"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/key",
+      "name": "platform-key-get",
+      "section": "4.16",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-key-get.request.json",
+      "response": "api/platform-key-get.response.json",
+      "read_resource": "platform.key",
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/key",
+      "name": "platform-key-post",
+      "section": "4.16",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-key-post.request.json",
+      "response": "api/platform-key-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/platform-key",
+      "name": "device-platform-key-get",
+      "section": "4.16",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-platform-key-get.request.json",
+      "response": "api/device-platform-key-get.response.json",
+      "read_resource": "device.platform_key",
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/platform-key/wraps",
+      "name": "device-platform-key-wraps",
+      "section": "4.16",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-platform-key-wraps.request.json",
+      "response": "api/device-platform-key-wraps.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-470"
     },
     {
       "method": "GET",
