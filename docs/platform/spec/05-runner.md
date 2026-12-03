@@ -51,6 +51,13 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   limit= percent=` once above 70 % (again after falling below 60 %). A task that fails with `EMFILE`/`ENFILE` (also as
   a cause) logs `task_failed … errno=EMFILE` and `runner.alert open_files_exhausted task= errno= reason=
   too_many_open_files open= limit=`. No code of the daemon waits with `select()` (kqueue, `poll`, asyncio).
+- Threads of the daemon (`agent_runner.threads`; on 2026-12-02 a pool that kept every thread reached macOS's 16 384
+  threads per process and no subprocess, so no work VM, could start any more): the thread pool for file work
+  (`bulkio.GrowingPool`) starts a thread only when none waits and ends a thread after 30 s without a step. Task
+  `threads-watch`: every 30 s the count of the process's threads (`/proc/self/task`, `proc_pidinfo` on macOS),
+  `runner.alert threads_high threads= threshold=2048` once above 2048 (again after falling below 1536); the metrics
+  task exports it as `agent_runner_process_threads`. A task that fails because no thread could be started (also as a
+  cause) logs `task_failed … reason=threads_exhausted` and `runner.alert threads_exhausted task= threads=`.
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
@@ -1384,7 +1391,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
-  waits for a place - separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
+  waits for a place - and ends a thread after 30 s without a step; separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the

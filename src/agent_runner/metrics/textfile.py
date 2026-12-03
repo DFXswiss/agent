@@ -15,6 +15,9 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 `_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
 it (decisions/RUN-15.md).
 
+The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
+measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes.
+
 The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
 `agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
 with `service` `control` or `api`. The alerts `agent-runner-guest-memory-high` (both together above 300 MB)
@@ -198,6 +201,12 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
         device.vms_broken,
     )
+    if device.threads is not None:
+        single(
+            "agent_runner_process_threads",
+            "Threads of the runner daemon process (alert above 2048; macOS refuses more than 16384).",
+            device.threads,
+        )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
         metric.add(counter.labels, device.counters[counter.key])

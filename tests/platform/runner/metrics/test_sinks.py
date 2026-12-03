@@ -146,6 +146,16 @@ def test_vms_set_aside_are_counted_for_the_alert() -> None:
     assert "\nagent_runner_device_vms_broken 2\n" in textfile.render(textfile.metrics_of(found))
 
 
+def test_the_threads_of_the_daemon_are_exported_when_measured() -> None:
+    """2026-12-02: the alert `agent-runner-threads-high` watches this gauge; without a count it is left out."""
+    found = snapshot()
+    assert found.device.threads is None
+    assert "agent_runner_process_threads" not in textfile.render(textfile.metrics_of(found))
+    found = replace(found, device=replace(found.device, threads=16365))
+    text = textfile.render(textfile.metrics_of(found))
+    assert "\n# TYPE agent_runner_process_threads gauge\nagent_runner_process_threads 16365\n" in text
+
+
 def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     text = textfile.render(textfile.metrics_of(snapshot(), spend={"day": 1.25}))
     names = {line.split()[2] for line in text.splitlines() if line.startswith("# HELP")}
