@@ -429,7 +429,7 @@ def test_a_followed_session_failed_with_a_kept_stop_ends_and_clears_it(tmp_path:
     assert NAME not in fake.sessions
     found.tick()  # gone: the end of its log, then stopped
     assert hub.reports[-2:] == [(SESSION, {"state": "working"}), (SESSION, {"state": "stopped"})]
-    assert hub.control is None
+    assert vars(hub)["control"] is None  # the stop is cleared (read past the narrowing of the assignment above)
     assert hub.sessions[SESSION]["state"] == "failed"
     assert found.followed == {}
 
