@@ -59,20 +59,29 @@ release shipped. `released.txt` in each series directory (`RELEASED_NAME`, `pars
 `<stem> <release>` per line, after a first line `# seed <release>`. A rename of a base migration within its series
 (`renamed`; GitHub's `changes` 0 when the bytes stay) next to such a duplicate is a repair (`Assessment.repairs`):
 
+- the series after the repair (the base without the moved files, with the pull request's new files) must hold every
+  version once (an ID also in no other ID series) and, numbered, `1`, `2`, ... without a gap; otherwise every rename
+  of the series stays `changed` with "repair of a duplicate: the series is not unique and gapless after it"
+  (`REPAIR_RESULT_TEXT`), so a repair that leaves the duplicate or opens a gap never passes;
 - while no release above the seed is listed, the file cannot be trusted: the rename stays `changed`, with the text
-  "repair of a duplicate: the review decides which files are unreleased" (`Finding.repair`) instead of the undo text;
+  "repair of a duplicate: the review decides which files are unreleased" (`REPAIR_TEXT`) instead of the undo text;
 - once it can be trusted, the rename gives no finding when the file is not released and, in a numbered series, its
   bytes stay; a released file, or a numbered one whose bytes changed, stays `changed`;
-- in both cases the numbers and IDs of the pull request are judged against the base without the files it moves, so a
-  repair may give its files numbers the moved files had; the result must still be gapless and unique.
+- the numbers and IDs of the pull request are judged against the base without the files it moves, so a repair may give
+  its files numbers the moved files had.
+
+`Finding.repair` holds the repair text of such a `changed` finding; the status and the keeper's notice name it
+instead of the undo text.
 
 A rename without a duplicate on the base stays `changed`, as before.
 
-**Reads** (`read_series`, `read_listing`, `read_changes`, `read_requires`): `GET /repos/{r}/contents/<path>?ref=<base>`,
+**Reads** (`read_series`, `read_listing`, `read_changes`, `read_requires`, `read_released`):
+`GET /repos/{r}/contents/<path>?ref=<base>` (also `<dir>/released.txt` of a series the pull request renames a file in),
 `GET /repos/{r}/pulls/{n}/files` and, for the new files of an ID series, `GET /repos/{r}/git/blobs/{sha}`
 (`merge_base.blob`, which checks the content against its SHA) with the caller's client; they go through its response
 cache, so an unchanged answer is a `304` that GitHub does not count (HOT-52), and a blob, whose content never changes,
-is read once per content (ADR-370). A missing declaration or directory is empty, never an error.
+is read once per content (ADR-370). A missing declaration or directory is empty, a missing `released.txt` is
+`Released()`, never an error.
 """
 
 from __future__ import annotations
@@ -101,6 +110,8 @@ SEED_RE = re.compile(r"# seed (?P<release>[1-9][0-9]{0,5})")
 RELEASE_RE = re.compile(r"[1-9][0-9]{0,5}")
 REPAIR_TEXT = "repair of a duplicate: the review decides which files are unreleased"
 """The `changed` finding of a repair while `released.txt` cannot be trusted (ADR-504 section 7)."""
+REPAIR_RESULT_TEXT = "repair of a duplicate: the series is not unique and gapless after it"
+"""The `changed` finding of a repair that leaves a version twice or a gap in its series (ADR-504 section 6)."""
 CONTEXT = "agent/migrations"
 """The commit status context of the check (`agent_runner.ci.migrations`)."""
 MAX_SERIES = 8
@@ -159,8 +170,9 @@ class Finding:
     free: int | None = None
     """The number the file has to take, in an ID series a suggested ID (None for `changed` and `requires`, and in an ID
     series also while no ID exists yet or none fits 14 digits)."""
-    repair: bool = False
-    """A `changed` rename next to a duplicate on the base while `released.txt` cannot be trusted (module docstring)."""
+    repair: str | None = None
+    """The repair text of a `changed` rename next to a duplicate on the base (`REPAIR_TEXT`, `REPAIR_RESULT_TEXT`;
+    module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -388,25 +400,47 @@ def _duplicated(entry: Series, series: Sequence[Series], listed: Mapping[str, se
     return any(counts[version] > 1 for version in _id_versions(listed[entry.name]))
 
 
+def _clean(entry: Series, series: Sequence[Series], result: Mapping[str, set[str]]) -> bool:
+    """The series after a repair holds every version once (an ID also in no other ID series) and, numbered, `1`, `2`,
+    ... without a gap."""
+    if _duplicated(entry, series, result):
+        return False
+    if entry.ids:
+        return True
+    numbers = sorted(int(match["version"]) for match in map(FILE_RE.fullmatch, result[entry.name]) if match is not None)
+    return numbers == list(range(1, len(numbers) + 1))
+
+
 def _repairs(
     series: Sequence[Series],
     listed: Mapping[str, set[str]],
-    renames: Mapping[str, list[Rename]],
+    changed: tuple[Mapping[str, list[Rename]], Mapping[str, list[str]]],
     released: Mapping[str, Released],
 ) -> tuple[list[Finding], dict[str, set[str]]]:
-    """The findings of the renames of base migrations and the files a repair moves, per series (module docstring)."""
+    """The findings of the renames of base migrations and the files a repair moves, per series (module docstring);
+    `changed`: the renames and the new file names of the pull request."""
+    renames, new = changed
     findings: list[Finding] = []
-    moved: dict[str, set[str]] = {entry.name: set() for entry in series}
+    duplicated = {entry.name: _duplicated(entry, series, listed) for entry in series}
+    moved: dict[str, set[str]] = {
+        entry.name: {old for old, _new, _kept in renames[entry.name]} if duplicated[entry.name] else set()
+        for entry in series
+    }
+    result = {
+        entry.name: (listed[entry.name] - moved[entry.name])
+        | {name for name in new[entry.name] if name.endswith(".sql")}
+        for entry in series
+    }
     for entry in series:
-        duplicated = _duplicated(entry, series, listed)
         record = released.get(entry.name, Released())
+        clean = _clean(entry, series, result)
         for old, _new, kept in renames[entry.name]:
-            if not duplicated:
+            if not duplicated[entry.name]:
                 findings.append(Finding(entry.name, "changed", old))
-                continue
-            moved[entry.name].add(old)
-            if not record.trusted:
-                findings.append(Finding(entry.name, "changed", old, repair=True))
+            elif not clean:
+                findings.append(Finding(entry.name, "changed", old, repair=REPAIR_RESULT_TEXT))
+            elif not record.trusted:
+                findings.append(Finding(entry.name, "changed", old, repair=REPAIR_TEXT))
             elif old.removesuffix(".sql") in record.stems or not (kept or entry.ids):
                 findings.append(Finding(entry.name, "changed", old))
     return findings, moved
@@ -517,7 +551,7 @@ def assess(
     they add) give the tie-break of ADR-504 section 1. `released`: `released.txt` of the series, for a repair."""
     every = {entry.name: {name for name in base.get(entry.name, ()) if name.endswith(".sql")} for entry in series}
     findings, new, renames = _sorted_changes(series, every, changes)
-    found, moved = _repairs(series, every, renames, released or {})
+    found, moved = _repairs(series, every, (renames, new), released or {})
     findings.extend(found)
     listed = {name: names - moved[name] for name, names in every.items()}
     added: dict[str, list[tuple[str, int]]] = {}
@@ -598,7 +632,7 @@ def _clip(text: str) -> str:
 def _reason(first: Finding, base_ref: str, ids: bool) -> str:
     if first.code == "changed":
         return (
-            f"renames {first.file}: {REPAIR_TEXT}" if first.repair else f"changes {first.file}, already on {base_ref}"
+            f"renames {first.file}: {first.repair}" if first.repair else f"changes {first.file}, already on {base_ref}"
         )
     if first.code == "name":
         return (
@@ -783,7 +817,7 @@ async def read_requires(
 @dataclass
 class Reader:
     """The inputs of the assessments of several pull requests with one client (`inputs`; the caller assesses them with
-    `settle`): each base's declaration and directories are read once."""
+    `settle`): each base's declaration, directories and needed `released.txt` files are read once."""
 
     client: GitHubClient
     declared: dict[tuple[str, str], tuple[Series, ...]] = field(default_factory=dict)

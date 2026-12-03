@@ -454,6 +454,69 @@ def test_open_pull_requests_carry_their_migration_check(store_dsn: str, start_gi
     run(store_dsn, gh, body)
 
 
+REPAIR_REPO = "octo-org/repair"
+
+
+def repair_world() -> dict[str, Any]:
+    """`github_world` plus `octo-org/repair` (ADR-504 section 7): `main` holds `db/0002_*` twice and a `released.txt`
+    that lists no release above its seed; #1 (`fix`) renames `0002_c` to `0003_c` with its bytes."""
+    found = github_world()
+    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
+    base = {
+        ".agent/migrations.json": declaration,
+        "db/0001_a.sql": "a",
+        "db/0002_b.sql": "b",
+        "db/0002_c.sql": "c",
+        "db/released.txt": "# seed 1\n0001_a 1\n",
+    }
+    found["repositories"].append(
+        {
+            "full_name": REPAIR_REPO,
+            "private": True,
+            "branches": [
+                {"name": "main", "commits": [{"files": base}]},
+                {"name": "fix", "from": "main", "commits": [{"files": {"db/0002_c.sql": None, "db/0003_c.sql": "c"}}]},
+            ],
+            "pulls": [{"title": "Fix", "head": "fix", "base": "main", "user": "octo-user"}],
+        }
+    )
+    found["installations"][0]["repositories"].append(REPAIR_REPO)
+    return found
+
+
+def test_a_repair_of_a_duplicate_waits_for_a_trusted_released_txt(
+    store_dsn: str, start_github: Callable[..., GitHub]
+) -> None:
+    """The double reports the rename as GitHub does (`renamed`, `changes` 0): while `released.txt` lists no release
+    above its seed the rename stays `changed` (the review decides), once it does the repair passes."""
+    gh = start_github(world=repair_world())
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env, token=TOKEN)
+        answer = await ask(env, request((REPAIR_REPO, 1)))
+        assert answer["pulls"][0]["migrations"] == {
+            "blocked": True,
+            "findings": [{"series": "db", "code": "changed", "file": "0002_c.sql", "free": None}],
+            "added": [{"series": "db", "version": 3}],
+            "overlaps": [],
+        }
+        commit = {
+            "repo": REPAIR_REPO,
+            "branch": "main",
+            "commit": {"files": {"db/released.txt": "# seed 1\n0001_a 1\n0002_b 2\n"}},
+        }
+        assert gh.control.request("POST", "/_double/commits", commit).status == 200
+        again = await ask(env, request((REPAIR_REPO, 1)))
+        assert again["pulls"][0]["migrations"] == {
+            "blocked": False,
+            "findings": [],
+            "added": [{"series": "db", "version": 3}],
+            "overlaps": [],
+        }
+
+    run(store_dsn, gh, body)
+
+
 IDS_REPO = "octo-org/ids"
 
 

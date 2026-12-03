@@ -34,10 +34,11 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
 - **A repair branch** (ADR-504 sections 6 and 7): a branch that renames migrations of the base next to a duplicate
   of the base (`Assessment.repairs`; `own_changes` pairs a removed and an added file of one series directory with the
   same content, or else the only pair with the same name) is renumbered, converted or restamped in no such series - the
-  keeper names a new collision instead, and the session extends its repair. While `released.txt` of the base
-  (`Rivals.released`) cannot be trusted such a rename is told as "repair of a duplicate: the review decides which
-  files are unreleased", never with the undo text, and the closing sentence of the note says to move only unreleased
-  migrations and to rewrite the references to them, also in lines on the base.
+  keeper names a new collision instead, and the session extends its repair. Such a rename that the check still finds
+  is told with its repair text (`Finding.repair`: the series is not unique and gapless after it, or, while
+  `released.txt` of the base (`Rivals.released`) cannot be trusted, the review decides which files are unreleased),
+  never with the undo text, and the closing sentence of the note says to move only unreleased migrations and to
+  rewrite the references to them, also in lines on the base.
 - A file the base has is never moved; `changed` (a migration of the base was edited), `name` for a file that is not
   `NNNN_<name>.sql` in a numbered series or neither numbered nor `<id>_<name>.sql` in an ID series, and `requires` (a
   requirement on a migration that is missing or not older) are only named - they need the session.
@@ -79,7 +80,6 @@ from agent_runner.github.migration_numbers import (
     LAST_ID,
     NEW_STATUSES,
     RELEASED_NAME,
-    REPAIR_TEXT,
     SERIES_PATH,
     Assessment,
     Change,
@@ -574,7 +574,7 @@ def _id_name(path: str) -> bool:
 
 def _reason(item: Finding, base_ref: str, ids: bool) -> str:
     if item.code == "changed" and item.repair:
-        return REPAIR_TEXT
+        return item.repair
     if item.code == "changed":
         return f"it is on {base_ref} already and must not change - undo the change and add a new migration instead"
     if item.code == "requires":

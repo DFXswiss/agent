@@ -17,6 +17,7 @@ from agent_runner.github import keeper_migrations as km
 from agent_runner.github import migration_numbers as mn
 from agent_runner.github.client import GitHubClient, RateGate
 from agent_runner.github.migration_numbers import (
+    REPAIR_RESULT_TEXT,
     REPAIR_TEXT,
     Change,
     Finding,
@@ -71,7 +72,7 @@ def test_the_night_of_514_while_released_txt_cannot_be_trusted() -> None:
     """Only the seed is listed: the renames stay `changed`, with the repair text, never the undo text; the numbers they
     take are judged against the base without the moved files and fit."""
     found = assess(SERIES, BASE, REPAIR, released={"runner": SEED})
-    assert found.findings == tuple(Finding("runner", "changed", old, repair=True) for old, _ in sorted(MOVES))
+    assert found.findings == tuple(Finding("runner", "changed", old, repair=REPAIR_TEXT) for old, _ in sorted(MOVES))
     assert found.repairs == frozenset({"runner"})
     assert found.added == (("runner", 59), ("runner", 60), ("runner", 61), ("runner", 62))
     assert describe(found, (), "develop") == (
@@ -95,11 +96,31 @@ def test_the_night_of_514_once_released_txt_is_trusted() -> None:
     assert assess(SERIES, BASE, edited, released={"runner": TRUSTED}).findings == (
         Finding("runner", "changed", "0058_vm_cordon.sql"),
     )
-    # the result must be gapless: a moved file that skips a number is a gap
+    # the result must be gapless: a moved file that skips a number is a gap, and no rename of the series passes
     gap = [*REPAIR[:3], renamed("0060_moved_target_turn_start.sql", "0064_moved_target_turn_start.sql")]
     assert assess(SERIES, BASE, gap, released={"runner": TRUSTED}).findings == (
+        *(Finding("runner", "changed", old, repair=REPAIR_RESULT_TEXT) for old, _ in sorted(MOVES)),
         Finding("runner", "gap", "0064_moved_target_turn_start.sql", 62),
     )
+
+
+def test_a_repair_that_leaves_the_duplicate_or_a_gap_never_passes() -> None:
+    """Released 0001 to 0062, unreleased 0063, 0064 and 0065 twice: moving 0063 or 0064 alone to 0066 leaves 0065 twice
+    and a gap, which the runner refuses to load; only moving one 0065 to 0066 repairs the series."""
+    base = {
+        "runner": [*(f"{n:04d}_s{n}.sql" for n in range(1, 65)), "0065_a.sql", "0065_b.sql"],
+        "hub": ["0001_hub.sql"],
+    }
+    trusted = Released({**{f"{n:04d}_s{n}": 48 for n in range(1, 63)}, "0001_s1": 49}, 48)
+    for old in ("0063_s63.sql", "0064_s64.sql"):
+        found = assess(SERIES, base, [renamed(old, "0066" + old[4:])], released={"runner": trusted})
+        assert found.findings == (Finding("runner", "changed", old, repair=REPAIR_RESULT_TEXT),)
+        assert describe(found, (), "develop") == (
+            "failure",
+            f"not mergeable: runner renames {old}: {REPAIR_RESULT_TEXT}",
+        )
+    fixed = assess(SERIES, base, [renamed("0065_b.sql", "0066_b.sql")], released={"runner": trusted})
+    assert (fixed.findings, fixed.repairs) == ((), frozenset({"runner"}))
 
 
 def test_a_rename_without_a_duplicate_stays_changed() -> None:
@@ -123,7 +144,12 @@ def test_a_duplicate_id_in_two_series_is_repaired_by_a_restamp() -> None:
     found = assess(ids, base, restamp, released={"runner": trusted})
     assert (found.findings, found.added, found.repairs) == ((), (("runner", b),), frozenset({"runner"}))
     untrusted = assess(ids, base, restamp)
-    assert untrusted.findings == (Finding("runner", "changed", f"{a}_cordon.sql", repair=True),)
+    assert untrusted.findings == (Finding("runner", "changed", f"{a}_cordon.sql", repair=REPAIR_TEXT),)
+    # a restamp onto the other series' ID leaves the duplicate: never a repair
+    onto = [renamed(f"{a}_cordon.sql", f"{a}_cordon2.sql")]
+    assert assess(ids, base, onto, released={"runner": trusted}).findings[0] == Finding(
+        "runner", "changed", f"{a}_cordon.sql", repair=REPAIR_RESULT_TEXT
+    )
     # no ID twice on the base: a restamp of a base file is a change
     single = {"runner": ["0001_runner.sql", f"{a}_cordon.sql"], "hub": ["0001_hub.sql"]}
     assert assess(ids, single, restamp, released={"runner": trusted}).findings == (
@@ -280,7 +306,7 @@ def test_the_keeper_renumbers_nothing_on_a_repair_branch() -> None:
     assert plan.assessment.repairs == frozenset({"runner"})
     assert plan.renames == ()
     told = km.note(plan, "develop", merged=False)
-    assert f"runner 0058_vm_cordon.sql: {REPAIR_TEXT}" in told
+    assert f"runner 0058_vm_cordon.sql: {REPAIR_RESULT_TEXT}" in told  # 0059 is twice in the series again
     assert "undo the change" not in told
     assert told.endswith(
         "This branch repairs a duplicate on develop: move only unreleased migrations of the series from the duplicate"
