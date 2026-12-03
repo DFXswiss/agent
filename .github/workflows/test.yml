@@ -1,7 +1,7 @@
 # Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
 # the job `pytest` combines their coverage and checks `fail_under`. The jobs it waits for have at most 7 minutes and it
-# has 2, so every run stays under ten minutes.
+# has 2, so the execution of every run stays under ten minutes.
 name: test
 
 on:

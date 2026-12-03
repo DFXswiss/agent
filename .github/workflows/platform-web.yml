@@ -1,7 +1,7 @@
 # Platform web gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
 # section 8; ADR-552): the release checks, lint, types, the Vitest suite with its coverage thresholds and the build on
-# a GitHub-hosted runner, about two minutes. Every run stays under ten minutes. The Playwright suite against the real
-# hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
+# a GitHub-hosted runner, about two minutes. The execution of every run stays under ten minutes. The Playwright suite
+# against the real hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
 # platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push.
 name: platform-web
 

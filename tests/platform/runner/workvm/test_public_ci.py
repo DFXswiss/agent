@@ -103,6 +103,8 @@ def message(repo: str) -> str:
         ("cd myrepos/o/n && make", "/workspace", set()),
         ("pytest", "/workspace", set()),
         ("make -C repos/a/b test && make -C repos/c/d test", "/workspace", {"a/b", "c/d"}),
+        # a URL names no repository of the workspace
+        ("curl -s https://api.github.com/repos/o/n/actions/runs && pytest", "/workspace", set()),
     ],
 )
 def test_concerned_names_every_repository_of_the_command_and_its_directory(
@@ -112,12 +114,32 @@ def test_concerned_names_every_repository_of_the_command_and_its_directory(
 
 
 @pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ("agent a38 run --repository O/N.git --public", "o/n"),
+        ("agent a38 run --repository=o/n", "o/n"),
+        ("agent a38 run --repo .", None),
+    ],
+)
+def test_a38_target(command: str, target: str | None) -> None:
+    assert public_ci.a38_target(command) == target
+
+
+@pytest.mark.parametrize(
     ("command", "a38"),
     [
         ("agent a38 run --repo .", True),
         ("cd /root/pr && python3 -m agent_cli.a38 run --public", True),
         ("python src/agent_cli/a38.py run", True),
-        ("agent 'a38' run", True),
+        ("/root/venv/bin/agent a38 run --public", True),
+        ("sudo -E env A=1 agent a38 run", True),
+        ('su agenttest -c "cd /root/pr && agent a38 run --public"', True),
+        ("x=1; (agent a38 run)", True),
+        ("/root/venv/bin/python3.12 -u -m agent_cli.a38 run", True),
+        # words inside an argument are no command
+        ("grep -rn 'a38 run' docs", False),
+        ('git log --grep "a38 run"', False),
+        ("agent 'a38' run", False),
         ("agent a38 verify --report r.md", False),
         ("agent a38 runner", False),
         ("echo ba38 run", False),
@@ -156,6 +178,26 @@ KNOWN = {"example-org/public-app": True, "example-org/private-api": False}
         ("agent a38 run --public-key x", {}, True, None),
         ("npm test --public", {}, False, None),
         ("agent a38 run --private --repository example-org/private-api", KNOWN, True, None),
+        # a private repository's run is never refused, also when it installs a public one
+        (
+            "pip install /workspace/repos/example-org/public-app && cd repos/example-org/private-api && pytest",
+            KNOWN,
+            False,
+            None,
+        ),
+        # the --repository of an A38 run alone decides for it
+        (
+            "agent a38 run --repository example-org/private-api --policy repos/example-org/public-app/a.json",
+            KNOWN,
+            True,
+            None,
+        ),
+        (
+            "agent a38 run --repository Example-Org/Public-App --policy repos/example-org/private-api/a.json",
+            KNOWN,
+            True,
+            message("example-org/public-app"),
+        ),
     ],
 )
 def test_decide(command: str, known: dict[str, bool], a38: bool, refused: str | None) -> None:
@@ -195,6 +237,7 @@ def test_visibility_takes_the_newest_succeeded_fetch_of_this_task(world: World) 
         "example-org/public-app": True,
         "example-org/private-api": False,
         "o/before-the-rule": False,
+        "o/merge": True,  # github.merge_base fills repos/ as well
     }
 
 

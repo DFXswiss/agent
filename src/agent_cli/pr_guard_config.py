@@ -357,10 +357,19 @@ def public_ci_on_github(config: Mapping[str, Any] | None) -> bool:
     """True when the trusted config sets ``public_ci_on_github`` (ADR-552).
 
     A public target then needs no author local-CI report: its GitHub checks
-    are the evidence and stay required. A missing file or key keeps the
-    report gate. Only the trusted default-branch file counts.
+    are the evidence and stay required. The key counts only together with an
+    enabled lifecycle that names required workflows, so the waiver never
+    passes without a required check. A missing file or key keeps the report
+    gate. Only the trusted default-branch file counts.
     """
-    return isinstance(config, Mapping) and config.get(PUBLIC_CI_KEY) is True
+    if not isinstance(config, Mapping) or config.get(PUBLIC_CI_KEY) is not True:
+        return False
+    lifecycle = config.get("lifecycle")
+    return (
+        isinstance(lifecycle, Mapping)
+        and lifecycle.get("enabled") is True
+        and bool(lifecycle.get("required_workflows"))
+    )
 
 
 def evaluate_a38_scope(

@@ -3,7 +3,7 @@
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. The jobs `combine`
-# waits for have at most 7 minutes and it has 2, so every run stays under ten minutes.
+# waits for have at most 7 minutes and it has 2, so the execution of every run stays under ten minutes.
 name: platform-runner
 
 on:

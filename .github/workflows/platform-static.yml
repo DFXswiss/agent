@@ -2,7 +2,7 @@
 # `make platform-lint platform-types` (docs/platform/spec/07-testing.md section 8). It is the required A38 job
 # `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
 # head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
-# platform-runner.yml, the web client in platform-web.yml. Every run stays under ten minutes.
+# platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes.
 name: platform-static
 
 on:

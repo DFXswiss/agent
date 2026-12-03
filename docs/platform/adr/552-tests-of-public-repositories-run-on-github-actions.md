@@ -25,17 +25,25 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
 
 1. **`test.run`** (pre-check `workvm/op_prechecks.py`, `workvm/public_ci.py`): before any work VM is obtained, a run
    is refused `repo_not_allowed` when its command or working directory names `repos/<owner>/<name>` or
-   `bundles/<owner>/<name>` of a repository the task fetched as public, or when it names none while every repository
-   the task fetched is public (then it can only be for them, for example in a clone outside `/workspace`).
+   `bundles/<owner>/<name>` (not inside a URL) of a repository the task fetched as public and none it fetched as
+   private, or when it names none while every repository the task fetched is public (then it can only be for them,
+   for example in a clone outside `/workspace`). A run that names a private repository is never refused, also when it
+   installs a public one.
 2. **A38 in the work VM** (`WorkVms.call`): a `workvm_exec` whose command runs the A38 local CI report
-   (`agent a38 run`, also `python -m agent_cli.a38 run`) is the tool error `params_invalid` before any VM is used or
-   started, by the same rule, and also when it passes `--public`. Every other command stays allowed: building, trying
-   things out and debugging a single test of a public repository are not refused.
-3. **Visibility**: the pre-checks of `github.checkout` and `github.bundle` already read `GET /repos/{repo}`; they now
-   keep `public` (GitHub's `private` is `false`) in the operation's pre-check data. The newest such operation of the
-   task that succeeded decides. A repository the task never fetched through the platform, or fetched before this
-   change, counts as not public: the rule never blocks a private repository by mistake.
-4. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
+   (`agent a38 run`, also `python -m agent_cli.a38 run`, at the position of a command - not words inside an argument
+   such as `grep 'a38 run'`) is the tool error `params_invalid` before any VM is used or started, by the same rule; its
+   `--repository` alone decides, and `--public` is refused as well.
+3. **Everything else in `workvm_exec` stays allowed**: building, trying things out and debugging a single test of a
+   public repository. A command cannot be told apart reliably from a full suite (`pytest tests/x.py` is both), so a
+   refusal of "the whole suite" would either miss suites or block the debugging this rule keeps allowed. The session
+   rules forbid a full suite of a public repository in the work VM, and the tool description says the work VM's
+   tests are for private repositories.
+4. **Visibility**: the pre-checks of `github.checkout`, `github.bundle` and `github.merge_base` - every operation that
+   fills `repos/` or `bundles/` - already read `GET /repos/{repo}`; they now keep `public` (GitHub's `private` is
+   `false`) in the operation's pre-check data. The newest such operation of the task that succeeded decides. A
+   repository the task never fetched through the platform, or fetched before this change, counts as not public: the
+   rule never blocks a private repository by mistake.
+5. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
    the pull request with `github.get_checks`, name that result as evidence; A38 needs no local CI report there.
 
 The refusal reuses the existing codes (`repo_not_allowed` for the operation, `params_invalid` for the tool), so no
@@ -52,8 +60,10 @@ say that they are for private repositories.
 ### 3. A38
 
 A38 requires an author local-CI report also on a public repository (`docs/a38.md`); a session could no longer produce
-one. The trusted `.github/pr-guard.json` of a public repository therefore may set `"public_ci_on_github": true`. The
-guard then waives the author-report gate of a public target with the reason `public repository`
+one. The trusted `.github/pr-guard.json` of a public repository therefore may set `"public_ci_on_github": true`; it
+counts only together with an enabled `lifecycle` that names `required_workflows`
+(`pr_guard_config.public_ci_on_github`), so the waiver never passes without a required GitHub check. The guard then
+waives the author-report gate of a public target with the reason `public repository`
 (`a38_guard.PUBLIC_WAIVER`), like the markdown-only and guard-docs waivers:
 
 - the repository's GitHub checks stay required for Ready (the waiver never holds Ready through red CI);
@@ -78,8 +88,12 @@ enforcing `platform-static`. The guard already reconciles when any of these work
 - This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): two
   legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
   and the quick web checks. Every job that another job waits for has at most 7 minutes and the job after it at most 2,
-  so a run stays under ten minutes. Until now only the legacy suite and the static gate ran on these
-  pull requests. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
+  so a run's execution stays under ten minutes. Waiting for a runner is not bounded by a time limit: one head starts
+  about 20 jobs at once (12 platform shards, guest, combine, 2 legacy shards, timing, pytest, static, web), and GitHub
+  runs at most as many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for
+  standard runners, for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes longer
+  than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs and
+  longer jobs. Until now only the legacy suite and the static gate ran on these pull requests. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the

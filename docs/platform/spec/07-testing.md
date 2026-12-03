@@ -407,9 +407,12 @@ heads without `log_rollback`/`log_fork`; a follow-up prompt works; `rebuild-proj
 ## 8. CI definitions
 
 All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
-[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every run stays under ten minutes: a
-suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
-tests of every test file on one shard), and a newer head of a pull request cancels the run of the older one.
+[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); the execution of every run stays under
+ten minutes: a suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`,
+`PYTEST_SHARD=<index>/<count>`, the tests of every test file on one shard), the jobs another job waits for have at
+most 7 minutes and that job at most 2, and a newer head of a pull request cancels the run of the older one. One head
+starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
+not bounded by these limits (ADR-552, Consequences).
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
