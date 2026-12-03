@@ -83,7 +83,7 @@
     },
     "orchestrator": {
       "type": "boolean",
-      "description": "the user's hosted orchestrator (ADR-320 section 1): only in the user's private organization, one per user, with the built-in profile orchestrator; needs the prompt, never with analysis or local_session; default false"
+      "description": "one more hosted orchestrator of the user (ADR-320 section 1, ADR-432 section 7): only in the user's private organization, any number per user, with the built-in profile orchestrator; needs the prompt, never with analysis or local_session; default false"
     },
     "local_session": {
       "type": "boolean",

@@ -123,6 +123,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_counter", ORG_ROWS),
     # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
     TableRule("hosted_orchestrator", TASK_ROWS),
+    # the user's hosted orchestrators with their numbers whose tasks are the org's (ADR-432 section 7)
+    TableRule("hosted_orchestrator_task", TASK_ROWS),
     # the attention records (ADR-076): a projection whose `since` and `seq` keep the history of the occasions, so it is
     # exported rather than derived again (a missing row is derived by the job `attention.backfill`)
     TableRule("task_attention", ORG_ROWS),
