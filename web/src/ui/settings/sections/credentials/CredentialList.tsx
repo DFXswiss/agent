@@ -1,6 +1,7 @@
 // The stored credentials (06-web.md section 8.2): kind, version, last change and what may be shown of it (GitHub login,
 // subscription e-mail, mailbox address and host, the API URL and the number of released workgroups of the DFX debug
-// sign-in, the KAS login – never a token, key, password, signature or wallet address), unverifiable records with their
+// sign-in, the KAS login, the user, URL and number of released workgroups of the log store login – never a token, key,
+// password, signature or wallet address), unverifiable records with their
 // code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches).
 import { useState } from 'react';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
@@ -32,6 +33,12 @@ function useDetail(): (summary: Summary) => string | null {
         return t('credentials.list.rules', { characters: summary.characters });
       case 'kas':
         return t('credentials.list.kas', { login: summary.login });
+      case 'loki':
+        return t('credentials.list.loki', {
+          user: summary.user,
+          url: summary.url,
+          workgroups: String(summary.wgs.length),
+        });
     }
   };
 }

@@ -39,7 +39,7 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 
 export type CredentialKind =
-  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules' | 'kas';
+  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules' | 'kas' | 'loki';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -197,6 +197,30 @@ export const isKasBody = (value: unknown): value is KasBody =>
   [...value.password].length >= 1 &&
   [...value.password].length <= 1024;
 
+/** The login of the user at the log store (Loki, ADR-440 section 2): base URL, user, password and the release to
+ *  workgroups. Written by the agent tool (`credentials set-loki`); the web lists, rotates and deletes it. */
+export interface LokiBody {
+  readonly url: string;
+  readonly user: string;
+  readonly password: string;
+  readonly use?: { readonly wgs: readonly string[] };
+}
+
+const LOKI_USER_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const LOKI_PASSWORD_RE = /^[ -~]{1,256}$/;
+
+export const isLokiBody = (value: unknown): value is LokiBody =>
+  isRecord(value) &&
+  (Object.hasOwn(value, 'use')
+    ? keysAre(value, ['url', 'user', 'password', 'use']) && isRelease(value.use)
+    : keysAre(value, ['url', 'user', 'password'])) &&
+  typeof value.url === 'string' &&
+  API_URL_RE.test(value.url) &&
+  typeof value.user === 'string' &&
+  LOKI_USER_RE.test(value.user) &&
+  typeof value.password === 'string' &&
+  LOKI_PASSWORD_RE.test(value.password);
+
 export const MAILBOX_FIELDS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'] as const;
 export type MailboxForm = Readonly<Record<(typeof MAILBOX_FIELDS)[number], string>>;
 
@@ -221,6 +245,7 @@ const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>>
   dfx_debug: isDfxDebugBody,
   personal_rules: isPersonalRulesBody,
   kas: isKasBody,
+  loki: isLokiBody,
 };
 
 /** Whether `body` is exactly what `contracts/credentials/<kind>.json` allows. */
@@ -242,7 +267,8 @@ export type Summary =
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
   | { readonly kind: 'personal_rules'; readonly characters: number }
-  | { readonly kind: 'kas'; readonly login: string };
+  | { readonly kind: 'kas'; readonly login: string }
+  | { readonly kind: 'loki'; readonly url: string; readonly user: string; readonly wgs: readonly string[] };
 
 /** The non-secret part of a checked body (`validBody`). */
 export function summarize(kind: CredentialKind, body: unknown): Summary {
@@ -267,6 +293,13 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
       return { kind, characters: [...(value.text as string)].length };
     case 'kas':
       return { kind, login: value.login as string };
+    case 'loki':
+      return {
+        kind,
+        url: value.url as string,
+        user: value.user as string,
+        wgs: (value as unknown as LokiBody).use?.wgs ?? [],
+      };
   }
 }
 

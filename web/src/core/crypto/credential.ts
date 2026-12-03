@@ -19,6 +19,7 @@ export const KINDS = [
   'dfx_debug',
   'personal_rules',
   'kas',
+  'loki',
 ];
 /** No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1. */
 export const MAX_CT_BYTES = 1024 * 1024;
