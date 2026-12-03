@@ -188,7 +188,7 @@ export function Bar({
 export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   const { t, error } = useI18n();
   if (!unverifiable(row)) return null;
-  const code = row.code ?? '';
+  const code = String(row.code);
   const reason = error(code);
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>

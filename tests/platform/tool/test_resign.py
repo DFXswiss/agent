@@ -398,6 +398,16 @@ def test_a_pairing_without_a_revoked_state_before_it_journals_nothing(tmp_path: 
     assert after == journal
 
 
+def test_a_pairing_in_a_state_directory_without_a_journal_journals_nothing(tmp_path: Path) -> None:
+    """The state directory exists but holds neither a state nor `replacements.jsonl` (a state deleted without a line,
+    as an agent that revokes itself with `agents revoke` leaves it): a pairing with a reason that finds nothing paired
+    journals nothing."""
+    home = Home(tmp_path / "state", "security", False)
+    home.ensure_dir()
+    home.replace_state("s1", "a reason", "a1")
+    assert not home.replacements_file.exists()
+
+
 def test_a_log_held_back_leaves_nobody_replaced() -> None:
     """A log the hub refuses could hold the revocation of the agent (ADR-082 section 9.14): no verdict then."""
     account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: None, call=hub_rows(REPLACED))
