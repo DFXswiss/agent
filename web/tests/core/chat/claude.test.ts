@@ -347,7 +347,16 @@ describe('edits drawn once', () => {
     const again = edit('Edit', { file_path: 's.py' });
     const prompt = item('prompt');
     const late = edit('Edit', { file_path: 'q.py' });
-    const items = [file({ path: 'q.py' }), item('session.output'), scanned, write, again, prompt, late];
+    const items = [
+      file({ path: 'q.py' }),
+      item('session.output'),
+      scanned,
+      write,
+      again,
+      file({ paths: ['other.py'] }),
+      prompt,
+      late,
+    ];
     expect([...editedFiles(items)]).toEqual([scanned.key]);
     expect(withoutFileCalls(items)).toEqual(items.filter((entry) => entry !== write));
   });
