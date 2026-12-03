@@ -139,12 +139,12 @@ members of the organisations the device serves and their credentials while in us
 never get sudo, either way.
 
 The value reaches each VM at its next boot: a new VM at once, the warm pool VM before it is handed out (it is
-replaced),
-a running workgroup VM after it was stopped and started again (idle stop, `VM_IDLE_SECONDS`) - only VMs of a golden built with the addendum read it (its `images/golden.yaml`
-declares the parameter `AGENT_GUEST_OPERATOR_ROOT`); a VM of an older golden keeps the rule it was built with until
-the device switches it to a new golden ([golden-image-release.md](golden-image-release.md), 05 §3.6). Check in a VM:
-`limactl shell <vm> sudo -n -l` lists `(root) NOPASSWD: ALL` with the setting on, the two `systemctl restart` commands
-and the two reads with it off. `agent-platform device profile` works either way ([profiling.md](profiling.md)).
+replaced), a running workgroup VM after it was stopped and started again (idle stop, `VM_IDLE_SECONDS`). Only VMs of a
+golden built with the addendum read it (its `images/golden.yaml` declares the parameter `AGENT_GUEST_OPERATOR_ROOT`); a
+VM of an older golden keeps the rule it was built with until the device switches it to a new golden
+([golden-image-release.md](golden-image-release.md), 05 §3.6). Check in a VM: `limactl shell <vm> sudo -n -l` lists
+`(root) NOPASSWD: ALL` with the setting on, and with it off the four `systemctl restart` commands (each guest service
+with and without `.service`) and the two reads. `agent-platform device profile` works either way ([profiling.md](profiling.md)).
 
 ## 4. `agent-runner doctor`
 
