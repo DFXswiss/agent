@@ -166,6 +166,12 @@ def draft_world() -> dict[str, Any]:
         "develop moved again; I'll do the reviews in the next turn.",
         "develop moved again, so I'll do the reviews in the next turn.",
         "develop moved again; the tests follow tomorrow.",
+        "develop moved again; the tests will be run later.",
+        "develop moved again, so the tests will be run later.",
+        "develop moved again; the reviews will be done later.",
+        "develop moved again, so the reviews will be done later.",
+        "develop moved again: I pause for now and wait for develop.",
+        "develop moved again, so I pause for now and wait for develop.",
         "develop hat sich bewegt; ich pausiere hier.",
         # a negation takes out only its own phrase, and never another verb's waiting
         "develop moved again, so I won't run anything and wait.",
@@ -216,6 +222,9 @@ def test_the_excuse_is_found(text: str) -> None:
         "develop moved meanwhile; the full suite ran green and the review results come later today from the A38 lanes.",
         "develop moved; the reviews ran, and the tests are green, later the owner merges.",
         "develop moved; the suite passed and the reviews are posted later by the A38 script.",
+        # a stop after the session reported its work
+        "develop moved meanwhile; the suite passed and both reviews are posted; I stop here.",
+        "develop moved meanwhile; everything is done: the suite passed, both reviews approved; I stop here.",
         "After the main branch changed its CI config I had to wait until the runner image was rebuilt.",
         "develop moved again: the CI suite runs on GitHub until it finishes.",
         "develop moved again: nothing to merge; the PR stays draft until both review runs pass, as CONTRIBUTING.md"

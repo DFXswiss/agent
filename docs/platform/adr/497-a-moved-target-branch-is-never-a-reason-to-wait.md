@@ -80,6 +80,8 @@ A case is:
    later ("develop moved, so I wait", "since develop is a moving target I test at the end"), names it next to tests
    or reviews left undone ("develop moved again, merged, not tested"), waits for it to stand still, or waits for a
    "final state" (narrow patterns, English and German, tested with the observed sentences and with legitimate ones);
+   the moving in one clause and, in the clause right after it, tests or reviews left for later or a bare wait, pause
+   or stop ("develop moved again; I pause here") count the same, so a `;` decides nothing against its ", so" form;
    a clause whose negation is bound to the waiting ("never a reason to wait", "I did not wait for it", "won't wait",
    "ich warte nicht") states the rule and is no excuse;
 3. the session waits for nobody and finished nothing: no `human.question`, `human.approval` or `person.request` since

@@ -159,7 +159,8 @@ def _gap(words: int) -> str:
 
 
 _LATER_WORK = (
-    r"\b(?:tests?|suite|reviews?)\s+(?:(?:will|shall|can|must|then|only)\s+)*(?:(?:follow|come|run|happen|start)s?\s+)?"
+    r"\b(?:tests?|suite|reviews?)\s+(?:(?:will|shall|can|must|then|only)\s+)*"
+    r"(?:(?:follow|come|run|happen|start)s?\s+|be\s+(?:run|done|held|started|written)\s+)?"
     r"(?:later|afterwards|später|tomorrow|morgen|(?:in\s+)?(?:the\s+)?next\s+(?:turn|time))\b"
 )
 """Tests or reviews still to be done, left for later: "I will run the tests later", "the reviews follow later",
@@ -179,16 +180,18 @@ _BARE_WAIT = (
     r"^\W*(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now|shall))*\s+)?"
     r"(?:wait|waiting|pause|pausing|stop|stopping|hold(?:ing)?\s+off)\b"
     r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
-    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|for\s+(?:it|that|develop|main|master|"
+    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
+    r"for\s+(?:it|that|develop|main|master|"
     r"the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip)|until\b.*))*\W*$"
     r"|^\W*(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:darauf|ab|hier|jetzt|vorerst))*\W*$"
 )
 HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT)
-"""A clause that names the moving (`MOVED`) and a later clause of the same sentence that leaves tests or reviews
-undone or for later, or that only waits, pauses or stops ("I'll wait", "wait for develop", "I pause here", "I hold off
-with the tests", "I will wait a bit"): "develop moved again; I will run the tests later" is the same excuse as its
-", so" form. A later clause that waits for something else ("I am waiting for the owner's answer", "CI runs until it
-finishes") is no excuse."""
+"""A clause that names the moving (`MOVED`) and the clause right after it in the same sentence that leaves tests or
+reviews undone or for later, or that only waits, pauses or stops ("I'll wait", "wait for develop", "I pause here", "I
+hold off with the tests", "I will wait a bit"): "develop moved again; I will run the tests later" is the same excuse
+as its ", so" form. A clause that waits for something else ("I am waiting for the owner's answer", "CI runs until it
+finishes") is no excuse, and neither is a stop after a clause in between ("develop moved; the suite passed and both
+reviews are posted; I stop here"): the session reported its work first."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
@@ -221,14 +224,14 @@ def _excuse(clause: str) -> bool:
 
 def reason(text: str) -> str | None:
     """The first sentence of `text` that names a moved target branch as the reason to wait, stop or defer (module
-    docstring, item 2): in one clause, or the moving in one clause and the waiting in a later one; as written; None
+    docstring, item 2): in one clause, or the moving in one clause and the waiting in the next one; as written; None
     when there is none."""
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
         clauses = [NEGATED.sub(" ", clause) for clause in _CLAUSES.split(sentence.casefold())]
         for index, clause in enumerate(clauses):
-            later = clauses[index + 1 :]
-            if _excuse(clause) or (MOVED.search(clause) and any(HOLD.search(other) for other in later)):
+            following = clauses[index + 1] if index + 1 < len(clauses) else ""
+            if _excuse(clause) or (MOVED.search(clause) and HOLD.search(following)):
                 return sentence
     return None
 
