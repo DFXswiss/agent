@@ -1456,3 +1456,33 @@ def test_the_delivery_marks_the_pane_while_it_writes(
     assert seen == [True]
     assert not delivery.delivering(context, SESSION_ID)
     assert not engine._wait_ready("01a1ee56-5e00-7003-8f1b-340691d99fff", set())  # an unknown session takes nothing
+
+
+def test_the_text_of_a_refused_prompt_is_not_taken_as_typed_text(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """E-52 with a delivery that gave up: a hook Claude Code calls late for the text left in the TUI must not run the
+    failed prompt as a turn of no platform prompt after the runner was told `delivery_failed`. The refusal holds for
+    `WITHDRAWN_SECONDS` and only for that text in that session; other typed text is a turn as before."""
+    put(context, "idle")
+    tui.ignore_enters = 10
+    text = "Stays in the input line."
+    register(context, text)
+    assert not engine.deliver(SESSION_ID, PROMPT_ID, text)
+    assert without_at(journal(context)) == [refused()]
+    other_session = "01a1ee56-5e00-7003-8f1b-340691d99fff"
+    assert delivery.withdrawn(context, SESSION_ID, text)
+    assert delivery.withdrawn(context, SESSION_ID, f"  {text}\n")  # the hook's text is normalised like a prompt
+    assert not delivery.withdrawn(context, SESSION_ID, "Something else.")
+    assert not delivery.withdrawn(context, SESSION_ID, None)
+    assert not delivery.withdrawn(context, other_session, text)
+    assert control_prompts.check(context, {"session_id": SESSION_ID, "prompt": text}) == {
+        "accepted": False,
+        "speaker": None,
+    }
+    assert control_prompts.check(context, {"session_id": SESSION_ID, "prompt": "Something else."})["accepted"]
+    now = context.journal.clock.now()
+    assert set(engine._withdrawn.values()) == {now + delivery.WITHDRAWN_SECONDS}
+    engine._withdrawn = dict.fromkeys(engine._withdrawn, now)  # the time is up
+    assert not delivery.withdrawn(context, SESSION_ID, text)
+    assert engine._withdrawn == {}

@@ -202,6 +202,7 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
     file -, ends the old tmux server of local sessions with the Claude Code in it and the process holding the old
     bridge's lock, says each in words, and touches neither the windows' own server nor another file."""
     mac = Mac(tmp_path)
+    mac.private.mkdir(mode=0o700)
     old_server, lock = str(mac.private / "tmux"), str(mac.private / "bridge.lock")
     mac.present |= {old_server, lock, LSOF}
     mac.stdout = f"4242\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
@@ -234,6 +235,30 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
     assert window.window_install(account_, mac.make(), None, None)["ended"] == []
     assert (desktop / "DFX Agent.command").is_dir()
     assert mac.killed == [(4242, signal.SIGTERM)]
+
+
+def test_install_trusts_no_private_directory_another_account_could_have_prepared(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """In `/tmp` another account may create the private directory first: open to others or as a link, its server and
+    its lock (a link to a file many processes hold open) are not trusted - nothing is ended, and the window says why. A
+    missing directory holds nothing of an old installation."""
+    mac = Mac(tmp_path)
+    account_ = signed_in(tool)
+    mac.present |= {str(mac.private / "tmux"), str(mac.private / "bridge.lock"), LSOF}
+    mac.stdout = "4242\n"
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []  # no directory: nothing to end
+    assert "Left" not in mac.text()
+    mac.private.mkdir(mode=0o755)
+    mac.private.chmod(0o755)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    mac.private.rmdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    mac.private.symlink_to(elsewhere)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    assert mac.calls == [] and mac.killed == []
+    assert mac.text().count(f"Left {mac.private} alone: it is not this account's private directory") == 2
 
 
 @dataclass

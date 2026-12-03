@@ -62,7 +62,9 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(session_id, str) or (prompt is not None and not isinstance(prompt, str)):
         raise StateError("request_invalid")
     registry = PromptRegistry(context.journal, context.state)
-    writing = delivery.delivering(context, session_id)
+    # typed text is refused only while the guest writes a prompt into the pane, or when it is the text of a prompt whose
+    # delivery was just refused (a late hook must not run that failed prompt as a turn of no platform prompt)
+    writing = delivery.delivering(context, session_id) or delivery.withdrawn(context, session_id, prompt)
     accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing)
     return {"accepted": accepted, "speaker": speaker}
 

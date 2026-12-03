@@ -6,7 +6,8 @@ accepted once, in its own session, with its verified author. Text typed straight
 ``prompt_id`` that names no prompt, so the runner gives the turn no acting person (``agent_runner.credentials.acting``)
 and no personal credential acts in it. Only while the guest itself writes a registered prompt into that pane
 (``delivering``, ``agent_guest.delivery``) is other text refused, so a delivery mixed with text the TUI put back
-never runs and is typed again.
+never runs and is typed again; and the text of a prompt whose delivery was just refused is refused too
+(``agent_guest.delivery.withdrawn``), so a late hook never runs that failed prompt as typed text.
 
 * ``normalise(text)`` - Claude Code's escaping of wrapper tags inside a prompt (``<\\pasted_content``,
   ``<\\/pasted_content``, seen with 2.1.330 before the UserPromptSubmit hook, ATS-02) undone; then, if the whole prompt

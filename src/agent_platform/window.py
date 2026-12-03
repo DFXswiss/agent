@@ -114,11 +114,19 @@ class Local:
         folder = self.private
         with contextlib.suppress(FileExistsError):
             os.mkdir(folder, 0o700)
-        info = os.lstat(folder)
-        unsafe = stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
-        if unsafe or info.st_uid != self.uid() or info.st_mode & 0o077:
+        if not self.private_safe():
             raise PlatformError("local_unavailable", reason="window_socket_dir_unsafe")
         return folder / SOCKET_NAME
+
+    def private_safe(self) -> bool:
+        """Whether the private directory is this account's own: a directory, no link, owned by this account and closed
+        to group and others. False when it is missing or anything else - then nothing in it is trusted."""
+        try:
+            info = os.lstat(self.private)
+        except FileNotFoundError:
+            return False
+        unsafe = stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+        return not (unsafe or info.st_uid != self.uid() or info.st_mode & 0o077)
 
     def tmux(self) -> str | None:
         """The tmux to use: the first of Homebrew and the system, else the one on `PATH`; None without tmux."""
@@ -187,13 +195,23 @@ def retire_local_session(local: Local) -> list[str]:
     """Ends what the removed local session (KONZEPT E-47) left on this computer and says each in words: the icon
     `DFX Agent.command` (only that file), the old tmux server of local sessions (`kill-server`, which ends the Claude
     Code sessions in it) and the process that holds the old bridge's lock (SIGTERM). The windows' own server in the
-    same directory is not touched. What it ended, in the order it was ended."""
+    same directory is not touched. The server and the lock are trusted only in a safe private directory
+    (`Local.private_safe`): in `/tmp` another account could prepare that directory, so that a foreign server or a lock
+    held by other processes would be ended; a real old installation only ran in a safe one. What it ended, in the order
+    it was ended."""
     ended: list[str] = []
     icon = local.home / "Desktop" / OLD_ICON
     if icon.is_symlink() or icon.is_file():
         icon.unlink()
         ended.append("icon")
         local.say(f'Removed the old icon "DFX Agent" from the desktop: {COMMAND_FILE} replaces it.\n')
+    if not local.private_safe():
+        if local.private.is_symlink() or local.private.exists():
+            local.say(
+                f"Left {local.private} alone: it is not this account's private directory (a link, another owner or"
+                " open to others), so nothing in it is ended.\n"
+            )
+        return ended
     binary = local.tmux()
     old = local.private / OLD_SERVER
     if binary is not None and local.exists(str(old)):

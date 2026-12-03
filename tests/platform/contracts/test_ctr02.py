@@ -593,7 +593,8 @@ SPEC_HOOK_EVENTS = (
 )
 # 03-api.md section 8.2, verbatim.
 SPEC_PROMPT_BLOCK = (
-    "Not taken: agent.dfx.swiss is delivering a prompt into this session right now; send this text again after it."
+    "Not taken by agent.dfx.swiss right now (a platform prompt is being delivered into this session, or the check did"
+    " not finish in time); send this text again in a moment."
 )
 SPEC_NOTICE = (
     "agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."

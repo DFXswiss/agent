@@ -5,7 +5,8 @@ The platform's writers to a session pane are this module's ``Delivery.deliver`` 
 the session's pane lock, so keystrokes of two writers never interleave. Typing straight into the pane is no longer
 forbidden (KONZEPT E-52; the UserPromptSubmit hook accepts such text as a turn without author, ``prompts``); while
 ``deliver`` writes a registered prompt (``Delivery.writing``, ``delivering``) the hook refuses other text, so a
-delivery mixed with text the TUI put back is typed again instead of run.
+delivery mixed with text the TUI put back is typed again instead of run, and it refuses the text of a prompt whose
+delivery was just refused (``Delivery.withdrawn``, ``withdrawn``).
 
 Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``PromptRegistry.register``):
 
@@ -48,8 +49,10 @@ registration is unused is not final: the submitted text was not the registered o
 in), so the delivery starts again at step 1, at most ``RETRIES`` times; then the prompt is refused.
 
 Refusal: journal ``session.state prompt_refused {prompt_id, reason: "delivery_failed"}`` and withdraw the unused
-registry row in the same transaction, so text left in the TUI can never be accepted later; if the hook accepted the
-prompt in the meantime nothing is refused. Prompts of a session are delivered one at a time in arrival order by one
+registry row in the same transaction, so text left in the TUI can never be accepted later as that prompt; if the hook
+accepted the prompt in the meantime nothing is refused. Its text is also refused as typed text for
+``WITHDRAWN_SECONDS`` (``Delivery.withdrawn``), so a late hook of Claude Code never runs the failed prompt as a turn of
+no platform prompt after the runner was told it failed. Prompts of a session are delivered one at a time in arrival order by one
 worker thread; the same ``prompt_id`` is queued only once.
 
 Ready for a prompt (05 §6.1 step 6; Claude Code 2.1.330 sends no ``SessionStart`` hook, ADR-029): when a session
@@ -92,6 +95,7 @@ from agent_guest import sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
+from agent_guest.prompts import prompt_sha256
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -116,6 +120,10 @@ INTERRUPT_SETTLE_SECONDS = 1.5
 credit or model pause interrupts and then suspends the session (``agent_runner.billing.pause``,
 ``agent_runner.model.fallback``), and its suspend comes within this time; a person's interrupt delays the prompt by
 it."""
+WITHDRAWN_SECONDS = 600.0
+"""How long the text of a prompt whose delivery was refused is not taken as typed text (``Delivery.withdrawn``): a
+hook that Claude Code calls late for text left in the TUI must not run the failed prompt as a turn of no platform
+prompt (E-52) after the runner was told ``delivery_failed``."""
 TOOLS_SECONDS = 25.0
 TOOLS_RESTARTS = 2
 TOOLS_UNAVAILABLE = "tools_unavailable"
@@ -294,6 +302,8 @@ class Delivery:
     _interrupted: dict[str, float] = field(default_factory=dict, init=False)
     _writing: set[str] = field(default_factory=set, init=False)
     """Sessions whose pane this delivery is writing a registered prompt into, until the hook decided on it."""
+    _withdrawn: dict[tuple[str, str], float] = field(default_factory=dict, init=False)
+    """``(session_id, sha256)`` of a prompt whose delivery was refused -> when that refusal ends (``WITHDRAWN_SECONDS``)."""
     _threads: list[threading.Thread] = field(default_factory=list, init=False)
 
     # -- plumbing -----------------------------------------------------------------------------------------------
@@ -327,6 +337,17 @@ class Delivery:
         decided); the hook then refuses other text, which would be that prompt mixed with what the TUI put back."""
         with self._lock:
             return session_id in self._writing
+
+    def withdrawn(self, session_id: str, prompt: str | None) -> bool:
+        """``prompt`` is the text of a prompt of the session whose delivery was refused less than
+        ``WITHDRAWN_SECONDS`` ago; the hook then refuses it, so the failed prompt never runs as typed text."""
+        if prompt is None:
+            return False
+        now = self.context.journal.clock.now()
+        with self._lock:
+            for key in [key for key, until in self._withdrawn.items() if until <= now]:
+                del self._withdrawn[key]
+            return (session_id, prompt_sha256(prompt)) in self._withdrawn
 
     def _mark(self, session_id: str, on: bool) -> None:
         with self._lock:
@@ -628,17 +649,23 @@ class Delivery:
         return None if row is None else row[0] is not None
 
     def _refuse(self, session_id: str, prompt_id: str) -> None:
-        """``prompt_refused delivery_failed`` and the registration withdrawn, unless the hook accepted it already."""
-        at = iso_ms(self.context.journal.clock.now())
+        """``prompt_refused delivery_failed`` and the registration withdrawn, unless the hook accepted it already; its
+        text is then refused by the hook for ``WITHDRAWN_SECONDS`` (``withdrawn``)."""
+        now = self.context.journal.clock.now()
+        at = iso_ms(now)
         with self._lock:
             # A runner retry after this refusal registers the prompt again and must be queued again.
             self._queued.discard((session_id, prompt_id))
         with self.context.journal.transaction() as db:
             row = db.execute(
-                "SELECT used_at FROM prompt_registry WHERE session_id = ? AND prompt_id = ?", (session_id, prompt_id)
+                "SELECT used_at, sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ?",
+                (session_id, prompt_id),
             ).fetchone()
             if row is not None and row[0] is not None:
                 return
+            if row is not None:
+                with self._lock:
+                    self._withdrawn[(session_id, str(row[1]))] = now + WITHDRAWN_SECONDS
             db.execute(
                 "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
                 (session_id, prompt_id),
@@ -742,6 +769,13 @@ def delivering(context: ControlContext, session_id: str) -> bool:
     (``Delivery.writing``); ``False`` while no delivery was created."""
     existing = vars(context).get(_DELIVERY)
     return isinstance(existing, Delivery) and existing.writing(session_id)
+
+
+def withdrawn(context: ControlContext, session_id: str, prompt: str | None) -> bool:
+    """``prompt`` is the text of a prompt of the session whose delivery was refused just now
+    (``Delivery.withdrawn``); ``False`` while no delivery was created."""
+    existing = vars(context).get(_DELIVERY)
+    return isinstance(existing, Delivery) and existing.withdrawn(session_id, prompt)
 
 
 def manager(context: ControlContext) -> Delivery:

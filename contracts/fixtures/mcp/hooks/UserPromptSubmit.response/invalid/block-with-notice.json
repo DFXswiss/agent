@@ -1,6 +1,6 @@
 {
   "decision": "block",
-  "reason": "Not taken: agent.dfx.swiss is delivering a prompt into this session right now; send this text again after it.",
+  "reason": "Not taken by agent.dfx.swiss right now (a platform prompt is being delivered into this session, or the check did not finish in time); send this text again in a moment.",
   "hookSpecificOutput": {
     "hookEventName": "UserPromptSubmit",
     "additionalContext": "agent.dfx.swiss notice: 2 new item(s) available (whiteboard.entry, operation.finished). Use mcp__platform__get_notifications to see them."

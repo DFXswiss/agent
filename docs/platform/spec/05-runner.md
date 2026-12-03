@@ -1189,8 +1189,9 @@ audit item `hook.denied` (session, tool name, rule number – never the path), m
 `sha256_hex(normalise(text))`) in `prompt_registry` with `used_at` NULL is accepted and marked used. Any other
 text is text typed into the pane, which KONZEPT E-52 allows: it is accepted under a fresh `prompt_id` that names no
 prompt (`prompt_accepted`, no sender line; the runner gives the turn no acting person). Only while the guest's own
-delivery writes a registered prompt into that pane (§6, `Delivery.writing`), and for an unreadable hook body or
-after `answer_by`, it is blocked (`03-api.md` §8.2), journaled `session.state prompt_refused` and audited
+delivery writes a registered prompt into that pane (§6, `Delivery.writing`), for the text of a prompt whose delivery
+was refused less than `WITHDRAWN_SECONDS` (600 s) ago (`Delivery.withdrawn`: a late hook must not run that failed
+prompt as a turn), and for an unreadable hook body or after `answer_by`, it is blocked (`03-api.md` §8.2), journaled `session.state prompt_refused` and audited
 `session.prompt_refused`.
 An accepted row's `speaker` (the sender line the runner registered with it, ADR-083 §1) is returned by `prompt.check`
 in the same transaction and becomes the first part of `additionalContext` of the answer (addon texts follow after a
