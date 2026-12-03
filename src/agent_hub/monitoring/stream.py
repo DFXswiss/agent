@@ -30,7 +30,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.monitoring.read import CPU_KINDS, SAMPLE_COLUMNS, cpu_state, sample_json
+from agent_hub.monitoring.read import CPU_KINDS, LATEST_COLUMNS, cpu_state, sample_json
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -69,7 +69,7 @@ def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str,
     and a work VM's item also carries the `cpu_state` of that sample as the overview computes it (CPU-HEALTH), so the
     page never shows a live sample beside the state of an older one."""
     rows = connection.execute(
-        f"SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, {', '.join(SAMPLE_COLUMNS)}"
+        f"SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)}"
         " FROM hub.metric_sample WHERE ts > %s ORDER BY entity_kind, entity_id, ts DESC",
         (now - timedelta(seconds=FRESH_SECONDS),),
     ).fetchall()

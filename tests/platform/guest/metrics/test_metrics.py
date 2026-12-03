@@ -90,6 +90,13 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "net_tx_bytes": 1048576 + 1024,
         "uptime_seconds": 1234,
         "load1": 0.42,
+        "mem_free_bytes": 6842120 * 1024,
+        "swap_total_bytes": 0,
+        "mem_psi_some_avg10": 0.42,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": 0.0,
+        "mem_psi_full_avg60": 0.0,
+        "oom_kills": 2,
         # CPU-HEALTH: the time of all CPUs (busy, idle, iowait), the CPU pressure's some line in percent
         "cpu_total_usec": (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000,
         "cpu_psi_some_avg10": 6.0,
@@ -103,7 +110,7 @@ def test_vm_values_without_pressure_leave_the_fields_out(tmp_path: Path) -> None
     proc = copy_proc(tmp_path)
     (proc / "pressure" / "cpu").unlink()
     values = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
-    assert not {key for key in values if "_psi_" in key}
+    assert not {key for key in values if key.startswith("cpu_psi_")}
     assert values["cpu_total_usec"] == (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000
 
 
@@ -139,6 +146,29 @@ def test_parse_cpu_total(text: str, expected: dict[str, int]) -> None:
 )
 def test_parse_cpu_pressure(text: str, expected: dict[str, Any]) -> None:
     assert metrics.parse_cpu_pressure(text) == expected
+
+
+def test_the_memory_pressure_parts_are_optional(tmp_path: Path) -> None:
+    """A kernel without PSI or without the OOM counter (08-monitoring.md section 1.1): the fields are left out; a PSI
+    value above 100 is clamped; malformed lines count as missing."""
+    proc = copy_proc(tmp_path)
+    (proc / "pressure" / "memory").unlink()
+    (proc / "vmstat").write_text("nr_free_pages 1\noom_kill x\n", encoding="ascii")
+    found = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
+    assert not {"mem_psi_some_avg60", "mem_psi_full_avg10", "oom_kills"} & set(found)
+    assert found["swap_total_bytes"] == 0
+    assert metrics.parse_pressure("some avg10=250.0 avg60=0.5 avg300=0 total=1\nnoise\n") == {
+        "mem_psi_some_avg10": 100.0,
+        "mem_psi_some_avg60": 0.5,
+    }
+    assert metrics.parse_vmstat_oom(None) == {}
+    assert metrics.parse_memory_extra("MemFree: x kB\nSwapTotal: 4 kB\n") == {"swap_total_bytes": 4096}
+    # digits `int()` refuses (`²`, other scripts) and numbers no kernel counter has are no reading, never an error
+    huge = "9" * 5000
+    assert metrics.parse_memory_extra(f"MemFree: ²² kB\nSwapTotal: {huge} kB\n") == {}
+    assert metrics.parse_vmstat_oom(f"oom_kill ²\noom_kill {huge}\n") == {}
+    assert metrics.parse_pressure("some avg10=٣ avg60=1 avg300=0 total=1\n") == {}
+    assert metrics.parse_vmstat_oom("oom_kill 3\n") == {"oom_kills": 3}
 
 
 @pytest.mark.parametrize(

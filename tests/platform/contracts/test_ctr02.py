@@ -118,7 +118,10 @@ SPEC_GUEST_NESTED = {
     # The optional CPU health before `cpu_usage_usec`: CPU-HEALTH (contracts/changes/CPU-HEALTH.md).
     ("guest/objects.json", "/$defs/vm_metrics"): "cpu_total_usec cpu_psi_some_avg10 cpu_psi_some_total_usec"
     " cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes disk_total_bytes net_rx_bytes net_tx_bytes"
-    " uptime_seconds load1",
+    " uptime_seconds load1"
+    # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
+    " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
+    " oom_kills",
     # The optional counters after `state` were added by RUN-15 (contracts/changes/RUN-15.md), `sandbox_denials` by
     # KOR-60 (contracts/changes/KOR-60.md).
     ("guest/objects.json", "/$defs/session_metrics"): "session_id cpu_usage_usec mem_current_bytes mem_max_bytes"

@@ -1619,6 +1619,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
+    "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
@@ -1839,6 +1840,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
+    "read.platform.key": {"properties": {}, "required": []},
+    "read.device.platform_key": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
@@ -2271,6 +2274,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["model_access", "model_id", "locale"],
     },
     "support.name": {"properties": {}, "required": []},
+    "platform_key.put": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "wraps": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+        },
+        "required": ["epoch", "wraps"],
+    },
+    "platform_key.wraps": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 1, "maximum": 2000}],
+            "ignored": [{"type": "integer", "minimum": 0, "maximum": 2000}],
+        },
+        "required": ["stored", "ignored"],
+    },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
         "required": ["change"],

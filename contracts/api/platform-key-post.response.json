@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-key-post.response.json",
+  "title": "POST /v1/platform/key response",
+  "description": "How many wraps were stored and how many were present already (03-api.md section 4.16).",
+  "type": "object",
+  "properties": {
+    "stored": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "ignored": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "stored",
+    "ignored"
+  ],
+  "additionalProperties": false
+}

@@ -170,8 +170,11 @@ metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:
 metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid cpu_ratio:number
   mem_used_bytes:number mem_limit_bytes:number disk_used_bytes:number disk_limit_bytes:number net_rx_bytes:number
   net_tx_bytes:number uptime_seconds:number reachable:flag state:code free_vm_slots:number free_mem_bytes:number
-  received_at:time session_id:uuid cpu_busy_ratio:number cpu_job_busy_ratio:number cpu_psi_some_avg10:number
-  cpu_psi_some_total_usec:number load1:number cpu_probe:code
+  received_at:time session_id:uuid cpus:number guest_mem_total_bytes:number guest_mem_available_bytes:number
+  mem_reserve_bytes:number swap_total_bytes:number mem_psi_some_avg10:number mem_psi_some_avg60:number
+  mem_psi_full_avg10:number mem_psi_full_avg60:number oom_kills:number mem_state:code mem_alarms:code
+  cpu_busy_ratio:number cpu_job_busy_ratio:number cpu_psi_some_avg10:number cpu_psi_some_total_usec:number
+  load1:number cpu_probe:code
 job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
   ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code

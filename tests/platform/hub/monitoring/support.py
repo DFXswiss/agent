@@ -73,9 +73,12 @@ def insert_sample(
     *,
     received_at: datetime | None = None,
     session_id: str | None = None,
+    cpus: int | None = None,
+    memory: dict[str, Any] | None = None,
     **overrides: Any,
 ) -> None:
-    """One raw sample (with `received_at` when given, else the column default; `session_id` for a work VM)."""
+    """One raw sample (with `received_at` when given, else the column default; `session_id` for a work VM; `cpus`
+    and the memory inside, columns of `read.MEMORY_COLUMNS`, for a VM or work VM)."""
     row = values(**overrides)
     cpu = [name for name in CPU_COLUMNS if name in row]
     columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS, *cpu]
@@ -86,6 +89,12 @@ def insert_sample(
     if session_id is not None:
         columns.append("session_id")
         params.append(session_id)
+    if cpus is not None:
+        columns.append("cpus")
+        params.append(cpus)
+    for name, value in (memory or {}).items():
+        columns.append(name)
+        params.append(value)
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             f"INSERT INTO hub.metric_sample ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
