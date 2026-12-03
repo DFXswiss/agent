@@ -91,11 +91,12 @@ reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_o
 The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the
 allocated RAM) next to it, the light, pressure, OOM kills and swap; the host value only as an extra.
 
-Storage as series with retention, work VMs included (the client's requirement for the memory inside VMs): the hub keeps `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes` and the four
-memory pressures as gauges and `oom_kills` as a counter in the raw samples (7 h) and in the 5-minute rollups (90 days,
-§4; hub migration `0074_cpu_health`), selectable like every other series in `GET /v1/monitoring/series`, the
-device's `GET /v1/device/workgroups/{wg}/metrics`, the sessions' `get_metrics` and `agent-platform monitoring
---metric`. The reserve, the light and the alarms are judgements of one sample and stay in the raw samples. The chart
+Storage as series with retention, work VMs included (the client's requirement for the memory inside VMs): the hub
+keeps `guest_mem_total_bytes`, `guest_mem_available_bytes`, `swap_total_bytes` and the four memory pressures as gauges
+and `oom_kills` as a counter in the raw samples (7 h) and in the 5-minute rollups (90 days, §4; hub migration
+`0074_cpu_health`), selectable like every other series in `GET /v1/monitoring/series`, the device's
+`GET /v1/device/workgroups/{wg}/metrics`, the sessions' `get_metrics` and `agent-platform monitoring --metric`. The
+reserve, the light and the alarms are judgements of one sample and stay in the raw samples. The chart
 "Memory in the VM" of a VM and a work VM (§6) shows `MemAvailable` against `MemTotal` over the chosen range.
 
 ## 2. Sampling pipeline (runner)
