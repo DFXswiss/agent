@@ -207,7 +207,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
 4. **Pull requests follow their task.** A pull request is the responsibility of the assignee of the task it is linked
    to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`me`, `all`, a user ID, `none`) with the same default (a
    join with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing
-   else. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
+   else. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is
+   unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
@@ -251,8 +252,11 @@ accepted this reading with the addendum; one setting turns it (point 3).
      `facts` is one body that each write replaces and these operations know only part of it, the runner then reads the
      pull request once from GitHub (title, draft, head, head SHA; one read per platform operation, never per listed
      pull request) and always writes the whole body; while that read fails the item stays in the journal and is tried
-     again. `pushed_at` is set by `github.push`, `github.rebase` and a pushed merge commit. `facts_at` and `pushed_at`
-     are the end of the operation as the runner journaled it, never the hub's time of arrival. The runner works
+     again. `pushed_at` is set by `github.push`, `github.rebase` and a pushed merge commit, and by
+     `github.create_pull_request` as well, because the branch is usually pushed before the pull request and its link
+     exist: there it is the end of the newest succeeded push of the task to that head branch in the runner's journal,
+     else the time of the head commit from the GitHub read. `facts_at` and `pushed_at` are the end of the operation as
+     the runner journaled it, never the hub's time of arrival. The runner works
      through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after a restart.
      The hub orders writes by `(facts_at, facts_op_id)` (UUIDv7, so two operations ending in the same millisecond
      still have an order): it stores a write that is newer than the stored one, and answers an older or equal one
@@ -276,9 +280,9 @@ accepted this reading with the addendum; one setting turns it (point 3).
      negatives in `contracts/vectors/context.json`.
    - **Reading.** `GET /v1/orgs/{org}/pr-links` (new, `org:member`) lists the links of every workgroup of the
      organization the caller reads, joined with `hub.task` (`task_id`, number, state, status, `assignee_id`). It takes
-     the filters `assignee` (point 3), `wg`, `state` (`open`: `outcome` null) and `order`
-     (`pushed`, the default: last push first; `created`). Pages hold up to 200 rows. The client opens `sealed` and
-     `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
+     the filters `assignee` (point 3), `wg`, `state` (`open`: `outcome` null) and `order` (`pushed`, the default:
+     last push first, links without `pushed_at` last; `created`). Pages hold up to 200 rows. The client opens `sealed`
+     and `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
      belongs to which person. Only a link a device registered gets an `outcome` (`0058_task_completion`); a link a
      person made with `pr link` has none, so with `state=open` it is answered with `"outcome_known": false` and the
      CLI shows its state as unknown (read with `--status`) instead of open.
