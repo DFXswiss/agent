@@ -330,9 +330,7 @@ def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
     assert git(repo, "checkout", "-q", "-b", "later").returncode == 0
     capsys.readouterr()
     assert SCRIPT.main([], root=repo) == 1
-    assert capsys.readouterr().out == (
-        f"{GONE}\ndevelop {broken[:12]}: {GONE} - {EITHER}\n"
-    )
+    assert capsys.readouterr().out == (f"{GONE}\ndevelop {broken[:12]}: {GONE} - {EITHER}\n")
     assert SCRIPT.main(["--record", "HOT-1", "--summary", "S."], root=repo) == 2
     assert capsys.readouterr().out == f"guest_version: this tree: {GONE}\n"
     assert git(repo, "checkout", "-q", "-b", "repair", broken).returncode == 0
