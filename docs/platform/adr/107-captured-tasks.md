@@ -211,15 +211,19 @@ accepted this reading with the addendum; one setting turns it (point 3).
    `pr list --task`, also of a CLI installed before this change) applies no `assignee` default and answers
    `"assignee": "all"`, so the pull requests of another person's task stay visible on that task; an `assignee` it
    names still filters. The start page reads the links of a workgroup without `task` as the source of its
-   pull-request lines (`ensureLinks`, `web/src/core/pulls/links.ts`); that read sends the `assignee` of the page's
-   person filter (point 8), so a card of the page always shows its pull requests, whatever the stored view is. A
-   lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
+   pull-request lines (`ensureLinks`, `web/src/core/pulls/links.ts`, cached per workgroup); that read sends
+   `assignee=all`, because the cards are already filtered by the attention routes (point 8), so a card always shows
+   its pull requests whatever the page's filter or the stored view is, and the cache stays valid when the filter
+   changes. A lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is
+   unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
    `all`, a user ID, `none`) and always sends `for` (point 1). A process analysis (ADR-097) lists with `all`.
 6. **Clients.** CLI: `task list` and `task overview` (the dashboard, ADR-108) already take `--assignee <id>|me|none`;
-   that option gains `all` and is added to `status --attention`, `status --overview` and `pr list` (no second option).
+   that option gains `all` and is added to `status --attention`, `status --overview`, `pr list` and the twins of the
+   list "By person", `agents people` and `agents list` (`src/agent_platform/mainagents.py`), which also gain `--wg`
+   (no second option).
    Without it the hub's agent default applies (point 3) and the answer names it. `--mine` (owner) stays a filter of
    its own, and so does its web counterpart, the checkbox `tasks.filter.mine` of the task overview. Web: the task
    lists, the overview, the start page and the pull-request list show the person filter with "Everyone", "Me",
@@ -238,14 +242,16 @@ accepted this reading with the addendum; one setting turns it (point 3).
    open", the situation tiles, "Finished today" and the lists "By situation" / "By person") gets two filters,
    workgroup (one or several of the readable workgroups, across organizations) and person (as point 6). They apply to
    everything on the page at once:
-   the headline count, every tile, "Finished today" and both lists come from the same filtered hub queries (`wg` and
-   `assignee` on the counts and the attention routes). For that `wg` becomes repeatable (one or several workgroup IDs
+   the headline count, every tile, "Finished today" and the list "By situation" come from the same filtered hub
+   queries (`wg` and `assignee` on the counts and the attention routes), the list "By person" from the two routes
+   below with the same filters. For that `wg` becomes repeatable (one or several workgroup IDs
    of the organization, an unreadable one is refused like today) on `GET /v1/orgs/{org}/tasks/counts`, which takes
    one today, and is new on `GET /v1/orgs/{org}/attention` and `GET /v1/orgs/{org}/attention/summary`, which take
    none; the web asks each organization of the chosen workgroups. The list "By person" comes from other routes, the
    people with main agents and the main agents of one owner (`GET /v1/orgs/{org}/people/agents`,
    `GET /v1/orgs/{org}/main-agents`, `src/agent_hub/mainagents/routes.py`); both gain the same `wg` (repeatable) and
-   `assignee` (values and browser default as point 3) and apply them to the tasks they list, so a group still shows
+   `assignee` (its values and the defaults of both caller kinds as point 3, the answer names the applied filter) and
+   apply them to the tasks they list, so a group still shows
    the main agents of one owner, but only those whose task lies in the chosen workgroups and has the chosen
    responsible person; a person left without such a task is not listed. In the profile a person sets their view
    once:
@@ -268,20 +274,24 @@ accepted this reading with the addendum; one setting turns it (point 3).
    - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a sealed
      body `{title, draft, head, head_sha}`; merged or closed is the existing `outcome`/`outcome_at`
      (`0058_task_completion`). It also gains, in clear like every time at the hub, `pushed_at` (time of the last push
-     to the head branch), `facts_at` (time of the operation the facts come from), `facts_op_id` (that operation's ID)
-     and `facts_session_id` (the session whose operation wrote them). The runner writes them with the existing
-     `POST /v1/device/pr-links` (`PrLinkRequest`), which gains the optional fields `candidates`, `facts_at`,
-     `facts_op_id` and `pushed_at` (no new route). A request without them behaves exactly as today
-     (`contexts/store.py`: it registers the link and its rules for an existing link of a person or of another task stay
-     as they are). Facts
-     describe the pull request, not the task, so a request with them never touches the link itself: it carries the
-     pull request's tag under every epoch key of the workgroup the device holds, newest first (`candidates`, a list of
-     `{epoch, tag, facts}`, each `facts` sealed under that epoch), and the hub applies the facts of the first
-     candidate whose link exists in the workgroup, whatever task it belongs to and whoever made it (this device,
-     another device or a person with `pr link`); the link's task and origin stay. Only when no candidate exists does
-     the hub register the link under the first candidate for the operation's task, as a request without facts would,
-     and then apply the facts. So neither a key rotation nor another device's link makes a second link of one pull
-     request, and a push by one task to a pull request linked to another still records its facts.
+     to the head branch), `facts_at` (time of the operation the facts come from), `facts_op_id` (that operation's ID),
+     `facts_epoch` (the epoch whose key sealed them) and `facts_session_id` (the session whose operation wrote them).
+     The runner writes them with the existing `POST /v1/device/pr-links` (`PrLinkRequest`), which gains the optional
+     fields `candidates`, `facts_epoch`, `facts_at`, `facts_op_id` and `pushed_at` (no new route). A request without
+     them behaves exactly as today (`contexts/store.py`: it registers the link and its rules for an existing link of a
+     person or of another task stay as they are). Facts describe the pull request, not the task, so a request with
+     them never changes a link itself: it names the pull request by its tag under every epoch key of the workgroup the
+     device holds, newest first (`candidates`, a list of `{epoch, tag, facts}`), each `facts` sealed under the key of
+     the current epoch (`facts_epoch`, never a rotated-away key: an older one is `409 epoch_stale` as for a link) and
+     bound to that candidate. The hub applies the facts of the first candidate whose link exists in the workgroup,
+     whatever task it belongs to and whoever made it (this device, another device or a person with `pr link`); the
+     link's task, origin and epoch stay. Whether the hub may register a link is decided by `sealed`, as today: a
+     request with facts that also carries `sealed` with the top-level `epoch` and `tag` of its first candidate (the
+     runner sends this only after `github.create_pull_request`) registers that link for the operation's task when no
+     candidate exists, and then applies the facts; a request with facts without `sealed` (top-level `epoch` and `tag`
+     again the first candidate) only applies them where a link exists and otherwise changes nothing. So neither a key
+     rotation nor another device's link makes a second link of one pull request, and a push by one task to a pull
+     request linked to another still records its facts.
      `POST /v1/device/pr-outcomes` keeps reporting merged or closed. The runner sends such a request after each
      succeeded operation of the platform that changes them: `github.create_pull_request`,
      `github.update_pull_request`, `github.push`, `github.rebase` and a merge commit pushed to the head branch.
@@ -290,8 +300,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
      listed pull request) and always writes the whole body; while that read fails the item stays in the journal and
      is tried again. The pull requests of a push, a rebase or a merge commit are found by their branch: the runner
      reads the open pull requests of the repository whose head is that branch and sends the facts of each with its
-     candidates as above; the hub applies them only where a link exists (for these operations it registers none), and
-     a branch without an open pull request writes nothing.
+     candidates and without `sealed`, so the hub applies them only where a link exists, and a branch without an open
+     pull request writes nothing.
      `pushed_at` is set by `github.push`, `github.rebase` and a pushed merge commit, and by
      `github.create_pull_request` as well, because the branch is usually pushed before the pull request and its link
      exist: there it is the end of the newest succeeded push of the task to that head branch in the runner's journal,
@@ -304,19 +314,21 @@ accepted this reading with the addendum; one setting turns it (point 3).
      `200` with `"replayed": true` without changing anything, so the runner takes it as done and a replay of the
      journal never overwrites newer facts (`pushed_at` only moves forward).
    - **How `facts` is sealed (new 04-crypto.md section 4.11b, written by the implementing pull request).** Key
-     `k_body` of the link's epoch as in section 4.11a, with its own label so that a facts body can never stand for the
-     link body or the other way round: plaintext = body JSON (section 1: UTF-8, sorted keys, non-ASCII allowed) of
+     `k_body` (section 4.11a) of `facts_epoch`, the current epoch of the workgroup when the runner writes, with its
+     own label so that a facts body can never stand for the link body or the other way round: plaintext = body JSON
+     (section 1: UTF-8, sorted keys, non-ASCII allowed) of
      `{"draft":b,"head":"<branch>"|null,"head_sha":"<40 hex>","title":"<title>"}`, padded with zero bytes to 1024
      bytes so that the lengths of title and branch do not show. The body must fit: a branch name longer than 255 UTF-8
      bytes is recorded as `null`, and the runner shortens the title at a character boundary until the encoded body
      fits in 1024 bytes (with a branch of at most 255 bytes a title of several hundred bytes still fits).
      `facts = b64u(nonce12‖AES-256-GCM(k_body, padded, AAD))` with
-     `AAD = P‖"pr-link-facts\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖origin‖"\0"‖facts_at‖"\0"‖facts_op_id`
-     (`origin` = `device:<facts_session_id>`, `facts_at` and `facts_op_id` as stored; no `task_id`, because the facts
-     belong to the pull request the tag names, whichever task the link has). A reader refuses another length, a body
-     that does not open, padding that is not zero bytes or a plaintext that is not exactly that body JSON with these
-     four keys, and shows the fields as unknown; so a hub can neither move facts to another pull request nor present
-     older facts as newer.
+     `AAD = P‖"pr-link-facts\0"‖wg_id‖"\0"‖facts_epoch‖"\0"‖epoch‖"\0"‖tag‖"\0"‖origin‖"\0"‖facts_at‖"\0"‖facts_op_id`
+     (`epoch` and `tag` of the link the facts belong to, `origin` = `device:<facts_session_id>`, all as stored; no
+     `task_id`, because the facts belong to the pull request the tag names, whichever task the link has). A member
+     removed by a rotation therefore cannot read facts written after it, even for a link of an older epoch. A reader
+     refuses another length, a body that does not open, padding that is not zero bytes or a plaintext that is not
+     exactly that body JSON with these four keys, and shows the fields as unknown; so a hub can neither move facts to
+     another pull request nor present older facts as newer.
      Implementations `seal_pr_facts`/`open_pr_facts` in `agent_hub.crypto.context` and its runner copy and
      `sealPrFacts`/`openPrFacts` in `web/src/core/crypto/context.ts`, with vectors `pr_link_facts` and `pr_facts_*`
      negatives in `contracts/vectors/context.json`.
@@ -353,8 +365,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
 - Tasks created without a person before this change become the owner's. A task meant for "anyone" must now be
   created with `assignee_id: null`.
 - The counters of the start page follow the stored view (all by default).
-- The filters use IDs the hub already holds. New in clear at the hub are: `pushed_at`, `facts_at`, `facts_op_id` and
-  `facts_session_id` of a link (times and IDs, like `outcome_at`), the stored view `task_view_assignee` and
-  `task_view_wgs` of a person (a code and workgroup IDs), and `for` on the device's task list (the user ID a session
-  acts for). Title, draft, branch and head SHA stay sealed (`facts`). The implementing pull request adds these rows to
-  the list of what the hub sees in plaintext (04-crypto.md section 7, ADR-046).
+- The filters use IDs the hub already holds. New in clear at the hub are: `pushed_at`, `facts_at`, `facts_op_id`,
+  `facts_epoch` and `facts_session_id` of a link (times, IDs and an epoch, like `outcome_at`), the stored view
+  `task_view_assignee` and `task_view_wgs` of a person (a code and workgroup IDs), and `for` on the device's task list
+  (the user ID a session acts for). Title, draft, branch and head SHA stay sealed (`facts`). The implementing pull
+  request adds these rows to the list of what the hub sees in plaintext (04-crypto.md section 7, ADR-046).
