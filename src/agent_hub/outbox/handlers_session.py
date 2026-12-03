@@ -36,6 +36,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         model_id=body.model_id,
         wait=(None if body.wait_until is None else moment(body.wait_until), bool(body.dfx_choice)),
         resync=bool(body.resync),
+        restored_object=body.restored_object,
     )
     if body.vm_id is not None:
         item.connection.execute(

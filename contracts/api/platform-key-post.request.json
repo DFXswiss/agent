@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-key-post.request.json",
+  "title": "POST /v1/platform/key request",
+  "description": "A new epoch of the platform key (its root-signed certificate, or null) and root-signed wraps of a stored epoch for platform devices (03-api.md section 4.16, ADR-470).",
+  "type": "object",
+  "properties": {
+    "certificate": {
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/platform_key_certificate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "wraps": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "objects.json#/$defs/platform_key_wrap_in"
+      }
+    }
+  },
+  "additionalProperties": false
+}

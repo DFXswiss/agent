@@ -102,6 +102,12 @@
       ],
       "description": "content-free notice (05-runner.md section 9)"
     },
+    "psi_percent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "memory pressure of /proc/pressure/memory (PSI): percent of wall time in which some (or all) tasks waited for memory, averaged over 10 or 60 s; absent on a kernel without PSI (optional, 08-monitoring.md section 1.1)"
+    },
     "vm_metrics": {
       "type": "object",
       "description": "VM-wide counters (cgroup root, /proc)",
@@ -133,6 +139,30 @@
         "load1": {
           "type": "number",
           "minimum": 0
+        },
+        "mem_free_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "MemFree of /proc/meminfo (optional, 08-monitoring.md section 1.1)"
+        },
+        "swap_total_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "SwapTotal of /proc/meminfo: 0 when no swap is set up (optional)"
+        },
+        "mem_psi_some_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_some_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "oom_kills": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "oom_kill of /proc/vmstat: processes ended for lack of memory since boot (optional)"
         }
       },
       "required": [

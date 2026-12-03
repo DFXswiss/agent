@@ -38,6 +38,7 @@ RULE_UIDS = (
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
+    "agent-runner-vm-memory",
     "agent-runner-workvm-boundary",
     "agent-runner-guest-memory-high",
     "agent-runner-guest-memory-growing",

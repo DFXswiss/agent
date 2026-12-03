@@ -1,0 +1,23 @@
+{
+  "state.ok": "Enough reserve",
+  "state.tight": "Memory tight",
+  "state.full": "Memory at the limit",
+  "available": "Available in the VM",
+  "available.value": "{available} of {total} ({percent})",
+  "reserve": "Reserve",
+  "reserve.value": "{reserve} always stay free",
+  "pressure": "Memory pressure (60 s)",
+  "pressure.value": "some {some} · full {full}",
+  "pressure.none": "not measured",
+  "oom": "Processes ended for lack of memory",
+  "oom.none": "not measured",
+  "swap": "Swap",
+  "swap.none": "none set up",
+  "swap.unknown": "unknown",
+  "host": "Host (VM process)",
+  "unmeasured": "Memory in the VM not measured",
+  "alarm.reserve": "below the reserve",
+  "alarm.pressure": "memory pressure",
+  "alarm.oom": "process ended for lack of memory",
+  "warning": "{count} VM(s) need attention: below the reserve, under memory pressure or a process was ended for lack of memory."
+}

@@ -6,12 +6,14 @@
 import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { contextShare, costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';
+import { vmMemory } from '../../../core/monitoring/memory';
 import { share } from '../../../core/monitoring/units';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
+import { MemoryBadge, MemoryInside } from './memory';
 import { Age, Metric, orNone, Toggle } from './parts';
 import {
   chartsKey,
@@ -36,11 +38,13 @@ export const TreeContext = createContext<TreeActions | null>(null);
 
 const useTree = (): TreeActions => useContext(TreeContext)!;
 
-/** CPU, memory, disk and network of a sample (the shared part of every level). */
+/** CPU, memory, disk and network of a sample (the shared part of every level). A VM whose memory inside was measured
+ * labels its memory as the host value, an extra next to the memory inside (08-monitoring.md section 1.1). */
 function Resources(props: { readonly item: Sampled; readonly prefix: string; readonly diskKey?: string }) {
   const { t } = useI18n();
   const units = useUnits();
   const latest = props.item.latest;
+  const memoryKey = vmMemory(latest) === null ? 'monitoring.memory' : 'vm-memory.host';
   const rates = netRates(props.item);
   const pair = (used: number | null, limit: number | null) => {
     const part = share(used, limit);
@@ -52,7 +56,7 @@ function Resources(props: { readonly item: Sampled; readonly prefix: string; rea
       <Metric label={t('monitoring.cpu')} testId={`${props.prefix}.cpu`}>
         {orNone(latest?.cpu_ratio ?? null, units.cores)}
       </Metric>
-      <Metric label={t('monitoring.memory')} testId={`${props.prefix}.memory`}>
+      <Metric label={t(memoryKey)} testId={`${props.prefix}.memory`}>
         {pair(latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null)}
       </Metric>
       <Metric label={t(props.diskKey ?? 'monitoring.disk')} testId={`${props.prefix}.disk`}>
@@ -187,12 +191,14 @@ function WorkvmView({ row }: { readonly row: WorkvmRow }) {
         >
           {item.state}
         </span>
+        <MemoryBadge sample={item.latest} prefix="monitoring.workvm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={item} prefix="monitoring.workvm" />
         <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
           {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
+        <MemoryInside sample={item.latest} prefix="monitoring.workvm.memory" />
       </dl>
       <div className="flex flex-wrap gap-2">
         <Charts kind="workvm" id={item.workvm_id} open={row.charts} />
@@ -221,12 +227,14 @@ function VmView({ row }: { readonly row: VmRow }) {
           {t(`monitoring.vm-state.${vm.state}`)}
         </span>
         <Reachable sample={vm} prefix="monitoring.vm" />
+        <MemoryBadge sample={vm.latest} prefix="monitoring.vm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={vm} prefix="monitoring.vm" />
         <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
           {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
+        <MemoryInside sample={vm.latest} prefix="monitoring.vm.memory" />
       </dl>
       <div className="flex flex-wrap gap-2">
         <Toggle open={row.open} onToggle={() => flip(sessionsKey(vm.vm_id))} testId="monitoring.vm.sessions-toggle">

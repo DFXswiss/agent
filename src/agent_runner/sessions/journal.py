@@ -55,7 +55,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
 from agent_runner.sessions import records
 from agent_runner.sessions.clip import cap, clip
-from agent_runner.sessions.events import fail, session_event
+from agent_runner.sessions.events import fail, reports_restore, session_event
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import outbox as deferred
 
@@ -230,7 +230,8 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None
-            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields)
+            report = reports_restore(journal.env)
+            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
         else:
             moved = await records.advance(conn, outbox, session.id, target, at=at, reason=reason, fields=fields)
         if moved is not None:

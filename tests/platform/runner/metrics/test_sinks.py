@@ -20,10 +20,11 @@ from agent_guest.schema import SchemaSet
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import counters, outbox, textfile
+from agent_runner.metrics import counters, memory, outbox, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.sessions import readwatch
@@ -299,7 +300,88 @@ def test_samples_match_the_outbox_contract() -> None:
     assert outbox.samples_of(fatal, DEVICE_ID, [])[0]["state"] == "sync_fatal"
     unknown = SessionEntry(S1, "vm-0a1b2c3d", "requested", 0, None, None, False, False)
     assert outbox.samples_of(snap, DEVICE_ID, [unknown])[-1]["mem_used_bytes"] is None
+    assert "cpus" not in running  # a VM entry without its vCPUs (an older snapshot) leaves the field out
     assert "vm_queue" not in device  # no admission read: no queue reported
+
+
+def test_the_memory_inside_vms_reaches_the_hub_and_the_textfile() -> None:
+    """08-monitoring.md section 1.1: the memory inside a workgroup VM and a work VM with its light and alarms, in the
+    samples (against the contract) and as the gauges the alert rule watches; a VM without it has neither."""
+    snap = snapshot()
+    running, pool, stopped = snap.vms
+    tight = memory.judge(
+        memory.VmMemory(8 * 1024**3, 512 * 1024**2, psi_some_avg60=0.13, psi_full_avg60=0.05, oom_kills=0), False
+    )
+    calm = memory.judge(memory.VmMemory(8 * 1024**3, 5 * 1024**3, swap_total_bytes=0), False)
+    work = WorkvmEntry("wvm-0a1b2c3d", S1, "running", 0.5, None, 8 * 1024**3, None, 50 * 1024**3, 60, None, None, 4)
+    found = replace(snap, vms=(replace(running, memory=tight), pool, stopped), workvms=(replace(work, memory=calm),))
+    samples = outbox.samples_of(found, DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    by_id = {sample["entity_id"]: sample for sample in samples}
+    expected: dict[str, Any] = {
+        "guest_mem_total_bytes": 8 * 1024**3,
+        "guest_mem_available_bytes": 512 * 1024**2,
+        "mem_reserve_bytes": 820 * 1024**2,
+        "swap_total_bytes": None,
+        "mem_psi_some_avg10": None,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": None,
+        "mem_psi_full_avg60": 0.05,
+        "oom_kills": 0,
+        "mem_state": "full",
+        "mem_alarms": ["reserve", "pressure"],
+    }
+    assert {key: by_id["vm-0a1b2c3d"][key] for key in expected} == expected
+    assert (by_id["wvm-0a1b2c3d"]["mem_state"], by_id["wvm-0a1b2c3d"]["mem_alarms"]) == ("ok", [])
+    assert "mem_state" not in by_id["vm-0000beef"]
+    text = textfile.render(textfile.metrics_of(found))
+    assert 'agent_runner_vm_guest_memory_available_bytes{vm="vm-0a1b2c3d",kind="agent"} 536870912' in text
+    assert 'agent_runner_vm_guest_memory_reserve_bytes{vm="wvm-0a1b2c3d",kind="work"} 859832320' in text
+    pressure = 'agent_runner_vm_memory_pressure_percent{vm="vm-0a1b2c3d",kind="agent",level="some",window="60s"}'
+    assert f"{pressure} 0.13" in text
+    assert f"{pressure.replace('some', 'full')} 0.05" in text
+    assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="full"} 1' in text
+    assert 'agent_runner_vm_memory_alarm{vm="vm-0a1b2c3d",kind="agent"} 1' in text
+    assert 'agent_runner_vm_memory_alarm{vm="wvm-0a1b2c3d",kind="work"} 0' in text
+    assert 'agent_runner_vm_guest_swap_total_bytes{vm="wvm-0a1b2c3d",kind="work"} 0' in text
+    assert 'agent_runner_vm_oom_kills_total{vm="vm-0a1b2c3d",kind="agent"} 0' in text
+    assert "vm-0000beef" not in text.split("agent_runner_vm_guest_memory_available_bytes")[1].split("# HELP")[0]
+
+
+def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
+    """The platform overview shows the vCPUs of every VM and work VM and the VMs set aside after a failed restart
+    (`runner.vm_broken`, HOT-34): their samples carry the state `broken`, the textfile keeps the VM state."""
+    snap = snapshot()
+    running, pool, stopped = snap.vms
+    broken = replace(stopped, cpus=2, broken=True)
+    work = WorkvmEntry("wvm-0a1b2c3d", S1, "stopped", None, None, 8 * 1024**3, None, 50 * 1024**3, None, None, None, 4)
+    found = replace(snap, vms=(replace(running, cpus=4), pool, broken), workvms=(work,))
+    samples = outbox.samples_of(found, DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    by_id = {sample["entity_id"]: sample for sample in samples}
+    assert (by_id["vm-0a1b2c3d"]["cpus"], by_id["vm-0a1b2c3d"]["state"]) == (4, "running")
+    assert (by_id["vm-0000dead"]["cpus"], by_id["vm-0000dead"]["state"]) == (2, "broken")
+    assert "cpus" not in by_id["vm-0000beef"]
+    assert by_id["wvm-0a1b2c3d"] | {"ts": None} == {
+        "entity_kind": "workvm",
+        "entity_id": "wvm-0a1b2c3d",
+        "ts": None,
+        "session_id": S1,
+        "cpu_ratio": None,
+        "mem_used_bytes": None,
+        "mem_limit_bytes": 8 * 1024**3,
+        "disk_used_bytes": None,
+        "disk_limit_bytes": 50 * 1024**3,
+        "net_rx_bytes": None,
+        "net_tx_bytes": None,
+        "uptime_seconds": None,
+        "reachable": True,
+        "state": "stopped",
+        "free_vm_slots": None,
+        "free_mem_bytes": None,
+        "cpus": 4,
+    }
+    assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
 
 
 def test_the_device_sample_carries_the_vm_start_queue() -> None:

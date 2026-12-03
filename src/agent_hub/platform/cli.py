@@ -21,7 +21,12 @@ Commands (entries they append):
 - `invite-user [--expires-hours H]`: `user_invite` with `pk_inv` (ADR-043); prints the code (the hub sees only
   `invite_id` and `pk_inv`);
 - `invite-device [--expires-hours H]`: `device_invite` with `pk_inv`; prints the code;
-- `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices);
+- `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices),
+  then `key`;
+- `key` (ADR-470): appends nothing to the log; creates the first epoch of the platform key, or the next one when a
+  `device_decertify` follows the newest certificate, and wraps the newest epoch for every certified platform device
+  without a wrap (`GET`/`POST /v1/platform/key`; the device keys from the log verified here, every epoch derived from
+  the root seed, so the operator keeps nothing else);
 - `grant-org-access --org ID [--revoke]`: `org_platform_access` (ADR-026);
 - `grant-role inviter|operator|support --user ID [--name NAME]`, `revoke-role inviter|operator|support --user ID`:
   `role_grant`, `role_revoke` (`operator`: receives the requests of ADR-079 §4; `support`: reads and writes the
@@ -34,7 +39,7 @@ Commands (entries they append):
   members use the operator's subscriptions; the runner reads it from the verified log, no restart);
 - `settings`: appends nothing; prints the switches, the organizations with an explicit platform access and the
   organizations granted the operator's subscriptions, from the log verified here;
-- `decertify --device ID`: `device_decertify`;
+- `decertify --device ID`: `device_decertify`, then `key` (the next epoch, without the decertified device);
 - `certify-user --user ID [--code XXXX-XXXX-XXXX] …` (ADR-060): one `user_certify` per named user with the identity
   keys the hub registered for it (`GET /v1/platform/users/{user}`). The command prints each user's account code and
   the platform invitation it registered through; with `--code` (the code the person reads from its own settings, which
@@ -80,6 +85,7 @@ from agent_hub.clock import Clock, epoch_seconds, system_clock
 from agent_hub.config import LIMITS
 from agent_hub.crypto import identity as identity_codes
 from agent_hub.crypto import invite as invite_codes
+from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.encoding import format_time as entry_time
 from agent_hub.crypto.errors import CryptoError
@@ -95,7 +101,7 @@ from agent_hub.log.entries import (
     entry_hash,
     sign_platform_entry,
 )
-from agent_hub.log.platform import VerifiedPlatformLog, append_platform, verify_platform_log
+from agent_hub.log.platform import CERTIFIED, VerifiedPlatformLog, append_platform, verify_platform_log
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -468,6 +474,62 @@ def certify_users(operator: Operator, users: Sequence[str], codes: Sequence[str]
         print(f"certified user {body['user']} (seq {seq})", file=out)
 
 
+def key_bodies(
+    log: VerifiedPlatformLog, current: dict[str, Any], root_seed: bytes, key: Ed25519PrivateKey
+) -> tuple[dict[str, object] | None, int, list[dict[str, object]]]:
+    """The certificate to add (None while the newest epoch is still usable), the epoch to wrap and the root-signed wraps
+    of it for every device the verified log certifies now that has none (ADR-470). The keys come from the verified log,
+    never from the hub; every epoch is derived from the root seed, so nothing else is kept."""
+    state = log.state
+    certified = sorted(device for device in state.devices if state.status(device) == CERTIFIED)
+    certs = [platformkey.verify_certificate(ed25519_public_raw(key), item) for item in current["keys"]]
+    newest = max(certs, key=lambda body: cast(int, body["epoch"]), default=None)
+    ended = newest is not None and any(
+        c.decertified_seq is not None and c.decertified_seq > cast(int, newest["seq"])
+        for c in state.certifications.values()
+    )
+    certificate: dict[str, object] | None = None
+    epoch = 0 if newest is None else cast(int, newest["epoch"])
+    if newest is None or ended:
+        epoch += 1
+        certificate = platformkey.make_certificate(
+            key, platformkey.derive_platform_key(root_seed, epoch), epoch=epoch, seq=state.seq
+        )
+    secret = platformkey.derive_platform_key(root_seed, epoch)
+    have = {item["device_id"] for item in current["wraps"] if item["epoch"] == epoch}
+    wraps: list[dict[str, object]] = []
+    for device in certified:
+        if device in have:
+            continue
+        found = state.certifications[state.devices[device]]
+        wrap = platformkey.wrap_platform_key(
+            b64u_decode(found.kem, 32), epoch=epoch, recipient=device, platform_key=secret
+        )
+        sig = platformkey.sign_platform_wrap(key, epoch=epoch, recipient=device, wrap=wrap)
+        wraps.append({"epoch": epoch, "device_id": device, "wrap": wrap, "sig": sig})
+    return certificate, epoch, wraps
+
+
+def sync_key(operator: Operator, out: TextIO) -> None:
+    """`key`: create the first or, after a decertification, the next epoch of the platform key and wrap the newest
+    epoch for every certified platform device that has no wrap of it (ADR-470). Run by itself after `certify-pending`
+    and `decertify`; repeating it changes nothing."""
+    log, _pending = operator.snapshot()
+    if log is None:
+        raise Refused("log_empty")
+    current = operator.request("GET", "/v1/platform/key")
+    try:
+        certificate, epoch, wraps = key_bodies(log, current, ed25519_seed(operator.key), operator.key)
+    except CryptoError as error:
+        raise Refused(error.code) from error
+    if certificate is None and not wraps:
+        print(f"platform key epoch {epoch}: every certified device holds it", file=out)
+        return
+    answer = operator.request("POST", "/v1/platform/key", {"certificate": certificate, "wraps": wraps})
+    made = "created" if certificate is not None else "kept"
+    print(f"platform key epoch {epoch} {made}; wraps stored {answer['stored']} ignored {answer['ignored']}", file=out)
+
+
 def show_waiting(operator: Operator, out: TextIO) -> None:
     """Print the workgroups whose tasks wait for the operator (one line each)."""
     data = operator.request("GET", "/v1/platform/waiting")
@@ -559,8 +621,8 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
     command = args.platform_command
     if command in ("invite-user", "invite-device"):
         invite(operator, command.removeprefix("invite-"), args.expires_hours, out)
-    elif command == "certify-pending":
-        certify_pending(operator, args.device or [], out)
+    elif command in ("certify-pending", "key", "decertify"):
+        devices(operator, args, out)
     elif command == "grant-org-access":
         simple(operator, {"type": "org_platform_access", "org": args.org, "granted": not args.revoke}, out)
     elif command == "certify-user":
@@ -575,11 +637,18 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command in ("grant-role", "revoke-role", "support-name"):
-        roles(operator, args, out)
     else:
-        simple(operator, {"type": "device_decertify", "device": args.device}, out)
+        roles(operator, args, out)
     return EXIT_OK
+
+
+def devices(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
+    """`certify-pending`, `decertify` and `key`: every change of the certified devices ends with `key` (ADR-470)."""
+    if args.platform_command == "certify-pending":
+        certify_pending(operator, args.device or [], out)
+    elif args.platform_command == "decertify":
+        simple(operator, {"type": "device_decertify", "device": args.device}, out)
+    sync_key(operator, out)
 
 
 def run(
@@ -648,6 +717,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     )
     subscriptions.add_argument("--org", type=uuid_text, required=True)
     subscriptions.add_argument("--revoke", action="store_true")
+    command("key", "create or renew the platform key and wrap it for every certified platform device (ADR-470)")
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)
     users = command("certify-user", "certify the identity keys of existing accounts (direct admission, ADR-060)")

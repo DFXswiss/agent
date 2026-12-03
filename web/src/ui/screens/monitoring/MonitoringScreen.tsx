@@ -9,15 +9,21 @@
 // their subpage (`UnassignedScreen`), and it is absent while there are none. Live values, reads and the windowed
 // list: `view.tsx`.
 import { Link } from 'react-router-dom';
+import { alarmed } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';
 import { unassignedCount } from './tree';
+import { useUnits } from './units';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
 
 export function MonitoringScreen() {
   const { t } = useI18n();
+  const units = useUnits();
   const view = useMonitoringView('assigned');
   const { org, overview, tree } = view;
   const low = overview?.devices.filter((item) => item.capacity_low).length ?? 0;
+  // the VMs and work VMs whose memory inside raised an alarm, also while their device is closed (08-monitoring.md
+  // section 1.1)
+  const pressed = overview === null ? 0 : alarmed([...overview.vms, ...overview.workvms]).length;
   const unassigned = tree === null ? 0 : unassignedCount(tree);
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="monitoring.screen">
@@ -39,6 +45,11 @@ export function MonitoringScreen() {
       {low > 0 && (
         <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.capacity-warning">
           {t('monitoring.capacity-warning', { count: low })}
+        </p>
+      )}
+      {pressed > 0 && (
+        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.memory-warning">
+          {t('vm-memory.warning', { count: units.number(pressed) })}
         </p>
       )}
       <OverviewNotes view={view} />
