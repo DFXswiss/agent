@@ -1,16 +1,20 @@
-"""Install profiles of the runner service and the `LOGIN_AUTOMATION` default (05-runner.md sections 1.3 and 11.3).
+"""Install profiles of the runner service and the `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (05-runner.md
+sections 1.3, 3.1 and 11.3).
 
 `agent-runner service install --profile platform|org`:
 
 - `platform` (DFX platform devices): installs the `login` extra when it is missing (`pip install playwright>=1.65`
   with this installation's interpreter) and Chromium into `<runner home>/ms-playwright` (`playwright install
-  chromium`, idempotent), both as the runner account when the caller is root, and writes `LOGIN_AUTOMATION=on` into
-  the LaunchDaemon environment (the daemon finds that Chromium through `sandbox.use_browsers`); as root it also
-  installs the pinned py-spy for the operator's profiles (`profiling.install.ensure`, 05-runner.md section 5.6);
-- `org` (devices of an organisation): writes `LOGIN_AUTOMATION=off`;
-- no profile: the default follows the device kind recorded at enrollment (`config.load_config`).
+  chromium`, idempotent), both as the runner account when the caller is root, and writes `LOGIN_AUTOMATION=on` and
+  `GUEST_OPERATOR_ROOT=on` (the operator's root in every guest VM, ADR-465 addendum) into the LaunchDaemon
+  environment (the daemon finds that Chromium through `sandbox.use_browsers`); as root it also installs the pinned
+  py-spy for the operator's profiles (`profiling.install.ensure`, 05-runner.md section 5.6);
+- `org` (devices of an organisation): writes `LOGIN_AUTOMATION=off` and `GUEST_OPERATOR_ROOT=off`;
+- no profile: both defaults follow the device kind recorded at enrollment (`config.load_config`).
 
-An explicit `AGENT_RUNNER_LOGIN_AUTOMATION` always wins over the profile. Under pytest no installer command runs (the
+An explicit `AGENT_RUNNER_LOGIN_AUTOMATION` or `AGENT_RUNNER_GUEST_OPERATOR_ROOT` always wins over the profile: that
+is how an organisation's device admin switches the operator's root on for their own device
+(`runner-installation.md`). Under pytest no installer command runs (the
 plist goes into the test home, pattern of `service.install`). A device that has the setting on but lacks the extra
 falls back to the relay at run time (`login_automation_failed`).
 """
@@ -80,7 +84,8 @@ def apply(
     find_spec: Callable[[str], Any] = importlib.util.find_spec,
     profiler: Callable[[str], object] = profiling_install.ensure,
 ) -> Config:
-    """`config` with the profile's `LOGIN_AUTOMATION` (unless set explicitly); `platform` installs the extra and its
+    """`config` with the profile's `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` (each unless set explicitly);
+    `platform` installs the extra and its
     Chromium for the runner account `user` (resolved like `service install --user`) and, as root, the pinned py-spy
     with its wrapper and sudoers rule (`profiler`, `profiling.install.ensure`)."""
     if profile is None:
@@ -95,6 +100,8 @@ def apply(
         install_extra(steps, run)
         if root:
             profiler(name)
-    if config.login_automation_set:
-        return config
-    return dataclasses.replace(config, login_automation=automation, login_automation_set=True)
+    if not config.login_automation_set:
+        config = dataclasses.replace(config, login_automation=automation, login_automation_set=True)
+    if not config.guest_operator_root_set:
+        config = dataclasses.replace(config, guest_operator_root=automation, guest_operator_root_set=True)
+    return config

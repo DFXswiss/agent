@@ -206,6 +206,12 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/platformkey.py",
+      "sha256": "13171ccaeb8b52225a6537e1ea87ced5e4a110541e38496a205aa3df7e2666e2",
+      "source": "src/agent_hub/crypto/platformkey.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/recovery.py",
       "sha256": "0185e8f38767a7566470c1f1df70f73bf02930be2eba93f0d6e12abbc0c35696",
       "source": "src/agent_hub/crypto/recovery.py"
@@ -358,6 +364,12 @@
       "copy_sha256": "73d5ed387c8ca374c973b3d628e98c564d7d1b7c120b47d9b1fcea0919477e1a",
       "sha256": "984c9df8e69c672b127950d691e5c0891dd3f7c8c1a424581fae946f2bc5887b",
       "source": "tests/platform/hub/crypto/test_identity.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/test_platformkey.py",
+      "copy_sha256": "e5a4b48593cf45a42e22d2abea34cd8a6544f952e2bbe08ec8b41fdef65ab186",
+      "sha256": "12a9c780b8bad265b0ead9eb7dfa14e02da2a8ca3a4024ac0bbc8d54bcfa61e7",
+      "source": "tests/platform/hub/crypto/test_platformkey.py"
     },
     {
       "copy": "tests/platform/runner/crypto/test_primitives.py",

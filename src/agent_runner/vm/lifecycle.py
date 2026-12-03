@@ -936,7 +936,8 @@ class VmManager:
             try:
                 await self._start_assigned(row)
             except (RunnerError, GuestError) as exc:
-                # `limactl start` failed twice or the guest never became healthy: the VM is set aside (HOT-34)
+                # `limactl start` (or the lookup of its parameters) failed twice, its `lima.yaml` cannot be read
+                # (ADR-465 addendum) or the guest never became healthy: the VM is set aside (HOT-34)
                 await self._restart_failed(row, exc, set_aside=True)
             try:
                 running = await env.set_state(row, "running", expect=("stopped", "stopping"), last_session_at=env.now())
@@ -986,16 +987,19 @@ class VmManager:
         return await records.broken(self.env.db)
 
     async def _start_assigned(self, row: VmRow) -> None:
-        """`limactl start` (one retry), then health: assigned to the row's workgroup (assigned again if needed)."""
+        """`limactl start` (one retry) with the device's guest parameters (`VmEnv.guest_params`: the operator's root of
+        a golden that knows it, ADR-465 addendum), then health: assigned to the row's workgroup (assigned again if
+        needed). The parameters are resolved for each attempt: a failed instance lookup (`LimaError`) counts as a
+        failed attempt like a failed start, a `lima.yaml` that cannot be read fails at once."""
         env = self.env
         try:
-            await env.blocking(env.lima.start, row.lima_name)
+            await env.blocking(env.lima.start, row.lima_name, params=await env.guest_params(row.lima_name))
         except LimaError as first:
             self._start_failed(row, 1, first)
             with contextlib.suppress(LimaError):
                 await env.blocking(env.lima.stop, row.lima_name)
             try:
-                await env.blocking(env.lima.start, row.lima_name)
+                await env.blocking(env.lima.start, row.lima_name, params=await env.guest_params(row.lima_name))
             except LimaError as second:
                 self._start_failed(row, 2, second)
                 raise

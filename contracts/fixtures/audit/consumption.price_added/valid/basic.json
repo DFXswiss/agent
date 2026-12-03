@@ -1,0 +1,8 @@
+{
+  "price_id": 3,
+  "resource": "disk",
+  "unit": "gib_month",
+  "price_usd": "0.1",
+  "read_on": "2026-12-02",
+  "valid_from": "2026-12-03T00:00:00.000Z"
+}

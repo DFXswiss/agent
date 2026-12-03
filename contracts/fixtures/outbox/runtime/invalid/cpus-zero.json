@@ -1,0 +1,11 @@
+{
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "vm_id": "vm-0123abcd",
+  "vm_kind": "session",
+  "size": "session",
+  "from": "2026-12-02T10:00:00.000Z",
+  "to": "2026-12-02T10:00:05.000Z",
+  "runtime_ms": 2500,
+  "cpus": 0,
+  "memory_mib": 16384
+}

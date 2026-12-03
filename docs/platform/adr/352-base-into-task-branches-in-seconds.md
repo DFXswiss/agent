@@ -173,8 +173,9 @@ minutes sessions merged, waited and started over without end. Changed against th
   and "Clean, but the workspace holds work ...", Consequences "An idle task's branch follows its base by itself" are
   withdrawn): a clean base without a finding of the branch's migration numbers gives no merge, no row and no notice,
   and the workspace is not exported for it. The keeper merges a clean base only when it took migration numbers of the
-  branch (ADR-386 section 3), and tells a conflict at once - also one of the branch's own later commits with a base tip
-  it left alone.
+  branch that the keeper renumbers (ADR-386 section 3); other findings of the branch's migrations get the notice
+  `findings` without a merge (ADR-497 step 4b). It tells a conflict at once - also one of the branch's own later
+  commits with a base tip it left alone.
 - **Every notice says exactly what to do** and what the new head needs, and that the session never waits for the
   base to stop moving; the sender line names a conflict or a renumbering, not a movement.
 - **§5**: the tests a new head needs run at once; the full suite runs on the finished change.

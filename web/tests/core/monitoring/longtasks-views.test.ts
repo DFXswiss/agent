@@ -67,6 +67,7 @@ describe('viewOf', () => {
     ['/o/org-1/t/task-1', '?tab=sessions', 'task.sessions'],
     ['/o/org-1/t/task-1', '?tab=pulls', 'task.pulls'],
     ['/o/org-1/t/task-1', '?tab=operations', 'task.operations'],
+    ['/o/org-1/t/task-1', '?tab=consumption', 'task.consumption'],
     ['/o/org-1/t/task-1', '?tab=charges', 'task.charges'],
     ['/o/org-1/t/task-1', '?tab=whiteboard', 'task.whiteboard'],
     ['/o/org-1/t/task-1', '?tab=audit', 'task.audit'],

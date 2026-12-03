@@ -118,7 +118,7 @@ def test_own_account_with_two_co_authors(store_dsn: str, start_github: Any, tmp_
             "Co-authored-by: other-user <102+other-user@users.noreply.github.com>\n"
             "Co-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n"
         )
-        assert made.signature is None  # the acting identity holds no signing key
+        assert made.signature is not None  # FIX-03: signed with the acting identity's key
         registration = r.ok.hub.requests[-1]
         assert registration["triggered_by"] == ALICE
         assert registration["github_identity"] == op.checked["data"]["github_identity"]  # type: ignore[index]
@@ -221,10 +221,11 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """ADR-113 section 2: a person without an own account acts through the operator's account (E-06; here the operator's
-    organization is the task's and the record is not enabled for the workgroup); its commit needs no co-author and no
-    key. Another record of that organization without the operator's token cannot act while it is not enabled; enabled
-    and named for the commit, it is a company account: signed, and without a co-author line, since the person has no
-    own account to name - the commit is never refused for that."""
+    organization is the task's and the record is not enabled for the workgroup); its commit needs no co-author. Without
+    a key it is refused (FIX-03), and unsigned only where the workgroup allows it on request. Another record of that
+    organization without the operator's token cannot act while it is not enabled; enabled and named for the commit, it
+    is a company account: signed, and without a co-author line, since the person has no own account to name - the
+    commit is never refused for that."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -245,6 +246,9 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
         assert refused(hidden) == "identity_forbidden"
         await choose(kit.env.pool, enabled=[(other, WG)], session_id=sid, task_id=TASK)
         op = await r.run(sid, "github.commit", COMMIT)
+        assert refused(op) == "identity_unavailable"  # FIX-03: no key of the account, never silently unsigned
+        await r.ok.settings([REPO], unsigned_commits=True)
+        op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         assert op.checked is not None
@@ -319,8 +323,12 @@ def test_a_signing_key_signs_exactly_the_commit_github_stores(
         assert signing.signed_commit_id(text, made.signature) == sha  # GitHub's ID is the git object ID
         verification = github.double.world.repo("octo-org", "hello").verification(sha)
         assert (verification.verified, verification.reason) == (True, "valid")
-        # `none` leaves the commit unsigned although the identity has a key
+        # `none` is refused while the workgroup does not allow unsigned commits (FIX-03); allowed, it leaves the
+        # commit unsigned although the identity has a key
         kit.change(sid)
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": keyed, "signing": "none"})
+        assert refused(op) == "identity_forbidden"
+        await r.ok.settings([REPO], unsigned_commits=True)
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": keyed, "signing": "none"})
         assert op.result is not None
         assert double_commit(github, op.result["commit_sha"]).signature is None
@@ -332,8 +340,9 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """FIX-02: the acting identity (the own primary record) holds no key, a company record of the same GitHub account
-    does: the commit is signed with that key and GitHub verifies it. A key of another account is never used, and
-    `signing: none` still turns signing off."""
+    does: the commit is signed with that key and GitHub verifies it. A key of another account is never used - without
+    a key of the account the commit is refused (FIX-03) - and `signing: none` still turns signing off where the
+    workgroup allows it."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -345,12 +354,11 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key())
         kit.hub.add(claimed, owner=ORG_A, kind="org")
         sid = await r.session()
+        await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)  # octo-bot may not act: no preference
         await kit.checkout(sid)
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
-        assert op.state == "succeeded", op.answer
-        assert op.result is not None
-        assert double_commit(github, op.result["commit_sha"]).signature is None  # only another account has a key
+        assert refused(op) == "identity_unavailable"  # only another account has a key: refused, never unsigned
         keyed = kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
@@ -378,11 +386,12 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         assert op.result is not None
         assert double_commit(github, op.result["commit_sha"]).signature is not None
         kit.change(sid)
+        await r.ok.settings([REPO], unsigned_commits=True)
         op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
         assert op.result is not None
         assert double_commit(github, op.result["commit_sha"]).signature is None
 
-    run10(store_dsn, github, tmp_path, body)
+    run10(store_dsn, github, tmp_path, body, keyed=False)
 
 
 def test_the_own_primary_key_signs_for_a_named_record_of_the_same_account(
@@ -443,7 +452,8 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
             ({"committer": no_key}, "identity_unavailable", None),
             ({"co_authors": [pid("zed")]}, "identity_forbidden", None),  # never instructed the task
             ({"co_authors": [BOB]}, "identity_unavailable", commit.NO_COAUTHOR),  # no own primary identity here
-            ({"signing": "key"}, "identity_unavailable", commit.NO_KEY),  # the committer holds no key
+            # FIX-03: unsigned only where the workgroup allows it (the refusal names the identity to use)
+            ({"signing": "none"}, "identity_forbidden", commit.UNSIGNED_POLICY),
             # a company account (ADR-113 section 3): author and committer the same record, always signed
             ({"github_identity": keyed_bot, "author": second}, "identity_forbidden", commit.COMPANY_SAME),
             ({"author": keyed_bot}, "identity_forbidden", commit.COMPANY_SAME),
@@ -457,7 +467,7 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
             assert refused(op) == code, extra
             if message is not None:
                 assert op.answer is not None
-                assert op.answer["error"]["message"] == message, extra
+                assert op.answer["error"]["message"].startswith(message), extra
         # the person who gave the instruction has no own GitHub account: the company commit goes on without naming
         # that person (never a refusal for it); a co-author the session names explicitly still needs an own account
         other = await r.ok.session(2, actor=BOB)  # bob gave the instruction of this turn
@@ -501,7 +511,7 @@ def test_a_company_account_without_any_key_is_refused(store_dsn: str, start_gith
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": plain_bot})
         assert refused(op) == "identity_unavailable"
         assert op.answer is not None
-        assert op.answer["error"]["message"] == commit.COMPANY_NO_KEY
+        assert op.answer["error"]["message"] == commit.COMPANY_NO_KEY + commit.NO_SIGNER
         assert [path for path in github.paths() if "git/commits" in path and path.startswith("POST")] == []
 
     run10(store_dsn, github, tmp_path, body)

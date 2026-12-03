@@ -122,10 +122,13 @@ describe('parseWorkvmState', () => {
       size: 'xlarge',
     });
     expect(parseWorkvmState(deleted)).toBe(deleted);
+    // a newer runner names when the request came (ADR-477 section 6)
+    expect(parseWorkvmState(vmState({ requested_at: '2026-11-23T10:00:00.000Z' }))).not.toBeNull();
   });
 
   it.each([
     ['not an object', 'x'],
+    ['a requested-at that is no time', vmState({ requested_at: 'soon' })],
     ['an unknown state', vmState({ state: 'paused' })],
     ['an unknown scope', vmState({ scope: 'org' })],
     ['an unknown size', vmState({ size: 'huge' })],

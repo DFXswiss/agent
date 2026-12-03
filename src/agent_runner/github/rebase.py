@@ -8,7 +8,7 @@ never runs `git` (ADR-015): the rebase is made of the Git Data API and the three
 Pre-check (after the identity resolution of ADR-078):
 
 1. the commit identity of `github.commit` (`commit.commit_identity`: committer and author = the acting identity,
-   signed with a key of its GitHub account where one is usable);
+   signed with a key of its GitHub account; without one refused, FIX-03);
 2. `GET /repos/{repo}` with the right to push (`access.repository`); the repository must be a fork (`fork` true,
    else `merge_unsupported`) and `upstream`, when given, its parent (else `merge_unsupported`; default the parent);
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
@@ -37,9 +37,12 @@ Executor:
    force: true}`. A refused update is settled like `github.push`: at the new head means an earlier attempt won,
    anything else is `non_fast_forward`.
 
-Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url}` (`commits`: the commits written
-again). The upstream's tip must be readable in the fork (forks share their network's objects at GitHub); a compare
-GitHub cannot answer is `not_found`.
+Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the number
+of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of each of
+them, newest first, FIX-03). `github.rebase` has no `signing` parameter and its pre-check refuses an identity whose
+commits could not be signed (`commit.commit_identity`), so every commit it writes is signed. The upstream's tip must
+be readable in the fork (forks share their network's objects at GitHub); a compare GitHub cannot answer is
+`not_found`.
 """
 
 from __future__ import annotations
@@ -270,7 +273,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     labels = merge3.Labels(head=onto, base=branch)
     current, tree = tip, await _commit_tree(github, repo, tip)
     files = await merge_base.tree_files(github, repo, tip)
-    replayed = 0
+    written: list[str] = []
     for item in line:
         ancestor = await merge_base.tree_files(github, repo, item["parent"])
         theirs = await merge_base.tree_files(github, repo, item["sha"])
@@ -285,27 +288,28 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
         files = merged
-        replayed += 1
-    if replayed == 0:
+        written.append(current)
+    if not written:
         # every change is on the upstream already: the branch is not moved (never onto a commit the task did not write)
         return {**result, "new_sha": head, "commits": 0, "up_to_date": True}
     found = await push.head(github, repo, branch)
-    if found == current:
-        # an earlier attempt moved the branch and its answer was lost: the same commits (fixed time, deterministic
-        # signature), so the branch is where this attempt would move it
-        return {**result, "new_sha": current, "commits": replayed, "up_to_date": False}
-    if found != head:
-        raise OperationFailed("non_fast_forward", message=LEASE)
-    try:
-        await github.request(
-            "PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body={"sha": current, "force": True}
-        )
-    except GitHubError as error:
-        if error.kind not in ("unprocessable", "conflict"):
-            raise
-        if await push.head(github, repo, branch) != current:
-            raise OperationFailed("non_fast_forward", message=LEASE) from None
-    return {**result, "new_sha": current, "commits": replayed, "up_to_date": False}
+    if found != current:
+        # else an earlier attempt moved the branch and its answer was lost: the same commits (fixed time,
+        # deterministic signature), so the branch is where this attempt would move it
+        if found != head:
+            raise OperationFailed("non_fast_forward", message=LEASE)
+        try:
+            await github.request(
+                "PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body={"sha": current, "force": True}
+            )
+        except GitHubError as error:
+            if error.kind not in ("unprocessable", "conflict"):
+                raise
+            if await push.head(github, repo, branch) != current:
+                raise OperationFailed("non_fast_forward", message=LEASE) from None
+    # FIX-03: GitHub's verification of every commit written, newest first, as `github.push` names it
+    checked = [{"sha": sha, "verification": await push.verified(github, repo, sha)} for sha in reversed(written)]
+    return {**result, "new_sha": current, "commits": len(written), "up_to_date": False, "written": checked}
 
 
 execute = ops.executor(rebase)

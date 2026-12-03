@@ -5,7 +5,8 @@ operation's pre-check resolved for its acting user (`ops.executor`, `github.iden
 pull-request list and the connection request (KOR-25) in `issues`, `pull_list` and `connection`; the identity list
 (KOR-47) in `listing`; the merge of a pull request's base into the workspace (KOR-48) in `merge_base`; reviews, checks
 and the merge of a pull request (KOR-51) in `merge`; the change of a pull request's title, text, draft state and labels
-(HOT-30) in `pull_update`; the commits of a repository as a Git bundle (HOT-58) in `bundle`."""
+(HOT-30) in `pull_update`; the commits of a repository as a Git bundle (HOT-58) in `bundle`; the commits of a pull
+request with GitHub's verification (FIX-03) in `push`."""
 
 from __future__ import annotations
 
@@ -55,4 +56,5 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "github.merge": ops.executor(merge.merge),
     "github.rebase": rebase.execute,
     "github.bundle": bundle.execute,
+    "github.list_commits": push.execute_list_commits,
 }

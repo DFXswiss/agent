@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet.response.json",
+  "title": "GET /v1/platform/fleet response",
+  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text.",
+  "type": "object",
+  "properties": {
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "org"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending_certification",
+              "active",
+              "decertified"
+            ]
+          },
+          "owner_org": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the org of an org device, null for a platform device"
+          },
+          "org_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "maxItems": 100,
+            "description": "the orgs the device is an active member of, ascending; at most 100 (org_ids_truncated)"
+          },
+          "org_ids_truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "present only when the device serves more orgs than org_ids lists"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_version": {
+            "$ref": "../common.json#/$defs/version_text"
+          },
+          "capacity": {
+            "$ref": "../common.json#/$defs/capacity"
+          },
+          "capacity_low": {
+            "type": "boolean"
+          },
+          "name_hint": {
+            "$ref": "../common.json#/$defs/device_name_hint"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/metric_sample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "true when latest is null or more than 60 s older than the hub clock"
+          }
+        },
+        "required": [
+          "device_id",
+          "kind",
+          "state",
+          "owner_org",
+          "org_ids",
+          "online",
+          "last_seen_at",
+          "agent_version",
+          "capacity",
+          "capacity_low",
+          "latest",
+          "stale"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    },
+    "vms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "vm_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/vm_id"
+              },
+              {
+                "$ref": "../common.json#/$defs/workvm_id"
+              }
+            ]
+          },
+          "device_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "pool",
+              "work",
+              "ci"
+            ],
+            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: a work VM of a session (KOR-29, sampled within the last 15 minutes); ci: reserved for the CI VMs of 16-ci-runners.md"
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$",
+            "description": "agent and pool: the reported VM state; work: the state of the newest sample"
+          },
+          "broken": {
+            "type": "boolean",
+            "description": "set aside after a failed restart (runner.vm_broken): the newest sample carries the state broken"
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "cpus": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memory_bytes": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "disk_bytes": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "cpus",
+              "memory_bytes",
+              "disk_bytes"
+            ],
+            "additionalProperties": false
+          },
+          "org_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wg_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "agent and pool: the occupying sessions; work: null"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "work: the session the work VM belongs to; else null"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/metric_sample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vm_id",
+          "device_id",
+          "kind",
+          "state",
+          "broken",
+          "size",
+          "org_id",
+          "wg_id",
+          "sessions",
+          "session_id",
+          "latest",
+          "stale"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    },
+    "orgs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the founder of a private org (the user it belongs to); null for every other org"
+          }
+        },
+        "required": [
+          "org_id",
+          "private",
+          "owner_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 30000
+    },
+    "devices_truncated": {
+      "type": "boolean",
+      "const": true
+    },
+    "vms_truncated": {
+      "type": "boolean",
+      "const": true
+    },
+    "orgs_truncated": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "required": [
+    "devices",
+    "vms",
+    "orgs"
+  ],
+  "additionalProperties": false
+}

@@ -11,7 +11,8 @@ allows every repository the user's GitHub connection reaches. Protected branch p
 - `wg settings --wg`: shows the settings, or with `--protected-branch` / `--pr-draft-default` sets them; the merge
   criteria and the separation of duties (KOR-51, ADR-094 sections 5 and 6, all optional and off by default) with
   `--merge-verdicts N`, `--merge-verdict-profile NAME`, `--merge-checks-green true|false`, `--merge-approvals N` and
-  `--separate-duties true|false`;
+  `--separate-duties true|false`; whether a task may leave a commit unsigned on request (FIX-03, off by default) with
+  `--unsigned-commits true|false`;
 - `wg rename --wg --name`: the workgroup's name, a `wg.profile` event of the org scope sealed with the org key (admins).
 """
 
@@ -39,7 +40,7 @@ DEFAULTS: dict[str, Any] = {"repositories": [], "protected_branches": list(DEFAU
 
 
 KEYS = frozenset({"pr_draft_default", "protected_branches", "repositories"})
-OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties"})
+OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits"})
 CRITERIA_KEYS = frozenset({"passed_verdicts", "verdict_profile", "checks_green", "github_approvals"})
 PROFILE_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 
@@ -66,7 +67,7 @@ def check_body(body: object) -> dict[str, Any] | None:
         return None
     if "merge_criteria" in body and not _criteria_valid(body["merge_criteria"]):
         return None
-    if not isinstance(body.get("separate_duties", False), bool):
+    if not all(isinstance(body.get(name, False), bool) for name in ("separate_duties", "unsigned_commits")):
         return None
 
     def listed(value: object, pattern: re.Pattern[str], most: int) -> bool:
@@ -172,6 +173,8 @@ def merge_settings(settings: dict[str, Any], merge: dict[str, Any]) -> dict[str,
     out = {**settings, "merge_criteria": criteria} if criteria else dict(settings)
     if merge.get("separate_duties") is not None:
         out["separate_duties"] = merge["separate_duties"] == "true"
+    if merge.get("unsigned_commits") is not None:
+        out["unsigned_commits"] = merge["unsigned_commits"] == "true"
     return out
 
 
@@ -230,6 +233,7 @@ def _settings(account: Account, args: Any, context: Context) -> dict[str, Any]:
         "checks_green": args.merge_checks_green,
         "github_approvals": args.merge_approvals,
         "separate_duties": args.separate_duties,
+        "unsigned_commits": args.unsigned_commits,
     }
     return wg_settings(account, args.wg, args.protected_branch, args.pr_draft_default, merge)
 
@@ -287,6 +291,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--merge-checks-green", choices=["true", "false"])
     sub.add_argument("--merge-approvals", type=int, help="approving GitHub reviews a merge needs (0: none)")
     sub.add_argument("--separate-duties", choices=["true", "false"])
+    sub.add_argument("--unsigned-commits", choices=["true", "false"], help="allow signing none on request (FIX-03)")
     sub = tree.command(
         group,
         "rename",

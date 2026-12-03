@@ -142,6 +142,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
+| `/platform/fleet` | every platform and org device with its VMs and the memory inside them (§7.6) | platform:admin |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
 
@@ -696,7 +697,11 @@ has no agent and counts as "No agent started"), then per status and per urgency
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
+the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
+(ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
+highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
+keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
+memory never measured, never 0, which comes last). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
 route's organization; once a topic is chosen it shows the topic's custom fields and the organization's labels, which
 follow the capture as the task's first `task.fields` (a unique text another task of the topic holds is refused first).
@@ -860,6 +865,12 @@ the task keeps working.
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
+- **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
+  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
+  charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
+  measured - as a link to the tab Consumption
+  (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
+  `forbidden` or `not_found`, any other failure an alert with "Reload").
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
@@ -905,7 +916,48 @@ the task keeps working.
   and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
-### 5.2c History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
+### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
+
+What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
+when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
+and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+
+- **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
+  section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
+  resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each
+  with its amount, a quantity without a price named "without a price – not in the total", the VM time held, and what
+  the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
+  dedicated Macs and work VMs without a counter are not measured); then AI
+  tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
+  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged; the real
+  charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the last two from their sealed
+  `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
+  `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
+  peak, GiB-hours), each "not measured" when it never was; the time of the last measurement. The measured CPU and
+  memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
+  section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
+  tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
+  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
+  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
+  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
+  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. While it is open the
+  tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event
+  store keeps them before everything else; when the store drops some all the same, a line says so
+  (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload" and a resync read anew. A count
+  whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads
+  right.
+- **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
+  what no model was reported for.
+- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
+  newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
+  the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
+  tokens, comparison value, charges, CPU and memory per session; measured runtime, CPU and memory per work VM; per
+  test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
+  job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
+
+The tab "Costs" stays the page of the charges (per session the token and runtime charges, per person).
+
+### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
 Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
 Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
@@ -1322,6 +1374,43 @@ reconnects the stream. "Create organization" (non-private genesis with a new def
 every user; such an org cannot use platform devices until the operator grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
 
+### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
+
+Shown to platform admins: users whose verified platform log grants the role `operator` or `inviter` (the switch
+`open_platform_invites` grants nothing here); the header link "Devices and VMs" sits next to the platform invitations.
+Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
+(`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
+
+- Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
+  label where the admin reads the device's org, else the runner's hardware name, else the ID), kind, state other than
+  active, online/offline, reachable, capacity-low badge, version, uptime, last seen, CPU as cores used of the CPUs
+  present, memory and disk as used of present, network (rate between two reads, else totals), the owning org of an
+  org device or the orgs a platform device serves.
+- Per device its VMs in groups, each a disclosure open while it has VMs: agent VMs, reserve / pool, work VMs, CI VMs
+  (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Per VM: ID, state, size (vCPU / RAM /
+  disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
+  sessions or, for a work VM, its session ID.
+- Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
+  "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),
+  the reserve, the memory
+  pressure (PSI `some` / `full` over 60 s), the processes ended for lack of memory and whether swap is set up; the host
+  footprint only as an extra, labelled "Host (VM process)". A VM without these values says "Memory in the VM not
+  measured". Above the list a warning counts the VMs whose sample is not stale and has an alarm (below the reserve,
+  memory pressure, a process ended).
+- Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
+  one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
+- Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
+  itself: for every org of the admin (`GET /v1/me`) it verifies the log and pulls the org scope's `org.profile`,
+  `wg.profile`, `member.profile`, `member.name` and `device.profile` events once. An org the admin is not a member of
+  is its ID with "private" or "Team"; the private org of a member the admin knows from a shared org reads
+  "Private – <name>" (the hub names the founder of a private org). No task, no title and no text of another org is
+  read.
+- Every cut of the hub (ADR-086 §2) is said: a note for `devices_truncated`, `vms_truncated` and `orgs_truncated` (an
+  org the hub did not describe shows as a team with its ID), and "… and more" under a device's orgs for
+  `org_ids_truncated`.
+- Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
+  visible); values older than 60 s are greyed with their age, counted every second in their own cells.
+
 ## 8. Integrations and settings
 
 ### 8.0 Rights profiles and merge rules (KOR-51, ADR-094)
@@ -1499,7 +1588,10 @@ stored credentials (§8.2) shows the record with its length.
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts).
+  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
+  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
+  memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
+  with a memory alarm in a sample that is not stale, also while their device is closed.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed

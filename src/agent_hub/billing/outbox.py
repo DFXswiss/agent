@@ -13,8 +13,9 @@
   neither cause nor avoid a charge).
 - `runtime` (base handler claimed here): VM runtime attributed to a session of an org the pushing device serves (also
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
-  item of an org device is acknowledged and ignored. `runtime_ms` may not exceed the interval `to - from`, and `to`
-  may not lie after the receive time by more than the clock skew allowance.
+  item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
+  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. `runtime_ms` may not exceed the
+  interval `to - from`, and `to` may not lie after the receive time by more than the clock skew allowance.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -33,7 +34,6 @@ booked.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -51,7 +51,6 @@ from agent_hub.outbox.bodies import RuntimeBody, UsageBody
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
 
-LOG = logging.getLogger("agent_hub.billing")
 SKEW = timedelta(seconds=300)
 """How far a measured time may lie after the hub's receive time (device clock skew)."""
 COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -214,7 +213,7 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or end > item.now + SKEW:
         raise HubError("request_invalid")
     if not platform_device(item):
-        LOG.info("billing.runtime ignored device_id=%s reason=org_device", item.device)
+        # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
     at = min(end, item.now)
     version = prices.in_force(item.connection, at)

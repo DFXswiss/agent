@@ -29,6 +29,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import describe
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.mac.manager import NO_STOCK, Macs
@@ -353,8 +354,8 @@ class Calls:
             return {"status": "ok", "result": await self.workvms.call(env, session, tool, arguments)}
         except CallFailed as failed:
             return _error(failed.error, failed.message)
-        except Exception as error:  # a call must always be answered; the type goes to the log only
-            env.log(f"runner.workvm call_failed tool={tool} session_id={session.id} error={type(error).__name__}")
+        except Exception as error:  # a call must always be answered; type, place and a refused thread go to the log
+            env.log(f"runner.workvm call_failed tool={tool} session_id={session.id} {describe(error)}")
             return _error("unavailable", "The work VM call failed. Try again.")
 
     async def _on_mac(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -365,8 +366,8 @@ class Calls:
             return {"status": "ok", "result": await self.macs.call(env, session, tool, arguments)}
         except CallFailed as failed:
             return _error(failed.error, failed.message)
-        except Exception as error:  # a call must always be answered; the type goes to the log only
-            env.log(f"runner.mac call_failed tool={tool} session_id={session.id} error={type(error).__name__}")
+        except Exception as error:  # a call must always be answered; type, place and a refused thread go to the log
+            env.log(f"runner.mac call_failed tool={tool} session_id={session.id} {describe(error)}")
             return _error("unavailable", "The call on the dedicated Mac failed. Try again.")
 
 

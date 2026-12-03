@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/market-prices.response.json",
+  "title": "GET /v1/orgs/{org}/market-prices response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/market-prices (03-api.md section 4.11a, ADR-477 section 7): the platform's market price list of the USD equivalent, the same for every organization, newest valid-from first, every price with its source and the day it was read; in_force names per resource the entry in force now (null: none, its consumption has no price). The operator adds entries (agent-hub consumption price add); a price applies from its valid_from on, consumption already priced keeps the price of its time.",
+  "type": "object",
+  "properties": {
+    "currency": {
+      "type": "string",
+      "const": "USD"
+    },
+    "prices": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "price_id": {
+            "$ref": "../common.json#/$defs/positive"
+          },
+          "resource": {
+            "$ref": "#/$defs/resource"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "vcpu_hour",
+              "gib_hour",
+              "gib_month",
+              "gib",
+              "hour"
+            ]
+          },
+          "price_usd": {
+            "type": "string",
+            "pattern": "^[0-9]{1,4}(\\.[0-9]{1,12})?$",
+            "description": "USD per unit, exact (a decimal string)"
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "product": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "region": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https://[!-~]{1,1992}$"
+              }
+            },
+            "required": [
+              "provider",
+              "product",
+              "region",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "read_on": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "valid_from": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "price_id",
+          "resource",
+          "unit",
+          "price_usd",
+          "source",
+          "read_on",
+          "valid_from",
+          "created_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "in_force": {
+      "type": "object",
+      "properties": {
+        "vcpu": {
+          "$ref": "#/$defs/in_force"
+        },
+        "memory": {
+          "$ref": "#/$defs/in_force"
+        },
+        "disk": {
+          "$ref": "#/$defs/in_force"
+        },
+        "egress": {
+          "$ref": "#/$defs/in_force"
+        },
+        "mac": {
+          "$ref": "#/$defs/in_force"
+        }
+      },
+      "required": [
+        "vcpu",
+        "memory",
+        "disk",
+        "egress",
+        "mac"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "currency",
+    "prices",
+    "in_force"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "resource": {
+      "type": "string",
+      "enum": [
+        "vcpu",
+        "memory",
+        "disk",
+        "egress",
+        "mac"
+      ]
+    },
+    "in_force": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}
