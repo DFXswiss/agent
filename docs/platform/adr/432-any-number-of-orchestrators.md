@@ -104,13 +104,19 @@ not by "the" orchestrator). The re-sign of ADR-082 §9.5 runs only after an expl
 
 ### 7. Several hosted orchestrators
 "Orchestrator" in the web lists the person's orchestrators on the platform (create a new one, open, close) instead of
-opening exactly one; `hub.hosted_orchestrator` is keyed by the task, not by the user. Built in a second step after
+opening exactly one; the hosted orchestrators are kept by task, not by user. Built in a second step after
 §1-§6, which end the outages; built as follows:
 
-- **Hub.** `hub.hosted_orchestrator` has one row per task (primary key `task_id`, an index on `user_id`; migration
-  `0065_hosted_orchestrators`) and a `number`: at the creation, under the user's lock, the smallest number that no
-  open hosted orchestrator of the user holds (a closed one's number is free again; existing rows are numbered per user
-  in the order of their creation). `POST /v1/tasks` with `orchestrator: true` keeps its checks (the user's private
+- **Hub.** `hub.hosted_orchestrator_task` has one row per task (primary key `task_id`, an index on `user_id`;
+  migration `0072_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
+  number that no open hosted orchestrator of the user holds (a closed one's number is free again; each existing row is
+  copied with the number 1). The migration is additive: the table of 0053 (`hub.hosted_orchestrator`, one row per
+  user) stays and the hub keeps it naming the user's newest hosted orchestrator, so the previous hub code runs on the
+  new schema during a rollout (one open hosted orchestrator per user, as before). The hub reads both tables; a row only
+  the previous code wrote is listed with the number it will get and is taken over at the user's next creation. While
+  both releases run, the previous code knows only the newest one of a user (profile lock, pairing without the extra
+  gesture and the pause rule apply on its instances to that one); a later migration may drop the old table once no
+  hub of the previous release runs. `POST /v1/tasks` with `orchestrator: true` keeps its checks (the user's private
   organization, never captured, an analysis or local; the creations of one user are serialised by the user's lock) but
   no longer refuses a second one: `409 id_conflict` for an open one goes, every creation adds a row. The profile lock,
   the pairing without the extra gesture and the pause rule work per task as before.

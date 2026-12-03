@@ -147,6 +147,7 @@ agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operati
 github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:uuid set_at:time
 github_enablement: credentials | identity_id:uuid wg_id:uuid set_by:uuid set_at:time
 hosted_orchestrator: agents | user_id:uuid task_id:uuid created_at:time
+hosted_orchestrator_task: agents | task_id:uuid user_id:uuid created_at:time number:number
 identity_bundle: ciphertext | user_id:uuid@ids slot:code@auth ct:bytes updated_at:time@auth
 invite: logs | id:code scope:code kind:code org_id:uuid log_seq:number created_by:uuid created_at:time
   expires_at:time registered_user:uuid registered_at:time used_at:time used_by:uuid revoked_at:time

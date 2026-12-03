@@ -4,9 +4,11 @@ A hosted orchestrator is a task of the user in the user's private organization w
 orchestrators on a platform device (ADR-082 sections 6 and 9.6). It is the same session orchestrator as the one a user
 makes by hand; what is new here:
 
-- **Any number per user** (`hub.hosted_orchestrator`, primary key `task_id`, ADR-432 section 7): `POST /v1/tasks` with
-  `orchestrator: true` creates one more (`check_new` before the insert, `mark` in the same transaction, one row per
-  task); it replaces none of the others. Each gets a `number`, the smallest that no open one of the user holds, so the
+- **Any number per user** (`hub.hosted_orchestrator_task`, one row per task, ADR-432 section 7; read together with the
+  table of 0053 through `hosted_rows.ROWS`): `POST /v1/tasks` with `orchestrator: true` creates one more (`check_new`
+  before the insert, `mark` in the same transaction); it replaces none of the others. The table of 0053
+  (`hub.hosted_orchestrator`, one row per user) keeps naming the newest one for the hub code of the previous release
+  during a rollout. Each gets a `number`, the smallest that no open one of the user holds, so the
   web names them "Orchestrator", "Orchestrator 2", ... (the title itself is sealed by the browser, the hub never reads
   it). Only in the user's private organization (private, founded by the user, the
   user its only active user member; else `409 orchestrator_unavailable` with reason `not_private`), never together with
@@ -36,6 +38,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents import orchestrator, store
+from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 
@@ -51,14 +54,21 @@ _PRIVATE = (
 )
 
 _OPEN_NUMBERS = (
-    "SELECT h.number FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
+    "SELECT h.number FROM hub.hosted_orchestrator_task h JOIN hub.task t ON t.id = h.task_id"
     " WHERE h.user_id = %s AND t.state <> 'closed'"
 )
+
+_ROLLOUT = (
+    "SELECT o.task_id, o.created_at FROM hub.hosted_orchestrator o WHERE o.user_id = %s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator_task n WHERE n.task_id = o.task_id)"
+)
+
+_INSERT = "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, %s)"
 
 _VIEW = (
     "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, s.id, s.state, s.device_id,"
     " a.id, a.state, a.expires_at, a.last_used_at"
-    " FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
+    f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
     " LEFT JOIN LATERAL (SELECT id, state, device_id FROM hub.session WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) s ON true"
     " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
@@ -79,28 +89,38 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
 
 
+def _free(connection: Connection, user: UUID) -> int:
+    """The smallest number that no open hosted orchestrator of the user holds."""
+    taken = {number for (number,) in connection.execute(_OPEN_NUMBERS, (user,)).fetchall()}
+    return next(candidate for candidate in range(1, len(taken) + 2) if candidate not in taken)
+
+
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
     """Record `task_id` as one more hosted orchestrator of the user (after `check_new`, in the creating transaction,
-    under the user's lock) with the smallest number that no open one of the user holds."""
-    taken = {number for (number,) in connection.execute(_OPEN_NUMBERS, (user,)).fetchall()}
-    number = next(candidate for candidate in range(1, len(taken) + 2) if candidate not in taken)
+    under the user's lock) with the smallest number that no open one of the user holds. A row the previous hub code
+    wrote during the rollout is taken over first, with its own number; then the table of 0053 names the new one, the
+    user's newest, for that code."""
+    rollout = connection.execute(_ROLLOUT, (user,)).fetchone()
+    if rollout is not None:
+        connection.execute(_INSERT, (rollout[0], user, rollout[1], _free(connection, user)))
+    connection.execute(_INSERT, (task_id, user, now, _free(connection, user)))
     connection.execute(
-        "INSERT INTO hub.hosted_orchestrator (task_id, user_id, created_at, number) VALUES (%s, %s, %s, %s)",
-        (task_id, user, now, number),
+        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
+        (user, task_id, now),
     )
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:
     """Whether the task is a hosted orchestrator of its owner."""
-    row = connection.execute("SELECT 1 FROM hub.hosted_orchestrator WHERE task_id = %s", (task_id,)).fetchone()
+    row = connection.execute(f"SELECT 1 FROM {ROWS} h WHERE h.task_id = %s", (task_id,)).fetchone()
     return row is not None
 
 
 def is_hosted_session(connection: Connection, session_id: UUID) -> bool:
     """Whether the session is a main session of a hosted orchestrator's task."""
     row = connection.execute(
-        "SELECT 1 FROM hub.session s JOIN hub.hosted_orchestrator h ON h.task_id = s.task_id"
-        " WHERE s.id = %s AND s.depth = 0",
+        f"SELECT 1 FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id WHERE s.id = %s AND s.depth = 0",
         (session_id,),
     ).fetchone()
     return row is not None
@@ -117,7 +137,7 @@ def skip_gesture(connection: Connection, user: UUID, pairing_id: UUID) -> bool:
     pairing of a main session of one of the user's own hosted orchestrators (module docstring)."""
     row = connection.execute(
         "SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
-        " JOIN hub.hosted_orchestrator h ON h.task_id = s.task_id"
+        f" JOIN {ROWS} h ON h.task_id = s.task_id"
         " WHERE a.id = %s AND h.user_id = %s AND s.owner_id = %s AND s.depth = 0",
         (pairing_id, user, user),
     ).fetchone()
@@ -162,6 +182,9 @@ def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
     main session and that session's newest orchestrator agent (`state` as the agent list shows it, `last_used_at`);
     `orchestrator` the first of them or null."""
     rows = connection.execute(_VIEW, (user, LISTED + 1)).fetchall()
+    if any(row[5] is None for row in rows):
+        # a row of the rollout (`hosted_rows`): the number it gets at the user's next creation
+        rows = [row if row[5] is not None else (*row[:5], _free(connection, user), *row[6:]) for row in rows]
     found = [_entry(row, now) for row in rows[:LISTED]]
     cut = {"truncated": True} if len(rows) > LISTED else {}
     return {"orchestrator": found[0] if found else None, "orchestrators": found, **cut}

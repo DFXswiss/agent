@@ -119,7 +119,11 @@ def test_a_user_has_any_number_of_hosted_orchestrators(world: World) -> None:
     listed = me(user)
     assert [entry["task_id"] for entry in listed["orchestrators"]] == ids
     assert listed["orchestrator"] == listed["orchestrators"][0]
-    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [(3,)]
+    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [(3,)]
+    # the table of 0053 names the newest one for the previous hub code (migration 0072)
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [
+        (ids[0],)
+    ]
     # closing the newest leaves the two others; the next newest becomes `orchestrator`
     assert user.browser.post(f"/v1/tasks/{ids[0]}/close", json={}).status_code == 200
     listed = me(user)
@@ -174,6 +178,31 @@ def test_each_new_one_gets_the_smallest_number_no_open_one_holds(world: World) -
     other_draft = world.private_org(other)
     created(world, other, other_draft, 1)
     assert [entry["number"] for entry in me(other)["orchestrators"]] == [1]
+
+
+def test_a_hosted_orchestrator_of_the_previous_hub_code_counts_and_is_taken_over(world: World) -> None:
+    """Migration 0072 is additive: a hosted orchestrator the previous hub code created during the rollout is only in the
+    table of 0053. It is listed with the number it will get, its profile stays fixed, and the user's next creation takes
+    it over with that number."""
+    user = world.user()
+    draft = world.private_org(user)
+    first, second = (item["task_id"] for item in created(world, user, draft, 2))
+    # the second as the previous hub code wrote it: only the table of 0053 names it
+    execute(world.hub, "DELETE FROM hub.hosted_orchestrator_task WHERE task_id = %s", second)
+    assert [(entry["task_id"], entry["number"]) for entry in me(user)["orchestrators"]] == [(second, 2), (first, 1)]
+    response = user.browser.put(f"/v1/tasks/{second}/agent-profile", json={"profile": "development"})
+    refused(response, 403, "forbidden", "orchestrator")
+    assert user.browser.post(f"/v1/tasks/{first}/close", json={}).status_code == 200
+    assert [(entry["task_id"], entry["number"]) for entry in me(user)["orchestrators"]] == [(second, 1)]
+    third = created(world, user, draft, 1)[0]["task_id"]
+    assert rows(
+        world.hub,
+        "SELECT task_id::text, number FROM hub.hosted_orchestrator_task WHERE task_id <> %s ORDER BY number",
+        first,
+    ) == [(second, 1), (third, 2)]
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [
+        (third,)
+    ]
 
 
 def test_only_in_the_users_own_private_organization(world: World) -> None:
@@ -233,9 +262,9 @@ def hosted_scene(world: World, fleet: Fleet) -> Scene:
     now = world.hub.clock()
     execute(
         world.hub,
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at, number) VALUES (%s, %s, %s, 1)",
-        scene.user.id,
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
         scene.task,
+        scene.user.id,
         now,
     )
     return scene
@@ -345,9 +374,9 @@ def test_closing_one_hosted_orchestrator_leaves_the_others(world: World, fleet: 
     second, second_session = insert_session(world.hub, scene.draft, scene.user, scene.device)
     execute(
         world.hub,
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at, number) VALUES (%s, %s, %s, 2)",
-        scene.user.id,
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 2)",
         second,
+        scene.user.id,
         world.hub.clock(),
     )
     listed = me(scene.user)["orchestrators"]

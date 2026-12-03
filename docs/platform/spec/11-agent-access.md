@@ -607,7 +607,8 @@ reads the list; it creates, pairs and revokes nothing by itself.
    use, with **Open** and **Close**, and the button **New orchestrator**.
 2. **New orchestrator**: `POST /v1/tasks` in the default workgroup of the user's private organization (the verified
    log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores one more row of
-   `hub.hosted_orchestrator` (one per task, with its number) and the task's snapshot of the built-in profile `orchestrator` in the
+   `hub.hosted_orchestrator_task` (one per task, with its number; `hub.hosted_orchestrator` names the newest one for the
+   previous hub code) and the task's snapshot of the built-in profile `orchestrator` in the
    creating transaction, audit `task.create` with `orchestrator: true`; the user's other hosted orchestrators do not
    matter (no `409 id_conflict` for an open one any more); `409 orchestrator_unavailable` (`not_private`) outside the
    user's private organization, `400 request_invalid` (`/orchestrator`) for a captured task or an analysis. Then the
