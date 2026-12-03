@@ -1,19 +1,49 @@
-# Platform web gate (docs/platform/spec/07-testing.md section 8): the same commands as `make platform-web`.
-# The Playwright suite runs against the real hub (scripts/hub_test_server.py) on a throwaway PostgreSQL.
+# Platform web gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
+# section 8; ADR-552): the commands of `make platform-web` on GitHub-hosted runners, in two parallel jobs - the release
+# checks, lint, types, unit tests with coverage and the build in `web`, the Playwright suite against the real hub
+# (scripts/hub_test_server.py) on a throwaway PostgreSQL in `e2e`. Every run stays under ten minutes.
 name: platform-web
 
 on:
   pull_request:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
   push:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
 
 permissions:
   contents: read
 
+# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+concurrency:
+  group: platform-web-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 9
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
     services:
       # Throwaway test server; the password is a constant of this container only.
       postgres:
@@ -34,22 +64,21 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - working-directory: .
         run: pip install -e ".[platform]"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm run test:coverage
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-      - run: npm run build:check
-      - run: npm run build

@@ -1,8 +1,8 @@
 # Platform static gate of every pull request to develop: ruff (lint and format) and mypy over the platform paths,
 # `make platform-lint platform-types` (docs/platform/spec/07-testing.md section 8). It is the required A38 job
-# `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) runs it on the head it reports.
-# platform-runner.yml runs the same commands only for the former integration branch, so develop had to be repaired
-# after merges for lint and type findings that no check of a pull request to develop reported (#365, #395).
+# `platform-static` of .github/a38.json, so every local CI report (`agent a38 run`) of a private adopter runs it on the
+# head it reports; here, a public repository, it runs on a GitHub-hosted runner (ADR-552). The platform tests run in
+# platform-runner.yml, the web client in platform-web.yml. Every run stays under ten minutes.
 name: platform-static
 
 on:
@@ -14,14 +14,24 @@ on:
 permissions:
   contents: read
 
+# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+concurrency:
+  group: platform-static-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   static:
     runs-on: ubuntu-latest
+    timeout-minutes: 9
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # login: mypy also checks the tests of the login automation, which import playwright (as platform-runner.yml)
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
       - run: make PYTHON=python3 platform-lint platform-types
