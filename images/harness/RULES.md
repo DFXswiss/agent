@@ -415,8 +415,8 @@ In a series that the base branch names in `.agent/migration-ids.json`, a migrati
 (ADR-504); the rules above about numbers do not apply to it, the others do:
 
 - Create a new migration with the repository's tool where it has one (`scripts/new_migration.py <series> <name>
-  --purpose "<one line>"`), otherwise name it `<UTC time YYYYMMDDHHMMSS>_<name>.sql`. The ID stays when other pull
-  requests are merged first: never renumber it because the base moved.
+  --purpose "<one line>"`), otherwise name it `<UTC time YYYYMMDDHHMMSS>_<name>.sql`, above every ID of the
+  repository. The ID stays when other pull requests are merged first: never renumber it because the base moved.
 - When your migration builds on another one, name it in its header with `-- requires: <stem>`, one line per stem.
 - Rename a migration of your branch only when the platform names a finding for it: a numbered new migration
   (`--convert`), an ID used twice or a requirement that does not hold (`--restamp`, which also moves the branch's later

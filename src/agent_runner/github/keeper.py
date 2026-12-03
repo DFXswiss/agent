@@ -624,7 +624,7 @@ async def act(
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
     series = await keeper_migrations.declared(client, item.repo, found.b)
     ids = await keeper_migrations.declared_ids(client, item.repo, found.b, series)
-    plan = keeper_migrations.check(series, found.o, head, found.b, ids=ids)
+    plan = keeper_migrations.check(series, found.o, head, found.b, ids=ids, wall=client.wall() if ids else 0.0)
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     unmerged = told_only(found, plan, told)
     if unmerged is not None:
@@ -732,7 +732,8 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
     base = await merge_base.tree_files(client, item.repo, pull.base_sha)
     series = await keeper_migrations.declared(client, item.repo, base)
     ids = await keeper_migrations.declared_ids(client, item.repo, base, series)
-    return keeper_migrations.note(keeper_migrations.check(series, o, head, base, ids=ids), pull.base_ref, merged=False)
+    plan = keeper_migrations.check(series, o, head, base, ids=ids, wall=client.wall() if ids else 0.0)
+    return keeper_migrations.note(plan, pull.base_ref, merged=False)
 
 
 # -- notice ----------------------------------------------------------------------------------------------------------

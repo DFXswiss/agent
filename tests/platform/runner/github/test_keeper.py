@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 import stat
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -667,6 +668,33 @@ def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
         assert "renumbered them in the merge commit, in their order: db/0002_mine.sql -> db/0003_mine.sql" in text
         assert "updated in the branch's own files: docs/notes.md" in text
         assert any("migrations=yes" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_numbered_migration_on_a_base_with_ids_gets_an_id_in_the_merge_commit(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-504 section 6: the base names `db` in `.agent/migration-ids.json`; the branch's numbered migration gets an
+    ID from the clock, keeps its bytes, and a reference to it in the branch's own text follows."""
+    github = start_github(world=keyed_world(**{MINE: "CREATE TABLE mine ();\n", "docs/notes.md": "Uses 0002_mine.\n"}))
+    advance(github, "main", {**THEIRS, ".agent/migration-ids.json": json.dumps({"series": ["db"]})})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        merged = repo(github).refs["refs/heads/feature"]
+        tree = files_of(github, merged)
+        [given] = [path for path in tree if re.fullmatch(r"db/[1-9][0-9]{13}_mine\.sql", path)]
+        assert MINE not in tree
+        assert tree[given][1] == b"CREATE TABLE mine ();\n"  # the same bytes: the same checksum
+        stem = given.removeprefix("db/").removesuffix(".sql")
+        assert tree["docs/notes.md"][1] == f"Uses {stem}.\n".encode()
+        message = repo(github).objects.commit(merged).message
+        assert f"db/0002_mine.sql -> {given}" in message
+        [(_to, _id, text, _line)] = files.prompts
+        assert "the platform gave them IDs in the merge commit, in their order" in text
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

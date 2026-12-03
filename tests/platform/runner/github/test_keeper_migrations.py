@@ -300,7 +300,7 @@ def test_numbered_migrations_of_a_branch_get_ids_in_their_order(tmp_path: Path) 
     assert (plan.held, plan.unrewritten) == ((), ())
     told = km.note(plan, "develop", merged=False)
     assert (
-        "runner 0002_create.sql: it has no ID <id>_<name>.sql (scripts/new_migration.py --convert);"
+        "runner 0002_create.sql: it has no ID; convert it with scripts/new_migration.py --convert;"
         f" rename it to {ID + 6}_create.sql"
     ) in told
     texts = {"db/runner/0002_create.sql": b"CREATE", "docs/mine.md": b"after 0002_create\n"}
@@ -335,19 +335,55 @@ def test_an_id_used_twice_is_restamped_with_the_later_ones_and_others_stay() -> 
     )
     told = km.note(plan, "develop", merged=False)
     assert f"runner {ID}_mine.sql: its ID is used on develop or by another new migration" in told
-    # a file that does not fit by name is only named, with an ID to give
+    # a file that does not fit by name is only named, with the tool to create it and no ID of the note's own
     odd = km.check(SERIES, ORIGIN, {**ORIGIN, "db/hub/Bad.sql": entry("b")}, ID_BASE, ids=IDS)
     assert odd.renames == ()
-    assert (
-        f"hub Bad.sql: it has no ID <id>_<name>.sql (scripts/new_migration.py --convert); give it the ID {ID + 6}"
-        in (km.note(odd, "develop", merged=False))
-    )
+    told = km.note(odd, "develop", merged=False)
+    assert "hub Bad.sql: the name is not <id>_<name>.sql; create it with scripts/new_migration.py." in told
     # the finding requires is named with its reason; without IDs the old reason texts stay
     finding = Finding("hub", "requires", f"{ID}_x.sql")
     assert "a -- requires: line is malformed" in km._finding(finding, "develop", {}, set(), IDS)
     assert km._finding(Finding("hub", "requires", "0002_x.sql"), "develop", {}, set(), frozenset()).startswith(
         "hub 0002_x.sql: a -- requires: line"
     )
+
+
+def test_a_restamp_moves_the_requirements_and_ids_start_from_the_clock(tmp_path: Path) -> None:
+    """The later migration requires the restamped one: the merge commit names the new stem, as `--restamp` does."""
+    mine = b"-- 20261203101530_mine: the table\nCREATE TABLE mine ();\n"
+    later = f"-- requires: {ID}_mine\n-- requires: 0001_a\nALTER TABLE mine ADD x int;\n".encode()
+    other = f"-- requires: {ID}_mine\n".encode()  # a new migration of the branch that is not renamed
+    texts = {
+        f"db/runner/{ID}_mine.sql": mine,
+        f"db/runner/{ID + 20}_later.sql": later,
+        f"db/hub/{ID + 40}_other.sql": other,
+        "docs/m.md": f"see {ID}_mine\n".encode(),
+    }
+    head = {**ORIGIN, **{path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()}}
+    wall = 1_800_000_000.0  # 2027-01-15 08:00:00 UTC: later than every ID, so the IDs start there
+    plan = km.check(SERIES, ORIGIN, head, ID_BASE, ids=IDS, wall=wall)
+    assert plan.renames == (
+        (f"db/runner/{ID}_mine.sql", "db/runner/20270115080000_mine.sql"),
+        (f"db/runner/{ID + 20}_later.sql", "db/runner/20270115080001_later.sql"),
+    )
+    assert plan.restamped == ("db/runner/20270115080000_mine.sql", "db/runner/20270115080001_later.sql")
+    store = store_of(tmp_path, *texts.values())
+    out, edited, done, left = km.apply(plan, {path: head[path] for path in texts}, {}, store)
+    assert len(done) == 2
+    assert store.read(out["db/runner/20270115080001_later.sql"][1]) == (
+        b"-- requires: 20270115080000_mine\n-- requires: 0001_a\nALTER TABLE mine ADD x int;\n"
+    )
+    assert store.read(out[f"db/hub/{ID + 40}_other.sql"][1]) == b"-- requires: 20270115080000_mine\n"
+    # the restamped file's own header comment keeps its old stem, as with the tool; it is no requirement
+    assert out["db/runner/20270115080000_mine.sql"] == head[f"db/runner/{ID}_mine.sql"]
+    assert edited == [f"db/hub/{ID + 40}_other.sql", "db/runner/20270115080001_later.sql", "docs/m.md"]
+    assert left == []
+    # a requirement on an old name whose references are left to the session is named
+    shared = km.Plan(
+        plan.assessment, plan.renames, dirs=plan.dirs, unrewritten=(f"{ID}_mine",), restamped=plan.restamped
+    )
+    _out, _edited, _done, named = km.apply(shared, {path: head[path] for path in texts}, {}, store)
+    assert named == [f"db/hub/{ID + 40}_other.sql", "db/runner/20270115080001_later.sql"]
 
 
 def test_an_old_name_that_names_another_migration_is_renamed_and_its_references_are_left(tmp_path: Path) -> None:
