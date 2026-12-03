@@ -150,7 +150,10 @@ async def task_commits(
         body = await open_stored(conn, storage_key, wg_id, sealed, str(author_sig))
         outcome = None if body is None or body.get("operation_id") != operation_id else outcome_of(body)
         result = None if outcome is None else outcome.result
-        sha = None if result is None else records.created_commit(types[operation_id], result)
+        op_type = types[operation_id]
+        # the signed result must show the type the hub named: its exact shape (`records.shaped`)
+        typed = result is not None and records.shaped(op_type, result)
+        sha = records.created_commit(op_type, result) if typed and result is not None else None
         if sha is not None:
             found.add(sha)
     return found

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +21,7 @@ from agent_runner.sessions.journal import JournalRecordInvalid
 
 from ..reconcile.rig import Rig, seal
 from ..sessions.kit import ORG, TASK, WG, WG_OTHER, session_id
+from ..sync.fakehub import CONTRACTS
 from .kit import REQUESTED_AT, OKit, pull, run, setup
 
 REPO = "example-org/example-repo"
@@ -353,6 +355,32 @@ def test_pending_work_lists_open_and_unanswered_operations(rig: Rig) -> None:
     run(rig, body)
 
 
+def commit_result(sha: str, **extra: Any) -> dict[str, Any]:
+    """A `github.commit` result of the contract's shape (`result_github_commit`)."""
+    return {"commit_sha": sha, "parent_sha": "0" * 40, "tree_sha": "1" * 40, "files_changed": 1, **extra}
+
+
+def rebase_result(sha: str, commits: Any, **extra: Any) -> dict[str, Any]:
+    """A `github.rebase` result of the contract's shape (`result_github_rebase`)."""
+    return {
+        "branch": "feat",
+        "onto": "develop",
+        "upstream": "example-org/example-repo",
+        "old_sha": "2" * 40,
+        "new_sha": sha,
+        "base_sha": "3" * 40,
+        "commits": commits,
+        "up_to_date": commits == 0,
+        "url": "https://github.example/example-user/example-repo/tree/feat",
+        **extra,
+    }
+
+
+def checkout_result(sha: str) -> dict[str, Any]:
+    """A `github.checkout` result: it names the commit it downloaded, which the task did not create."""
+    return {"bytes": 10, "commit_sha": sha, "dir": "repos/example-org/example-repo", "files": 3, "repo": REPO}
+
+
 def test_task_commits(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
@@ -360,28 +388,62 @@ def test_task_commits(rig: Rig) -> None:
         op_id = await kit_.request(sid, "github.commit", {})
         rebased = await kit_.request(sid, "github.rebase", {})
         idle = await kit_.request(sid, "github.rebase", {})
-        await kit_.request(sid, "github.checkout", {})  # never a commit of the task, also when it succeeded
+        checkout = await kit_.request(sid, "github.checkout", {})
         async with env.pool.connection() as conn:
             assert await records.task_commits(conn, TASK) == set()
-            await records.update(conn, op_id, state="succeeded", result={"commit_sha": "f" * 40})
-            await records.update(conn, rebased, state="succeeded", result={"new_sha": "e" * 40, "commits": 2})
+            await records.update(conn, op_id, state="succeeded", result=commit_result("f" * 40))
+            await records.update(conn, rebased, state="succeeded", result=rebase_result("e" * 40, 2))
             # a rebase that wrote nothing names the old head, never a commit of its own
-            await records.update(conn, idle, state="succeeded", result={"new_sha": "d" * 40, "commits": 0})
+            await records.update(conn, idle, state="succeeded", result=rebase_result("d" * 40, 0))
+            # never a commit of the task, also when it succeeded
+            await records.update(conn, checkout, state="succeeded", result=checkout_result("c" * 40))
             assert await records.task_commits(conn, TASK) == {"f" * 40, "e" * 40}
 
     run(rig, body)
 
 
 def test_created_commit_names_only_commits_the_operation_wrote() -> None:
-    assert records.created_commit("github.commit", {"commit_sha": "a" * 40}) == "a" * 40
-    assert records.created_commit("github.commit", {"commit_sha": 5}) is None
-    assert records.created_commit("github.commit", {}) is None
-    assert records.created_commit("github.rebase", {"new_sha": "b" * 40, "commits": 1}) == "b" * 40
-    assert records.created_commit("github.rebase", {"new_sha": "b" * 40, "commits": 0}) is None
-    assert records.created_commit("github.rebase", {"new_sha": "b" * 40, "commits": True}) is None
+    commit = "github.commit"
+    assert records.created_commit(commit, commit_result("a" * 40)) == "a" * 40
+    assert records.created_commit(commit, commit_result("a" * 40, fork="u/r", merge_parent="4" * 40)) == "a" * 40
+    assert records.created_commit(commit, commit_result(5)) is None  # type: ignore[arg-type]
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, 1)) == "b" * 40
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, 1, written=[])) == "b" * 40
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, 0)) is None
+    assert records.created_commit("github.rebase", rebase_result("b" * 40, True)) is None
     assert records.created_commit("github.rebase", {"new_sha": "b" * 40}) is None
-    # a checkout names a commit it did not create
-    assert records.created_commit("github.checkout", {"commit_sha": "c" * 40}) is None
+    # another type never names a commit of the task
+    assert records.created_commit("github.checkout", checkout_result("c" * 40)) is None
+
+
+def test_a_result_shows_its_type_by_its_shape() -> None:
+    commit = "github.commit"
+    assert records.shaped(commit, commit_result("a" * 40))
+    assert records.shaped(commit, commit_result("a" * 40, fork="u/r", merge_parent="4" * 40))
+    assert records.shaped("github.rebase", rebase_result("b" * 40, 1, written=[]))
+    # a checkout called a commit, a key missing or added, another type
+    assert not records.shaped(commit, checkout_result("c" * 40))
+    assert not records.shaped(commit, {"commit_sha": "c" * 40})
+    assert not records.shaped(commit, commit_result("c" * 40, repo=REPO))
+    assert not records.shaped("github.rebase", commit_result("c" * 40))
+    assert not records.shaped("github.checkout", checkout_result("c" * 40))
+
+
+def test_the_result_shapes_are_the_contract_s() -> None:
+    """`records.RESULT_KEYS` follows `contracts/ops/objects.json`; no other result there has either shape."""
+    objects = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))["$defs"]
+    for op_type, (required, optional) in records.RESULT_KEYS.items():
+        found = objects["result_" + op_type.replace(".", "_")]
+        assert found["additionalProperties"] is False
+        assert set(found["required"]) == set(required)
+        assert set(found["properties"]) - set(found["required"]) == set(optional)
+    others = [
+        value
+        for name, value in objects.items()
+        if name.startswith("result_") and name not in {"result_github_commit", "result_github_rebase"}
+    ]
+    for required, _optional in records.RESULT_KEYS.values():
+        assert not any(required <= set(value.get("properties", {})) for value in others)
 
 
 OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
@@ -414,12 +476,13 @@ def test_task_commits_follow_the_task_to_another_device(rig: Rig) -> None:
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
-        commit = remote_result(kit_, 1, succeeded({"commit_sha": "a" * 40}))
-        rebase = remote_result(kit_, 2, succeeded({"new_sha": "b" * 40, "commits": 2}))
-        idle = remote_result(kit_, 3, succeeded({"new_sha": "c" * 40, "commits": 0}))
-        checkout = remote_result(kit_, 4, succeeded({"commit_sha": "d" * 40}))
+        commit = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
+        rebase = remote_result(kit_, 2, succeeded(rebase_result("b" * 40, 2)))
+        idle = remote_result(kit_, 3, succeeded(rebase_result("c" * 40, 0)))
+        checkout = remote_result(kit_, 4, succeeded(checkout_result("d" * 40)))
         failed = remote_result(kit_, 5, {"status": "failed", "error": {"code": "timeout"}})
-        other = remote_result(kit_, 6, succeeded({"commit_sha": "e" * 40}), task=OTHER_TASK)
+        other = remote_result(kit_, 6, succeeded(commit_result("e" * 40)), task=OTHER_TASK)
+        relabelled = remote_result(kit_, 7, succeeded(checkout_result("f" * 40)))
         await pull(env)
         key = env.sync.storage_key
         ops = [
@@ -429,6 +492,7 @@ def test_task_commits_follow_the_task_to_another_device(rig: Rig) -> None:
             (checkout, "github.checkout"),  # a checkout names a commit it did not create
             (failed, "github.commit"),
             (other, "github.commit"),  # the hub names it for this task, the signed header for another one
+            (relabelled, "github.commit"),  # a hub that calls a checkout a commit: the signed shape says otherwise
         ]
         attested = [records.Attested(op, op_type, await event_of(env, op)) for op, op_type in ops]
         async with env.pool.connection() as conn:
@@ -450,8 +514,8 @@ def test_task_commits_follow_the_task_to_another_device(rig: Rig) -> None:
 def test_a_stored_result_must_name_its_own_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
-        first = remote_result(kit_, 1, succeeded({"commit_sha": "a" * 40}))
-        second = remote_result(kit_, 2, succeeded({"commit_sha": "b" * 40}))
+        first = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
+        second = remote_result(kit_, 2, succeeded(commit_result("b" * 40)))
         await pull(env)
         event = await event_of(env, first)
         async with env.pool.connection() as conn:
@@ -474,7 +538,7 @@ def test_own_commits_ask_the_hub_only_for_a_commit_this_device_does_not_know(
         kit_ = await setup(env)
         sid = await kit_.session()
         local = await kit_.request(sid, "github.commit", {})
-        remote = remote_result(kit_, 1, succeeded({"commit_sha": "a" * 40}))
+        remote = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
         await pull(env)
         asked: list[tuple[str, tuple[str, ...]]] = []
         answer = [records.Attested(remote, "github.commit", await event_of(env, remote))]
@@ -485,7 +549,7 @@ def test_own_commits_ask_the_hub_only_for_a_commit_this_device_does_not_know(
 
         monkeypatch.setattr(device_api, "succeeded_operations", hub)
         async with env.pool.connection() as conn:
-            await records.update(conn, local, state="succeeded", result={"commit_sha": "f" * 40})
+            await records.update(conn, local, state="succeeded", result=commit_result("f" * 40))
         key = env.sync.storage_key
         mine = await results.own_commits(None, env.pool, TASK, wg_id=WG, storage_key=key, needed="f" * 40)
         assert (mine, asked) == ({"f" * 40}, [])  # known here: no hub read

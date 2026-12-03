@@ -115,12 +115,14 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
-    # every commit of the task the push brought, also those made on another device before the session moved
-    operation = ctx.operation
-    mine = await results.own_commits(
-        ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
-    )
-    commits = [] if current == sha else await brought(github, repo, sha, current, mine)
+    commits: list[dict[str, Any]] = []
+    if current != sha:
+        # every commit of the task the push brought, also those made on another device before the session moved
+        operation = ctx.operation
+        mine = await results.own_commits(
+            ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
+        )
+        commits = await brought(github, repo, sha, current, mine)
     result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
     return result if forked is None else {**result, "fork": forked}
 

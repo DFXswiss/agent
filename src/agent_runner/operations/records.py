@@ -226,11 +226,34 @@ async def key_conflict(conn: AsyncConnection[Any], op: Operation, *, epoch: int,
 
 TASK_COMMIT_TYPES = ("github.commit", "github.rebase")
 """The types whose succeeded results name a commit the task created (`task_commits`)."""
+RESULT_KEYS = {
+    "github.commit": (
+        frozenset({"commit_sha", "parent_sha", "tree_sha", "files_changed"}),
+        frozenset({"merge_parent", "fork"}),
+    ),
+    "github.rebase": (
+        frozenset({"branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url"}),
+        frozenset({"written"}),
+    ),
+}
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` (`contracts/ops/objects.json`
+`result_github_commit`, `result_github_rebase`; both `additionalProperties: false`). No other type's result has this
+shape, so the signed result itself shows its type: a type named for it by someone else (the hub,
+`results.task_commits`) never makes another result - a checkout's `commit_sha` - a commit of the task."""
+
+
+def shaped(op_type: str, result: Mapping[str, Any]) -> bool:
+    """The result has exactly the keys of the result of `op_type` (`RESULT_KEYS`; False for another type)."""
+    if op_type not in RESULT_KEYS:
+        return False
+    required, optional = RESULT_KEYS[op_type]
+    return required <= result.keys() <= required | optional
 
 
 def created_commit(op_type: str, result: Mapping[str, Any]) -> str | None:
     """The commit a succeeded result of `TASK_COMMIT_TYPES` created: `commit_sha` of `github.commit`, `new_sha` of a
-    `github.rebase` that wrote commits (one that wrote none names the old head, never an upstream commit); else None."""
+    `github.rebase` that wrote commits (one that wrote none names the old head, never an upstream commit); else None.
+    A result another device wrote is taken only with the shape of its type (`shaped`, `results.task_commits`)."""
     if op_type == "github.commit":
         found = result.get("commit_sha")
     elif op_type == "github.rebase":
