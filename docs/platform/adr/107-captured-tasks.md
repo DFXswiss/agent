@@ -162,7 +162,7 @@ None beyond ADR-001.
 Status: Accepted (2026-12-02). Decisions of the owner (2026-12-02): a query of tasks or pull requests shows by default
 only those the asking person is responsible for, and whoever creates a task is responsible for it unless a person is
 named (first); the start page of the web app filters by workgroup and person, shows everything by default, and "only
-my tasks" is a choice in the person's profile (second, the same day). Points 3 and 6 reconcile both: agents, sessions
+my tasks" is a choice in the person's profile (second, the same day). Points 3 and 8 reconcile both: agents, sessions
 and the CLI list only their person's work by default, the web app follows the stored view (all by default). The owner
 accepted this reading with the addendum; one setting turns it (point 3).
 
@@ -188,8 +188,9 @@ accepted this reading with the addendum; one setting turns it (point 3).
    first request resolved to (`Ticket.stored`), so a retry stays a replay.
 3. **The default of a list, at the hub.** The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
    `GET /v1/orgs/{org}/tasks/counts`, `GET /v1/orgs/{org}/attention` and `GET /v1/orgs/{org}/attention/summary` (the
-   last two get it new) gains the value `all`; `none`, `me` and a user ID filter as before. When it is absent, the hub
-   applies the default of the caller's kind:
+   last two get it new) takes a user ID or `none` as before and gains two values the hub resolves itself: `me`, the
+   acting person of point 1 (today only the CLI turns `me` into an ID), and `all`, no filter. When it is absent, the
+   hub applies the default of the caller's kind:
    - **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a **session**
      (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others.
    - **a browser session** (the web app): the person's stored view (point 8), `all` while there is none.
@@ -199,15 +200,20 @@ accepted this reading with the addendum; one setting turns it (point 3).
    that are already installed and every other path get it without an update. Every answer names the filter it
    applied (`"assignee": "me" | "all" | ...`), so that a short list cannot be mistaken for a small workgroup. Rights
    do not change: `all` lists exactly what the list showed before.
+
+   The attention list keeps its filter `mine` (owner, or assigned by `person.request`, ADR-351). `mine` narrows the
+   result of `assignee` further (both apply together), and `needs_decision_mine` of the summary counts within the
+   rows `assignee` and `wg` leave. With `assignee=all` and no `wg` both answer as today.
 4. **Pull requests follow their task.** A pull request is the responsibility of the assignee of the task it is linked
-   to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`all`, a user ID, `none`) with the same default (a join
-   with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing else. A
+   to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`me`, `all`, a user ID, `none`) with the same default (a
+   join with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing else. A
    lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
 5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
-   without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`all`, a
-   user ID, `none`) and always sends `for` (point 1). A process analysis (ADR-097) lists with `all`.
-6. **Clients.** CLI: `task list`, `task overview`, `pr list` and the dashboard take `--assignee all|<id>|me|none`;
+   without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`me`,
+   `all`, a user ID, `none`) and always sends `for` (point 1). A process analysis (ADR-097) lists with `all`.
+6. **Clients.** CLI: `task list`, `task overview` (the dashboard, ADR-108), `status --attention`, `status --overview`
+   and `pr list` take `--assignee all|<id>|me|none`;
    without it the hub's agent default applies (point 3) and the answer names it. `--mine` (owner) stays a filter of
    its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
    "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
@@ -220,7 +226,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
    tiles, "Done today" and the lists "By situation" / "By person") gets two filters, workgroup (one or several of the
    readable workgroups, across organizations) and person (as point 6). They apply to everything on the page at once:
    the headline count, every tile, "Done today" and both lists come from the same filtered hub queries (`wg` and
-   `assignee` on the counts and the attention routes). In the profile a person sets their view once:
+   `assignee` on the counts and the attention routes). For that `wg` becomes repeatable (one or several workgroup IDs
+   of the organization, an unreadable one is refused like today) on `GET /v1/orgs/{org}/tasks/counts`, which takes
+   one today, and is new on `GET /v1/orgs/{org}/attention` and `GET /v1/orgs/{org}/attention/summary`, which take
+   none; the web asks each organization of the chosen workgroups. In the profile a person sets their view once:
    `task_view_assignee` (`all` or `me`, default `all`) and `task_view_wgs` (workgroup IDs, empty = all), two new
    columns of `hub.user_settings`, read and written with `GET`/`PUT /v1/me/settings` (`user` right; IDs and codes
    only, nothing sealed is needed). The view is the default of every web list on every device and browser; a filter
@@ -231,24 +240,42 @@ accepted this reading with the addendum; one setting turns it (point 3).
    organization of the user. For each it gives the number and repository, title, draft or ready, the task with its
    state and status, the assignee, and the time of the last push. It needs one hub request per organization and no
    GitHub request:
-   - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a body
-     sealed under the same workgroup key and bound to the link like `sealed`: `{title, draft, head, head_sha}`; merged or
-     closed is the existing `outcome`/`outcome_at` (`0058_task_completion`). It also gains `pushed_at` (time of the last push to the head branch, in clear like every time at the
-     hub) and `facts_at`. The runner writes them with `POST /v1/device/pr-links/facts {session_id, epoch, tag, facts,
-     pushed_at?}` after each succeeded operation of the platform that changes them: `github.create_pull_request`
-     (title, draft, head), `github.update_pull_request` (title, draft), `github.push`, `github.rebase` and a merge
-     commit pushed to the head branch (head SHA, `pushed_at` = the operation's end). The
-     runner works through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after
-     a restart. A newer `facts_at` wins, an older one is ignored.
+   - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a sealed
+     body `{title, draft, head, head_sha}`; merged or closed is the existing `outcome`/`outcome_at`
+     (`0058_task_completion`). It also gains, in clear like every time at the hub, `pushed_at` (time of the last push
+     to the head branch) and `facts_at` (time of the operation the facts come from), and `facts_session_id` (the
+     session whose operation wrote them). The runner writes them with `POST /v1/device/pr-links/facts {session_id,
+     epoch, tag, facts, facts_at, pushed_at?}` after each succeeded operation of the platform that changes them:
+     `github.create_pull_request` (title, draft, head), `github.update_pull_request` (title, draft), `github.push`,
+     `github.rebase` and a merge commit pushed to the head branch (head SHA, `pushed_at`). `facts_at` and `pushed_at`
+     are the end of that operation as the runner journaled it, never the hub's time of arrival. The runner works
+     through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after a restart.
+     The hub keeps a write only when its `facts_at` is newer than the stored one and refuses an older or equal one as
+     a replay (`pushed_at` only moves forward), so a replay of the journal never overwrites newer facts.
+   - **How `facts` is sealed (new 04-crypto.md section 4.11b, written by the implementing pull request).** Key
+     `k_body` of the link's epoch as in section 4.11a, with its own label so that a facts body can never stand for the
+     link body or the other way round: plaintext = `canonical({"draft":b,"head":"<branch>","head_sha":"<40 hex>",
+     "title":"<title>"})`, the title cut to 256 UTF-8 bytes at a character boundary, padded with zero bytes to 1024
+     bytes so that the lengths of title and branch do not show; `facts = b64u(nonce12‖AES-256-GCM(k_body, padded,
+     AAD))` with `AAD = P‖"pr-link-facts\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin‖"\0"‖facts_at`
+     (`origin` = `device:<facts_session_id>`, `facts_at` as stored). A reader refuses another length, a body that does
+     not open, padding that is not zero bytes or a plaintext that is not exactly that canonical form, and shows the
+     fields as unknown; so a hub can neither move facts to another link nor present older facts as newer.
+     Implementations `seal_pr_facts`/`open_pr_facts` in `agent_hub.crypto.context` and its runner copy and
+     `sealPrFacts`/`openPrFacts` in `web/src/core/crypto/context.ts`, with vectors `pr_link_facts` and `pr_facts_*`
+     negatives in `contracts/vectors/context.json`.
    - **Reading.** `GET /v1/orgs/{org}/pr-links` (new, `org:member`) lists the links of every workgroup of the
      organization the caller reads, joined with `hub.task` (`task_id`, number, state, status, `assignee_id`). It takes
      the filters `assignee` (point 3), `wg`, `state` (`open`: `outcome` null) and `order`
      (`pushed`, the default: last push first; `created`). Pages hold up to 200 rows. The client opens `sealed` and
      `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
-     belongs to which person.
+     belongs to which person. Only a link a device registered gets an `outcome` (`0058_task_completion`); a link a
+     person made with `pr link` has none, so with `state=open` it is answered with `"outcome_known": false` and the
+     CLI shows its state as unknown (read with `--status`) instead of open.
    - **Live state on request.** The fresh GitHub state (mergeable, checks, a push made outside the platform) is read
      through a device only with `--status` (today's default, which makes the list slow, becomes the choice); `pr show`
-     keeps it by default.
+     keeps it by default. The existing `--no-status` stays accepted and changes nothing (it is the default now); the
+     guide (`src/agent_platform/guide.md` and its copies) and `agent-parity.md` say so.
    - **Links without facts.** Links made before this change, or linked by a person with `pr link`, show the fields as
      unknown until a platform operation touches them. Once per device, the runner fills them from the succeeded
      operations still in its journal; `pr list --status` fills the rest from GitHub.
@@ -263,4 +290,8 @@ accepted this reading with the addendum; one setting turns it (point 3).
 - Tasks created without a person before this change become the owner's. A task meant for "anyone" must now be
   created with `assignee_id: null`.
 - The counters of the start page follow the stored view (all by default).
-- The hub learns nothing new: the filter uses IDs it already holds.
+- The filters use IDs the hub already holds. New in clear at the hub are: `pushed_at`, `facts_at` and
+  `facts_session_id` of a link (times and an ID, like `outcome_at`), the stored view `task_view_assignee` and
+  `task_view_wgs` of a person (a code and workgroup IDs), and `for` on the device's task list (the user ID a session
+  acts for). Title, draft, branch and head SHA stay sealed (`facts`). The implementing pull request adds these rows to
+  the list of what the hub sees in plaintext (04-crypto.md section 7, ADR-046).
