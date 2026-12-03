@@ -67,8 +67,8 @@ What the current model relies on (ADR-386 "What relies on the gapless series"), 
 
 Two families: models that **serialize** (Flyway default, Alembic and Django with merge revisions, our numbers) need an
 action after every other merge - exactly what produced the seven colliding numbers above. Models that **do not
-serialize** (Rails, Flyway `outOfOrder`, Alembic `upgrade heads`) never collide but accept that an existing database may apply a late migration
-after newer ones. ADR-386 rejected the second family for that reason. It is a real risk, but a checkable one for us:
+serialize** (Rails, Flyway `outOfOrder`, Alembic `upgrade heads`) never collide but accept that an existing database
+may apply a late migration after newer ones. ADR-386 rejected the second family for that reason. It is a real risk, but a checkable one for us:
 our long-lived databases migrate at fixed points (a hub release, a runner release), so the histories that can occur in
 production are known (section 4). What Alembic and Django add over Rails - declared dependencies - this decision takes
 as an optional `-- requires:` header, without making every migration name its parent.
