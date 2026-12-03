@@ -45,6 +45,7 @@ import {
   sections,
   type SubscriptionRow,
   unloaded,
+  unverifiable,
   type Usage,
   usage,
 } from './subscriptions';
@@ -323,15 +324,17 @@ export function historyChart(
   fable: boolean,
   now: number,
 ): ChartData {
-  const lines = [...lineTotals(rows, now).keys()];
+  // a record that does not verify counts in no total and measures no line (ADR-082 section 9.14), as in the CLI
+  const counted = rows.filter((row) => !unverifiable(row));
+  const lines = [...lineTotals(counted, now).keys()];
   const { from, to, step } = history.window;
   const x: number[] = [];
   const values = lines.map((): (number | null)[] => []);
   for (let start = from; start < to; start += step * 1000) {
     // the step that holds now ends in the future: it is computed, and its age measured, at now
     const at = Math.min(start + step * 1000, now);
-    const totals = lineTotals(forFable(rowsAt(history, rows, at), fable), at);
-    const measuring = measuredLines(history, rows, start, at);
+    const totals = lineTotals(forFable(rowsAt(history, counted, at), fable), at);
+    const measuring = measuredLines(history, counted, start, at);
     x.push(start / 1000);
     // the totals name every line of the rows (`sections` over the same rows)
     lines.forEach((line, index) => values[index]!.push(measuring.has(line) ? totals.get(line)! : null));

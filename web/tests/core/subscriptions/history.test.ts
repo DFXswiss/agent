@@ -308,6 +308,27 @@ describe('rowsAt and historyChart', () => {
     expect(historyChart(both, shown, false, T).series[0]!.values.at(-1)).toBe(20);
   });
 
+  it('lets a record that does not verify measure no line, as in the CLI (ADR-082 section 9.14)', () => {
+    const samples = parseHistory(
+      {
+        subscriptions: [
+          // counted, its device offline for two hours
+          { id: 'old', samples: [sample(T - 120 * MIN, [win('five_hour', 40)], false)] },
+          // measured now, but it does not verify
+          { id: 'bad', samples: [sample(T - 4 * MIN, [win('five_hour', 10)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const bad = row('bad', { status: 'unverifiable', code: 'author_not_writer', use: null });
+    // the line has no fresh counted measurement: a gap, not the old figure
+    expect(historyChart(samples, [row('old'), bad], false, T).series[0]!.values.at(-1)).toBeNull();
+    // only records that do not verify: no line at all
+    expect(historyChart(samples, [bad], false, T).series).toEqual([]);
+  });
+
   it('counts an old reading as the page does while another subscription of the provider is measured', () => {
     const old = parseHistory(
       {
