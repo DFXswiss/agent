@@ -1,0 +1,45 @@
+{
+  "description": "Endpoints added by ADR-470 (rule E-50): the platform key - its certificates and the wraps for the platform devices written by the operator, and what a platform device reads and wraps (03-api.md section 4.16).",
+  "rights": [
+    "root",
+    "device"
+  ],
+  "auth": [
+    "root",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/platform/key",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/key",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/platform-key",
+      "rights": [
+        "device"
+      ],
+      "section": "4.16"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/platform-key/wraps",
+      "rights": [
+        "device"
+      ],
+      "section": "4.16"
+    }
+  ]
+}

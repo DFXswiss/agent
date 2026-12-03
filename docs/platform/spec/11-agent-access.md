@@ -32,7 +32,7 @@ set from `confirmed` on), `claim_misses integer`, `source text null` (the anonym
 row, IPv6 by /64; cleared at the confirmation), `created_at`, `expires_at` (created + 600 s; the claim deadline),
 `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`, `replaces uuid null` (the agent this one revoked at its
 confirmation; written only before ADR-432). Revocation clears `bundle_ct`. Any number of rows per user may be
-`confirmed` or `active`: migration `0071_agents_alongside.sql` drops the unique index `agent_one_per_user` (ADR-432).
+`confirmed` or `active`: migration `0074_agents_alongside.sql` drops the unique index `agent_one_per_user` (ADR-432).
 `hub.ceremony.pairing_id uuid null` and `hub.browser_session.pairing_id uuid null` (the login ceremony that confirms
 a pairing, §5). `hub.audit.agent_id uuid null` (§7). Unclaimed rows (`open`, `confirmed`) are deleted one hour after
 `expires_at` (job `agents.unclaimed_purge`); a user deleted as an orphan registration loses its agent rows. Limits:
@@ -391,6 +391,13 @@ reads the chat page by page for the pull requests and its answer, the newest out
 page of events in bytes as well as in count (03-api.md section 4.4); against an older hub, which bounds it by count
 only, the tool asks for a page that is too large for its signed client again with half the count.
 
+**Platform key (ADR-470, rule E-50).** Every certified platform device opens the user's `CK` through the platform key
+(04-crypto.md §4.15): a platform device that holds the user's `CK` seals it for the platform key by itself, so the
+agent's credentials are usable on every platform device without a step per device - also in an organization that
+admitted the user with `admit` (ADR-060's consent rule stays for devices of organizations). Planned next step
+(ADR-470 §6 b): the tool's upkeep seals the user's current `CK` for the newest usable epoch whenever no platform device
+holds it yet (the user as wrapper; the certificate verified against the platform root of `state.json`).
+
 The browser's background jobs (06-web.md §11 jobs 3-5) run around the commands (`agent_platform/upkeep.py`): before
 every command that writes into an org or stores a credential, the owed pending rotations of every org of the user that
 the user may send and the `CK` check; after it, catch-up wrapping of every org; `status` and every round of
@@ -686,7 +693,7 @@ working (the rows are ordinary active agents), only the move and the self-replac
 hub verifies the audit chain with rows of the new action `agent.register` unchanged (verification recomputes hashes and
 checks no action list); only its audit filter does not offer the action.
 
-Migration `0071_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user`; nothing else changes and
+Migration `0074_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user`; nothing else changes and
 no row is rewritten, so existing agents, logs and records stay valid. Rollout: hub and web of one release, then the
 runners (they announce `log.agents_alongside`). Until every active device of an organization announces it, the hub
 refuses a batch that adds an agent `alongside` there (`409 peer_outdated` with the devices; the pairing then fails with

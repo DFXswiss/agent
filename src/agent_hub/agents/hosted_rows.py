@@ -1,4 +1,4 @@
-"""The rows of the user's hosted orchestrators in SQL (ADR-432 section 7; migration 0072), without imports, so the key
+"""The rows of the user's hosted orchestrators in SQL (ADR-432 section 7; migration 0075), without imports, so the key
 resolution (`agents.keys`) uses them as well as `agents.hosted`.
 
 `hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number. The table of 0053

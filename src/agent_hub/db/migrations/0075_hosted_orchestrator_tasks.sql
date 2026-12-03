@@ -1,4 +1,4 @@
--- 0072_hosted_orchestrator_tasks: any number of hosted orchestrators per user (ADR-432 section 7; 11-agent-access.md
+-- 0075_hosted_orchestrator_tasks: any number of hosted orchestrators per user (ADR-432 section 7; 11-agent-access.md
 -- section 11a).
 --
 -- One row per hosted orchestrator, keyed by its task, with the `number` that tells the user's open ones apart

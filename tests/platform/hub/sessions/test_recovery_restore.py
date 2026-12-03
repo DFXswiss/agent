@@ -1,0 +1,187 @@
+"""U-HUB-sessions (`agent_hub.contexts.start_failures`): the platform's next attempt after a start that failed from a
+checkpoint is not offered that checkpoint - on whichever device it is placed - and a checkpoint that failed two starts
+is never offered again. Only what the runner reports it had restored (`restored_object`) counts.
+
+The incident: four starts of a task in a row restored the same checkpoint, on two VMs, and each failed
+`sandbox_failed`; the hub's automatic attempts (ADR-371) offered the same checkpoint every time."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pydantic
+import pytest
+
+from agent_hub.contexts import start_failures
+from agent_hub.device.access import device_view
+from agent_hub.device.state import StateRequest
+from agent_hub.outbox.bodies import SessionTransitionBody
+from agent_hub.sessions import recovery
+from agent_hub.sessions.device_state import provide
+from tests.platform.hub.failover.test_sweep import context_object
+from tests.platform.hub.sessions.test_recovery import mains, online, place, placed
+from tests.platform.hub.tasks.support import Desk
+
+
+def state(desk: Desk, session: str) -> dict[str, Any]:
+    """The device state sections of the device the session was placed on."""
+    device = placed(desk, session).id
+    with desk.hub.pool.connection() as connection:
+        request = StateRequest(
+            connection=connection,
+            device_id=UUID(device),
+            view=device_view(connection, device, desk.hub.config.platform_root_key),
+            now=desk.hub.clock(),
+            config=desk.hub.config,
+        )
+        return dict(provide(request))
+
+
+def entry(desk: Desk, session: str) -> dict[str, Any]:
+    """The session's entry in the device state of the device it was placed on."""
+    return next(item for item in state(desk, session)["sessions"] if item["session_id"] == session)
+
+
+def placed_attempt(desk: Desk, task: str) -> str:
+    """The newest attempt of the task, placed after its wait."""
+    desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
+    online(desk)
+    assert place(desk) == 1
+    return str(mains(desk, task)[-1]["id"])
+
+
+def fail_start(desk: Desk, session: str, reason: str = "sandbox_failed", restored: str | None = None) -> None:
+    """The start fails; `restored`: the checkpoint the runner reports it had restored."""
+    device = placed(desk, session)
+    desk.walk(session, "vm_assigning", device=device)
+    desk.transition(session, "failed", reason, device=device, restored_object=restored)
+
+
+def failures(desk: Desk, task: str) -> list[tuple[str, str]]:
+    return [
+        (str(row[0]), str(row[1]))
+        for row in desk.rows(
+            "SELECT session_id, object_id FROM hub.context_start_failure WHERE task_id = %s"
+            " ORDER BY failed_at, session_id",
+            task,
+        )
+    ]
+
+
+def working_task(desk: Desk) -> tuple[str, str, str]:
+    """A task whose first session worked, saved a checkpoint and then went away while it worked."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    desk.prompt(desk.scene.writer, task, follow)
+    checkpoint = context_object(desk, task, first)
+    desk.transition(first, "failed", "guest_unreachable")
+    return task, first, checkpoint
+
+
+def test_a_checkpoint_whose_start_failed_is_left_out_and_retired_after_two(desk: Desk) -> None:
+    task, _first, checkpoint = working_task(desk)
+    assert failures(desk, task) == []
+    # attempt 1 is offered the checkpoint, restores it and fails its start
+    one = placed_attempt(desk, task)
+    assert entry(desk, one)["context"]["object_id"] == checkpoint
+    assert state(desk, one)["restore_reports"] is True
+    fail_start(desk, one, restored=checkpoint)
+    assert failures(desk, task) == [(one, checkpoint)]
+    # attempt 2 - on whichever device - is not offered it; the runner is told which one it must not restore
+    two = placed_attempt(desk, task)
+    found = entry(desk, two)
+    assert "context" not in found
+    assert found["context_refused"] == {"object_id": checkpoint}
+    fail_start(desk, two)  # it failed without the checkpoint: nothing recorded, the checkpoint may be innocent
+    assert failures(desk, task) == [(one, checkpoint)]
+    # attempt 3 may try it once more; it fails from it again
+    three = placed_attempt(desk, task)
+    assert entry(desk, three)["context"]["object_id"] == checkpoint
+    fail_start(desk, three, "agent_start_failed", restored=checkpoint)
+    assert failures(desk, task) == [(one, checkpoint), (three, checkpoint)]
+    # from now on never again: a person writes, the new session is not offered it either
+    desk.hub.clock.advance(1)
+    online(desk)
+    session = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    found = entry(desk, session)
+    assert "context" not in found
+    assert found["context_refused"] == {"object_id": checkpoint}
+    with desk.hub.pool.connection() as connection:
+        assert start_failures.failures(connection, task, checkpoint) == start_failures.FAILURES_MAX
+
+
+def test_only_a_reported_restore_counts(desk: Desk) -> None:
+    """A start that took the emergency path, restored nothing or failed for another reason never retires the
+    checkpoint the hub offered it."""
+    task, _first, checkpoint = working_task(desk)
+    one = placed_attempt(desk, task)
+    fail_start(desk, one)  # offered, but the runner reports no restore
+    assert failures(desk, task) == []
+    two = placed_attempt(desk, task)
+    assert entry(desk, two)["context"]["object_id"] == checkpoint
+    with desk.hub.pool.connection() as connection:
+        assert not start_failures.record(connection, two, "oom", checkpoint, desk.hub.clock())
+        assert not start_failures.record(
+            connection, "01930005-0000-7000-8000-000000000999", "sandbox_failed", checkpoint, desk.hub.clock()
+        )
+
+
+def test_a_capacity_refusal_in_between_keeps_the_checkpoint_left_out(desk: Desk) -> None:
+    """A device refuses the attempt for lack of capacity: it never got to its restore, so the hub's next attempt after
+    it is still not offered the checkpoint."""
+    task, _first, checkpoint = working_task(desk)
+    one = placed_attempt(desk, task)
+    fail_start(desk, one, restored=checkpoint)
+    two = placed_attempt(desk, task)
+    assert entry(desk, two)["context_refused"] == {"object_id": checkpoint}
+    desk.transition(two, "failed", "capacity_exhausted", device=placed(desk, two))
+    desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
+    online(desk)
+    place(desk)  # the hub's attempt after a capacity refusal may be placed at once
+    newest = mains(desk, task)[-1]
+    again = str(newest["id"])
+    assert again != two
+    assert newest["device_id"] is not None
+    found = entry(desk, again)
+    assert "context" not in found
+    assert found["context_refused"] == {"object_id": checkpoint}
+
+
+def test_a_resumed_session_that_fails_from_its_restore_is_recorded(desk: Desk) -> None:
+    """A session that worked, was paused and moved to another VM restores its checkpoint there; when that start fails,
+    the runner names the checkpoint and the next attempt goes without it."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    desk.prompt(desk.scene.writer, task, follow)
+    checkpoint = context_object(desk, task, first)
+    desk.transition(first, "failed", "sandbox_failed", restored_object=checkpoint)
+    assert failures(desk, task) == [(first, checkpoint)]
+    attempt = placed_attempt(desk, task)
+    assert entry(desk, attempt)["context_refused"] == {"object_id": checkpoint}
+
+
+def test_only_a_failed_transition_names_a_restored_checkpoint() -> None:
+    base = {"session_id": "01930028-0000-7000-8000-000000000028", "at": "2026-12-02T14:43:12.000Z"}
+    found = SessionTransitionBody.model_validate(
+        {**base, "state": "failed", "reason": "sandbox_failed", "restored_object": base["session_id"]}
+    )
+    assert found.restored_object == base["session_id"]
+    for wrong in (
+        {**base, "state": "agent_starting", "reason": None, "restored_object": base["session_id"]},
+        {**base, "state": "failed", "reason": "sandbox_failed", "restored_object": None},
+    ):
+        with pytest.raises(pydantic.ValidationError):
+            SessionTransitionBody.model_validate(wrong)
+
+
+def test_a_start_failure_without_a_checkpoint_records_nothing(desk: Desk) -> None:
+    task, first = desk.started()
+    fail_start(desk, first)
+    assert failures(desk, task) == []
+    with desk.hub.pool.connection() as connection:
+        assert start_failures.offered(connection, task, first, None) == (None, None)

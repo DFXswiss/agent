@@ -7,6 +7,7 @@ export const COVERS = [
   'header:bell',
   'header:org-switcher',
   'header:platform-invites',
+  'header:platform-fleet',
   'header:credentials',
   'header:billing',
   'header:joined',
@@ -23,6 +24,11 @@ test('header:bell', async ({ volume }, info) => {
   await measureHere(volume, info, Date.now(), {
     id: 'header:platform-invites',
     primary: () => page.getByTestId('shell.platform-invites'),
+  });
+  // the volume user holds the platform role inviter, which makes a platform admin
+  await measureHere(volume, info, Date.now(), {
+    id: 'header:platform-fleet',
+    primary: () => page.getByTestId('shell.platform-fleet'),
   });
   // the credential toasts, the credit badge (only while billing is active) and the joined notice have no control of
   // their own: the header around them stays usable

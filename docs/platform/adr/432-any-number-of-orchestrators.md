@@ -53,7 +53,7 @@ until the person paired again and connected each account anew. The next pairing 
 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
-  the unique index `agent_one_per_user` is dropped (migration `0071_agents_alongside`). `replaces` is no longer
+  the unique index `agent_one_per_user` is dropped (migration `0074_agents_alongside`). `replaces` is no longer
   written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
@@ -108,7 +108,7 @@ opening exactly one; the hosted orchestrators are kept by task, not by user. Bui
 §1-§6, which end the outages; built as follows:
 
 - **Hub.** `hub.hosted_orchestrator_task` has one row per task (primary key `task_id`, an index on `user_id`;
-  migration `0072_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
+  migration `0075_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
   number that no open hosted orchestrator of the user holds (a closed one's number is free again; each existing row is
   copied with the number 1). The migration is additive: the table of 0053 (`hub.hosted_orchestrator`, one row per
   user) stays and the hub keeps it naming the user's newest hosted orchestrator, so the previous hub code runs on the

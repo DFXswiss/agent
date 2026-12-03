@@ -311,6 +311,78 @@ def test_develop_history_catches_a_change_that_slipped_through(
     assert capsys.readouterr().out == "agent_guest 0.32.0\n"
 
 
+GONE = "the guest contracts or versions cannot be compared: KeyError: 'gone'"
+EITHER = "this tree cannot be read either: if it has that from develop, develop is repaired first"
+
+
+def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two pull requests crossed on develop: one removed a definition the other began to use, and develop's guest
+    contracts hold a `$ref` to a part that does not exist. A branch that cannot be read either fails with findings, not
+    a traceback (also `--record`); the branch that repairs develop passes with a change file that names the broken
+    commit, and after its squash merge the history passes from the broken commit to the repair - also for a branch
+    that began before the break and has not merged develop."""
+    repo, _ = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "older").returncode == 0
+    write(repo / "images" / "note.txt", "Unrelated.\n")
+    commit(repo, "A branch that began before the break.")
+    assert git(repo, "checkout", "-q", "develop").returncode == 0
+    gone = {"$ref": "../common.json#/$defs/gone"}
+    edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].update(g=gone))
+    broken = commit(repo, "Two pull requests crossed.")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", broken).returncode == 0
+    assert git(repo, "checkout", "-q", "-b", "later").returncode == 0
+    capsys.readouterr()
+    assert SCRIPT.main([], root=repo) == 1
+    assert capsys.readouterr().out == (f"{GONE}\ndevelop {broken[:12]}: {GONE} - {EITHER}\n")
+    assert SCRIPT.main(["--record", "HOT-1", "--summary", "S."], root=repo) == 2
+    assert capsys.readouterr().out == f"guest_version: this tree: {GONE}\n"
+    assert git(repo, "checkout", "-q", "-b", "repair", broken).returncode == 0
+    edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].pop("g"))
+    hint = f'--record <NAME> --summary "<one sentence>" --covers {broken}`'
+    assert SCRIPT.main([], root=repo) == 1
+    without, history = capsys.readouterr().out.splitlines()
+    assert without == (
+        "The base's guest contracts cannot be read and this tree's can: a repair moves the guest version, run "
+        '`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers <the commit of '
+        f"develop that broke them>`. The base: {GONE}"
+    )
+    assert history.startswith(f"develop {broken[:12]}: {GONE} - a change that repairs it names the commit: ")
+    assert history.endswith(hint)
+    assert SCRIPT.main(["--record", "FIX-1", "--summary", "first no longer takes g."], root=repo) == 1
+    assert capsys.readouterr().out.endswith(hint + "\n")  # the change file does not name the broken commit yet
+    assert SCRIPT.main(["--record", "FIX-1", "--covers", broken], root=repo) == 0
+    assert capsys.readouterr().out == "wrote src/agent_guest/contract_changes/FIX-1.json\nagent_guest 0.32.0\n"
+    assert json.loads((repo / SCRIPT.LEDGER / "FIX-1.json").read_text(encoding="utf-8")) == {
+        "summary": "first no longer takes g.",
+        "parts": [],  # against a base that cannot be read there are no parts to compare
+        "covers": [broken],
+    }
+    commit(repo, "first no longer takes g.")
+    assert git(repo, "checkout", "-q", "develop").returncode == 0
+    assert git(repo, "merge", "--squash", "-q", "repair").returncode == 0
+    repaired = commit(repo, "first no longer takes g (#3).")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", repaired).returncode == 0
+    assert git(repo, "checkout", "-q", "-b", "after").returncode == 0
+    assert SCRIPT.main([], root=repo) == 0
+    assert capsys.readouterr().out == "agent_guest 0.32.0\n"
+    assert git(repo, "checkout", "-q", "older").returncode == 0
+    assert SCRIPT.main([], root=repo) == 0  # its own change files cover nothing: the repair on develop counts
+    assert capsys.readouterr().out == "agent_guest 0.31.0\n"
+
+
+def test_a_develop_whose_guest_version_cannot_be_read(tmp_path: Path) -> None:
+    repo, _ = repository(tmp_path / "repo")
+    dump(repo / SCRIPT.LEDGER / "base.json", {"version": "x"})
+    tip = commit(repo, "A version that cannot be read.")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", tip).returncode == 0
+    assert SCRIPT.history(repo, tmp_path / "scratch", set()) == [
+        f"develop {tip[:12]}: the guest version cannot be read (golden_source_missing) from "
+        f"src/agent_guest/contract_changes or __init__.py - {EITHER}"
+    ]
+
+
 def test_the_history_of_a_develop_of_the_former_rule(tmp_path: Path) -> None:
     repo = tree(tmp_path / "repo", legacy="0.31.0")
     assert git(repo, "init", "-q", "-b", "develop").returncode == 0

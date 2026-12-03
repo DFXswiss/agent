@@ -48,6 +48,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
+    "restore_reports": True,  # agent_hub.contexts.start_failures
 }
 
 

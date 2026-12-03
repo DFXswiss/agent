@@ -4,9 +4,15 @@
   session event (wg scope of the session's workgroup, its task and session in the header, `ref` empty unless the kind
   needs one - `platform.read` names its read target, 04-crypto.md section 4.3 -, a fresh UUIDv7); it is sealed at the
   first push with the current workgroup key and the device key (`sync.seal`).
-- `fail(conn, outbox, session_id, reason, at=...)`: the `failed` transition with its reason and, when it was a
-  transition, the `session.status` event `{state: "failed", reason}` so the chat shows how the session ended. Every
-  failure path (start, journal, interrupted start, unreachable VM) uses it.
+- `fail(conn, outbox, session_id, reason, at=..., details=...)`: the `failed` transition with its reason and, when it
+  was a transition, the `session.status` event `{state: "failed", reason, details?}` so the chat shows how the session
+  ended and - with `details` (`sessions.failure`) - why the guest refused it. Every failure path (start, journal,
+  interrupted start, unreachable VM) uses it. A failed start (`contexts.store.START_FAILURES`) of a session that
+  started from a checkpoint and never ran marks that checkpoint (`contexts.store.mark_restore_failed`), whichever path
+  noticed it - also a guest that refused the request before it made a session, which writes no journal record: the
+  next start of the task takes the reported emergency path instead of the same checkpoint (`contexts.restore`). To a
+  hub that reads it (`reports_restore`) the `failed` transition of such a start names that checkpoint
+  (`restored_object`), so the hub keeps the same rule on every device of the workgroup.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.contexts import store as contexts
 from agent_runner.crypto.ids import uuid7
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, Outbox
@@ -56,10 +63,29 @@ async def fail(
     *,
     at: str,
     fields: Mapping[str, object] | None = None,
+    details: Mapping[str, object] | None = None,
+    report_restore: bool = False,
 ) -> LocalSession | None:
-    """`failed` with `reason` plus its `session.status` event; None when the session had already ended."""
-    moved = await records.advance(conn, outbox, session_id, "failed", at=at, reason=reason, fields=fields)
+    """`failed` with `reason` plus its `session.status` event; None when the session had already ended.
+    `report_restore` (`reports_restore`): the hub reads `restored_object` of the transition."""
+    extra: dict[str, object] = {}
+    if report_restore and reason in contexts.START_FAILURES:
+        restored = await contexts.unstarted_restore(conn, session_id)
+        if restored is not None:
+            extra["restored_object"] = restored
+    moved = await records.advance(conn, outbox, session_id, "failed", at=at, reason=reason, fields=fields, extra=extra)
     if moved is not None:
-        status = {"state": "failed", "reason": reason}
+        status: dict[str, Any] = {"state": "failed", "reason": reason}
+        if details:
+            status["details"] = dict(details)
         await session_event(conn, outbox, moved, kind="session.status", body=status, ts=at)
+        if reason in contexts.START_FAILURES and moved.depth == 0:
+            await contexts.mark_restore_failed(conn, session_id)
     return moved
+
+
+def reports_restore(env: Any) -> bool:
+    """Whether the hub of the last desired state reads `restored_object` of a failed transition: a hub that sends
+    `restore_reports: true` does (`agent_hub.contexts.start_failures`); an older hub would refuse the field."""
+    desired = getattr(env, "desired", None)
+    return isinstance(desired, Mapping) and desired.get("restore_reports") is True
