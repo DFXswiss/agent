@@ -44,6 +44,15 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
+**Production logs stay with Anthropic** (ADR-440 section 3): once a `loki.query` of the task succeeded
+(`loki.reads.task_read`), a step outside Anthropic's models (`anthropic`: `platform`) is skipped for every start,
+resume and fallback of the task's sessions (`Walk.logs`), whatever the settings allow. What is left decides as for
+any used-up access: a running session waits (`model_quota_exhausted` with `wait_until`) or keeps its access, a
+subagent ends with `model_quota_exhausted`, and a start or resume without any Anthropic access left fails with
+`model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`) instead of moving to
+the platform access; the log line `model_logs_kept session_id=...` names it, and a subagent that requires a model of
+another access gets `LOGS` as its refusal.
+
 A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
 own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
 `session.model_switched` (towards a hub with `model_fallback.api`). A resolution is a new provisioning: a withdrawal
@@ -66,6 +75,7 @@ from typing import Any
 from agent_runner.billing import state as billing
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
+from agent_runner.loki import reads as log_reads
 from agent_runner.model import dfxkey, exhaustion, limits, operator, pauses, policy, provision, selection, uncounted
 from agent_runner.model.limits import Limits
 from agent_runner.model.selection import Choice
@@ -83,6 +93,11 @@ DEFAULT_UPSTREAM_ANTHROPIC = "https://api.anthropic.com"
 ATTRIBUTE = "model_provisions"
 OPERATOR = "operator"
 """The step of the operator's pool in the order of `resolve` (reported as `subscription`)."""
+LOGS = (
+    "This task has read production logs, which may carry personal data: its sessions run only on an Anthropic model"
+    " access (the owner's Claude subscription or Anthropic API key, or the operator's Claude subscription), never on"
+    " DFX model access."
+)
 
 
 class AccessRefused(Exception):
@@ -276,6 +291,8 @@ class Walk:
     """A probe found the organization's platform budget spent."""
     missing: set[str] = field(default_factory=set)
     """The own steps (`subscription`, `api_key`) of the preference for which the owner has no record (removed)."""
+    logs: bool = False
+    """A step outside Anthropic was skipped because the task has read production logs (module docstring)."""
 
     def wait(self, state: Any, org_id: str) -> Wait | None:
         if not self.releases:
@@ -432,6 +449,30 @@ async def _offered(env: Any, desired: Desired, step: str) -> bool:
     return _key_held(env, desired.org_id) and _active(await _limits(env), _dfx_key(env)) is None
 
 
+def anthropic(step: str) -> bool:
+    """The access of `step` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS` (`loki.access.
+    ANTHROPIC_ACCESS`); the operator's pool is reported as `subscription`."""
+    return ("subscription" if step == OPERATOR else step) in provision.CREDENTIAL_KINDS
+
+
+async def logs_read(env: Any, desired: Desired) -> bool:
+    """The session's task has read production logs (`loki.reads.task_read`); without a daemon context nothing is
+    known."""
+    if env.context is None:
+        return False
+    async with store_session(env.context.pool) as conn:
+        return await log_reads.task_read(conn, desired.task_id)
+
+
+def kept(found: Walk, step: str, *, logs: bool) -> bool:
+    """`step` is left out because the task has read production logs (`logs`) and its access is outside Anthropic:
+    production logs never leave Anthropic, whatever the settings allow (`Walk.logs` records it)."""
+    if not logs or anthropic(step):
+        return False
+    found.logs = True
+    return True
+
+
 def serves(env: Any, desired: Desired, step: str) -> bool:
     """The access of `step` may run the session's model: always, unless the model is required
     (`Desired.model_required`) and the catalog does not allow it for the step's access kind."""
@@ -448,6 +489,8 @@ def refusal(env: Any, desired: Desired, found: Walk) -> tuple[str, str] | None:
     if not desired.model_required or found.found is not None or found.releases:
         return None
     model = desired.model_id_pref
+    if found.logs:
+        return "model_not_allowed", f"The model {model} needs DFX model access. {LOGS}"
     if found.budget:
         return BUDGET, f"The model {model} needs DFX model access and the organization's platform budget is spent."
     if found.barred:
@@ -474,8 +517,9 @@ def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
 async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
-    used-up pool only with `operator_to_platform` (module docstring of `model.fallback`). `probe` changes nothing
-    (no binding, no budget refusal)."""
+    used-up pool only with `operator_to_platform` (module docstring of `model.fallback`), and a step outside Anthropic
+    never once the task has read production logs (`logs_read`, module docstring). `probe` changes nothing (no binding,
+    no budget refusal)."""
     try:
         kinds = selection.order(desired.model_access_pref)
     except RunnerError:
@@ -495,6 +539,7 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     )
     found = Walk()
     own = pool_used_up = False
+    logs = await logs_read(env, desired)
     for step in plan(kinds):
         fits = serves(env, desired, step)
         if step not in DFX_STEPS:
@@ -508,7 +553,7 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
             if fits:
                 found.fitting.append(step)
                 await _own_step(env, desired, base, step, status, walk=found)
-        elif not fits:
+        elif not fits or kept(found, step, logs=logs):
             continue
         elif own and not settings.crossing:
             found.fitting.append(step)
@@ -542,12 +587,18 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
     """The model access of a session start or resume (module docstring); `AccessRefused` when there is none. With a
     wait a main session starts on the skipped access with the earliest release and its pause is recorded (`hold`); a
     subagent fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`:
-    `model_access_unavailable`)."""
+    `model_access_unavailable`), and so does any session of a task that has read production logs when only an access
+    outside Anthropic is left (`Walk.logs`)."""
     previous = None if env.context is None else await _previous(env, desired.session_id)
     found = await walk(env, desired)
     resolved = found.found
+    if found.logs:
+        _line(env, f"model_logs_kept session_id={desired.session_id} to={'-' if resolved is None else resolved.label}")
     if resolved is None:
         wait = found.wait(env.desired, desired.org_id)
+        if wait is None and found.logs:
+            # the platform access would serve it, but the task's production logs stay with Anthropic
+            raise AccessRefused(QUOTA if policy.api(env.desired) else UNAVAILABLE)
         if wait is None:
             raise AccessRefused(UNAVAILABLE)
         if desired.depth > 0:

@@ -773,6 +773,44 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 }
 ```
 
+**Production logs**
+
+```sh
+printf '%s' "$LOKI_PASSWORD" | agent-platform credentials set-loki --url https://logs.example.com --user someone-platform --release <wg_id>
+agent-platform credentials release-loki --wg <wg_id>             # only the release changes; --none: no workgroup
+```
+
+Your own login at the log store, Loki (ADR-440, rule E-31): `--url` is the store's base URL (`https` only), `--user`
+your login there - one per person, named `<who>-platform` (for example `someone-platform`), so the store attributes
+every query to you and the login can be revoked alone; the password comes from stdin only, never from the command line.
+The record is sealed under your user's credential key like every credential: the hub, the sessions and the VMs never
+see user or password. `--release` (repeatable, workgroup IDs) releases it; a new password without `--release` keeps the
+release. Only sessions of your user's own tasks in a released workgroup use it, only for a turn your user instructed,
+and only while the session runs on an Anthropic model (logs can carry personal data; the exception that admits them
+covers Anthropic's models only); `credentials list` shows the URL, the user and the released workgroups.
+
+**Query the production logs** (sessions): the operation `loki.query`, never a login of your own, never `logcli` or a
+work VM. `query` is LogQL (printable, up to 2048 characters); the time range is either `since_minutes` (1-1440, default
+60) or `start` and `end` (UTC times: at most 24 h apart, `end` not in the future, `start` at most 30 days ago); `limit`
+(1-1000, default 100), `direction` (`backward`, newest first, the default, or `forward`) and `step` (seconds, for metric
+queries). The device sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels,
+line}], series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000
+characters), or the series of a metric query; `truncated` when the answer would exceed 200 KiB. A LogQL error is
+`params_invalid` with the store's message; a refused login or one without the query path is `upstream_error`; at most
+2 queries of your user run at once and 20 per minute (`limit_exceeded`). Every query is audited as `loki.read` (length
+of the time range, limit, number of entries; never the query, a label value or a line).
+
+```json
+{
+  "type": "loki.query",
+  "params": {
+    "query": "{app=\"api\"} |= \"error\"",
+    "since_minutes": 30,
+    "limit": 50
+  }
+}
+```
+
 **Account**
 
 ```sh

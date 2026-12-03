@@ -20,6 +20,10 @@ For a running session (`working`, `idle`) without a pause whose access is used u
    (`billing.pause.deferred`). Without any release time (only refused files) nothing is done: the gateway keeps what
    it holds.
 
+A session of a task that has read production logs is never moved to an access outside Anthropic (ADR-440 section 3):
+`model.access.decide` leaves such a step out (`model.access.Walk.logs`), so step 3 never names it and the session
+waits (step 4) or, as a subagent, ends (step 2) like on any used-up access.
+
 An open pause (also the one a new main session got at its start, `model.access.hold`) is carried on at every run:
 a running session is suspended first when it is not yet; a session that started on the access with the earliest
 release keeps its first prompt back (`model.session_request`) and is not suspended while it is still in the start

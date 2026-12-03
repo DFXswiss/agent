@@ -12,6 +12,10 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
+- `credentials set-loki`: the person's login at the log store (ADR-440): the password from stdin, `--url`, `--user`,
+  `--release <wg>` (repeatable; without it the stored release stays); `credentials release-loki --wg <wg>... |
+  --none` changes only the release. One implementation stores and releases both kinds (`RELEASED_KINDS`,
+  `store_released`, `release_own`). The list shows the URL, the user and the released workgroups, never the password.
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
 - `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
@@ -45,7 +49,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from agent_platform import devicereq, identities
@@ -62,6 +66,7 @@ from agent_platform.credentials import (
     valid_body,
     valid_dfx_debug,
     valid_kas,
+    valid_loki,
     valid_mailbox,
 )
 from agent_platform.devicereq import choose_device, finish, resume, show_in_browser, submit, wait
@@ -100,6 +105,8 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         return {"characters": len(body["text"])}
     if kind == "kas":
         return {"login": body["login"]}
+    if kind == "loki":
+        return {"url": body["url"], "user": body["user"], "wgs": list(body.get("use", {"wgs": []})["wgs"])}
     return {}
 
 
@@ -214,6 +221,10 @@ def set_kas(account: Account, args: Any, password: str) -> dict[str, Any]:
 
 
 DFX_DEBUG = "dfx_debug"
+LOKI = "loki"
+RELEASED_KINDS: dict[str, Callable[[dict[str, Any]], bool]] = {DFX_DEBUG: valid_dfx_debug, LOKI: valid_loki}
+"""The single-record kinds a person releases to workgroups with `use {wgs}` for operations the device runs with them
+(`dfx.debug`, ADR-110; `loki.query`, ADR-440), with their body checks."""
 
 
 def _releases(values: list[str] | None) -> list[str]:
@@ -223,10 +234,25 @@ def _releases(values: list[str] | None) -> list[str]:
     return wgs
 
 
-def keep_dfx_release(body: Mapping[str, Any], _record: object, current: Mapping[str, Any] | None) -> None:
-    """Keep the release of the stored debug sign-in in a new version written without `--release` (ADR-110 section 3)."""
+def keep_use_release(body: Mapping[str, Any], _record: object, current: Mapping[str, Any] | None) -> None:
+    """Keep the release of the stored record in a new version written without `--release` (ADR-110 section 3,
+    ADR-440 section 2)."""
     if current is not None and "use" in current:
         cast(dict[str, Any], body).setdefault("use", current["use"])
+
+
+def store_released(account: Account, kind: str, body: dict[str, Any], wgs: list[str]) -> dict[str, Any]:
+    """Store `body` of a released kind (`RELEASED_KINDS`): `wgs` replace the release, without them the stored release
+    stays. The body is emptied afterwards (it holds the secret); the result names the released workgroups."""
+    if wgs:
+        body["use"] = {"wgs": wgs}
+    if not RELEASED_KINDS[kind](body):
+        body.clear()
+        raise PlatformError("invalid_argument", reason=kind)
+    result = put_record(account, kind, body, None if wgs else keep_use_release)
+    released = list(body.get("use", {"wgs": []})["wgs"])
+    body.clear()
+    return {**result, "kind": kind, "wgs": released}
 
 
 def set_dfx_debug(account: Account, args: Any, text: str) -> dict[str, Any]:
@@ -234,36 +260,37 @@ def set_dfx_debug(account: Account, args: Any, text: str) -> dict[str, Any]:
     comes from standard input only, never from the command line, like the password of `set-mailbox`; the wallet
     address and the API URL are options. `--release` replaces the release, without it the stored release stays."""
     wgs = _releases(args.release)
-    body: dict[str, Any] = {
-        "address": args.address.strip(),
-        "signature": text.strip(),
-        "api_url": args.api_url.strip().rstrip("/"),
-    }
-    if wgs:
-        body["use"] = {"wgs": wgs}
-    if not valid_dfx_debug(body):
-        raise PlatformError("invalid_argument", reason="dfx_debug")
-    result = put_record(account, DFX_DEBUG, body, None if wgs else keep_dfx_release)
-    released = list(body.get("use", {"wgs": []})["wgs"])
-    body.clear()
-    return {**result, "kind": DFX_DEBUG, "api_url": args.api_url.strip().rstrip("/"), "wgs": released}
+    api_url = args.api_url.strip().rstrip("/")
+    body: dict[str, Any] = {"address": args.address.strip(), "signature": text.strip(), "api_url": api_url}
+    return {**store_released(account, DFX_DEBUG, body, wgs), "api_url": api_url}
 
 
-def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
-    """`credentials release-dfx-debug`: release the stored debug sign-in to exactly these workgroups (`--none`:
-    to none); the record is opened, changed and sealed again, the sign-in itself is not asked for again."""
+def set_loki(account: Account, args: Any, text: str) -> dict[str, Any]:
+    """`credentials set-loki`: the person's login at the log store (ADR-440 section 2). The password (the secret)
+    comes from standard input only (one line; its line end is dropped), never from the command line; the URL and the
+    user are options. `--release` replaces the release, without it the stored release stays."""
+    wgs = _releases(args.release)
+    url, user = args.url.strip().rstrip("/"), args.user.strip()
+    body: dict[str, Any] = {"url": url, "user": user, "password": text.removesuffix("\n").removesuffix("\r")}
+    return {**store_released(account, LOKI, body, wgs), "url": url, "user": user}
+
+
+def release_own(account: Account, kind: str, args: Any) -> dict[str, Any]:
+    """`credentials release-dfx-debug` / `release-loki`: release the stored record of a released kind to exactly these
+    workgroups (`--none`: to none); the record is opened, changed and sealed again, the secret itself is not asked
+    for again."""
     wgs = _releases(args.wg)
     if args.none == bool(wgs):
         raise PlatformError("invalid_argument", reason="wg")
-    _record, body = read_record(account, DFX_DEBUG)
-    if body is None or not valid_dfx_debug(body):
-        raise PlatformError("invalid_argument", reason="dfx_debug_missing")
+    _record, body = read_record(account, kind)
+    if body is None or not RELEASED_KINDS[kind](body):
+        raise PlatformError("invalid_argument", reason=f"{kind}_missing")
     body.pop("use", None)
     if wgs:
         body["use"] = {"wgs": wgs}
-    result = put_record(account, DFX_DEBUG, body)
+    result = put_record(account, kind, body)
     body.clear()
-    return {**result, "kind": DFX_DEBUG, "wgs": wgs}
+    return {**result, "kind": kind, "wgs": wgs}
 
 
 # --- device flows ---
@@ -418,7 +445,15 @@ def _dfx_debug_command(account: Account, args: Any, context: Context) -> dict[st
 
 
 def _dfx_release_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return release_dfx_debug(account, args)
+    return release_own(account, DFX_DEBUG, args)
+
+
+def _loki_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return set_loki(account, args, context.read_stdin())
+
+
+def _loki_release_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return release_own(account, LOKI, args)
 
 
 def _check(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -507,6 +542,33 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform credentials release-dfx-debug --wg <wg_id>",
         words="dfx debug freigeben freigabe workgroup entziehen release revoke",
+    )
+    sub.add_argument("--wg", action="append", help="a workgroup ID (repeatable)")
+    sub.add_argument("--none", action="store_true", help="release it to no workgroup")
+    sub = tree.command(
+        group,
+        "set-loki",
+        _loki_command,
+        "store your login at the log store, Loki (password on stdin); sessions of your tasks on an Anthropic model "
+        "query the production logs read-only (loki.query) only in the workgroups it is released to",
+        writes=True,
+        example="printf '%s' \"$LOKI_PASSWORD\" | agent-platform credentials set-loki --url https://logs.example.com "
+        "--user someone-platform --release <wg_id>",
+        words="loki logs logdaten protokolle produktion prod zugang freigeben logging production log store grafana",
+    )
+    sub.add_argument("--url", required=True, help="base URL of the log store (https; queries go to <url>/loki/api/v1)")
+    sub.add_argument("--user", required=True, help="the user of your login, e.g. <you>-platform (not the password)")
+    sub.add_argument(
+        "--release", action="append", help="release it to this workgroup ID (repeatable; without: the stored release)"
+    )
+    sub = tree.command(
+        group,
+        "release-loki",
+        _loki_release_command,
+        "release the stored Loki login to exactly these workgroups (--none: to none)",
+        writes=True,
+        example="agent-platform credentials release-loki --wg <wg_id>",
+        words="loki logs freigeben freigabe workgroup entziehen release revoke",
     )
     sub.add_argument("--wg", action="append", help="a workgroup ID (repeatable)")
     sub.add_argument("--none", action="store_true", help="release it to no workgroup")
