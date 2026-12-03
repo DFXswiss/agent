@@ -62,9 +62,10 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
-CURRENT_RUNNER_FEATURES = ["log.agents_alongside"]
-"""What a device of the tests announces unless a test says otherwise: the runner of this release verifies agents added
-`alongside` (ADR-432), so an organization with devices accepts them."""
+CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside"]
+"""What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
+(ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
+them."""
 MIN_SERVER_VERSION = 160000
 LOOPBACK_HOSTS = frozenset({"localhost", "::1"})
 ROLE_ATTRIBUTES = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")

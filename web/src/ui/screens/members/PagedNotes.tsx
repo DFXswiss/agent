@@ -1,6 +1,7 @@
 // What a paged hub list shows beside its rows (`usePagedList`): the note that the hub cut its unpaged answer at its cap,
 // and "Load more" while no row is shown yet but older pages exist (a page whose rows the verified log filtered out
 // entirely; the windowed list offers "Load more" only below a row).
+import '../../../core/i18n/lazy/lists';
 import { useI18n } from '../../i18n';
 import { BUTTON } from './ActionDialog';
 import type { PagedList } from './usePagedList';

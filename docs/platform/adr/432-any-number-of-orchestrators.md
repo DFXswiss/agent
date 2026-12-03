@@ -46,6 +46,14 @@ until the person paired again and connected each account anew. The next pairing 
   of a user are the user, each active agent that is not revoked and the entitled devices; `rotation.losers` names all
   agents of the subject. The R of a removed agent does not shrink because other agents of its user stay: it held the
   keys itself.
+- **Explicit confirmation** (`trust {subject}`, ADR-082 §9.1 as amended): any active agent of the user (or the user)
+  may confirm the user's membership; the user's `anchors` keep every signer once, in the order of its first `trust`
+  (the projection carries them as `anchors`), and after the user's own confirmation nothing changes any more. An org
+  that a revoked agent joined for the user consents again while **any** signer of `anchors` is the user or an agent
+  that is not revoked (`wraps.anchored`): revoking one confirming agent leaves the confirmation of another one
+  standing, a later `trust` of a revoked agent withdraws nothing, and an active agent that did not confirm anchors
+  nothing. `unconfirmed` lists an org once no such signer is left. Both rollout gates stay apart: `log.trust` for a
+  batch with `trust`, `log.agents_alongside` for one with an agent added `alongside`.
 - Implemented in the reference `agent_hub.log` (copied to `agent_runner.crypto.log` by `copy_tool.py`) and in
   `web/src/core/log`; the shared vectors `contracts/vectors/log.json` carry the log `alongside` (several agents of one
   user, the revocation of one of them, the old form still replacing) with its heads, projections, revoked agents and
@@ -54,7 +62,7 @@ until the person paired again and connected each account anew. The next pairing 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
   the unique index `agent_one_per_user` is dropped and the index `agent_user_gen` on `(user_id, gen)` becomes unique
-  (migration `0074_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
+  (migration `0075_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
   log while the hub keeps them active is refused.

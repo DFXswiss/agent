@@ -274,12 +274,19 @@ export interface Principal {
   /** Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
    *  platform log gives the org no platform access (`PlatformState.excluded`). */
   readonly selfJoined?: boolean;
+  /**
+   * Users: the signers of the user's `trust` entries (the user itself, or its agents), each once in the order of its
+   * first `trust`: the user confirmed this membership explicitly; it carries the consent while one of them is the user
+   * or an agent that is not revoked, also when the agent of the join is revoked (ADR-082 section 9.1 as amended,
+   * ADR-432).
+   */
+  readonly anchors: readonly string[];
 }
 
 /** The fields of a new principal that only agents and agent-signed joins set. */
 export const PLAIN: Pick<
   Principal,
-  'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent' | 'alongside'
+  'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent' | 'alongside' | 'anchors'
 > = {
   parent: null,
   gen: null,
@@ -287,6 +294,7 @@ export const PLAIN: Pick<
   removedByOwner: false,
   joinAgent: null,
   alongside: false,
+  anchors: [],
 };
 
 /** An `invite` entry and what happened to it. */
@@ -610,6 +618,7 @@ export class OrgState implements OrgStateFields {
         platform_seq: p.platformSeq,
         consented: p.consented,
         ...(p.joinAgent === null ? {} : { join_agent: p.joinAgent }),
+        ...(p.anchors.length === 0 ? {} : { anchors: [...p.anchors] }),
         ...(p.parent === null
           ? {}
           : {

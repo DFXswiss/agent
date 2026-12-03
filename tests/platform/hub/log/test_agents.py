@@ -169,6 +169,125 @@ def test_genesis_and_accept_record_the_agent_that_signed_them() -> None:
     assert set(agent_member("bot2", "bob", 1)) == {"id", "pub", "gen", "cert"}
 
 
+def test_only_the_users_explicit_confirmation_anchors_a_membership_an_agent_joined() -> None:
+    """ADR-082 section 9.1 as amended: an org that a since revoked agent joined for alice consents again only after
+    alice (or her current agent acting for her) confirmed it with `trust`; an `agent_add` - the successor adding
+    itself or the re-pair batch - never confirms, and a removal of the old agent by its owner blocks nothing."""
+    alice, device = pid("alice"), pid("device")
+    other = _verify(other_org_builder().entries).state
+    plain = _verify(agents_builder().entries).state
+    assert plain.principals[alice].anchors == ()
+    confirmed = {}
+    for adder in ("bot6", "alice"):  # the successor adds itself, or the re-pair batch adds it
+        log = agents_builder()
+        log.agent_add(adder, "bot6", "alice", 2)  # 20
+        state = _verify(log.entries).state
+        assert state.principals[alice].anchors == ()
+        assert device not in wraps.cred_readers([state, other], alice)
+        assert wraps.unconfirmed([state, other], alice) == [ORG_ID]
+        log.add("trust", adder, subject=alice)  # 21, the person confirmed the org by name
+        trusted = _verify(log.entries)
+        assert trusted.state.principals[alice].anchors == (pid(adder),)
+        assert wraps.cred_readers([trusted.state, other], alice) == {alice, pid("bot6"), device}
+        assert wraps.unconfirmed([trusted.state, other], alice) == []
+        projected = next(
+            m
+            for m in cast(list[dict[str, object]], trusted.state.projection()["members"])
+            if m["principal_id"] == alice
+        )
+        assert projected["anchors"] == [pid(adder)]
+        confirmed[adder] = trusted.state
+    # an anchor of an agent that is superseded in turn confirms nothing any more; the user's own confirmation stays
+    third = other_org_builder()
+    third.agent_add("alice", "bot7", "alice", 3)
+    superseding = _verify(third.entries).state
+    assert device not in wraps.cred_readers([confirmed["bot6"], superseding], alice)
+    assert device in wraps.cred_readers([confirmed["alice"], superseding], alice)
+    # the clean-up removed `bot` by its owner: the explicit confirmation still makes the org consent again
+    cleaned = agents_builder()
+    cleaned.add("remove", "alice", subject=pid("bot"))  # 20
+    cleaned.agent_add("alice", "bot6", "alice", 2)  # 21
+    assert device not in wraps.cred_readers([_verify(cleaned.entries).state, other], alice)
+    cleaned.add("trust", "alice", subject=alice)  # 22
+    assert device in wraps.cred_readers([_verify(cleaned.entries).state, other], alice)
+    # alice's own confirmation stays: `bot`, superseded elsewhere but still active here, cannot withdraw it with a
+    # `trust` of its own (the entry is valid and changes nothing)
+    kept = agents_builder()
+    kept.add("trust", "alice", subject=alice)  # 20
+    kept.add("trust", "bot", subject=alice)  # 21
+    kept_log = _verify(kept.entries)
+    assert kept_log.state.principals[alice].anchors == (alice,)
+    assert kept_log.states[-1].principals == kept_log.states[-2].principals
+    assert device in wraps.cred_readers([kept_log.state, other], alice)
+    # nobody else confirms for alice: another member, an admin for another user, an agent of another user
+    for by, subject in (("bob", "alice"), ("alice", "bob"), ("bot5", "alice"), ("alice", "device")):
+        foreign = agents_builder()
+        foreign.add("trust", by, subject=pid(subject))
+        with pytest.raises(CryptoError) as refused:
+            _verify(foreign.entries)
+        assert refused.value.code == "log_rights", (by, subject)
+    # a membership joined by the user's own key or an agent that is not revoked needs no confirmation
+    assert wraps.unconfirmed([plain], alice) == []
+    assert wraps.unconfirmed([plain, other], pid("bob")) == []
+
+
+def test_with_several_agents_a_late_trust_of_a_superseded_agent_withdraws_nothing() -> None:
+    """ADR-082 section 9.1 as amended with ADR-432: after `bot8` (added next to `bot`) confirmed alice's membership,
+    a `trust` of `bot` - superseded in the other org but still active here - adds a revoked signer and withdraws
+    nothing: each signer counts on its own, and the same signer again changes nothing."""
+    alice, device = pid("alice"), pid("device")
+    other = _verify(other_org_builder().entries).state
+    late = agents_builder()
+    late.agent_add("alice", "bot8", "alice", 4, alongside=True)  # 20, next to `bot`
+    late.add("trust", "bot8", subject=alice)  # 21
+    late.add("trust", "bot", subject=alice)  # 22, by `bot`, superseded in the other org but still active here
+    late_log = _verify(late.entries)
+    assert late_log.state.principals[alice].anchors == (pid("bot8"), pid("bot"))
+    assert device in wraps.cred_readers([late_log.state, other], alice)
+    assert wraps.unconfirmed([late_log.state, other], alice) == []
+    late.add("trust", "bot8", subject=alice)  # 23, the same signer again: nothing changes
+    again = _verify(late.entries)
+    assert again.states[-1].principals == again.states[-2].principals
+
+
+def test_with_several_agents_any_confirming_agent_that_is_not_revoked_anchors_the_membership() -> None:
+    """ADR-082 section 9.1 as amended with ADR-432: the org `bot` joined for alice (`bot` superseded since) consents
+    again while any agent of alice that confirmed it with `trust` is not revoked; an agent that did not confirm, even
+    an active one, anchors nothing, and the org waits again once every confirming agent is revoked."""
+    alice, device = pid("alice"), pid("device")
+    other = _verify(other_org_builder().entries).state  # bot6 (generation 2) supersedes bot
+    log = agents_builder()
+    log.agent_add("alice", "bot8", "alice", 4, alongside=True)  # 20
+    log.agent_add("bot9", "bot9", "alice", 5, alongside=True)  # 21 (adds itself above every agent of alice)
+    waiting = _verify(log.entries).state
+    # two active agents that are not revoked, but none confirmed the org: no consent
+    assert wraps.cred_readers([waiting, other], alice) == {alice, pid("bot8"), pid("bot9"), pid("bot6")}
+    assert wraps.unconfirmed([waiting, other], alice) == [ORG_ID]
+    log.add("trust", "bot8", subject=alice)  # 22
+    log.add("trust", "bot9", subject=alice)  # 23
+    both = _verify(log.entries).state
+    assert both.principals[alice].anchors == (pid("bot8"), pid("bot9"))
+    assert device in wraps.cred_readers([both, other], alice)
+    log.add("remove", "alice", subject=pid("bot9"))  # 24 (bot9 revoked in every log)
+    one_left = _verify(log.entries).state
+    assert wraps.revoked_agents([one_left, other]) >= {pid("bot"), pid("bot9")}
+    assert wraps.cred_readers([one_left, other], alice) == {alice, pid("bot8"), pid("bot6"), device}
+    assert wraps.unconfirmed([one_left, other], alice) == []
+    # bot8 revoked in another log of alice: no confirming agent is left
+    elsewhere = other_org_builder()
+    elsewhere.agent_add("alice", "bot8", "alice", 4, alongside=True)  # 2
+    elsewhere.add("remove", "alice", subject=pid("bot8"))  # 3
+    gone = _verify(elsewhere.entries).state
+    assert device not in wraps.cred_readers([one_left, gone], alice)
+    assert wraps.unconfirmed([one_left, gone], alice) == [ORG_ID]
+    # the person confirms the org herself: that stays whatever happens to her agents
+    log.add("trust", "alice", subject=alice)  # 25
+    own = _verify(log.entries).state
+    assert own.principals[alice].anchors == (pid("bot8"), pid("bot9"), alice)
+    assert device in wraps.cred_readers([own, gone], alice)
+    assert wraps.unconfirmed([own, gone], alice) == []
+
+
 def test_the_agents_log_is_appended_at_the_hub() -> None:
     entries = agents_builder().entries
     log = verify.append_entries(None, entries, founder=ALICE, now=parse_time(ts(60)))

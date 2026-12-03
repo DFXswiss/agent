@@ -26,10 +26,11 @@ Everything the tool uses is verified like a browser verifies it:
   epoch, but new records are never sealed under such an epoch (the owed rotation replaces it);
 - the platform log: against the platform root key received over the loopback (or `--platform-root-key`);
 - profile events (names): the reader checks E1-E5 of every event against the verified log (`check_event`; admins only
-  for org, workgroup and admin-given names, `ref == author` for own member names); events that fail are skipped. A
-  member's name is its own `member.profile`, else the newest `member.name` of a current admin about it written during
-  its current membership, else the name of the invitation its membership started with (ADR-073); only the own name is
-  the account's (`display_name`).
+  for org, workgroup and admin-given names; for own member names `ref == acting(author)`: the author or, for an agent,
+  its user, ADR-082); events that fail are skipped. A member's name is its own `member.profile` (written by the member
+  or by its agent, the newest wins), else the newest `member.name` of a current admin about it written during its
+  current membership, else the name of the invitation its membership started with (ADR-073); only the own name is the
+  account's (`display_name`).
 """
 
 from __future__ import annotations
@@ -568,8 +569,11 @@ def _apply_profile(names: Names, log: VerifiedLog, ring: KeyRing, event: object)
     if not isinstance(name, str):
         return
     if kind == "member.profile":
-        names.own[author.id] = name
-        names.own_history.setdefault(author.id, []).append(name)
+        # the member the profile names is its `ref`: `check_event` passes it only for `ref == acting(author)`, the
+        # author or, for an agent, its user (ADR-082) - a profile an agent wrote for its user is that user's own
+        person = str(header["ref"])
+        names.own[person] = name
+        names.own_history.setdefault(person, []).append(name)
     elif kind == MEMBER_NAME:
         names.given.setdefault(str(header["ref"]), []).append((name, author.id, lh))
     elif kind == "org.profile":

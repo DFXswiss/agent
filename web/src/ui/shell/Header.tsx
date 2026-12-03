@@ -1,6 +1,8 @@
-// The app header: brand (link to `/`), the discovered header items (`shell/header/<area>.tsx`, e.g. org switcher,
-// notification bell) and the settings link while unlocked, else the sign-in link. Mobile first: one row that wraps.
+// The app header: brand (link into the app, `/app`, while unlocked, else to the landing page `/`), the discovered header
+// items (`shell/header/<area>.tsx`, e.g. org switcher, notification bell) and the settings link while unlocked, else
+// the sign-in link. Mobile first: one row that wraps.
 import { Link } from 'react-router-dom';
+import { APP_START } from '../screens/login/StartRedirect';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -17,7 +19,11 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
       className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-white px-4 py-2"
       data-testid="shell.header"
     >
-      <Link className="mr-auto flex min-h-11 items-center gap-3" to="/" data-testid="shell.brand">
+      <Link
+        className="mr-auto flex min-h-11 items-center gap-3"
+        to={unlocked ? APP_START : '/'}
+        data-testid="shell.brand"
+      >
         <DfxLogo label={t('shell.logo.alt')} />
         <span className="font-bold tracking-tight">{t('shell.brand')}</span>
       </Link>

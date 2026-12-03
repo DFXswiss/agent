@@ -104,6 +104,11 @@ class Principal:
     self_joined: bool = False
     """Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
     platform log gives the org no platform access (`PlatformState.excluded`)."""
+    anchors: tuple[str, ...] = ()
+    """Users: the signers of the user's `trust` entries (the user itself, or its agents), each once in the order of its
+    first `trust`: the user confirmed this membership explicitly; it carries the consent while one of them is the user
+    or an agent that is not revoked, also when the agent of the join is revoked (ADR-082 section 9.1 as amended;
+    ADR-432: with several agents the confirmation of each signer counts on its own)."""
 
     @property
     def active(self) -> bool:
@@ -314,6 +319,7 @@ class OrgState:
                     "platform_seq": p.platform_seq,
                     "consented": p.consented,
                     **({"join_agent": p.join_agent} if p.join_agent is not None else {}),
+                    **({"anchors": list(p.anchors)} if p.anchors else {}),
                     **(
                         {
                             "parent": p.parent,

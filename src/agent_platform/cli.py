@@ -41,6 +41,7 @@ from agent_platform import (
     sessions,
     tasks,
     tickets,
+    trust,
     upkeep,
 )
 from agent_platform.account import Account
@@ -222,6 +223,8 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
         "display_name": account.display_name(),
         "settings": me.get("settings"),
         "orgs": orgs.org_list(account)["orgs"],
+        # the orgs that wait for the person's confirmation (ADR-082 section 9.1 as amended, `org catch-up --trust`)
+        "unconfirmed_orgs": trust.pending(account),
         "credentials": credentials,
         "devices": devices,
     }

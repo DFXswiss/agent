@@ -3,11 +3,14 @@ announcing anything, and is idempotent (ADR-076 section 4; KOR-39)."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
-from agent_hub.attention import jobs
+from agent_hub.attention import jobs, store
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
 
@@ -67,6 +70,30 @@ def test_recheck_follows_the_device_assignment_of_a_waiting_task(
     assert situation.kind(waiting) == ("needs_decision", "device_missing")
     assert situation.kind(idle) == ("done", "idle")
     assert [data["task_id"] for _, data in attention_frames(published)] == [waiting]
+
+
+def test_recheck_ends_a_github_wait_whose_time_passed(situation: Situation, published: MemoryPublisher) -> None:
+    """HOT-52, review of stage 3b: a runner restarted during a reported GitHub wait never reports its end; once the
+    time has passed the recheck derives the task again, without any further report."""
+    task, session = situation.working()
+    context = situation.hub.app.state.hub
+    now = context.clock()
+    future = now + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", future, session)
+    assert jobs.recheck(context) == 0  # nothing passed yet, no task waits for a device
+    effects = Effects()
+    with context.pool.connection() as connection, connection.transaction():
+        store.refresh(connection, task, now, effects)
+    effects.flush()
+    assert situation.kind(task) == ("working", "github_wait")
+    published.clear()
+    # the time passes without a report: the session's column still holds it
+    situation.desk.execute("UPDATE hub.task_attention SET wait_until = %s WHERE task_id = %s", now, task)
+    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", now, session)
+    assert jobs.recheck(context) == 1
+    assert situation.kind(task) == ("working", "working")
+    assert [data["task_id"] for _, data in attention_frames(published)] == [task]
+    assert jobs.recheck(context) == 0
 
 
 def test_a_device_of_the_whole_organization_counts_as_assigned(situation: Situation) -> None:

@@ -18,7 +18,7 @@
 const OPEN_CACHE = 'agent-push-open';
 const OPEN_MESSAGE = 'agent-push-open';
 const CHANGE_MESSAGE = 'agent-push-subscription-change';
-const HOME = '/';
+const HOME = '/app';
 const ICON = '/icons/icon-192.png';
 
 const TEXTS = {
@@ -98,7 +98,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil(Promise.all(tasks));
 });
 
-/** Same-origin href and in-app path of a notification's `data.url`; anything else opens the start page. */
+/** Same-origin href and in-app path of a notification's `data.url`; anything else opens the way into the app (`/app`). */
 function openTarget(raw) {
   const home = { href: new URL(HOME, self.location.origin).href, path: HOME };
   if (typeof raw !== 'string' || raw === '' || raw.includes('\\') || raw.startsWith('//')) return home;

@@ -60,11 +60,13 @@ PRUNE_SECONDS = 600.0
 POLL_SECONDS = 0.5
 """``serve_forever``'s wait between two looks at a stop request; a connection is accepted at once regardless (HOT-55:
 three servers looked twenty times a second each)."""
-SWITCH_SECONDS = 0.001
+SWITCH_SECONDS = 0.0002
 """The interpreter's switch interval in the control process (Python's default is 5 ms): a thread that comes back from
 a system call waits at most this long for the GIL while another thread computes, e.g. the workspace scanner's walk.
 A hook decision or a file import makes a system call for every step, so with 5 ms each step could wait up to 5 ms; an
-import of 11 763 files under load took 4.0 s with 5 ms and 1.6 s with 1 ms (medians of three, HOT-55)."""
+import of 11 763 files under load took 4.0 s with 5 ms and 1.6 s with 1 ms (medians of three, HOT-55). With one busy
+thread in the process (capture, followers, journal) an import of 11 758 files took 184 s with 5 ms (15.7 ms per file
+instead of 0.05 ms) and 9.3 s with 0.2 ms (HOT-52 stage 4)."""
 SOCKET_MODE = 0o660
 UNKNOWN_VERSION = "unknown"
 _BOOT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

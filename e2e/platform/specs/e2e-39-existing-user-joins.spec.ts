@@ -62,7 +62,7 @@ test('@E2E-39 @R-1.13 @R-P.5 an existing user joins a further org without a seco
   await signIn(bob.page, 'invite.join');
   await expect(bob.page.getByTestId('invite.invalid')).toHaveAttribute('data-code', 'invite_registered');
   await anonymousBudget(COST.page);
-  await bob.page.goto('/');
+  await bob.page.goto('/app');
   await signIn(bob.page);
   await expect(bob.page).toHaveURL(new RegExp(`/o/${bob.onboarded.org}$`));
   await anonymousBudget(COST.lookup);
