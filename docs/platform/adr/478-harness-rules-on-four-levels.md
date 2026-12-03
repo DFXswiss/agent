@@ -118,7 +118,7 @@ records under the user's `CK` (ADR-344 §1), and a user may now hold several of 
   mirror, no text), `GET|PUT|DELETE /v1/personal-rules/{id}` (`PUT` with `{record, expected_version, wg}`), and for
   devices the owner's records by workgroup; a plaintext mirror `personal_rules_use (credential_id, owner_id, wg_id)`
   lets the hub answer a device the record of one workgroup, as `mailbox_use` does. `wg` must be a workgroup in which
-  the caller has explicit access (else `403 forbidden`), one record per user and workgroup (`409 conflict`), at most
+  the caller has explicit access (else `403 forbidden`), one record per user and workgroup (`409 id_conflict`), at most
   200 records per user. One hub migration: `credential_primary_check` admits non-primary `personal_rules` records, and
   the table `personal_rules_use`. The hub learns which workgroups of a user have rules of their own – metadata, never
   text.
