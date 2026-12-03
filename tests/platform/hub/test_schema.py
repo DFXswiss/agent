@@ -598,7 +598,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
-        # the CPU health measured inside the guest (CPU-HEALTH, migration 0070_cpu_health)
+        # the CPU health measured inside the guest (CPU-HEALTH, migration 0071_cpu_health)
         ("cpu_busy_ratio", R),
         ("cpu_job_busy_ratio", R),
         ("cpu_psi_some_avg10", R),
@@ -606,7 +606,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1", R),
         ("cpu_probe", T),
     ],
-    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0070_cpu_health)
+    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0071_cpu_health)
     "job_memory": [
         ("device_id", U),
         ("job_id", T),
@@ -807,7 +807,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
-        # CPU-HEALTH (migration 0070_cpu_health)
+        # CPU-HEALTH (migration 0071_cpu_health)
         ("cpu_busy_ratio_avg", R),
         ("cpu_busy_ratio_max", R),
         ("cpu_job_busy_ratio_avg", R),
@@ -1221,7 +1221,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
-        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0070_cpu_health
+        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0071_cpu_health
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
@@ -1364,7 +1364,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
         ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
-        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0070_cpu_health
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0071_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",

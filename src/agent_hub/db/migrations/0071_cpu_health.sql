@@ -1,4 +1,4 @@
--- 0070_cpu_health: CPU health of every VM and the memory and CPU timeline of every job of a work VM (CPU-HEALTH,
+-- 0071_cpu_health: CPU health of every VM and the memory and CPU timeline of every job of a work VM (CPU-HEALTH,
 -- JOB-TIMELINE; agent docs/platform/spec/08-monitoring.md sections 1, 4 and 4.1, 02-data-model.md section 2.8).
 --
 -- Samples of a workgroup VM or work VM carry what the runner measured inside the guest: the busy share of its vCPUs

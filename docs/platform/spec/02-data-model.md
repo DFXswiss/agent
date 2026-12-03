@@ -253,7 +253,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
 | `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept 90 days (job `telemetry.ui_health_purge`); not exported with an org (hub-wide, `08-monitoring.md` §6.1) |
 
-CPU health (CPU-HEALTH, hub migration `0070_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
+CPU health (CPU-HEALTH, hub migration `0071_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
 VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM `cpu_job_busy_ratio` (real,
 0..1: the busy share of its job limit, vCPUs - 1), `cpu_psi_some_avg10` (real, percent 0..100), `cpu_psi_some_total_usec`
 (counter), `load1` (real) and `cpu_probe` (`ok`, `unavailable`: no value at all; NULL for the other kinds and older

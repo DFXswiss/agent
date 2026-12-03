@@ -1,8 +1,8 @@
 # JOB-TIMELINE – contract changes
 
 ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` section 4.1. Storage: hub migration
-`0070_cpu_health.sql` (the table `hub.job_memory` and the outbox receipt kind `job_memory`) and runner migration
-`0059_job_memory.sql` (the outbox item kind `job_memory`); both additive.
+`0071_cpu_health.sql` (the table `hub.job_memory` and the outbox receipt kind `job_memory`) and runner migration
+`0063_job_memory.sql` (the outbox item kind `job_memory`); both additive.
 
 ## Outbox item `job_memory` and `GET /v1/monitoring/job` (new)
 

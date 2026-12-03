@@ -1,7 +1,7 @@
 # CPU-HEALTH – contract changes
 
 ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1 and 6. Delivered in the same pull
-request as JOB-TIMELINE (`JOB-TIMELINE.md`). Storage: hub migration `0070_cpu_health.sql` (the CPU columns of
+request as JOB-TIMELINE (`JOB-TIMELINE.md`). Storage: hub migration `0071_cpu_health.sql` (the CPU columns of
 `metric_sample` and the CPU rollups; additive). Names, units and states follow the memory inside VMs (the platform
 overview's change): the pressure in percent 0..100 like the kernel reports it, the light `ok`/`tight`/`full`, and no
 vCPU column of its own (the platform overview's change carries the configured vCPUs).
