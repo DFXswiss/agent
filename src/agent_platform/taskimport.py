@@ -616,12 +616,7 @@ def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
             fresh = customfields.task_values(account, org, wg, [task])[task]
         if fresh.locked:
             raise invalid("fields_locked")
-        values = dict(fresh.values)
-        for key, value in item.values.items():
-            if value is None:
-                values.pop(key, None)
-            else:
-                values[key] = value
+        values = customfields.applied(fresh.values, item.values)
         found = fresh.labels if item.labels is None else [names[folded(name)] for name in item.labels]
         customfields.write(account, (org, wg, task), values, list(dict.fromkeys(found)))
 

@@ -6,6 +6,7 @@ import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
+import { folded } from './fields';
 import { changeOrgEvent, newestByRef, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
@@ -87,10 +88,8 @@ export async function writeLabel(
     const pick = <K extends keyof LabelInput>(key: K, value: LabelInput[K]): LabelInput[K] =>
       newest !== undefined && value === change!.base[key] ? newest[key] : value;
     const written = { name: pick('name', name), color: pick('color', input.color) };
-    const folded = written.name.trim().toLocaleLowerCase();
-    const taken = selectLabels(org)(state).some(
-      (label) => label.id !== change?.id && label.name.trim().toLocaleLowerCase() === folded,
-    );
+    const wanted = folded(written.name);
+    const taken = selectLabels(org)(state).some((label) => label.id !== change?.id && folded(label.name) === wanted);
     if (taken) throw new SendError('duplicate');
     return {
       name: written.name,

@@ -8,7 +8,8 @@
   completed; urgent, high, normal, low), topic, label, person and option groups by name; the group without a value
   (`key` `none`: "No topic", "No label", "No person", "No value") comes after them, and the rows whose labels and
   values this user cannot open (`key` `unknown`, "Unknown") last. Inside a group the rows keep the list's
-  order. A key is a code, a UUID or `none` (`view_group_key`), so a view's `collapsed` names groups the same way.
+  order. Every other key is a code, a UUID or `none` (`view_group_key`), so a view's `collapsed` names groups the same
+  way; `unknown` is never stored there (`checked_collapsed`), so that group always opens expanded.
 - Labels and field values come from the opened `task.fields` of the rows (`customfields.Values`, read only for them).
 """
 

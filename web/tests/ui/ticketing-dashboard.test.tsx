@@ -417,6 +417,14 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.queryByTestId('tasks.labels.manage')).toBeNull();
     fireEvent.click(screen.getByTestId('labels.close'));
     expect(screen.queryByTestId('labels.dialog')).toBeNull();
+    // the modal dialog of the screens: labelled by its title, focus inside, Escape closes it
+    fireEvent.click(screen.getByTestId('tasks.labels.manage'));
+    const box = screen.getByRole('dialog', { name: 'Labels' });
+    expect(box).toBe(screen.getByTestId('labels.dialog'));
+    expect(box).toHaveAttribute('aria-modal', 'true');
+    expect(box.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(screen.queryByTestId('labels.dialog')).toBeNull();
   });
 
   it('applies a shared view, saves it as an own one and changes only the own view', async () => {

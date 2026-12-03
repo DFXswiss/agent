@@ -327,12 +327,16 @@ class Ticket:
 
 @dataclass(frozen=True)
 class Custom:
-    """The new full set of a task's `task.fields` and the definitions of its topic it was checked against."""
+    """The new full set of a task's `task.fields`, the definitions of its topic it was checked against, and the user's
+    own change: the `--field` values (`assigned`, None clears) and the labels `added` and `removed`."""
 
     values: dict[str, Any]
     labels: list[str]
     defined: list[dict[str, Any]]
     changed: dict[str, Any]
+    assigned: dict[str, Any]
+    added: list[str]
+    removed: list[str]
 
 
 def custom_changes(
@@ -345,12 +349,16 @@ def custom_changes(
         return None
     if current.locked:
         raise _invalid("fields_locked")
-    values, defined = dict(current.values), []
+    assigned: dict[str, Any] = {}
+    defined: list[dict[str, Any]] = []
     if ticket.fields:
         if topic is None:
             raise _invalid("topic_missing")
         defined = customfields.definitions(account, org, topic).get(topic, [])
-        values = customfields.assigned(defined, current.values, ticket.fields)
+        assigned = customfields.assignment(defined, ticket.fields)
+    values = customfields.applied(current.values, assigned)
+    added: list[str] = []
+    removed: list[str] = []
     found = list(current.labels)
     if ticket.labels or ticket.unlabels:
         known = labels.labels(account, org)
@@ -358,7 +366,22 @@ def custom_changes(
         removed = [labels.resolve(known, name) for name in ticket.unlabels]
         found = customfields.with_labels(current.labels, added, removed)
     changed = {key: value for key, value in values.items() if current.values.get(key) != value}
-    return Custom(values, found, defined, changed)
+    return Custom(values, found, defined, changed, assigned, added, removed)
+
+
+def write_fresh(account: Account, place: tuple[str, str, str], custom: Custom) -> None:
+    """Writes the user's change of `custom` on the task's values read again right before the write (ADR-455 section 2
+    "Concurrent writers"; past the command's read cache, `Account.fresh_reads`): a value or label another writer set
+    since the first read stays, only the `--field`, `--label` and `--unlabel` of this edit are applied; values that
+    cannot be opened (any more) are refused (`fields_locked`), never overwritten."""
+    org, wg, task = place
+    with account.fresh_reads():
+        fresh = customfields.task_values(account, org, wg, [task])[task]
+    if fresh.locked:
+        raise _invalid("fields_locked")
+    values = customfields.applied(fresh.values, custom.assigned)
+    found = customfields.with_labels(fresh.labels, custom.added, custom.removed)
+    customfields.write(account, place, values, found)
 
 
 def _check_unique(account: Account, org: str, topic: str | None, task: str, custom: Custom | None) -> None:
@@ -370,17 +393,16 @@ def _check_moved(
     account: Account, org: str, topic: str, task: str, values: customfields.Stored | Mapping[str, Any]
 ) -> None:
     """A task moved into `topic` keeps its values: every unique text of them is checked against that topic's tasks
-    (`unique_taken`); values this user cannot open cannot be checked (`unique_unchecked`)."""
+    (`unique_taken`). Values this user cannot open cannot be checked (`unique_unchecked`) - only when that topic has a
+    unique text field; into a topic without one the task moves."""
+    defined = customfields.definitions(account, org, topic).get(topic, [])
+    if not any(field.get("unique") for field in defined):
+        return
     if isinstance(values, customfields.Stored):
         if values.locked:
             raise _invalid("unique_unchecked")
         values = values.values
-    defined = customfields.definitions(account, org, topic).get(topic, [])
     customfields.check_unique(account, org, topic, defined, (task, values))
-
-
-NOT_UNIQUE_UNKNOWN = ("unique_unchecked", "scan_incomplete")
-"""The reasons the "not unique" hint of `task show` cannot be given: it is then null, never a failure."""
 
 
 def custom_view(account: Account, org: str, wg: str, task: str, topic: str | None) -> dict[str, Any]:
@@ -396,7 +418,7 @@ def custom_view(account: Account, org: str, wg: str, task: str, topic: str | Non
             tasks = customfields.topic_tasks(account, org, str(topic))
             doubled = customfields.taken(tasks, own, (task, stored.values))
         except PlatformError as error:
-            if error.fields.get("reason") not in NOT_UNIQUE_UNKNOWN:
+            if error.fields.get("reason") != "unique_unchecked":  # the hint cannot be given: null, never a failure
                 raise
             doubled = None
     return {
@@ -579,7 +601,7 @@ def task_edit(account: Account, task: str, ticket: Ticket) -> dict[str, Any]:
     if plain:
         row = answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", plain), task)
     if custom is not None:
-        customfields.write(account, (org, wg, task), custom.values, custom.labels)
+        write_fresh(account, (org, wg, task), custom)
     return ticket_show(account, task, row)
 
 

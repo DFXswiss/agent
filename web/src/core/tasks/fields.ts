@@ -7,7 +7,9 @@
 //   most 50 fields and 100 options per field, option labels 1–60 characters and unique in the field (any case), `min` ≤ `max`.
 // - Values and labels of a task: the task-level kind `task.fields` (workgroup scope, the rule of `task.meta`). The body
 //   is the full current set `{values: {<field id>: value}, labels: [<label id>]}`; the newest one of a task wins
-//   (`selectTaskFields`; a locked newest one leaves the values unknown, `selectFieldsLocked`) and writers send the full
+//   (`selectTaskFields`; a locked newest one, or one this client cannot read completely, `setComplete`, leaves the
+//   values unknown, `selectFieldsLocked`; newest definitions not read completely refuse a write, `defsComplete`, so
+//   nothing of another or newer client is dropped silently) and writers send the full
 //   set every time. An edit reads the task's own newest `task.fields` first (`editTaskFields`, `readTaskFields`) and
 //   writes nothing while it is unknown or locked; the edits of one task run one at a time, each on a fresh read, and a
 //   label edit applies only the user's additions and removals (`withLabelChanges`). Definitions and labels of the
@@ -124,6 +126,29 @@ export function parseDefs(body: unknown): readonly FieldDef[] {
   return body.fields.map(parseField).filter((field) => field !== null);
 }
 
+/**
+ * Whether `parseField` keeps all of a field definition, as the agent tool reads it (`body_topic_fields`): a known type,
+ * every option readable, a range only on an integer field, `unique` only on a text field, options only on a choice
+ * field.
+ */
+function fieldComplete(value: unknown): boolean {
+  const field = parseField(value);
+  if (field === null || !isRecord(value)) return false;
+  if (field.type !== 'integer' && (value.min !== undefined || value.max !== undefined)) return false;
+  if (field.type !== 'text' && value.unique === true) return false;
+  if (field.options === undefined) return value.options === undefined;
+  return field.options.length === (value.options as unknown[]).length;
+}
+
+/**
+ * Whether a `topic.fields` body is read completely: `parseDefs` leaves no field or option out (`fieldComplete`). A
+ * writer never builds on newest definitions that are not: it would write them without what it could not read – a
+ * field of a type a newer client added, say (`writeFieldDefs`). What it reads but would not write (a name too long)
+ * is refused by `checkDefs`, never dropped.
+ */
+export const defsComplete = (body: unknown): boolean =>
+  isRecord(body) && Array.isArray(body.fields) && body.fields.every(fieldComplete);
+
 const defsOfEntry = memoize((entry: EventEntry): readonly FieldDef[] => parseDefs(entry.body));
 const NO_DEFS: readonly FieldDef[] = [];
 
@@ -169,10 +194,10 @@ export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
   const ids = new Set<string>();
   return defs.map((def) => {
     const name = def.name.trim();
-    const folded = name.toLocaleLowerCase();
-    if (def.id === '' || ids.has(def.id) || !oneLine(name, FIELD_NAME_MAX) || names.has(folded)) invalid();
+    const key = folded(name);
+    if (def.id === '' || ids.has(def.id) || !oneLine(name, FIELD_NAME_MAX) || names.has(key)) invalid();
     if (!isType(def.type)) invalid();
-    names.add(folded);
+    names.add(key);
     ids.add(def.id);
     const base = { id: def.id, name, type: def.type, ...(def.archived === true && { archived: true }) };
     if (def.type === 'integer') {
@@ -187,7 +212,7 @@ export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
     if (def.type === 'single' || def.type === 'multi') {
       const options = (def.options ?? []).map(checkOption);
       // each option once by ID and by label (any case), as the agent tool holds it
-      const labels = new Set(options.map((option) => option.label.toLocaleLowerCase()));
+      const labels = new Set(options.map((option) => folded(option.label)));
       if (
         options.length > OPTIONS_MAX ||
         new Set(options.map((option) => option.id)).size !== options.length ||
@@ -259,7 +284,8 @@ export function mergeDefs(
  * read from the hub first (`changeOrgEvent`, never the bounded pull) and only the user's change from `base` to `draft`
  * is applied to them (`mergeDefs`): every stored field stays, with its type (a change would drop its options, range or
  * unique mark) and every one of its options (an option is archived, never removed). Definitions that do not pass
- * `checkDefs` are `request_invalid`.
+ * `checkDefs` are `request_invalid`; newest definitions that are locked or not read completely (`defsComplete`, a
+ * malformed field or option, or a type this client does not know) are `definitions_locked`, as in the agent tool.
  */
 export async function writeFieldDefs(
   context: TasksContext,
@@ -269,9 +295,13 @@ export async function writeFieldDefs(
   draft: readonly FieldDef[],
 ): Promise<void> {
   checkDefs(draft);
-  await changeOrgEvent(context, org, TOPIC_FIELDS_KIND, topic, (state) => ({
-    fields: checkDefs(mergeDefs(selectFieldDefs(org, topic)(state), base, draft)),
-  }));
+  await changeOrgEvent(context, org, TOPIC_FIELDS_KIND, topic, (state) => {
+    const scope = state.events[org];
+    const newest = scope === undefined ? undefined : newestByRef(scope, TOPIC_FIELDS_KIND).get(topic);
+    // newest definitions not read completely are like locked ones: nothing is written over what could not be read
+    if (newest !== undefined && !defsComplete(newest.body)) throw new SendError('definitions_locked');
+    return { fields: checkDefs(mergeDefs(selectFieldDefs(org, topic)(state), base, draft)) };
+  });
 }
 
 /** A new field (a new ID). */
@@ -301,7 +331,20 @@ export function parseSet(body: unknown): TaskFieldSet {
   return { values: Object.fromEntries(values) as Record<string, FieldValue>, labels };
 }
 
-/** The newest set of a task whose event the reader holds no key for. */
+/**
+ * Whether a `task.fields` body is read completely: `values` and `labels` both there (`body_task_fields`) and `parseSet`
+ * leaves no value and no label out. A newest set that is not is treated like a locked one (shown as locked, never
+ * written over: `readTaskFields` refuses with `fields_locked`), as in the agent tool. A held value it reads but would
+ * not write (a text of several lines) is refused by `writeTaskFields` (`text_invalid`), never dropped.
+ */
+export const setComplete = (body: unknown): boolean =>
+  isRecord(body) &&
+  isRecord(body.values) &&
+  Array.isArray(body.labels) &&
+  Object.values(body.values).every(isValue) &&
+  body.labels.every(isText);
+
+/** The newest set of a task whose event the reader holds no key for, or that it cannot read completely. */
 const LOCKED = 'locked';
 
 const setsOf = memoize((scope: ScopeEvents): ReadonlyMap<string, TaskFieldSet | typeof LOCKED> => {
@@ -312,7 +355,8 @@ const setsOf = memoize((scope: ScopeEvents): ReadonlyMap<string, TaskFieldSet | 
     )
     .sort((a, b) => a.scopeSeq - b.scopeSeq);
   for (const entry of entries) {
-    found.set(entry.header!.task as string, entry.status === 'verified' ? parseSet(entry.body) : LOCKED);
+    const readable = entry.status === 'verified' && setComplete(entry.body);
+    found.set(entry.header!.task as string, readable ? parseSet(entry.body) : LOCKED);
   }
   return found;
 });
@@ -329,7 +373,7 @@ export const selectTaskFields =
     return found === undefined || found === LOCKED ? null : found;
   };
 
-/** Whether the newest `task.fields` of `task` is locked (this browser holds no key for it). */
+/** Whether the newest `task.fields` of `task` is locked (this browser holds no key for it, or `setComplete` is false). */
 export const selectFieldsLocked =
   (wg: string, task: string) =>
   (state: StoreState): boolean => {
@@ -584,8 +628,15 @@ export async function loadTaskFields(
   }
 }
 
-/** A text compared for uniqueness: trimmed, any case. */
-export const uniqueText = (text: string): string => text.trim().toLocaleLowerCase();
+/**
+ * The form names, labels and unique texts are compared in: trimmed, any case by the locale-independent
+ * `toLowerCase()` – the rule of the agent tool (`strip()` and `lower()`), so `STRASSE` and `straße` stay different in
+ * both (ADR-455 section 2).
+ */
+export const folded = (text: string): string => text.trim().toLowerCase();
+
+/** A text compared for uniqueness (`folded`). */
+export const uniqueText = folded;
 
 /** What the uniqueness check found: the tasks holding the value, and whether every task of the topic was read. */
 export interface Holders {

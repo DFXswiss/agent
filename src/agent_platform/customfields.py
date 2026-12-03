@@ -92,8 +92,10 @@ def new_kind_events(account: Account, scope: str, query: dict[str, str]) -> list
 
 
 def folded(text: str) -> str:
-    """The form names, labels and unique texts are compared in: trimmed, case-insensitive."""
-    return text.strip().casefold()
+    """The form names, labels and unique texts are compared in: trimmed, case-insensitive by the locale-independent
+    `lower()` - the rule of the web client (`trim()` and `toLowerCase()`), so `STRASSE` and `straße` stay different in
+    both (ADR-455 section 2)."""
+    return text.strip().lower()
 
 
 def _body(opened: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -656,16 +658,24 @@ def assignments(given: Iterable[str]) -> list[tuple[str, str]]:
     return found
 
 
-def assigned(fields: Sequence[Mapping[str, Any]], current: Mapping[str, Any], given: Iterable[str]) -> dict[str, Any]:
-    """The full set of values after `--field` assignments on the topic's fields (an empty value clears)."""
-    values = dict(current)
+def assignment(fields: Sequence[Mapping[str, Any]], given: Iterable[str]) -> dict[str, Any]:
+    """Field ID -> the new value of each `--field` assignment on the topic's fields (None clears; of one field named
+    twice the last one counts)."""
+    found: dict[str, Any] = {}
     for name, text in assignments(given):
         field = find_field(fields, name)
-        value = parse_value(field, text)
+        found[field["id"]] = parse_value(field, text)
+    return found
+
+
+def applied(current: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str, Any]:
+    """The full set of values `current` with `changes` (field ID -> new value, None removes it)."""
+    values = dict(current)
+    for key, value in changes.items():
         if value is None:
-            values.pop(field["id"], None)
+            values.pop(key, None)
         else:
-            values[field["id"]] = value
+            values[key] = value
     return values
 
 

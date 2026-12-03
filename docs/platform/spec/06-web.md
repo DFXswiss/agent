@@ -977,7 +977,10 @@ the task keeps working.
   several lines or over 1000 characters, or a set the hub refused), "Manage labels" (create, rename, color, archive;
   a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
   label has already, in any case, is refused);
-  the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" first
+  the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" are the
+  modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
+  being saved). Newest definitions or a newest set of a task this client cannot read completely (a field of a type it
+  does not know, a malformed option, value or label) are treated as locked and never written over. They first
   read the newest `topic.fields` / `label.profile` of what they change from the hub (newest first until each `ref` is
   met or the start is reached; "Reading the newest version …" and no change meanwhile; a failed read is "The newest version could not be
   read: …", never a failed save), and

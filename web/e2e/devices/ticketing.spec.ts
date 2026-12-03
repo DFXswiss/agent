@@ -92,6 +92,11 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(custom.getByTestId('task.custom.empty')).toBeVisible();
   await custom.getByTestId('task.custom.define').click();
   const dialog = page.getByTestId('fields.dialog');
+  // the modal dialog of the screens (focus trapped inside, labelled by its title)
+  await expect(page.getByRole('dialog', { name: 'Fields of the topic Security' })).toHaveAttribute(
+    'aria-modal',
+    'true',
+  );
   for (const [name, type] of [
     ['ID', 'text'],
     ['Dringlichkeit', 'integer'],
@@ -130,6 +135,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   // a label of the organization on the task
   await page.getByTestId('task.labels.manage').click();
   const labels = page.getByTestId('labels.dialog');
+  await expect(page.getByRole('dialog', { name: 'Labels' })).toHaveAttribute('aria-modal', 'true');
   await labels.getByTestId('labels.new.name').fill('Backend');
   await labels.getByTestId('labels.new.color').selectOption('blue');
   await labels.getByTestId('labels.new.save').click();

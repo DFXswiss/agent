@@ -16,6 +16,7 @@ import {
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { Dialog } from '../members/Dialog';
 import { readError, useFieldDefs, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
@@ -287,14 +288,13 @@ export function FieldsDialog({
     }
   };
   return (
-    <section
-      className="flex flex-col gap-3 rounded border border-blue-200 bg-white p-3"
-      aria-labelledby={`${id}-heading`}
-      data-testid="fields.dialog"
+    // the modal dialog of the screens (06-web.md): focus trapped inside, Escape closes it unless it is saving
+    <Dialog
+      title={t('ticketing.fields.heading', { topic: topicName })}
+      testId="fields.dialog"
+      busy={working}
+      onClose={onClose}
     >
-      <h3 id={`${id}-heading`} className="font-semibold">
-        {t('ticketing.fields.heading', { topic: topicName })}
-      </h3>
       <p className="text-sm text-gray-700">{t('ticketing.fields.intro')}</p>
       {fields.length === 0 && (
         <p className="text-sm text-gray-700" data-testid="fields.empty">
@@ -391,6 +391,6 @@ export function FieldsDialog({
           {t('ticketing.fields.close')}
         </button>
       </div>
-    </section>
+    </Dialog>
   );
 }

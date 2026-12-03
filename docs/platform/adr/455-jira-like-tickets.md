@@ -86,6 +86,14 @@ exactly like `topic.profile`. The body is the full set:
   archived?}`), `text` (optional `unique`), `date` (`YYYY-MM-DD`) and `bool` (yes/no). Names are 1–60 characters on one
   line and unique in the topic (case-insensitive); option labels 1–60 characters; at most 50 fields per topic and 100
   options per field.
+- **One rule of case.** Names, option and label names and unique texts are compared trimmed and in lower case by the
+  locale-independent rule of each language – `trim()` and `toLowerCase()` in the web, `strip()` and `lower()` in the
+  agent tool – never with a locale or a case folding (`casefold()`), so both clients decide alike: `STRASSE` and
+  `straße` are different.
+- **A body is used only when it is read completely.** A newest `topic.fields` or `task.fields` a client cannot read
+  completely – a field of a type it does not know, a malformed option, value or label – is treated like a locked one
+  and never written over (`definitions_locked`, `fields_locked`), so nothing another or newer client wrote is removed
+  silently.
 - **Versioned like `topic.profile`:** every change is a newer event with the same `ref`, the newest verified one wins;
   the older events stay and are the history of the definitions.
 - **A change never drops values silently.** A field or option is never removed: it is marked `archived: true` and
@@ -211,6 +219,10 @@ topic – for example the security holes of the organization – stand as their 
   group "No topic" / "No label" / "No person" / "No value", shown last. Status and urgency groups follow their code order
   (todo, inProgress, completed; urgent, high, normal, low), the others are sorted by name. A task with several labels is
   in the group of each of its labels.
+- Grouped by label or by a custom field, a task whose labels and values are not known – not read yet (web), or its
+  newest `task.fields` locked or not readable completely – forms the group "Unknown" (key `unknown`), shown last, after
+  the group without a value. It is never stored in a view's `collapsed` (a key there is a code, an ID or `none`), so it
+  opens expanded.
 - Grouping happens in the client over the loaded rows (the names are sealed); the count is the count of loaded rows and
   the bounded scan of ADR-086 ("load all", with the count of searched tasks) completes it. Inside a group the rows keep
   the order of the list or the table's sort.

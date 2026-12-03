@@ -15,6 +15,7 @@ import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { Dialog } from '../members/Dialog';
 import { labelClass, readError, useLabels, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
@@ -163,7 +164,6 @@ function LabelItem({ item }: RowProps<LabelItemProps>) {
 export function LabelsDialog({ org, onClose }: { readonly org: string; readonly onClose: () => void }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const id = useId();
   const labels = useLabels(org);
   // the newest version of every listed label is read from the hub before one can be changed (a change reads its
   // label again, `writeLabel`)
@@ -177,14 +177,8 @@ export function LabelsDialog({ org, onClose }: { readonly org: string; readonly 
   // a new label's form starts empty again after each creation
   const [round, setRound] = useState(0);
   return (
-    <section
-      className="flex flex-col gap-3 rounded border border-blue-200 bg-white p-3"
-      aria-labelledby={`${id}-heading`}
-      data-testid="labels.dialog"
-    >
-      <h3 id={`${id}-heading`} className="font-semibold">
-        {t('ticketing.labels.heading')}
-      </h3>
+    // the modal dialog of the screens (06-web.md): focus trapped inside, Escape closes it
+    <Dialog title={t('ticketing.labels.heading')} testId="labels.dialog" onClose={onClose}>
       {newest.status === 'loading' && (
         <p className="text-sm text-gray-600" data-testid="labels.loading">
           {t('ticketing.newest.loading')}
@@ -221,7 +215,7 @@ export function LabelsDialog({ org, onClose }: { readonly org: string; readonly 
       <button type="button" className={`${BUTTON} self-start`} onClick={onClose} data-testid="labels.close">
         {t('ticketing.labels.close')}
       </button>
-    </section>
+    </Dialog>
   );
 }
 

@@ -322,7 +322,12 @@ def test_assignments_and_labels() -> None:
     for wrong in (["Severity"], ["=3"]):
         _refused("field_invalid", cf.assignments, wrong)
     current = {F1: 3, F3: O1}
-    assert cf.assigned([SEVERITY, KEY, PHASE], current, ["severity=5", "Phase=", "ID=SEC-1"]) == {F1: 5, F2: "SEC-1"}
+    changes = cf.assignment([SEVERITY, KEY, PHASE], ["severity=4", "Phase=", "ID=SEC-1", "Severity=5"])
+    assert changes == {F1: 5, F3: None, F2: "SEC-1"}  # a field named twice: the last one counts
+    assert cf.applied(current, changes) == {F1: 5, F2: "SEC-1"}
+    # one rule of case in both clients (ADR-455 section 2): trimmed, `lower()`, never `casefold()`
+    assert cf.folded(" STRASSE ") == "strasse" != cf.folded("straße")
+    assert cf.unique_values([KEY], {F2: "straße"}) != cf.unique_values([KEY], {F2: "STRASSE"})
     assert cf.with_labels([L1], [L2, L1], [L1]) == [L2]
     _refused("labels_too_many", cf.with_labels, [], [uuid7() for _ in range(21)], [])
     assert cf.unique_values([SEVERITY, KEY], {F1: 3, F2: " Sec-1 "}) == {F2: "sec-1"}

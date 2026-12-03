@@ -265,11 +265,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "create one with `agent-platform topic create`."
     ),
     ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
-    ("invalid_argument", "scan_incomplete"): (
-        "The tool reads at most a bounded number of task events at once and stopped before it had seen all it needs "
-        "(see `read`), so it changed and answered nothing: narrow the command (a workgroup, a topic, a status) and run "
-        "it again."
-    ),
     ("hub_refused", "link_exists"): (
         "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "
         "the reverse pair): see `agent-platform task links --task <task_id>`; nothing was changed."

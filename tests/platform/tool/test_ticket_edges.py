@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
-ORG, WG, TOPIC, F1, F2, L1, T1, T2 = (uuid7() for _ in range(8))
+ORG, WG, TOPIC, F1, F2, L1, L2, T1, T2 = (uuid7() for _ in range(9))
 
 
 def _reason(error: pytest.ExceptionInfo[PlatformError]) -> object:
@@ -179,26 +180,27 @@ def test_import_compares_against_locked_values_and_meta() -> None:
 
 def test_the_not_unique_hint_never_fails_show(monkeypatch: pytest.MonkeyPatch) -> None:
     """`task show`, `edit` and `capture` answer `not_unique: null` when the check cannot be made (another task's values
-    are locked, or the scan stopped); any other failure stays one."""
+    are locked; the scan itself always runs to the end); any other failure stays one."""
     field = {"id": F1, "name": "ID", "type": "text", "unique": True}
     monkeypatch.setattr(customfields, "task_values", lambda *_a, **_k: {T1: customfields.Stored({F1: "K-1"}, [])})
     monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
-    for reason in ("unique_unchecked", "scan_incomplete"):
 
-        def scan(*_args: Any, why: str = reason) -> Any:
-            raise PlatformError("invalid_argument", reason=why)
+    def scan(*_args: Any) -> Any:
+        raise PlatformError("invalid_argument", reason="unique_unchecked")
 
-        monkeypatch.setattr(customfields, "topic_tasks", scan)
-        shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
-        assert [(row["name"], row["not_unique"]) for row in shown["fields"]] == [("ID", None)]
+    monkeypatch.setattr(customfields, "topic_tasks", scan)
+    shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
+    assert [(row["name"], row["not_unique"]) for row in shown["fields"]] == [("ID", None)]
 
-    def broken(*_args: Any) -> Any:
-        raise PlatformError("hub_unreachable")
+    for failure in (PlatformError("hub_unreachable"), PlatformError("invalid_argument", reason="unique_taken")):
 
-    monkeypatch.setattr(customfields, "topic_tasks", broken)
-    with pytest.raises(PlatformError) as error:
-        tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
-    assert error.value.code == "hub_unreachable"
+        def broken(*_args: Any, raised: PlatformError = failure) -> Any:
+            raise raised
+
+        monkeypatch.setattr(customfields, "topic_tasks", broken)
+        with pytest.raises(PlatformError) as error:
+            tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
+        assert error.value is failure
     monkeypatch.setattr(customfields, "topic_tasks", lambda *_args: [(WG, {"task_id": T2}, customfields.EMPTY)])
     shown = tickets.custom_view(None, ORG, WG, T1, TOPIC)  # type: ignore[arg-type]
     assert [row["not_unique"] for row in shown["fields"]] == [False]
@@ -218,6 +220,83 @@ def test_moving_a_task_checks_its_unique_values(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(PlatformError) as error:
         tickets._check_moved(None, ORG, TOPIC, T1, customfields.Stored({}, [], locked=True))  # type: ignore[arg-type]
     assert _reason(error) == "unique_unchecked"
+
+
+def test_locked_values_move_into_a_topic_without_a_unique_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Values this user cannot open block a move only into a topic with a unique text field: the target topic's fields
+    are read first, and a topic without one (none at all, or only fields that are not unique) needs no check."""
+    plain = {"id": F2, "name": "Note", "type": "text"}
+    defined: dict[str, list[dict[str, Any]]] = {}
+    monkeypatch.setattr(customfields, "definitions", lambda *_args: defined)
+
+    def scanned(*_args: Any) -> Any:
+        raise AssertionError("a topic without a unique field is not scanned")
+
+    monkeypatch.setattr(customfields, "topic_tasks", scanned)
+    locked = customfields.Stored({}, [], locked=True)
+    tickets._check_moved(None, ORG, TOPIC, T1, locked)  # type: ignore[arg-type]
+    defined[TOPIC] = [plain, {**plain, "id": F1, "name": "Old", "archived": True}]
+    tickets._check_moved(None, ORG, TOPIC, T1, locked)  # type: ignore[arg-type]
+    defined[TOPIC] = [plain, {"id": F1, "name": "ID", "type": "text", "unique": True}]
+    with pytest.raises(PlatformError) as error:
+        tickets._check_moved(None, ORG, TOPIC, T1, locked)  # type: ignore[arg-type]
+    assert _reason(error) == "unique_unchecked"
+
+
+def test_an_edit_keeps_a_concurrent_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task edit` reads the task's values again right before writing (past the command's read cache): a value or label
+    another writer set since its first read stays, only the edit's `--field`, `--label` and `--unlabel` apply; values
+    locked meanwhile are never overwritten (`fields_locked`)."""
+    field = {"id": F1, "name": "Points", "type": "integer"}
+    reads = [customfields.Stored({F1: 1}, [L1]), customfields.Stored({F1: 1, F2: "theirs"}, [L1, T2])]
+    fresh: list[bool] = []
+
+    class Reads(Hub):
+        reading_fresh = False
+
+        def fresh_reads(self) -> contextlib.AbstractContextManager[None]:
+            @contextlib.contextmanager
+            def marked() -> Iterator[None]:
+                self.reading_fresh = True
+                yield
+                self.reading_fresh = False
+
+            return marked()
+
+    account = Reads(lambda *_args: {})
+
+    def task_values(*_args: Any, **_kwargs: Any) -> dict[str, customfields.Stored]:
+        fresh.append(account.reading_fresh)
+        return {T1: reads[min(len(fresh), len(reads)) - 1]}
+
+    written: list[tuple[dict[str, Any], list[str]]] = []
+    monkeypatch.setattr(customfields, "task_values", task_values)
+    monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
+    monkeypatch.setattr(customfields, "write", lambda _a, _p, values, found: written.append((values, found)))
+    monkeypatch.setattr(labels, "labels", lambda *_args: {L1: {"name": "old"}, L2: {"name": "new"}})
+    monkeypatch.setattr(labels, "resolve", lambda _known, name, offered=False: {"old": L1, "new": L2}[name])
+    monkeypatch.setattr(tickets, "_task_row", lambda _account, task: {"task_id": task, "wg_id": WG, "topic_id": TOPIC})
+    monkeypatch.setattr(tickets, "find_org", lambda *_args: ORG)
+    monkeypatch.setattr(tickets, "ticket_show", lambda _account, task, _row: {"task_id": task})
+    edit = tickets.Ticket(fields=("Points=5",), labels=("new",), unlabels=("old",))
+    assert tickets.task_edit(account, T1, edit) == {"task_id": T1}  # type: ignore[arg-type]
+    assert fresh == [False, True]  # the first read within the command's cache, the second past it
+    assert written == [({F1: 5, F2: "theirs"}, [T2, L2])]
+    # a field cleared and no label named: the fresh labels stay as they are
+    fresh.clear()
+    tickets.task_edit(account, T1, tickets.Ticket(fields=("Points=",)))  # type: ignore[arg-type]
+    assert written[-1] == ({F2: "theirs"}, [L1, T2])
+    # values locked since the first read: refused, nothing written
+    fresh.clear()
+    reads[1] = customfields.Stored({}, [], locked=True)
+    with pytest.raises(PlatformError) as error:
+        tickets.task_edit(account, T1, edit)  # type: ignore[arg-type]
+    assert (_reason(error), len(written)) == ("fields_locked", 2)
+    # an edit that names nothing is refused before anything is read
+    fresh.clear()
+    with pytest.raises(PlatformError) as error:
+        tickets.task_edit(account, T1, tickets.Ticket())  # type: ignore[arg-type]
+    assert (error.value.code, fresh) == ("invalid_argument", [])
 
 
 def test_an_import_update_keeps_a_concurrent_value(monkeypatch: pytest.MonkeyPatch) -> None:

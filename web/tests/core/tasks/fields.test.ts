@@ -13,7 +13,10 @@ import { taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   checkDefs,
   checkUnique,
+  defsComplete,
   duplicateTasks,
+  folded,
+  setComplete,
   editTaskFields,
   EMPTY_SET,
   readTaskFields,
@@ -420,6 +423,53 @@ describe('definitions', () => {
     expect(mergeDefs([SINGLE], [plain], [{ ...plain, name: 'Sizes' }])).toEqual([{ ...SINGLE, name: 'Sizes' }]);
   });
 
+  it('knows whether a topic.fields body is read completely', () => {
+    expect(defsComplete({ fields: [INT, SINGLE, MULTI, TEXT, DATE, { ...BOOL, archived: true }] })).toBe(true);
+    expect(
+      defsComplete({
+        fields: [
+          { ...INT, min: undefined },
+          { ...BOOL, unique: false },
+        ],
+      }),
+    ).toBe(true);
+    expect(defsComplete({ fields: [{ ...MULTI, options: [] }] })).toBe(true);
+    // read completely, refused by `checkDefs` when written (never dropped): a name too long
+    expect(defsComplete({ fields: [{ ...INT, name: 'x'.repeat(61) }] })).toBe(true);
+    const incomplete: unknown[] = [
+      'x',
+      { fields: 'x' },
+      { fields: [INT, 'x'] },
+      { fields: [{ ...INT, type: 'url' }] }, // a type of a newer client
+      { fields: [{ ...INT, name: null }] },
+      { fields: [{ ...INT, min: null }] },
+      { fields: [{ ...DATE, min: 1 }] },
+      { fields: [{ ...DATE, max: 1 }] },
+      { fields: [{ ...BOOL, unique: true }] },
+      { fields: [{ ...TEXT, options: [] }] },
+      { fields: [{ ...SINGLE, options: [...SINGLE.options!, 'x'] }] },
+      { fields: [{ ...SINGLE, options: [{ id: 'q', label: 'Q', archived: 'no' }] }] },
+      { fields: [{ ...SINGLE, options: [{ id: 1, label: 'Q' }] }] },
+    ];
+    for (const body of incomplete) expect([body, defsComplete(body)]).toEqual([body, false]);
+  });
+
+  it('refuses to write over newest definitions it cannot read completely', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    // a newer client's field (a type this one does not know) next to a known one: written without it, it would be gone
+    const newer = { fields: [INT, { id: 'f-url', name: 'Link', type: 'url' }] };
+    putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, newer)]);
+    expect(selectFieldDefs(t.org, TOPIC)(t.store.getState())).toEqual([INT]); // shown as far as it is read
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT], [INT, BOOL]))).toBe('definitions_locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // a newest version read completely is written on again
+    putEvents(t.store, t.org, [entry(t, t.org, 2, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT] })]);
+    await writeFieldDefs(t.context, t.org, TOPIC, [INT], [INT, BOOL]);
+    expect(await writtenDefs(t, 0)).toEqual({ fields: [INT, BOOL] });
+  });
+
   it('says the hub does not support it yet when the hub refuses the kind', async () => {
     const t = await taskWorld({ member: true });
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
@@ -461,6 +511,46 @@ describe('values', () => {
         labels: ['l1', 2],
       }),
     ).toEqual({ values: { a: 1, b: 'x', c: true, d: ['o1'] }, labels: ['l1'] });
+  });
+
+  it('knows whether a task.fields body is read completely', () => {
+    expect(setComplete({ values: { a: 1, b: 'x', c: true, d: ['o1'] }, labels: ['l1'] })).toBe(true);
+    expect(setComplete({ values: {}, labels: [] })).toBe(true);
+    // read completely, refused by `writeTaskFields` when written (never dropped): a held text of several lines
+    expect(setComplete({ values: { a: 'a\nb' }, labels: [] })).toBe(true);
+    const incomplete: unknown[] = [
+      'x',
+      {},
+      { values: {} },
+      { labels: [] },
+      { values: 'x', labels: [] },
+      { values: {}, labels: 'x' },
+      { values: { a: 1.5 }, labels: [] },
+      { values: { a: null }, labels: [] },
+      { values: { a: {} }, labels: [] }, // a value of a newer client
+      { values: { a: [1] }, labels: [] },
+      { values: {}, labels: ['l1', 2] },
+    ];
+    for (const body of incomplete) expect([body, setComplete(body)]).toEqual([body, false]);
+  });
+
+  it('treats a newest task.fields it cannot read completely as locked and never writes over it', async () => {
+    const t = await taskWorld();
+    const id = '0190f000-0000-7000-8000-0000000000b9';
+    const task = row(t, { task_id: id });
+    const set = (body: unknown, seq: number) => entry(t, t.wg, seq, { kind: 'task.fields', task: id }, body);
+    // a newer client's value (an object) next to a known one: written without it, it would be gone
+    putEvents(t.store, t.wg, [
+      set({ values: { a: 1 }, labels: [] }, 1),
+      set({ values: { a: 2, b: {} }, labels: [] }, 2),
+    ]);
+    const state = t.store.getState();
+    expect(selectTaskFields(t.wg, task.task_id)(state)).toBeNull();
+    expect(selectFieldsLocked(t.wg, task.task_id)(state)).toBe(true);
+    expect(knownTaskFields(state, task)).toBeNull();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await rejects(editTaskFields(t.context, task, (found) => withValue(found, 'a', 3)))).toBe('fields_locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('takes the set of each task from its newest verified task.fields', async () => {
@@ -578,6 +668,23 @@ describe('values', () => {
     expect(sameSet(set, { values: { a: 1, b: ['y'] }, labels: ['l1'] })).toBe(false);
     expect(sameSet(set, { values: { a: 1, b: ['x'] }, labels: ['l1', 'l2'] })).toBe(false);
     expect(uniqueText('  Ref A ')).toBe('ref a');
+    // one rule of case in both clients (ADR-455 section 2): trimmed, `toLowerCase()`, no locale and no case folding
+    expect(folded(' STRASSE ')).toBe('strasse');
+    expect(folded('straße')).not.toBe(folded('STRASSE'));
+    expect(folded('İ')).toBe('i̇'); // as the agent tool's `'İ'.lower()`, in every locale
+    expect([
+      ...duplicateTasks([
+        ['t1', 'straße'],
+        ['t2', 'STRASSE'],
+        ['t3', ' Straße '],
+      ]),
+    ]).toEqual(['t1', 't3']);
+    expect(() =>
+      checkDefs([
+        { ...BOOL, name: 'Straße' },
+        { ...DATE, name: 'STRASSE' },
+      ]),
+    ).not.toThrow();
   });
 });
 

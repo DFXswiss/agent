@@ -459,6 +459,35 @@ describe('fields of this topic', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('is the modal dialog of the screens: labelled by its title, focus inside, Escape closes it unless saving', async () => {
+    const { t, close } = await dialog(TOPIC);
+    const box = screen.getByRole('dialog', { name: 'Fields of the topic Billing' });
+    expect(box).toBe(screen.getByTestId('fields.dialog'));
+    expect(box).toHaveAttribute('aria-modal', 'true');
+    expect(box.contains(document.activeElement)).toBe(true);
+    // while it is saving, Escape does not close it
+    let finish: () => void = () => undefined;
+    t.client.on(
+      'POST /v1/events',
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(accept(t.org)());
+        }),
+    );
+    fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Effort' } });
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    cleanup();
+    // not saving: Escape closes it
+    const again = await dialog(TOPIC2);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(again.close).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the topic's newest definitions first: loading meanwhile, the newest shown, no change while unknown", async () => {
     const { t } = await ticketWorld();
     defs(t, 20, TOPIC, [PRIO]);
