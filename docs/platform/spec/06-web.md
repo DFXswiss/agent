@@ -721,7 +721,11 @@ switch – a board – can sit beside):
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
   filter once one is set. A row whose `task.fields` are not read yet (or whose newest one is locked) shows its labels
   and custom values as "Loading …", offers no edit of them and matches no filter of them (an unknown value is no empty
-  one).
+  one); a task without any `task.fields` counts as empty once its workgroup's `task.fields` were read to the start
+  (`knownTaskFields`: the one rule of the table, the grouping and the bounded pull).
+- In the table the filters of status, urgency, person, topic and labels sit in the header of their column; while that
+  column is shown, the same control above the table (the ticket filters, "Label") is left out – a filter is never
+  offered twice. The list shows them all.
 - Sort by every column (a click on the header: ascending, descending, none). Activity, creation and urgency descending
   are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; title, organisation,
@@ -733,8 +737,11 @@ switch – a board – can sit beside):
   fields (a new `task.fields` written over the task's own newest one); both are read first with `task=` (newest first,
   until every field is named or the start is reached), and nothing is written while the read fails or the newest event
   is locked (`meta_locked`, `fields_locked`); a unique text is checked first.
-- A unique text column marks the loaded rows whose value another loaded row holds too (two writers at the same moment)
-  as "not unique", and its header offers "Only not unique" (`table.filter.duplicates`), which keeps just those rows.
+- "Not unique" (two writers at the same moment): a unique text column marks the loaded rows whose value another loaded
+  row holds too. Only while "Only not unique" (`table.filter.duplicates`, in the header of the column) is on or a
+  unique field is being edited, every task of the topic in the readable workgroups is scanned (hub filter `topic`,
+  every page, and their `task.fields`) and the marks and "Only not unique" follow the agent tool's count over all of
+  them; otherwise nothing is scanned.
 - The list of the owner – ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv – is this table with a topic whose
   fields are "ID" (unique text), "Dringlichkeit" (integer 1–10) and "Aktiv" (yes/no), and the display names "Repo",
   "Name" and "Zuständig" given to repository, title and person – in every language; German column words of the
@@ -761,10 +768,16 @@ and workgroup it names; with several the choices read "N chosen"), mode, columns
 the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" / "Make private"
 and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
 someone else). A view of another member is never changed: an event of another author on its `ref` is ignored (an
-agent of the owner writes for the owner). The body is `body_view_profile` of `contracts/events/objects.json`: only the
-set filters (organization and workgroup, state, open-task group, status, urgency, person, topic, GitHub organisation
+agent of the owner writes for the owner). The choice lists at most 20 views (a search field narrows them beyond that,
+ADR-086) and always the applied one. While an own view is applied, its newest `view.profile` is read from the hub
+(`GET /v1/scopes/{org}/events?kinds=view.profile`, newest first until its `ref` is met or the start is reached; "Reading
+the newest version …", `views.loading`), and every change reads it again and is built on that newest version – never
+on the bounded pull; nothing is written while it is unknown. The body is `body_view_profile` of
+`contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
+workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
 and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search, the table's
-title filter `title` and "Only not unique" `not_unique: true`), the column keys of `view_column`, their display names
+title filter `title`, its ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
+unique" `not_unique: true`), the column keys of `view_column`, their display names
 (`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
 when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;
 `collapsed`: at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others
@@ -896,19 +909,29 @@ the task keeps working.
   definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
   archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
   stored field is fixed (only a new, unsaved field offers the
-  choice), and no stored field is left out; "Save fields" writes the full set. Labels of the organization (sealed
-  `label.profile`) as chips, "Edit labels" for writers (at most 20), "Manage labels" (create, rename, color, archive; a
-  name another label has already, in any case, is refused). A change of a topic's fields, a label or a view whose
-  newest event this browser cannot open is refused, as by the agent tool (`definitions_locked`, `label_locked`,
-  `view_locked`).
+  choice), no stored field and no stored option is left out (an option is archived, never removed); "Save fields"
+  writes the full set. Labels of the organization (sealed `label.profile`) as chips, "Edit labels" for writers (at most
+  20), "Manage labels" (create, rename, color, archive; a name another label has already, in any case, is refused);
+  the labels of both are a searchable list of at most 20 at a time. "Fields of this topic" and "Manage labels" first
+  read the newest `topic.fields` / `label.profile` of what they change from the hub (newest first until each `ref` is
+  met or the start is reached; "Reading the newest version …" and no change meanwhile, the reason when it fails), and
+  every write reads it again and builds on it. A change of a topic's fields, a label or a view whose newest event this
+  browser cannot open is refused, as by the agent tool (`definitions_locked`, `label_locked`, `view_locked`: "Its
+  newest version is sealed with a key this browser does not hold …"). A hub that refuses one of the kinds
+  `topic.fields`, `task.fields`, `label.profile`, `view.profile` with `kind_not_allowed` does not support it yet: the
+  screens say "The hub does not support this yet." (`ticketing_unsupported`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
-  "relates to", "duplicates", "is duplicated by") with the other task's number and title; "Remove" for writers
-  (`DELETE /v1/tasks/{task}/links/{link}`); "Add link": the kind and a task picked by number or by title (the bounded
-  title search of §5.1a over the readable workgroups), `POST /v1/tasks/{task}/links` on this task (the inverse kinds "is
-  blocked by" and "is duplicated by" with `direction: in`). A hub without the routes (404) shows "The hub does not
-  support links between tasks yet." The hub's `409 conflict` (the pair is linked so already; a "relates to" link counts
-  in both directions, so its reverse pair is the same link) is not retried: the links are read again so the existing
-  one shows; `413 quota_exceeded` with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
+  "relates to", "duplicates", "is duplicated by"), newest first (at most 1000, the hub's bound per task), with the other
+  task's number and title; "Remove" for writers (`DELETE /v1/tasks/{task}/links/{link}`); "Add link": the kind and a
+  task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
+  bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most
+  `SCAN_PAGES` pages per request, with "Searched the N most recent tasks." and "Search further") –,
+  `POST /v1/tasks/{task}/links` on this task (the inverse kinds "is blocked by" and "is duplicated by" with
+  `direction: in`). A hub without the routes (404) shows "The hub does not support links between tasks yet." The hub's
+  `409 conflict` (the pair is linked so already; a "relates to" link counts in both directions, so its reverse pair is
+  the same link) is not retried: the links are read again so the existing one shows (the link's own text); `409
+  id_conflict` (the link ID is another link's) makes the next attempt a new link with a new ID; `413 quota_exceeded`
+  with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
@@ -961,8 +984,11 @@ The tab "Costs" stays the page of the charges (per session the token and runtime
 
 Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
 Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
-most 20 pages of 200 rows – beyond that the tab says how far it read) and its verified `task.meta` and `task.fields`
-events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`). Entries: created, captured or imported
+most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events
+(`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages). When a source has more pages than
+are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only
+the newest N sealed field events of this task were read …". The entries are a windowed list (list `task.history`,
+ADR-086). A refused audit read (for example `403`) is the reason with "Try again". Entries: created, captured or imported
 (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and
 topic of a newer hub; an older task shows them as "not recorded"),
 status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the

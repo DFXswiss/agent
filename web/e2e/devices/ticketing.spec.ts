@@ -5,9 +5,10 @@
 // and the table view of the dashboard reproducing the list "ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv"
 // (columns chosen and moved, sorted, filtered, a cell edited, grouped by status), saved as a shared view and applied
 // again after a reload, and the list grouped by topic in one click.
-// A second test: an integer and a date field, their range filters, a custom cell edited inline and a read-only cell,
-// the grouping by label and by person (the group without a value last), a private view saved, renamed and deleted, and
-// the history's status change from old to new and its link entry.
+// A second test: an integer, a date and a single-choice field, their range filters, a custom cell edited inline and a
+// read-only cell, the grouping by label, by person and by the single-choice field (the group without a value last), a
+// column made wider and kept in a private view (saved, renamed, applied after a reload, deleted), a link removed
+// again, an option archived (the value stays with its hint), and the history's status change, link and unlink.
 // On a phone the table scrolls sideways inside its frame, never the page.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
@@ -302,15 +303,28 @@ test('edits custom cells, filters a range and a date, groups by label and person
   for (const [name, type] of [
     ['Points', 'integer'],
     ['Due', 'date'],
+    ['Phase', 'single'],
   ] as const) {
     await dialog.getByTestId('fields.new.name').fill(name);
     await dialog.getByTestId('fields.new.type').selectOption(type);
     await dialog.getByTestId('fields.new.add').click();
   }
+  // the options of the single-choice field
+  const phase = dialog.getByTestId('fields.field').last();
+  for (const option of ['Plan', 'Build']) {
+    await phase.getByTestId('fields.option.new').fill(option);
+    await phase.getByTestId('fields.option.add').click();
+  }
+  await expect(phase.getByTestId('fields.option.label').nth(0)).toHaveValue('Plan');
+  await expect(phase.getByTestId('fields.option.label').nth(1)).toHaveValue('Build');
   await dialog.getByTestId('fields.save').click();
   await expect(dialog).toHaveCount(0);
   await setField(page, 'Points', (input) => input.fill('5'));
   await setField(page, 'Due', (input) => input.fill('2026-12-24'));
+  await setField(page, 'Phase', async (input) => {
+    await input.selectOption({ label: 'Plan' });
+  });
+  await expect(field(page, 'Phase').getByTestId('task.custom.value')).toHaveText('Plan');
   await page.getByTestId('task.labels.manage').click();
   const labels = page.getByTestId('labels.dialog');
   await labels.getByTestId('labels.new.name').fill('Infra');
@@ -326,7 +340,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await openTasks(page);
   const runbook = await capture(page, 'Write the runbook', { topic: 'Ops' }, async (form) => {
     const custom = form.getByTestId('tickets.capture.field');
-    await expect(custom).toHaveCount(2);
+    await expect(custom).toHaveCount(3);
     await custom.nth(0).getByTestId('tickets.capture.field.input').fill('2');
     await custom.nth(1).getByTestId('tickets.capture.field.input').fill('2027-01-15');
   });
@@ -364,7 +378,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await points.getByTestId('table.edit.save').click();
   await expect(points.getByTestId('table.value')).toHaveText('4');
   await expect(cellOf(runbook, 'created').getByTestId('table.edit.open')).toHaveCount(0);
-  await expect(cellOf(runbook, 'created').getByTestId('table.value')).not.toHaveText('');
+  // captured moments ago: today's time of day, to the millisecond
+  await expect(cellOf(runbook, 'created').getByTestId('table.value')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
   // the status of "Patch the server" and its person, for the history and the grouping
   const status = cellOf(patch, 'status');
   await status.getByTestId('table.edit.open').click();
@@ -395,9 +410,24 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(groups).toHaveText(['▾Infra (1)', '▾No label (1)']);
   await page.getByTestId('tasks.group.by').selectOption('assignee');
   await expect(groups).toHaveText(['▾Ada Lovelace (1)', '▾No person (1)']);
+  // by the single-choice field of the topic filter: its option, then the task without a value
+  await page.getByTestId('tasks.group.by').selectOption({ label: 'Phase' });
+  await expect(groups).toHaveText(['▾Plan (1)', '▾No value (1)']);
+  await expect(page.getByTestId('table.group').first().getByTestId('table.row')).toHaveAttribute('data-task', patch);
   await page.getByTestId('tasks.group.by').selectOption('');
 
-  // a private view: saved, renamed and deleted
+  // a column made wider is kept in a private view: saved, renamed, applied again after a reload, deleted
+  const grid = page.locator('[data-testid="table.grid"] col');
+  const pointsColumn = page.locator('[data-testid="table.header"][data-column^="field:"]').first();
+  const pointsIndex = await page
+    .getByTestId('table.header')
+    .evaluateAll((nodes) => nodes.findIndex((node) => node.getAttribute('data-column')!.startsWith('field:')));
+  await expect(pointsColumn).toHaveText('Points');
+  await page.getByTestId('table.columns').click();
+  await item('Points').getByTestId('table.columns.wider').click();
+  await item('Points').getByTestId('table.columns.wider').click();
+  await page.getByTestId('table.columns').click();
+  await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
   const chosen = page.getByTestId('views.select').locator('option:checked');
   await page.getByTestId('views.save-as').click();
   await page.getByTestId('views.name').fill('Mine');
@@ -408,6 +438,13 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await page.getByTestId('views.name').fill('Ops board');
   await page.getByTestId('views.submit').click();
   await expect(chosen).toHaveText('Ops board');
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+  await page.getByTestId('views.select').selectOption({ label: 'Ops board' });
+  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+  await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
+  await expect(table).toHaveCount(2);
   await page.getByTestId('views.delete').click();
   await page.getByTestId('views.delete.yes').click();
   await expect(page.getByTestId('views.select').locator('option', { hasText: 'Ops board' })).toHaveCount(0);
@@ -423,10 +460,31 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-task', patch);
   await page.getByTestId('task.links.other').click();
   await expect(page).toHaveURL(new RegExp(`/t/${patch}`));
+  // the link removed again on the other task
+  await page.getByTestId('task.tabs.details').click();
+  await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-side', 'blocked-by');
+  await page.getByTestId('task.links.remove').click();
+  await expect(page.getByTestId('task.links.empty')).toBeVisible();
+  await expect(page.getByTestId('task.links.item')).toHaveCount(0);
+  // an option archived: the value the task holds stays shown, with the hint
+  await page.getByTestId('task.custom.define').click();
+  // the fields in their order (Points, Due, Phase): the name is an input's value, no text to filter by
+  const phaseField = page.getByTestId('fields.dialog').getByTestId('fields.field').nth(2);
+  await expect(phaseField.getByTestId('fields.field.name')).toHaveValue('Phase');
+  await expect(page.getByTestId('fields.loading')).toHaveCount(0);
+  await phaseField.getByTestId('fields.option').first().getByTestId('fields.option.archive').click();
+  await page.getByTestId('fields.save').click();
+  await expect(page.getByTestId('fields.dialog')).toHaveCount(0);
+  await expect(field(page, 'Phase').getByTestId('task.custom.value')).toHaveText('Plan');
+  await expect(field(page, 'Phase').getByTestId('task.custom.hint')).toHaveAttribute('data-hint', 'archived-option');
+  await expect(field(page, 'Phase').getByTestId('task.custom.hint')).toHaveText('archived option');
+  // the history: the status, the link added and removed, the label
   await page.getByTestId('task.tabs.history').click();
   const what = page.getByTestId('task.history.what');
   await expect(what.filter({ hasText: 'Ticket status: To do → Begun' })).toHaveCount(1);
   await expect(what.filter({ hasText: 'Added the link: is blocked by' })).toHaveCount(1);
+  await expect(what.filter({ hasText: 'Removed the link: is blocked by' })).toHaveCount(1);
+  await expect(page.locator('[data-testid="task.history.entry"][data-field="unlinked"]')).toHaveCount(1);
   await expect(what.filter({ hasText: 'Labels: – → Infra' })).toHaveCount(1);
   await fits(page);
 });
