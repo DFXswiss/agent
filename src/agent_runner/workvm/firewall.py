@@ -132,7 +132,7 @@ VERIFY_POLLS = 30
 """Polls until the new watcher reports `ok` and the live anchor matches the rendered one."""
 MAX_SLOTS = 250
 """The range of the slot accounts (`accounts.slot_count`; the store checks `slot < 250`, runner migration
-`0066_workvm_slot_range`). It was 100 until 2026-12-03, below what a 512 GiB device admits (123 standard VMs)."""
+`0067_workvm_slot_range`). It was 100 until 2026-12-03, below what a 512 GiB device admits (123 standard VMs)."""
 # The read-only pfctl commands of `check`; the sudoers rule of `accounts.sudoers` allows exactly these to the runner.
 READ_COMMANDS: tuple[tuple[str, ...], ...] = (
     (PFCTL, "-s", "info"),
