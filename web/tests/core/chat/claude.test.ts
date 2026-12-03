@@ -310,9 +310,11 @@ describe('edits drawn once', () => {
     const other = file({ path: 'b.py' }, { sessionId: 'child' });
     const several = file({ paths: ['a.py'] });
     const loose = [file({ path: 'c.py' }), file({ path: 'd.py' })];
-    const items = [a, fileA, b, fileB, other, several, ...loose, file(null)];
+    const unbound = edit('Edit', { file_path: 'u.py' }, { sessionId: null });
+    const fileU = file({ path: 'u.py' }, { sessionId: null });
+    const items = [a, fileA, b, fileB, other, several, ...loose, file(null), unbound, fileU];
     const edits = editedFiles(items);
-    expect([...edits]).toEqual([fileA.key, fileB.key, several.key]);
+    expect([...edits]).toEqual([fileA.key, fileB.key, several.key, fileU.key]);
     const shown = groupFiles(withoutFileCalls(items), (entry) => edits.has(entry.key));
     expect(shown.map((entry) => entry.kind)).toEqual([
       'session.file',
@@ -320,6 +322,7 @@ describe('edits drawn once', () => {
       'session.file',
       'session.file',
       FILE_GROUP,
+      'session.file',
     ]);
     expect(shown.slice(0, 2)).toEqual([fileA, fileB]);
     expect(editedFiles([])).toEqual(new Set());
