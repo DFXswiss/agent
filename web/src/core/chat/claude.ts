@@ -220,38 +220,65 @@ function filePaths(item: TimelineItem): string[] {
   return typeof item.body.path === 'string' ? [item.body.path, ...paths] : paths;
 }
 
-/**
- * The timeline without the successful edit tool calls whose change is a file item of the same session: the guest
- * journals such a call twice, as `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and as
- * `session.file` (the scanner), and Claude Code draws it once, as `● Update(path)` with its diff. A call whose file
- * item is missing (a path outside the workspace) stays a tool call of its own.
- */
-export function withoutFileCalls(items: readonly TimelineItem[]): TimelineItem[] {
-  const changed = new Set<string>();
-  for (const item of items) for (const path of filePaths(item)) changed.add(`${item.sessionId ?? ''} ${path}`);
-  return items.filter((item) => {
-    const path = editedPath(item);
-    return path === null || !changed.has(`${item.sessionId ?? ''} ${path}`);
-  });
+/** A prompt or an answer: the search for an edit's file item never passes one. */
+const STRETCH_ENDS: ReadonlySet<string> = new Set([...PROMPTS, 'session.output']);
+
+interface EditPairs {
+  /** Keys of the edit tool calls that have their file item. */
+  readonly calls: ReadonlySet<string>;
+  /** Keys of the file items that are the change of an edit tool call. */
+  readonly files: ReadonlySet<string>;
 }
 
 /**
- * The keys of the `session.file` items that are the change of a successful edit tool call of the same session (its
- * `path` is the call's path): Claude Code draws every edit as `● Update(path)` with its diff, so such an item is never
- * folded into a run of file changes (`groupFiles` `alone`), also when two edits follow without text between them.
+ * Pairs each successful edit tool call with its own `session.file` item: the guest journals such a call twice, as
+ * `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and right after it as `session.file`
+ * (`hook_addons/file_changes.py`), unless its scanner reported the change just before. So the call takes the first
+ * unpaired file item of the same session naming its path after it, else the nearest one before it; neither search
+ * passes a prompt or an answer, so a checkout's file item from earlier in the conversation is never taken.
+ */
+function editPairs(items: readonly TimelineItem[]): EditPairs {
+  const calls = new Set<string>();
+  const files = new Set<string>();
+  const taken = new Set<number>();
+  const find = (from: number, step: 1 | -1, session: string, path: string): number | null => {
+    for (let index = from; index >= 0 && index < items.length; index += step) {
+      const item = items[index]!;
+      if (STRETCH_ENDS.has(item.kind)) return null;
+      if (!taken.has(index) && (item.sessionId ?? '') === session && filePaths(item).includes(path)) return index;
+    }
+    return null;
+  };
+  items.forEach((item, index) => {
+    const path = editedPath(item);
+    if (path === null) return;
+    const session = item.sessionId ?? '';
+    const file = find(index + 1, 1, session, path) ?? find(index - 1, -1, session, path);
+    if (file === null) return;
+    taken.add(file);
+    calls.add(item.key);
+    files.add(items[file]!.key);
+  });
+  return { calls, files };
+}
+
+/**
+ * The timeline without the successful edit tool calls that have their file item (`editPairs`): Claude Code draws an
+ * edit once, as `● Update(path)` with its diff. A call without one (a path outside the workspace) stays a tool call.
+ */
+export function withoutFileCalls(items: readonly TimelineItem[]): TimelineItem[] {
+  const { calls } = editPairs(items);
+  return items.filter((item) => !calls.has(item.key));
+}
+
+/**
+ * The keys of the `session.file` items that are the change of an edit tool call (`editPairs`): Claude Code draws every
+ * edit as `● Update(path)` with its diff, so such an item is never folded into a run of file changes (`groupFiles`
+ * `alone`), also when two edits follow without text between them. A checkout's or formatter's file item of the same
+ * path elsewhere in the conversation stays in its run.
  */
 export function editedFiles(items: readonly TimelineItem[]): ReadonlySet<string> {
-  const edited = new Set<string>();
-  for (const item of items) {
-    const path = editedPath(item);
-    if (path !== null) edited.add(`${item.sessionId ?? ''} ${path}`);
-  }
-  const keys = new Set<string>();
-  for (const item of items) {
-    const [path] = filePaths(item);
-    if (path !== undefined && edited.has(`${item.sessionId ?? ''} ${path}`)) keys.add(item.key);
-  }
-  return keys;
+  return editPairs(items).files;
 }
 
 /** The most items of one run: a longer run continues in the next group, so an opened run stays a short list. */

@@ -314,10 +314,10 @@ describe('edits drawn once', () => {
     const fileU = file({ path: 'u.py' }, { sessionId: null });
     const items = [a, fileA, b, fileB, other, several, ...loose, file(null), unbound, fileU];
     const edits = editedFiles(items);
-    expect([...edits]).toEqual([fileA.key, fileB.key, several.key, fileU.key]);
+    // each edit takes one file item; the record of several files after it stays part of the run
+    expect([...edits]).toEqual([fileA.key, fileB.key, fileU.key]);
     const shown = groupFiles(withoutFileCalls(items), (entry) => edits.has(entry.key));
     expect(shown.map((entry) => entry.kind)).toEqual([
-      'session.file',
       'session.file',
       'session.file',
       'session.file',
@@ -326,6 +326,30 @@ describe('edits drawn once', () => {
     ]);
     expect(shown.slice(0, 2)).toEqual([fileA, fileB]);
     expect(editedFiles([])).toEqual(new Set());
+  });
+
+  it("pairs an edit with its own file item only, never with a checkout's file of the same path", () => {
+    const checkout = [file({ path: 'x.py' }), file({ path: 'app.py' }), file({ path: 'y.py' })];
+    const answer = item('session.output');
+    const update = edit('Edit', { file_path: 'app.py' });
+    const change = file({ path: 'app.py', op: 'edit' });
+    const items = [...checkout, answer, update, change];
+    const edits = editedFiles(items);
+    expect([...edits]).toEqual([change.key]);
+    const shown = groupFiles(withoutFileCalls(items), (entry) => edits.has(entry.key));
+    expect(shown.map((entry) => entry.kind)).toEqual([FILE_GROUP, 'session.output', 'session.file']);
+  });
+
+  it('takes the file item the scanner reported just before the call, and leaves a call without one', () => {
+    const scanned = file({ path: 's.py', op: 'edit' });
+    const write = edit('Write', { file_path: 's.py' });
+    // a second edit of the same path whose change was not journaled: the earlier file item is taken
+    const again = edit('Edit', { file_path: 's.py' });
+    const prompt = item('prompt');
+    const late = edit('Edit', { file_path: 'q.py' });
+    const items = [file({ path: 'q.py' }), item('session.output'), scanned, write, again, prompt, late];
+    expect([...editedFiles(items)]).toEqual([scanned.key]);
+    expect(withoutFileCalls(items)).toEqual(items.filter((entry) => entry !== write));
   });
 });
 
