@@ -92,7 +92,7 @@ export function newestFirst(a: Item, b: Item): number {
   return itemTime(b) - itemTime(a) || (itemKey(a) < itemKey(b) ? 1 : -1);
 }
 
-/** "2 passed, 1 lost" of the counts per result. */
+/** "passed: 2, lost: 1" of the counts per result. */
 export function resultsText(t: Translate, locale: Locale, results: Readonly<Record<string, number>>): string {
   return Object.entries(results)
     .map(([result, count]) =>

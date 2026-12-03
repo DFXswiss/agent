@@ -834,8 +834,8 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
   a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
   not be read" until the events are known, never 0. The tab reads at most ten pages of these events
-  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. A count names its
-  noun first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
+  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. A count whose
+  noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
