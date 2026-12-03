@@ -392,6 +392,31 @@ def test_rights_and_the_read_log(scene: Scene) -> None:
     assert dict(_rows(scene.hub, logged))["ok"] == 2
 
 
+def test_the_read_is_one_snapshot(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `usage` item committed between two statements of the read is in none of them: the split per model still adds
+    up to the total, with no negative rest."""
+    before = scene.body()
+    measured_at = read._measured_at
+
+    def committing(connection: Any, task: Any, entities: Any) -> Any:
+        for table in ("usage_counter", "usage_model_counter"):
+            _execute(
+                scene.hub,
+                f"UPDATE hub.{table} SET input_tokens = input_tokens + 1000 WHERE session_id = %s",
+                scene.main,
+            )
+        return measured_at(connection, task, entities)
+
+    monkeypatch.setattr(read, "_measured_at", committing)
+    body = scene.body()
+    for name in (*AI, "tokens", "value_micro_usd"):
+        assert sum(row[name] for row in body["models"]) == body["total"][name], name
+        assert all(row[name] >= 0 for row in body["models"]), name
+    assert body["total"]["input_tokens"] == before["total"]["input_tokens"]
+    monkeypatch.undo()
+    assert scene.body()["total"]["input_tokens"] == before["total"]["input_tokens"] + 1000
+
+
 def test_the_breakdown_is_capped(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(read, "ROWS_MAX", 2)
     body = scene.body()

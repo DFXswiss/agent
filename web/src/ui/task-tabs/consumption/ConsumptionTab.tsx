@@ -253,7 +253,13 @@ interface MachineView {
 
 const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
 
-function useMachines(org: string, wg: string | undefined, task: string, found: TaskConsumption | null): MachineView {
+function useMachines(
+  org: string,
+  wg: string | undefined,
+  task: string,
+  found: TaskConsumption | null,
+  retry: number,
+): MachineView {
   const { app } = useAppEnv();
   const select = useMemo(() => (wg === undefined ? () => NO_MACHINES : selectMachineStates(wg, task)), [wg, task]);
   const states = useStore(select, app.store);
@@ -275,7 +281,8 @@ function useMachines(org: string, wg: string | undefined, task: string, found: T
     return () => {
       live = false;
     };
-  }, [app, org, wg, task]);
+    // `retry`: "Reload" and a reconnect pull again (a failed pull is not kept, a done one is shared)
+  }, [app, org, wg, task, retry]);
   const known = pulled?.task === task ? pulled.ok : null;
   const cut = pulled?.task === task && pulled.cut;
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
@@ -505,7 +512,13 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const breakdownId = useId();
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
-  const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null);
+  const [retry, setRetry] = useState(0);
+  useLiveReload(app.store, () => setRetry((n) => n + 1));
+  const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null, retry);
+  const reload = () => {
+    again();
+    setRetry((n) => n + 1);
+  };
   const items = useMemo<readonly Item[]>(
     () =>
       read.status === 'ready'
@@ -555,7 +568,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
       <button
         type="button"
         className="min-h-11 self-start rounded border border-gray-400 px-4"
-        onClick={again}
+        onClick={reload}
         data-testid="consumption.reload"
       >
         {t('consumption.reload')}

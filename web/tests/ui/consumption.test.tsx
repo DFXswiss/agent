@@ -343,13 +343,14 @@ describe('the tab Consumption', () => {
 
   it('says "loading" until the machine events are read and when they cannot be read, never 0', async () => {
     let release: () => void = () => undefined;
+    let pull: () => Promise<unknown> = () =>
+      new Promise((_, reject) => {
+        release = () => reject(new HubError('unavailable', 503));
+      });
     await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () =>
-        new Promise((_, reject) => {
-          release = () => reject(new HubError('unavailable', 503));
-        }),
+      () => pull(),
     );
     expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent(
       'Sessions 1 h 20 min · work VMs and dedicated Macs: loading …',
@@ -362,6 +363,11 @@ describe('the tab Consumption', () => {
     );
     expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('could not be read');
+    // "Reload" pulls the machine events again (a failed pull is not kept)
+    pull = () => Promise.resolve(NO_EVENTS());
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s'));
+    expect(screen.getByTestId('consumption.jobs')).not.toHaveTextContent('could not be read');
     // an answer of the pull after the tab closed changes nothing
     cleanup();
     let late: () => void = () => undefined;

@@ -28,7 +28,11 @@ router = HubRouter()
 
 
 def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    """The consumption of the task from one snapshot: its statements (the sessions' counters, the split per model, the
+    measurements, the reservations) see the same commits, so a `usage` item committed meanwhile is in all or none of
+    them and the split per model always adds up to the total."""
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
             raise HubError("not_found")
