@@ -183,10 +183,14 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert stub.calls == [("DELETE", f"/v1/me/agents/{v.pid('bot')}")]
     # --all: the others first, then this agent leaves and the hub revokes every agent
     deleted: list[tuple[Any, ...]] = []
-    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=SimpleNamespace(revoked_state=lambda *a: deleted.append(a)))
+    home = SimpleNamespace(
+        check_journal=lambda: deleted.append(("checked",)), revoked_state=lambda *a: deleted.append(a)
+    )
+    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=home)
     every = revoke.agents_revoke(stub, None, True)  # type: ignore[arg-type]
     assert (every["revoked"], every["this_agent_revoked"], every["left"]) == (2, True, [])
-    assert deleted == [({}, SELF_REVOKED_REASON)]  # its state goes, journaled first (ADR-082 section 9.14)
+    # the journal is checked before the hub, and its state goes, journaled first (ADR-082 section 9.14)
+    assert deleted == [("checked",), ({}, SELF_REVOKED_REASON)]
     assert stub.calls == [("DELETE", "/v1/me/agents")]
     assert rotations == ["x", "x"]
 
