@@ -2,8 +2,8 @@
 # section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
-# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every run stays under
-# ten minutes.
+# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. The jobs `combine`
+# waits for have at most 7 minutes and it has 2, so every run stays under ten minutes.
 name: platform-runner
 
 on:
@@ -23,14 +23,14 @@ concurrency:
 jobs:
   runner:
     # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
-    # all) plus about 2.5 minutes of setup; ten shards keep every job at about 6 minutes.
-    name: platform tests ${{ matrix.shard }}/10
+    # all) plus about 2.5 minutes of setup; twelve shards keep every job at about 5 to 6 minutes, within its 7.
+    name: platform tests ${{ matrix.shard }}/12
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     services:
       # The hub tests (tests/platform/hub) need a PostgreSQL server; throwaway, the password is a constant of this
       # container only. The runner tests start ephemeral clusters of their own (initdb).
@@ -47,7 +47,7 @@ jobs:
           --health-retries 20
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      PYTEST_SHARD: ${{ matrix.shard }}/10
+      PYTEST_SHARD: ${{ matrix.shard }}/12
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -90,7 +90,7 @@ jobs:
   combine:
     needs: [runner, guest-linux]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

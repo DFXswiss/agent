@@ -362,7 +362,9 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 
 - For a public repository request no `test.run` and run no `agent a38 run`. The platform refuses both before any work
   VM starts (`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`), and its message
-  names the repository. The A38 guard of a public repository needs no local CI report; its GitHub checks stay required.
+  names the repository. The A38 guard of a public repository waives the local CI report once its trusted guard
+  configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
+  write access), and its GitHub checks stay required in every case.
 - Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA, or
   `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.

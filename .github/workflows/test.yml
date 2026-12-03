@@ -1,6 +1,7 @@
 # Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
-# the job `pytest` combines their coverage and checks `fail_under`. Every run stays under ten minutes.
+# the job `pytest` combines their coverage and checks `fail_under`. The jobs it waits for have at most 7 minutes and it
+# has 2, so every run stays under ten minutes.
 name: test
 
 on:
@@ -20,7 +21,7 @@ jobs:
   shard:
     name: pytest ${{ matrix.shard }}/2
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +66,7 @@ jobs:
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 7
     services:
       postgres:
         image: postgres:16
@@ -98,7 +99,7 @@ jobs:
     needs: [shard, timing]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
       - name: Every shard and the timing tests passed
         if: needs.shard.result != 'success' || needs.timing.result != 'success'

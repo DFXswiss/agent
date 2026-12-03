@@ -31,7 +31,7 @@ on:
   workflow_run:
     # Each CI workflow whose completion can change readiness. Never include this
     # guard workflow itself or the job loops.
-    workflows: ["test"]
+    workflows: ["test", "platform-static", "platform-runner", "platform-web"]
     types: [completed]
 
 permissions:

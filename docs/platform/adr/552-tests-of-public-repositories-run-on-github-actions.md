@@ -59,11 +59,16 @@ guard then waives the author-report gate of a public target with the reason `pub
 - the repository's GitHub checks stay required for Ready (the waiver never holds Ready through red CI);
 - the review gate is unchanged, and held runs of a fork pull request are approved only after it passed;
 - a deployment environment is never released through this waiver (an environment may hold secrets);
-- only the trusted default-branch file counts, so the key takes effect once it is merged; until then today's A38
-  rules apply. Without the key, or for a private target, the gate is unchanged.
+- only the trusted default-branch file counts. Without the key, or for a private target, the gate is unchanged.
 
 The key is opt-in, so every adopter that has not set it keeps its gate, and no existing configuration changes meaning.
-This repository sets it.
+A guard refuses a configuration key it does not know: an adopter can set the key only once its guard workflow is pinned
+to a revision that contains this change. This repository therefore does it in a follow-up after the merge, in one
+reviewed change: move the pin of `.github/workflows/a38-guard.yml` to the merged revision, set `public_ci_on_github`,
+and make the checks that then replace the author report required for Ready - `platform-static` (`static`),
+`platform-runner` (`combine`) and `platform-web` (`web`) next to `test` (`pytest`) in `lifecycle.required_workflows`
+and `required_checks` of `.github/pr-guard.json`. Until then today's A38 rules apply here, and the author report keeps
+enforcing `platform-static`. The guard already reconciles when any of these workflows completes (`workflow_run`).
 
 ## Consequences
 
@@ -71,8 +76,9 @@ This repository sets it.
 - A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
   repository whose Actions are off gets no test evidence until they are on.
 - This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): two
-  legacy shards, ten platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate and
-  the quick web checks, each run under ten minutes. Until now only the legacy suite and the static gate ran on these
+  legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
+  and the quick web checks. Every job that another job waits for has at most 7 minutes and the job after it at most 2,
+  so a run stays under ten minutes. Until now only the legacy suite and the static gate ran on these
   pull requests. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.
