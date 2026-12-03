@@ -108,7 +108,9 @@ def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     code, refused = ada.tool.run("github", "default", "set", "--org", org, "--identity", identity)
     assert (code, refused["hub_error"], refused["devices"]) == (1, "peer_outdated", [device.id])
     real.fleet.execute(
-        "UPDATE hub.device SET features = %s WHERE id = %s", ["github.identities", "github.enablement"], device.id
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        ["log.agents_alongside", "github.identities", "github.enablement"],
+        device.id,
     )
     run_ok(ada.tool, "github", "default", "set", "--org", org, "--identity", identity)
     # a workgroup's default and a task's choice need the account enabled for the workgroup (ADR-113)

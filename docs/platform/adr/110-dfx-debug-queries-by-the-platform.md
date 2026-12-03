@@ -118,8 +118,8 @@ out forbids the tool and the type (`rights_denied`, ADR-094 §3).
   a session queried which table with which filter shape and how many rows came back.
 - The endpoint attributes every query to the owner's Debug account: its daily count of persons and its own audit log
   apply to the queries of the owner's sessions exactly as to the owner's CLI.
-- The files named `agents.md` (`docs/platform/agents.md`, `web/public/agents.md`) are byte-identical copies of
-  `src/agent_platform/guide.md`; they follow it with this change.
+- The files named `agents.md` (then the guide's copies in the documentation and in the web client) were byte-identical
+  copies of `src/agent_platform/guide.md`; they followed it with this change. ADR-492 replaced them by that one source.
 - Not part of this decision: a settings section of the web client for the sign-in (the agent tool stores and releases
   it; the section follows the pattern of "Mailboxes"), the release of a sign-in to other people's tasks (it would need
   the hub's mirror of ADR-099 §3) and the write `poll`.

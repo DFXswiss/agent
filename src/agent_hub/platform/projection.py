@@ -21,7 +21,8 @@ rebuilt state agree:
 `mark_rotation_pending` is an effect of a new decertification, not a projection (rebuild leaves `rotation_pending`
 alone): every org in which the device is assigned to a workgroup or a member gets the scopes the device could read
 (`wg` per assigned workgroup and the `org` scope) in `org.rotation_pending`; the next admin browser unassigns the device
-and rotates them (04-crypto.md section 4.7).
+and rotates them (04-crypto.md section 4.7). `mark_lost_access` is the same effect of an entry that takes platform
+access from orgs (ADR-471): their platform devices that joined by themselves are excluded from then on.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.log.rotation import as_json
 from agent_hub.log.state import ORG, WG, Scope
+from agent_hub.platformjoin.sql import self_joined
 
 Projector = Callable[[psycopg.Connection[Any], dict[str, object], int, datetime], None]
 
@@ -177,9 +179,7 @@ def affected_scopes(connection: psycopg.Connection[Any], device: str) -> dict[st
     return found
 
 
-def mark_rotation_pending(connection: psycopg.Connection[Any], device: str) -> list[str]:
-    """Add the scopes of a decertified device to `rotation_pending` of every affected org; the org IDs."""
-    affected = affected_scopes(connection, device)
+def _owe(connection: psycopg.Connection[Any], affected: dict[str, set[Scope]]) -> None:
     for org, scopes in sorted(affected.items()):
         row = connection.execute("SELECT rotation_pending FROM hub.org WHERE id = %s FOR UPDATE", (org,)).fetchone()
         if row is None:
@@ -187,4 +187,29 @@ def mark_rotation_pending(connection: psycopg.Connection[Any], device: str) -> l
         current = {(str(item["scope"]), str(item["scope_id"])) for item in row[0]}
         merged = as_json(frozenset(current | scopes))
         connection.execute("UPDATE hub.org SET rotation_pending = %s WHERE id = %s", (Jsonb(merged), org))
+
+
+def mark_rotation_pending(connection: psycopg.Connection[Any], device: str) -> list[str]:
+    """Add the scopes of a decertified device to `rotation_pending` of every affected org; the org IDs."""
+    affected = affected_scopes(connection, device)
+    _owe(connection, affected)
+    return sorted(affected)
+
+
+def mark_lost_access(connection: psycopg.Connection[Any]) -> list[str]:
+    """ADR-471: an org without platform access (after an `org_platform_access` `granted: false` or the switch
+    `open_platform_access` turned off) owes the rotation of what a platform device that joined it by itself could read:
+    every verifier excludes such a device from then on (`PlatformState.excluded`), and the next admin client unassigns
+    it like a decertified device; once the org has platform access again, the device joins it again by itself. The
+    org IDs."""
+    rows = connection.execute(
+        "SELECT o.org_id, o.device_id FROM hub.org_device o JOIN hub.org g ON g.id = o.org_id"
+        f" WHERE o.unassigned_seq IS NULL AND NOT g.platform_access AND {self_joined('o.org_id', 'o.device_id')}"
+        " ORDER BY o.org_id, o.device_id"
+    ).fetchall()
+    affected: dict[str, set[Scope]] = {}
+    for org, device in rows:
+        scopes = affected_scopes(connection, str(device)).get(str(org), set())
+        affected.setdefault(str(org), set()).update(scopes)
+    _owe(connection, affected)
     return sorted(affected)

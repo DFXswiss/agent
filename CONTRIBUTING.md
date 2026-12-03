@@ -13,6 +13,7 @@
 - Add or update tests in the same change.
 - The static script runs `pytest` on the exact clean signed final head before Ready for review. Model lanes never execute tests themselves. Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`). Full pytest is not a gate for the first draft publication.
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
+- **A moved target branch is never a reason to wait.** `develop` moves all the time. A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work unfinished. Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it. "Final state", "final head" and "final head of the change" always mean the state of your own change: your planned commits are made and the review findings are fixed, whatever the target branch does.
 
 ## Complete test coverage is mandatory
 

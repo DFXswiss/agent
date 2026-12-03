@@ -143,7 +143,7 @@ def register(tree: Tree) -> None:
         "profile",
         _capture,
         "a py-spy profile of a guest's control or API process or of the device's runner (platform operators)",
-        example="agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30",
+        example="agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30",
         words="profil profiler py-spy pyspy flamegraph speedscope cpu last langsam control guest runner stacks dump",
         then="agent-platform device profile --target <target> [--vm <vm>] --request <request_id>  # still running",
     )

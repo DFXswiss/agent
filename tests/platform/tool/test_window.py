@@ -167,12 +167,12 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     with pytest.raises(PlatformError) as failed:
         window.window_install(account_, mac.make(), None, wg)
     assert (failed.value.code, failed.value.fields["reason"]) == ("tmux_missing", "window_brew_failed")
-    assert "`agent-platform window install` again" in failed.value.to_json()["next"]
+    assert "`agent-platform window install` again" in str(failed.value.to_json()["next"])
     mac.present = set()
     with pytest.raises(PlatformError) as missing:
         window.window_install(account_, mac.make(), None, wg)
     assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "window_no_homebrew")
-    assert "local install" not in missing.value.to_json()["next"]
+    assert "local install" not in str(missing.value.to_json()["next"])
     # with several organizations the question names this program, not local sessions
     assert tool.run("org", "create", "--name", "Acme")[0] == 0
     asked = Mac(tmp_path, answers=["1"])
@@ -453,6 +453,8 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The session finished its turn and waits for the next prompt."),
         ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle"},
          "The session finished its turn and waits for the next prompt."),
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "unstarted"},
+         "Nobody has started an agent on this task yet; a prompt written below starts it."),
         ({"state": "idle"}, None, "The session finished its turn and waits for the next prompt."),
         ({"state": "failed", "state_reason": "model_access_unavailable"}, None,
          "The session failed (model_access_unavailable): Connect the model access"),
@@ -525,6 +527,12 @@ def test_problem_words() -> None:
     assert reasoned.startswith("agent.dfx.swiss refused it: no_device (session_not_running). The session runs on")
     assert reasoned.endswith("The session runs on no device now; start it again (`agent-platform task prompt`) and run "
                              "the command again.")  # fmt: skip
+    # an error of this computer is no refusal of the hub
+    assert window.problem(PlatformError("state_damaged")).startswith("This computer stopped it: state_damaged. ")
+    assert window.problem(PlatformError("invalid_argument")).startswith("This computer stopped it: invalid_argument.")
+    # the hub's own code makes it the hub's refusal, also for a code the tool raises itself otherwise
+    unknown_key = window.problem(PlatformError("not_paired", hub_error="key_unknown"))
+    assert unknown_key.startswith("agent.dfx.swiss refused it: not_paired (key_unknown). ")
 
 
 # --- the prompt line ---
@@ -535,8 +543,14 @@ def test_a_prompt_of_the_window_is_the_prompt_of_task_prompt(
 ) -> None:
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
     task = new_task(tool, wg, "Prompted")
-    mac = Mac(tmp_path, answers=["Run the tests\\", "again.", "", "/approve", "/decline Not now.", "/help"], tty=False)
+    too_long = "x" * (tasks.PROMPT_MAX + 1)
+    answers = ["Run the tests\\", "again.", "", "/approve", too_long, "", "/decline Not now.", "/help"]
+    mac = Mac(tmp_path, answers=answers, tty=False)
     assert window.window_input(signed_in(tool), mac.make(), task) == {"task_id": task, "sent": 3}
+    # a text longer than a prompt may be is said at once and not kept (the empty line after it sends nothing)
+    assert f"NOT sent: the text has {tasks.PROMPT_MAX + 1} characters, a prompt at most {tasks.PROMPT_MAX}." in (
+        mac.text()
+    )
     # the same `prompt` events on the same route as `task prompt` and the browser's composer, in order
     assert chat(tool, task) == ["Prompted", "Run the tests\nagain.", "Approved.", "Declined.\n\nNot now."]
     shown = tool.run("task", "show", "--task", task)[1]["events"]
@@ -680,7 +694,7 @@ def test_the_window_names_its_own_install_for_tmux_and_the_directory(tmp_path: P
     with pytest.raises(PlatformError) as missing:
         window.window_list(lacking.make())
     assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "window_tmux")
-    assert "`agent-platform window install`" in missing.value.to_json()["next"]
+    assert "`agent-platform window install`" in str(missing.value.to_json()["next"])
     unsafe = tmp_path / "unsafe"
     (unsafe / f"dfx-agent-{os.getuid()}").mkdir(parents=True, mode=0o755)
     (unsafe / f"dfx-agent-{os.getuid()}").chmod(0o755)
@@ -688,7 +702,7 @@ def test_the_window_names_its_own_install_for_tmux_and_the_directory(tmp_path: P
     with pytest.raises(PlatformError) as refused:
         window.window_list(shared.make())
     assert (refused.value.code, refused.value.fields["reason"]) == ("local_unavailable", "window_socket_dir_unsafe")
-    assert "The task on agent.dfx.swiss is not affected." in refused.value.to_json()["next"]
+    assert "The task on agent.dfx.swiss is not affected." in str(refused.value.to_json()["next"])
     assert window.window_name(task) == f"w-{task}"
 
 

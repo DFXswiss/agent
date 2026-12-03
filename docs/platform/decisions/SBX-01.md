@@ -47,7 +47,10 @@ Decisions taken where the specification (05-runner.md sections 3.1, 4.1–4.3, 5
    `<user> ALL=(root) NOPASSWD: ALL` in every golden, production included - the operator's root in every guest VM.
    The removal of cloud-init's grant, of the group memberships and of other files that grant the user, the `visudo`
    check and `agent-ctl` = exactly that user stay, so the grant comes only from the image's rule and never through a
-   group a session user could be in.
+   group a session user could be in. *Second addendum 2026-12-02 (ADR-465 addendum):* that rule is rendered only for
+   the Lima parameter `AGENT_GUEST_OPERATOR_ROOT=on` (runner setting `GUEST_OPERATOR_ROOT`, on by default only on
+   platform devices); for anything else the rule above - the four restarts plus Lima's two reads - is rendered again,
+   and a full grant of an earlier boot is removed first.
 8. **No implicit port forwards.** Lima appends a fallback rule that forwards every guest port bound to 127.0.0.1;
    two `ignore: true` rules (`0.0.0.0` and `127.0.0.1`, any protocol) keep 127.0.0.1:7700 and every other port inside
    the guest (verified in the test build: "Not forwarding TCP 127.0.0.1:7700"). SSH agent and X11 forwarding are off.

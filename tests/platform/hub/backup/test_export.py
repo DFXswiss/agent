@@ -65,6 +65,7 @@ VALUES = [
     ("bytea", b"\x00\xff", "AP8"),
     ("jsonb", {"a": [1, "b"]}, {"a": [1, "b"]}),
     ("real", 0.25, 0.25),
+    ("double precision", 12345.6789, 12345.6789),
     ("ARRAY", ["usb", "nfc"], ["usb", "nfc"]),
 ]
 
@@ -90,6 +91,7 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("date", datetime(2026, 1, 1, tzinfo=UTC)),
         ("bytea", "text"),
         ("real", float("nan")),
+        ("double precision", float("inf")),
         ("ARRAY", [1]),
         ("money", 1),
     ],
@@ -116,6 +118,7 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("bytea", "a+b/"),
         ("real", True),
         ("real", "0.5"),
+        ("double precision", False),
         ("ARRAY", "usb"),
         ("ARRAY", [1]),
     ],

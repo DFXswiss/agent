@@ -1,0 +1,523 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-consumption.response.json",
+  "title": "GET /v1/tasks/{task}/consumption response",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/consumption (03-api.md section 4.11, ADR-477): what the task has consumed - the summary over all its sessions (main sessions and subagents at every depth) and their work VMs, the split per model and the breakdown per session and per work VM (newest first, at most 1000 rows each; truncated: true when one was cut, the summary always covers all). value_micro_usd is the comparison value of the usage counters with its bases, never money spent; charged_micro_usd the real charges. cpu and memory are the measured use, null when never measured, never 0; equivalent (ADR-477 section 7) prices the reserved capacity at market prices beside the tokens' comparison value - a comparison value, never money spent.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the hub clock of the answer (the end of a running session's runtime)"
+    },
+    "measured_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the newest CPU and memory sample of the task's sessions and work VMs (the end of the newest folded 5-minute bucket once the raw samples are gone), null without any"
+    },
+    "sample_seconds": {
+      "type": "integer",
+      "const": 15,
+      "description": "the seconds one sample stands for (08-monitoring.md section 1)"
+    },
+    "total": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "workvms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "requests": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "thinking_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value_bases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cost_basis"
+          },
+          "maxItems": 3,
+          "description": "the distinct cost bases of the sessions' counters, sorted"
+        },
+        "charged_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "runtime_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "workvm_measured_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpu": {
+          "$ref": "#/$defs/cpu"
+        },
+        "memory": {
+          "$ref": "#/$defs/memory"
+        },
+        "equivalent": {
+          "$ref": "#/$defs/equivalent"
+        }
+      },
+      "required": [
+        "sessions",
+        "workvms",
+        "requests",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "thinking_tokens",
+        "tokens",
+        "value_micro_usd",
+        "value_bases",
+        "charged_micro_usd",
+        "runtime_ms",
+        "workvm_measured_ms",
+        "cpu",
+        "memory",
+        "equivalent"
+      ],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: what no model was reported for"
+          },
+          "requests": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "input_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "output_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cache_read_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cache_write_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "thinking_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "value_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          }
+        },
+        "required": [
+          "model_id",
+          "requests",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "thinking_tokens",
+          "tokens",
+          "value_micro_usd"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 1000
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depth": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "main",
+              "subagent"
+            ]
+          },
+          "state": {
+            "$ref": "../common.json#/$defs/session_state"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtime_ms": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "requests": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "input_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "output_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cache_read_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cache_write_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "thinking_tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "value_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cost_basis": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/cost_basis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "charged_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cpu": {
+            "$ref": "#/$defs/cpu"
+          },
+          "memory": {
+            "$ref": "#/$defs/memory"
+          },
+          "equivalent": {
+            "$ref": "#/$defs/equivalent"
+          }
+        },
+        "required": [
+          "session_id",
+          "parent_session_id",
+          "depth",
+          "role",
+          "state",
+          "model_id",
+          "created_at",
+          "ended_at",
+          "runtime_ms",
+          "requests",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "thinking_tokens",
+          "tokens",
+          "value_micro_usd",
+          "cost_basis",
+          "charged_micro_usd",
+          "cpu",
+          "memory",
+          "equivalent"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 1000
+    },
+    "workvms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "workvm_id": {
+            "type": "string",
+            "pattern": "^wvm-[0-9a-f]{8}$"
+          },
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "measured_ms": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "first_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "last_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "cpu": {
+            "$ref": "#/$defs/cpu"
+          },
+          "memory": {
+            "$ref": "#/$defs/memory"
+          }
+        },
+        "required": [
+          "workvm_id",
+          "session_id",
+          "measured_ms",
+          "first_at",
+          "last_at",
+          "cpu",
+          "memory"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 1000
+    },
+    "truncated": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "required": [
+    "task_id",
+    "at",
+    "measured_at",
+    "sample_seconds",
+    "total",
+    "models",
+    "sessions",
+    "workvms"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "equivalent": {
+      "type": "object",
+      "description": "the USD equivalent at market prices (ADR-477 section 7): a comparison value, never money spent and never the charges. total_micro_usd = tokens_micro_usd (the comparison value of the AI tokens) + the amount_micro_usd of every resource; a resource's unpriced_quantity had no price in force and is left out of the total (named in unpriced); held_ms: the VM time the sessions bore",
+      "properties": {
+        "total_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "tokens_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "resources": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "description": "the capacity the VMs reserved over the time they were held, in the unit of its price: vCPU-hours, GiB-hours of memory, GiB-months of disk, hours of a dedicated Mac; and the network egress of the sessions and their work VMs in GiB",
+            "properties": {
+              "resource": {
+                "$ref": "#/$defs/priced_resource"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "vcpu_hour",
+                  "gib_hour",
+                  "gib_month",
+                  "hour",
+                  "gib"
+                ]
+              },
+              "quantity": {
+                "type": "number",
+                "minimum": 0
+              },
+              "amount_micro_usd": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "unpriced_quantity": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "resource",
+              "unit",
+              "quantity",
+              "amount_micro_usd",
+              "unpriced_quantity"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "held_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "unpriced": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/priced_resource"
+          }
+        }
+      },
+      "required": [
+        "total_micro_usd",
+        "tokens_micro_usd",
+        "resources",
+        "held_ms",
+        "unpriced"
+      ],
+      "additionalProperties": false
+    },
+    "priced_resource": {
+      "type": "string",
+      "enum": [
+        "vcpu",
+        "memory",
+        "disk",
+        "mac",
+        "egress"
+      ]
+    },
+    "cost_basis": {
+      "type": "string",
+      "enum": [
+        "provider",
+        "list_price",
+        "subscription_equivalent"
+      ]
+    },
+    "cpu": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "core_seconds: the integral of the measured use (1.0 = one core); mean_cores and peak_cores in cores; measured_seconds: the seconds the samples cover",
+          "properties": {
+            "core_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "mean_cores": {
+              "type": "number",
+              "minimum": 0
+            },
+            "peak_cores": {
+              "type": "number",
+              "minimum": 0
+            },
+            "measured_seconds": {
+              "$ref": "../common.json#/$defs/positive"
+            }
+          },
+          "required": [
+            "core_seconds",
+            "mean_cores",
+            "peak_cores",
+            "measured_seconds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null",
+          "description": "never measured"
+        }
+      ]
+    },
+    "memory": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "mean_bytes and peak_bytes of the used memory; gib_hours: the memory time (integral in GiB times hours); measured_seconds: the seconds the samples cover",
+          "properties": {
+            "mean_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "peak_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "gib_hours": {
+              "type": "number",
+              "minimum": 0
+            },
+            "measured_seconds": {
+              "$ref": "../common.json#/$defs/positive"
+            }
+          },
+          "required": [
+            "mean_bytes",
+            "peak_bytes",
+            "gib_hours",
+            "measured_seconds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null",
+          "description": "never measured"
+        }
+      ]
+    }
+  }
+}

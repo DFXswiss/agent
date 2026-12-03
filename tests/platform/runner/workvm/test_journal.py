@@ -461,7 +461,11 @@ def test_target_mac_without_dedicated_macs_and_its_failures() -> None:
         "status": "error",
         "error": {"error": "unavailable", "message": "The call on the dedicated Mac failed. Try again."},
     }
-    assert env.lines == [f"runner.mac call_failed tool=workvm_status session_id={SESSION_A} error=KeyError"]
+    assert len(env.lines) == 1
+    assert env.lines[0].startswith(
+        f"runner.mac call_failed tool=workvm_status session_id={SESSION_A} error=KeyError at="
+    )
+    assert "secret-value" not in env.lines[0]
 
 
 def test_a_browser_tool_goes_to_the_browsers() -> None:
@@ -571,8 +575,31 @@ def test_an_unexpected_failure_is_unavailable_and_logged() -> None:
         "status": "error",
         "error": {"error": "unavailable", "message": "The work VM call failed. Try again."},
     }
-    assert env.lines == [f"runner.workvm call_failed tool=workvm_status session_id={SESSION_A} error=KeyError"]
+    assert len(env.lines) == 1
+    assert env.lines[0].startswith(
+        f"runner.workvm call_failed tool=workvm_status session_id={SESSION_A} error=KeyError at="
+    )
+    assert "test_journal.py:" in env.lines[0]  # the place of the failure (`failplace.describe`)
     assert "secret-value" not in env.lines[0]
+
+
+def test_a_refused_thread_is_named_in_the_failed_call() -> None:
+    """2026-12-02: at the system's limit of threads every work VM call failed (`can't start new thread` in the child
+    watcher of `asyncio.create_subprocess_exec`) and the log said only `error=RuntimeError`."""
+
+    async def refused(tool: str, arguments: Mapping[str, Any]) -> Json:
+        raise RuntimeError("can't start new thread")
+
+    env = FakeEnv()
+    assert answer_of(calls_with(FakeWorkVms(refused)), env)["error"]["error"] == "unavailable"
+    assert env.lines[0].startswith(
+        f"runner.workvm call_failed tool=workvm_status session_id={SESSION_A} error=RuntimeError"
+        " reason=threads_exhausted at="
+    )
+    env = FakeEnv()
+    on_mac = Calls(None, None, cast(Any, FakeWorkVms(refused)))
+    assert answer_of(on_mac, env, "workvm_status", {"target": "mac"})["error"]["error"] == "unavailable"
+    assert " error=RuntimeError reason=threads_exhausted at=" in env.lines[0]
 
 
 def test_the_answer_is_retried_on_guest_errors(sleeps: list[float]) -> None:

@@ -96,6 +96,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
             (
                 "log.admit",
                 "log.org_assign",
+                "log.platform_join",
                 "log.policy",
                 "log.support",
                 "log.agents_alongside",
@@ -116,6 +117,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
             (
                 "log.admit",
                 "log.org_assign",
+                "log.platform_join",
                 "log.policy",
                 "log.support",
                 "log.agents_alongside",
@@ -136,6 +138,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
             (
                 "log.admit",
                 "log.org_assign",
+                "log.platform_join",
                 "log.policy",
                 "log.support",
                 "log.agents_alongside",
@@ -158,6 +161,7 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
             (
                 "log.admit",
                 "log.org_assign",
+                "log.platform_join",
                 "log.policy",
                 "log.support",
                 "log.agents_alongside",

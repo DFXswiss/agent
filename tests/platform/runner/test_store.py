@@ -57,7 +57,16 @@ TABLES = {
     "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
-    "golden": ["version", "lima_name", "claude_version", "guest_version", "image_digest", "built_at", "state"],
+    "golden": [
+        "version",
+        "lima_name",
+        "claude_version",
+        "guest_version",
+        "image_digest",
+        "built_at",
+        "state",
+        "guest_changes",  # 0058 (ADR-491): the guest contract changes of the golden's guest
+    ],
     "vm": [
         "id",
         "lima_name",
@@ -267,7 +276,8 @@ TABLES = {
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
-    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request; 0059_keeper_findings
+    # (ADR-497): the migration note of a findings notice that reached the session
     "branch_keeper": [
         "session_id",
         "repo",
@@ -279,7 +289,11 @@ TABLES = {
         "conflicts",
         "created_at",
         "notified_at",
+        "findings",
     ],
+    # 0058_moved_target (ADR-497): the last turn end of a session checked for a moved target branch as its reason;
+    # 0060_moved_target_turn_start: the start of the turn that check read, confirmed by a second check
+    "moved_target": ["session_id", "message_id", "final", "answers", "pulls", "updated_at", "turn_start", "confirmed"],
     # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
     "pr_outcome": [
         "operation_id",
@@ -329,6 +343,8 @@ TABLES = {
     "golden_switch_request": ["vm_id", "requested_at"],
     # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
     "vm_replace_request": ["vm_id", "requested_at"],
+    # 0058_vm_cordon: VMs an operator closed for new sessions (`agent-runner vm cordon`)
+    "vm_cordon": ["vm_id", "cordoned_at"],
     "context_object": [
         "object_id",
         "task_id",
