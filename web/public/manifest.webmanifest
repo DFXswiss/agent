@@ -5,7 +5,7 @@
   "description": "Tasks, sessions and notifications of agent.dfx.swiss.",
   "lang": "en",
   "dir": "ltr",
-  "start_url": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",

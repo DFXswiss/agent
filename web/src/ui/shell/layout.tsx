@@ -10,7 +10,8 @@
 // client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
-// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`).
+// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
+// landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
 import { useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
@@ -92,6 +93,8 @@ export function Layout() {
   if (!unlocked && needsUnlock(location.pathname)) {
     return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
   }
+  // the public landing page (06-web.md section 2.4a) brings its own header and footer, in the look of dfx.swiss
+  if (location.pathname === '/') return <Outlet />;
   const docked = unlocked && keyboard === 0;
   return (
     <div
