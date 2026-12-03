@@ -400,25 +400,26 @@ def test_idle_work_vms_give_way_before_another_workgroup_is_stopped(harness: Har
 def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding: bool) -> None:
     """Owner, 2026-12-03: the device's one admission lock is shared with every work VM start, so what gives room back
     to a workgroup VM - idle work VMs stopped, a pool VM deleted, another workgroup's VM stopped - runs outside it; a
-    work VM start never waits for a `limactl stop` of another VM. Red before: the stops ran under the lock."""
+    work VM start never waits for a `limactl stop` of another VM. Red before: the stops ran under the lock. The slot is
+    reserved meanwhile (`admission.pending`), so a work VM woken by the freed room does not take it."""
     harness.add_golden()
     harness.physical_mib = 32768 + 8400
     harness.settings = settings(pool_size=0)
     harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=int(yielding), yielding_mib=8192 * yielding)
 
     async def body(manager: VmManager) -> list[Any]:
-        locked: list[bool] = []
+        seen: list[tuple[bool, int]] = []
         reclaim = manager.env.reclaim
 
         async def watched(need_mib: int) -> int:
-            locked.append(manager.env.admission.lock.locked())
+            seen.append((manager.env.admission.lock.locked(), manager.env.admission.pending()))
             return await reclaim(need_mib)
 
         manager.env.reclaim = watched
         row = await manager.ensure_vm(ORG, WG_A)
-        return [row.state, locked, await manager.env.admission.waiting()]
+        return [row.state, seen, await manager.env.admission.waiting(), manager.reserved]
 
-    assert harness.run(body) == ["running", [False], {}]
+    assert harness.run(body) == ["running", [(False, 8192 + 208)], {}, 0]
     assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
@@ -437,9 +438,9 @@ def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_
         manager.env.reclaim = busy
         with pytest.raises(RunnerError) as refused:
             await manager.ensure_vm(ORG, WG_A)
-        return [refused.value.code, refused.value.name, await manager.env.admission.waiting()]
+        return [refused.value.code, refused.value.name, await manager.env.admission.waiting(), manager.reserved]
 
-    assert harness.run(body) == ["capacity_exhausted", "memory", {"session": 1}]
+    assert harness.run(body) == ["capacity_exhausted", "memory", {"session": 1}, 0]  # the reservation is given back
 
 
 @pytest.mark.parametrize(("cpu", "disk", "reason"), [(0.99, None, "cpu"), (0.0, 1024, "disk")])

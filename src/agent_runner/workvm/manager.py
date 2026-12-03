@@ -2341,6 +2341,9 @@ class WorkVms:
             finally:
                 self._unclaim(vm.id, marked)
                 self.last_call[vm.id] = self.deps.now()
+                # the last use survives a restart of the runner (`_adopt` keeps it): a VM used just before the restart
+                # is not idle after it, one idle before it gives its slot back as it would have without the restart
+                await records.update(self.deps.db, vm.id, last_used_at=self.last_call[vm.id])
         finally:
             self.calls -= Counter({found.id: 1})  # drops the entry at zero
         return await self._for_guest(session, result)

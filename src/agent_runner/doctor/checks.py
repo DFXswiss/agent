@@ -118,6 +118,7 @@ from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import firewall, volume
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
+from agent_runner.workvm.manager import SLOW_QUEUE_SECONDS
 
 OK = "ok"
 WARN = "warn"
@@ -199,22 +200,21 @@ class StoreFacts:
 
 
 WORKVM_QUEUE = "workvm_queue"
-WORKVM_QUEUE_MAX_S = 60
-"""A work VM request waiting longer than this fails `workvm_queue` (`workvm.manager.SLOW_QUEUE_SECONDS`)."""
 
 
 def check_workvm_queue(facts: StoreFacts) -> Check:
     """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
     it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
-    `WORKVM_QUEUE_MAX_S`, fail `stuck` when it waited longer (value `waiting=<n>,oldest_s=<s>`); warn `unknown` when
-    the store cannot be read. The runner log names what held it back (`runner.alert workvm_start_wait`)."""
+    `SLOW_QUEUE_SECONDS` (the bound of the runner's own alarm), fail `stuck` when it waited longer (value
+    `waiting=<n>,oldest_s=<s>`); warn `unknown` when the store cannot be read. The runner log names what held it back
+    (`runner.alert workvm_start_wait`)."""
     if not facts.reachable:
         return Check(WORKVM_QUEUE, WARN, "unknown")
     waiting, oldest = facts.workvm_waiting
     value = f"waiting={waiting},oldest_s={oldest}"
     if waiting == 0:
         return Check(WORKVM_QUEUE, OK, "empty", value)
-    if oldest > WORKVM_QUEUE_MAX_S:
+    if oldest > SLOW_QUEUE_SECONDS:
         return Check(WORKVM_QUEUE, FAIL, "stuck", value)
     return Check(WORKVM_QUEUE, OK, "moving", value)
 

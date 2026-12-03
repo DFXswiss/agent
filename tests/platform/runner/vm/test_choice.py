@@ -283,6 +283,28 @@ def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -
     assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
 
 
+def test_a_device_with_waiting_work_vms_reports_their_ram_as_taken(harness: Harness) -> None:
+    """Owner, 2026-12-03 (a full device makes the start go elsewhere): the work VMs waiting in this device's queue will
+    take their RAM, so the heartbeat's `memory_free_mib` - the hub's order of the devices - leaves it out, never below
+    0; the hold of a refused session is not counted (its next attempt is placed by the hub anyway)."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> list[int]:
+        admission = manager.env.admission
+        found = [(await manager.report())["memory_free_mib"]]
+        await admission.refused("session", 8192)
+        found.append((await manager.report())["memory_free_mib"])
+        async with admission.waits("work", 2 * 8400):
+            found.append((await manager.report())["memory_free_mib"])
+            async with admission.waits("work", 1_000_000):
+                found.append((await manager.report())["memory_free_mib"])
+        return found
+
+    free, with_hold, queued, overfull = harness.run(rows_only(body), reconcile=False)
+    assert free > 2 * 8400
+    assert (with_hold, queued, overfull) == (free, free - 2 * 8400, 0)
+
+
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:
     """KOR-67: a device that still builds its first golden (no VM either) offers no slot, so the hub places nothing on
     it and the task waits or runs elsewhere; once the golden is ready its slots count again."""

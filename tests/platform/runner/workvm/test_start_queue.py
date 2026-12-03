@@ -103,6 +103,29 @@ def test_after_a_restart_a_vm_idle_before_it_gives_its_slot_to_a_new_request_at_
     assert phases(world)[-1].endswith("held_back=none")
 
 
+def test_a_vm_used_just_before_a_restart_is_not_idle_after_it(world: World) -> None:
+    """Review of the change: the last use of a call is stored (`last_used_at`), so a restart that keeps it does not
+    make a VM started long ago but used seconds before the restart look idle - its session's services stay."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    world.scripts["true"] = (b"", "exited", 0)
+    working(world, TASK, TASK_B)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})
+        world.now += timedelta(seconds=world.settings.idle_seconds + 300)  # started long ago
+        await vms.call(None, of(TASK), "workvm_exec", {"command": "true", "sync": "none"})
+        world.helper.jobs.clear()
+        used = (await vm_of(vms, TASK)).last_used_at
+        restarted = WorkVms(vms.deps)
+        await restarted.reconcile()
+        with pytest.raises(OperationFailed) as late:
+            await restarted.request(of(TASK_B), {})
+        return [used >= START + timedelta(seconds=world.settings.idle_seconds + 300), late.value.code,
+                await restarted.idle_pass(), (await vm_of(restarted, TASK)).state]  # fmt: skip
+
+    assert world.run(body) == [True, "timeout", [], "running"]
+
+
 def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
