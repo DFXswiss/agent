@@ -143,8 +143,11 @@ them alike from the verified events of the task:
   of such work VMs).
 - **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
   says "loading" or "could not be read" until they are known, never 0; when older events remain beyond the ten pages
-  (ADR-086 section 1: never every page), a line says that these figures miss them. A still starting VM's wait, a
-  running VM's reservation, a running job and a running test run grow every second.
+  (ADR-086 section 1: never every page), a line says that these figures miss them. While the tab is open it shows the
+  task and these events as a paged list (ADR-086 section 1), so live test runs and jobs reach it (the live channel
+  stores a bulk event only for a shown task) and the bounded event store keeps them before everything else; if it
+  drops some all the same, a line says so. Each opening of the tab, "Reload" and a resync of the live channel read
+  anew. A still starting VM's wait, a running VM's reservation, a running job and a running test run grow every second.
 
 ### 7. The USD equivalent at market prices
 

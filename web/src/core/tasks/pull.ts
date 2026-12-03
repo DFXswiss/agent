@@ -79,36 +79,19 @@ export async function pullPages(
 }
 
 const shared = new WeakMap<object, Map<string, Promise<number>>>();
-const sharedPages = new WeakMap<object, Map<string, Promise<Pulled>>>();
 
-function once<T>(
-  maps: WeakMap<object, Map<string, Promise<T>>>,
-  context: TasksContext,
-  org: string,
-  scopeId: string,
-  query: PullQuery,
-  run: () => Promise<T>,
-): Promise<T> {
+/** `pullEvents` once per query and store generation (concurrent callers share the pull). */
+export function pullOnce(context: TasksContext, org: string, scopeId: string, query: PullQuery): Promise<number> {
   const store = context.store;
-  const pulls = maps.get(store) ?? new Map<string, Promise<T>>();
-  maps.set(store, pulls);
+  const pulls = shared.get(store) ?? new Map<string, Promise<number>>();
+  shared.set(store, pulls);
   const key = `${store.generation} ${org} ${scopeId} ${query.kinds.join(',')} ${query.task ?? ''} ${query.ref ?? ''} ${query.pages ?? 1}`;
   const known = pulls.get(key);
   if (known !== undefined) return known;
-  const pull = run().catch((error: unknown) => {
+  const pull = pullEvents(context, org, scopeId, query).catch((error: unknown) => {
     pulls.delete(key);
     throw error;
   });
   pulls.set(key, pull);
   return pull;
-}
-
-/** `pullEvents` once per query and store generation (concurrent callers share the pull). */
-export function pullOnce(context: TasksContext, org: string, scopeId: string, query: PullQuery): Promise<number> {
-  return once(shared, context, org, scopeId, query, () => pullEvents(context, org, scopeId, query));
-}
-
-/** `pullPages` once per query and store generation (concurrent callers share the pull). */
-export function pullPagesOnce(context: TasksContext, org: string, scopeId: string, query: PullQuery): Promise<Pulled> {
-  return once(sharedPages, context, org, scopeId, query, () => pullPages(context, org, scopeId, query));
 }

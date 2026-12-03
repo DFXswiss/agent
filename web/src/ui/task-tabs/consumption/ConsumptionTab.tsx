@@ -42,7 +42,8 @@ import {
 } from '../../../core/consumption/runtime';
 import { PAGE_MAX } from '../../../core/net/pages';
 import { show } from '../../../core/store/focus';
-import { pullPages, pullPagesOnce } from '../../../core/tasks/pull';
+import { boundaryOf, setPage } from '../../../core/store/slices/pages';
+import { pullPages } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
@@ -248,6 +249,8 @@ interface MachineView {
   readonly known: boolean | null;
   /** The page limit left older events out: the figures of the machines miss them (a note says so). */
   readonly cut: boolean;
+  /** The bounded event store dropped events of the machines while the tab was open: the figures miss them (a note). */
+  readonly evicted: boolean;
   readonly now: number;
   readonly figures: Machines;
   /** Work VMs that were up but have no measured row: the use inside them was not measured. */
@@ -271,14 +274,25 @@ function useMachines(
   const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
     null,
   );
-  // while the tab is mounted it shows the task (core/store/focus.ts): the live channel stores the task's test runs and
-  // jobs (bulk kinds it skips for a task no view shows), and a resync of the channel reads the events again
+  // while the tab is mounted it shows the task and its machine events as a paged list (core/store/focus.ts,
+  // slices/pages.ts): the live channel stores the task's test runs and jobs (bulk kinds it skips for a task no view
+  // shows), the bounded event store keeps the list's events before everything else and raises its boundary when it
+  // still drops one (then a note says so), and a resync of the channel reads the events again
   const [resynced, setResynced] = useState(0);
-  useEffect(
-    () =>
-      wg === undefined ? undefined : show(app.store, { scope: wg, task, refresh: () => setResynced((n) => n + 1) }),
-    [app, wg, task],
-  );
+  const key = `consumption ${wg ?? ''} ${task}`;
+  const page = useStore((state) => state.pages[key], app.store);
+  useEffect(() => {
+    if (wg === undefined) return undefined;
+    const release = show(app.store, { scope: wg, task, key, refresh: () => setResynced((n) => n + 1) });
+    return () => {
+      release();
+      app.store.update('pages', (pages) => {
+        const rest = { ...pages };
+        delete rest[key];
+        return rest;
+      });
+    };
+  }, [app, wg, task, key]);
   const attempt = retry + resynced;
   useEffect(() => {
     if (wg === undefined) return undefined;
@@ -286,18 +300,25 @@ function useMachines(
     const done = (ok: boolean, cut: boolean) => {
       if (live) setPulled({ task, ok, cut });
     };
-    const query = { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES };
-    // the first pull is shared with other views; "Reload" and a resync pull anew
-    (attempt === 0 ? pullPagesOnce(app.tasks, org, wg, query) : pullPages(app.tasks, org, wg, query)).then(
+    // the list of the machine events, from the bottom (boundary 0) again for each read
+    setPage(app.store, key, {
+      status: 'ready',
+      before: null,
+      list: { scope: wg, query: { kinds: MACHINE_KINDS, task } },
+    });
+    // every opening of the tab, "Reload" and a resync read anew: while the tab was closed the live channel skipped the
+    // task's test runs and jobs (`attempt` only counts the rounds)
+    pullPages(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
       (read) => done(true, read.cut),
       () => done(false, false),
     );
     return () => {
       live = false;
     };
-  }, [app, org, wg, task, attempt]);
+  }, [app, org, wg, task, key, attempt]);
   const known = pulled?.task === task ? pulled.ok : null;
   const cut = pulled?.task === task && pulled.cut;
+  const evicted = boundaryOf(page) > 0;
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
   // depend on the time)
   const running = stillRunning(states.testRuns, states.jobs, states.timedWorkvms) || macRuntime(states.macs, 0).running;
@@ -308,8 +329,8 @@ function useMachines(
     return [...vmTimes(states.timedWorkvms, now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length;
   }, [found, states, now]);
   return useMemo(
-    () => ({ states, known, cut, now, figures, unmeasured }),
-    [states, known, cut, now, figures, unmeasured],
+    () => ({ states, known, cut, evicted, now, figures, unmeasured }),
+    [states, known, cut, evicted, now, figures, unmeasured],
   );
 }
 
@@ -445,6 +466,11 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
       {machinesKnown === true && machines.cut && (
         <p className="text-sm text-gray-700" data-testid="consumption.machines-cut">
           {t('consumption.machines.cut', { events: formatNumber(MACHINE_PAGES * PAGE_MAX, locale) })}
+        </p>
+      )}
+      {machinesKnown === true && machines.evicted && (
+        <p className="text-sm text-gray-700" data-testid="consumption.machines-evicted">
+          {t('consumption.machines.evicted')}
         </p>
       )}
       {found.models.length > 0 && (

@@ -19,7 +19,7 @@ import {
   titles,
 } from '../../../src/core/tasks/list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
-import { pullEvents, pullOnce, pullPages, pullPagesOnce } from '../../../src/core/tasks/pull';
+import { pullEvents, pullOnce, pullPages } from '../../../src/core/tasks/pull';
 import { signCert } from '../../../src/core/crypto/agent';
 import { actor } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
@@ -219,9 +219,6 @@ describe('pulls', () => {
       count: 2,
       cut: false,
     });
-    const first = pullPagesOnce(t.context, t.org, t.wg, { kinds: ['workvm.run'] });
-    expect(pullPagesOnce(t.context, t.org, t.wg, { kinds: ['workvm.run'] })).toBe(first);
-    expect(await first).toEqual({ count: 1, cut: true });
   });
 });
 

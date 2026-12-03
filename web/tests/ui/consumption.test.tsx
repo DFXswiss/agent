@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { refreshShown, skips } from '../../src/core/store/focus';
-import { putEvents } from '../../src/core/store/slices/events';
+import { type EventEntry, MAX_EVENTS, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
@@ -403,6 +403,53 @@ describe('the tab Consumption', () => {
     cleanup();
     await act(async () => late());
     expect(screen.queryByTestId('consumption.summary')).toBeNull();
+  });
+
+  it('keeps its machine events in the bounded event store and says when it still dropped some', async () => {
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s'));
+    const entry = (seq: number, kind: string): EventEntry => ({
+      org: t.org,
+      scopeId: t.wg,
+      scopeSeq: seq,
+      receivedAt: null,
+      event: { header: { kind, task: TASK } },
+      status: 'pending',
+      code: null,
+      header: null,
+      body: null,
+    });
+    const many = (from: number, count: number, kind: string) =>
+      Array.from({ length: count }, (_, index) => entry(from + index, kind));
+    // a job of the task, then the bulk class over its bound with the task's output: the open tab keeps the job
+    act(() => putEvents(t.store, t.wg, [entry(1, 'workvm.run')]));
+    act(() => putEvents(t.store, t.wg, many(10, MAX_EVENTS + 10, 'session.output')));
+    expect(t.store.getState().events[t.wg]!.entries.has(1)).toBe(true);
+    expect(screen.queryByTestId('consumption.machines-evicted')).toBeNull();
+    // beyond twice the bound its own events go as well, oldest first: a note says the figures miss them
+    act(() => putEvents(t.store, t.wg, many(100_000, 2 * MAX_EVENTS, 'test.run')));
+    expect(t.store.getState().events[t.wg]!.entries.has(1)).toBe(false);
+    expect(await screen.findByTestId('consumption.machines-evicted')).toHaveTextContent('dropped older events');
+    // a closed tab leaves no list behind
+    cleanup();
+    expect(Object.keys(t.store.getState().pages).filter((key) => key.startsWith('consumption '))).toEqual([]);
+  });
+
+  it('reads the machine events anew each time the tab opens (the closed tab missed them)', async () => {
+    let pulls = 0;
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      () => {
+        pulls += 1;
+        return NO_EVENTS();
+      },
+    );
+    await waitFor(() => expect(pulls).toBe(1));
+    cleanup();
+    mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+    await waitFor(() => expect(pulls).toBe(2));
+    expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s');
   });
 
   it('reads the figures again every minute while the task works, not when it rests', async () => {

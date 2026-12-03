@@ -53,6 +53,7 @@
   "machines.none": "keine",
   "machines.loading": "wird geladen …",
   "machines.unknown": "konnte nicht gelesen werden",
+  "machines.evicted": "Dieser Browser hält eine begrenzte Zahl von Ereignissen und hat ältere Ereignisse von Arbeits-VMs, Macs, Testläufen und Jobs verworfen, während der Tab offen war: den Zahlen fehlen sie – „Neu laden“ liest sie wieder.",
   "machines.cut": "Nur die neuesten {events} Ereignisse von Arbeits-VMs, Macs, Testläufen und Jobs wurden gelesen: der Laufzeit der Arbeits-VMs und Macs, den Testläufen, den Jobs und der reservierten Kapazität fehlen die älteren.",
   "reserved": "Reservierte Kapazität",
   "reserved.value": "{core} Kernstunden · {gib} GiB-Stunden reserviert – eine Reservierung, kein Verbrauch; {unmeasured}",

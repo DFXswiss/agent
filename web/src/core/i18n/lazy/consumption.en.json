@@ -53,6 +53,7 @@
   "machines.none": "none",
   "machines.loading": "loading …",
   "machines.unknown": "could not be read",
+  "machines.evicted": "This browser holds a limited number of events and dropped older events of work VMs, Macs, test runs and jobs while the tab was open: the figures miss them – \"Reload\" reads them again.",
   "machines.cut": "Only the newest {events} events of work VMs, Macs, test runs and jobs were read: the runtime of work VMs and Macs, the test runs, the jobs and the reserved capacity miss the older ones.",
   "reserved": "Reserved capacity",
   "reserved.value": "{core} core-hours · {gib} GiB-hours reserved – a reservation, not use; {unmeasured}",
