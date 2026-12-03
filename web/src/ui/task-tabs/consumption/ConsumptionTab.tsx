@@ -171,6 +171,8 @@ export function equivalentText(t: Translate, locale: Locale, equivalent: Equival
       parts.push(t('consumption.equivalent.unpriced', { ...named, quantity: quantity(item.unpricedQuantity) }));
   }
   if (equivalent.heldMs > 0) parts.push(t('consumption.equivalent.held', { held: formatRuntime(equivalent.heldMs) }));
+  // what the egress figure covers and what it does not (ADR-477 section 7): never a complete-looking 0
+  parts.push(t('consumption.equivalent.egress-scope'));
   return parts.join(' · ');
 }
 

@@ -821,7 +821,9 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
 - **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
   section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
   resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each
-  with its amount, a quantity without a price named "without a price – not in the total", and the VM time held; then AI
+  with its amount, a quantity without a price named "without a price – not in the total", the VM time held, and what
+  the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
+  dedicated Macs and work VMs without a counter are not measured); then AI
   tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
   ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged; the real
   charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the last two from their sealed

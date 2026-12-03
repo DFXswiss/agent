@@ -32,6 +32,7 @@
   "equivalent.resource": "{resource} in {unit}: {quantity}, {amount}",
   "equivalent.unpriced": "{resource} in {unit}: {quantity} without a price – not in the total",
   "equivalent.held": "VM time held: {held}",
+  "equivalent.egress-scope": "network egress counts the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured",
   "resource.vcpu": "vCPUs reserved",
   "resource.memory": "memory reserved",
   "resource.disk": "disk reserved",

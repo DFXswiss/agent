@@ -206,8 +206,13 @@ sentence "The platform has no price for them: do not invent one and do not conve
   `metric_total.net_tx_last` keeps the newest counter folded, where the next fold continues. The buckets not folded
   yet (the last hours) are added live by the read and the task list's order in the same way, so the figure grows while
   the task works. Priced like a cloud's egress, but measured: a VM's counter also holds its traffic to the platform.
-- **Recorded from this change on:** reservations and egress before it are not recorded; a task's VM time and traffic
-  before it have no equivalent.
+  **Not measured**, and said so beside the figure (06-web.md section 5.2c, the guide): the other traffic of a
+  workgroup VM (its `vm` series is shared by every session on it and is not split), a dedicated Mac (no monitoring
+  series) and a work VM whose host reports no counter - never shown as a complete figure.
+- **What history is recorded:** reservations only from this change on - a task's VM time before it has no
+  reservation; egress of every rollup still kept, because the first fold reaches back up to 90 days (section 2) -
+  an entity's first counter counts from 0, and what lies before the first egress price (2026-12-02) is shown without
+  a price and left out of the total.
 
 ## Alternatives
 

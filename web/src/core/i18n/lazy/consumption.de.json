@@ -32,6 +32,7 @@
   "equivalent.resource": "{resource} in {unit}: {quantity}, {amount}",
   "equivalent.unpriced": "{resource} in {unit}: {quantity} ohne Preis – nicht in der Summe",
   "equivalent.held": "VM-Zeit gehalten: {held}",
+  "equivalent.egress-scope": "Netzwerk-Egress zählt die Modellanfragen der Sessions und was ihre Work-VMs gesendet haben; übriger Verkehr der Workgroup-VMs, dedizierte Macs und Work-VMs ohne Zähler werden nicht gemessen",
   "resource.vcpu": "reservierte vCPUs",
   "resource.memory": "reservierter Arbeitsspeicher",
   "resource.disk": "reservierter Speicherplatz",
