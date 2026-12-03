@@ -125,21 +125,22 @@ def test_a_notice_gives_way_to_a_delivery_that_holds_the_session(rig: Rig) -> No
 
 def test_a_mode_wake_follows_a_waiting_instruction_and_is_the_platforms_turn(rig: Rig) -> None:
     """The wake of a working mode's driver is a prompt of the platform as well (review of PROMPT-UNDELIVERED): it never
-    goes before a waiting instruction - not while the session works, and after a resume only behind it - and its turn
-    is reported as the platform's, so the hub never takes it for the delivery of the next instruction."""
+    goes before a waiting instruction - while its routing is on its way the wake waits and never resumes the session
+    for itself, and after a resume it follows the instruction - and its turn is reported as the platform's, so the hub
+    never takes it for the delivery of the next instruction."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
-        sid = await pk.add_session(state="working")
+        sid = await pk.add_session(state="suspended")
         event_id = add_prompt(env, 1, "follow", text="Bitte weiter.")
         await pull(env)
-        await pk.route(sid, 1, event_id)
         ref = session_id(72)
         wake_id = stable_ping_id("mode.wake", ref)
-        assert not await drivers.wake(env.context, sid, ref, OWNER)  # a turn runs: the instruction waits, so does it
+        assert not await drivers.wake(env.context, sid, ref, OWNER)  # the instruction's routing is on its way
         assert pk.guest.sent() == []
+        assert "create_session" not in pk.guest.names()  # never resumed for the wake
         assert any(f"wake_deferred session_id={sid}" in line for line in pk.lines)
-        await pk.set_state(sid, "suspended")  # paused meanwhile: the delivery resumes it for the instruction
+        await pk.route(sid, 1, event_id)  # routed now: the delivery resumes the session for the instruction
         assert await drivers.wake(env.context, sid, ref, OWNER)
         assert [name for name in pk.guest.names() if name == "create_session"] == ["create_session"]  # resumed once
         assert pk.guest.sent() == [event_id, wake_id]  # the instruction first, the wake behind it
@@ -153,6 +154,23 @@ def test_a_mode_wake_follows_a_waiting_instruction_and_is_the_platforms_turn(rig
             ("working", None),
             ("working", journal.PLATFORM_TURN),
         ]
+
+    run(rig, body)
+
+
+def test_a_mode_wake_to_a_working_session_follows_the_waiting_instruction(rig: Rig) -> None:
+    """A turn runs and an instruction is routed to the session: the delivery hands it over at the next step, and the
+    wake follows it, never before it."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        event_id = add_prompt(env, 1, "follow", text="Bitte weiter.")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        ref = session_id(73)
+        assert await drivers.wake(env.context, sid, ref, OWNER)
+        assert pk.guest.sent() == [event_id, stable_ping_id("mode.wake", ref)]
 
     run(rig, body)
 
