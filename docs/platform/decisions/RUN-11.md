@@ -26,6 +26,8 @@ The architecture-level points are ADR-038.
    access preference = the parent's access (a parent without recorded access is refused `upstream_error`), model = the checked `model_id` or the parent's model. The start is RUN-04's
    (`schedule_start`), so steps, budget marks, failure reasons and the journal are the same as for main sessions;
    `ensure_vm` returns the workgroup's running VM, and the amender refuses a child whose VM is not the parent's.
+   *Changed (2026-12-02, ADR-075 addendum 9): the child is placed by the rules of every session and may get another
+   VM of the workgroup; the amender no longer compares the VM.*
 5. Initial prompt ID = the operation ID (a UUID the guest registers for the prompt-origin check); text
    `"Purpose: <purpose>\n\n<prompt>"`; limits = main limits with `runtime_max_sec` 1800; the harness line is appended to
    the context block: "You are a subagent session of session `<parent>` for task `<task>`; finish by answering; you may

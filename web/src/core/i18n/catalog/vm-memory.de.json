@@ -1,0 +1,23 @@
+{
+  "state.ok": "Genug Reserve",
+  "state.tight": "Speicher knapp",
+  "state.full": "Speicher am Anschlag",
+  "available": "Verfügbar in der VM",
+  "available.value": "{available} von {total} ({percent})",
+  "reserve": "Reserve",
+  "reserve.value": "{reserve} bleiben immer frei",
+  "pressure": "Speicherdruck (60 s)",
+  "pressure.value": "some {some} · full {full}",
+  "pressure.none": "nicht gemessen",
+  "oom": "Abbrüche wegen Speichermangel",
+  "oom.none": "nicht gemessen",
+  "swap": "Auslagerung",
+  "swap.none": "keine eingerichtet",
+  "swap.unknown": "unbekannt",
+  "host": "Host (VM-Prozess)",
+  "unmeasured": "Speicher in der VM nicht gemessen",
+  "alarm.reserve": "unter der Reserve",
+  "alarm.pressure": "Speicherdruck",
+  "alarm.oom": "Prozess wegen Speichermangel beendet",
+  "warning": "{count} VM(s) brauchen Aufmerksamkeit: unter der Reserve, unter Speicherdruck oder ein Prozess wurde wegen Speichermangel beendet."
+}

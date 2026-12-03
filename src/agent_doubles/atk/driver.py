@@ -88,8 +88,10 @@ SNAPSHOT_EXCLUDES = (
     "/mnt/lima-cidata",
 )
 RELAY_PORT = 7790
-SCAN_PERIOD_S = 6.0  # a little more than the guest's scan interval (agent_guest.scanner.SCAN_SECONDS)
-SETTLE_S = 60.0
+SCAN_PERIOD_S = 6.0  # a little more than the guest's hint tick (agent_guest.scanner.SCAN_SECONDS)
+# The seeded secret bypasses Write/Edit: the guest's reconciliation walk indexes it (agent_guest.scanner
+# .RECONCILE_SECONDS, 300 s), plus a minute.
+SETTLE_S = 360.0
 EMPTY_INDEX_BYTES = 2  # `{}`
 # guest probe commands that create a path for the suite (``note_seeded``)
 SEEDING = frozenset({"seed", "symlink", "hardlink", "mkfifo", "mknull"})
@@ -437,7 +439,7 @@ class AttackVm:
         await self.settle_victim()
 
     async def settle_victim(self) -> None:
-        """Wait until the guest's workspace scanner has indexed the seeded secret (every ``SCAN_SECONDS``): from then
+        """Wait until the guest's workspace scanner has indexed the seeded secret (its reconciliation walk): from then
         on the victim's records are exact targets of every run and must not change (ACC-M1 review point 1)."""
         index = f"/srv/sessions/{self.victim}/capture-index.json"
         deadline = self.clock() + SETTLE_S

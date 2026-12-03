@@ -4,7 +4,8 @@ stored, every broken event is refused with the vector's code, and the replay pai
 The vector org (the main log of 27 entries, the platform log prefix of the case) is seeded into a fresh database as the
 hub stores it; the case's `now` is the receipt time, its `rotated_at` the receipt time of the scope's current epoch
 (`scope_epoch.created_at`) and its `session_device` the device of the header's session (`hub.session`, a row of the
-tasks area). Differences that follow from the hub being the receiver, not a reader:
+tasks area), its `session_starter` the person who started it as a local session (no device, ADR-308 second
+revision). Differences that follow from the hub being the receiver, not a reader:
 
 - `log_fork` (an `lh` beyond the head) is `header_invalid` at the hub (decision HUB-05, 7);
 - reader cases run with the hub's own checks as well (E5 at receipt, E6, E7); a reader-valid event whose epoch is not
@@ -124,7 +125,8 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
                     header["scope_id"],
                 ),
             )
-        if args.get("session_device"):
+        if args.get("session_device") or args.get("session_starter"):
+            # the header's session: on the case's device, or a local session its starter started (no device)
             now = hub.clock()
             owner = vectors.pid("alice")
             connection.execute(
@@ -133,16 +135,18 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
                 (header["task"], header["org"], header["scope_id"], owner, now, now, now),
             )
             connection.execute(
-                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at,"
+                " local_session, triggered_by) VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s, %s, %s)",
                 (
                     header["session"],
                     header["task"],
                     header["org"],
                     header["scope_id"],
                     owner,
-                    args["session_device"],
+                    args.get("session_device"),
                     now,
+                    args.get("session_starter") is not None,
+                    args.get("session_starter"),
                 ),
             )
     return parse_time(args["now"]) if args.get("now") else hub.clock()

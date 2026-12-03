@@ -5,7 +5,7 @@ per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own Postgre
 migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
 the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
 close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
-runs (`exit_watchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
+runs (`ExitWatchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
 `logstamp.Stamped`, HOT-42).
 
 `uninstall_runner`: unload the service, call the registered cleaners (`<area>/uninstall.py:CLEANERS`, for example
@@ -30,10 +30,11 @@ from typing import Any, TextIO, cast
 from agent_runner import files, registry, service
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import describe
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists
+from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_owner
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -49,7 +50,7 @@ STRAY_TASKS_S = 0.5
 """How long the daemon waits for the tasks outside the supervisor it cancelled, before it closes the pool."""
 POOL_CLOSE_S = 1.0
 EXIT_GRACE_S = 10.0
-"""After the supervisor returned, the process ends at the latest after this many seconds (`exit_watchdog`, HOT-59):
+"""After the supervisor returned, the process ends at the latest after this many seconds (`ExitWatchdog`, HOT-59):
 before the service manager's own kill (launchd: 20 s after SIGTERM), so the store is still stopped."""
 EXIT_FAILURE = 1
 
@@ -65,6 +66,8 @@ class DaemonContext:
     pool: Any
     log: TextIO
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
+    restart: Callable[[str], None] | None = None
+    """`Supervisor.restart` of the running daemon: end it for a new process (`selfcheck`)."""
 
 
 @dataclass(frozen=True)
@@ -115,46 +118,67 @@ def run_daemon(
     # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
     started = cast(TextIO, Stamped(host.stderr))
     open_files = files.start(connections, started)
-    if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
-        started.write("runner.store restarted reason=inherited\n")
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(connections)
-    dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
-    # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
-    stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
-    try:
-        result = migrate(dsn)
-        announce("migrate", {"result": result.line})
-        if result.status == "failed":
-            raise RunnerError("migration_failed", result.step)
-        hooks = registry.shutdown_hooks(host.package)
-        for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
-            announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
-        announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
-
-        timers: list[threading.Timer] = []
-
-        def arm(code: int) -> None:
-            timers.append(exit_watchdog(EXIT_GRACE_S, code, stop, host.stderr))
-
+    # the daemon restarts and starts its cluster alone - never under a command that uses it - and is then a user of
+    # it for its whole life: a command beside it never stops it (`store_owner`, `store_user`)
+    in_use = functools.partial(started.write, "runner.store waiting reason=in_use\n")
+    with store_owner(config.pg_dir, in_use) as share:
+        if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
+            started.write("runner.store restarted reason=inherited\n")
+        dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
+        share()
+        # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
+        stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
         try:
-            return asyncio.run(
-                _serve(
-                    config,
-                    identity=identity,
-                    host=host,
-                    dsn=dsn,
-                    specs=specs,
-                    hooks=hooks,
-                    open_files=open_files,
-                    arm_exit=arm,
+            result = migrate(dsn)
+            announce("migrate", {"result": result.line})
+            if result.status == "failed":
+                raise RunnerError("migration_failed", result.step)
+            hooks = registry.shutdown_hooks(host.package)
+            for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
+                announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
+            announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
+
+            # started before the event loop: arming it later needs no new thread (`ExitWatchdog`)
+            watchdog = ExitWatchdog(EXIT_GRACE_S, stop, host.stderr, hard_exit=host.hard_exit)
+            served: list[int] = []
+            closed = False
+
+            async def serve() -> int:
+                served.append(
+                    await _serve(
+                        config,
+                        identity=identity,
+                        host=host,
+                        dsn=dsn,
+                        specs=specs,
+                        hooks=hooks,
+                        open_files=open_files,
+                        arm_exit=watchdog.arm,
+                    )
                 )
-            )
+                return served[0]
+
+            try:
+                code = asyncio.run(serve())
+                closed = True
+                return code
+            except Exception as error:
+                if not served:
+                    raise
+                # the daemon decided its code; only closing the loop failed - `asyncio.run` starts a thread to shut
+                # down the default executor, which a process out of threads cannot (`selfcheck`): keep the code
+                started.write(f"runner.loop_close_failed code={served[0]} {describe(error)}\n")
+                return served[0]
+            finally:
+                # the event loop ended in time (or the daemon never decided to end): the process ends on its own way.
+                # After any failure once it was armed the watchdog stays: the executor's threads may never have been
+                # shut down, and the interpreter's exit would wait for one that hangs in a `limactl` call
+                if closed or not watchdog.armed.is_set():
+                    watchdog.cancel()
         finally:
-            for timer in timers:  # the event loop ended in time: the process ends on its own way
-                timer.cancel()
-    finally:
-        stop()
+            stop()
 
 
 def _once(action: Callable[[], None]) -> Callable[[], None]:
@@ -173,31 +197,49 @@ def _once(action: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
-def exit_watchdog(
-    seconds: float,
-    code: int,
-    before: Callable[[], None],
-    log: TextIO,
-    hard_exit: Callable[[int], None] = os._exit,
-) -> threading.Timer:
-    """Make sure the daemon process ends once it decided to (HOT-59): after `seconds` a daemon thread stops the store
-    (`before`, best effort) and ends the process with `code`, whatever still runs - a task that ignores its
+class ExitWatchdog:
+    """Make sure the daemon process ends once it decided to (HOT-59): `seconds` after `arm(code)` a daemon thread stops
+    the store (`before`, best effort) and ends the process with `code`, whatever still runs - a task that ignores its
     cancellation, a thread of `asyncio.to_thread` in a long `limactl` call, a pool that waits. On 2026-12-01 the daemon
     closed its pool after the restart limit but its process lived on (`PoolClosed`), so the service manager never
-    restarted it. A process that ends in time never sees the timer fire (it is a daemon thread)."""
+    restarted it. A process that ends in time never sees it fire (it is a daemon thread); `cancel()` ends the watch.
 
-    def fire() -> None:
-        with contextlib.suppress(Exception):
-            log.write(f"runner.exit_forced code={code} after_s={seconds:g}\n")
-            log.flush()
-        with contextlib.suppress(Exception):
-            before()
-        hard_exit(code)
+    The thread is started with the watchdog, before the event loop runs, and only waits until it is armed: on
+    2026-12-02 the daemon could start no thread any more, and a timer started only at the end would have failed exactly
+    when the daemon had to end itself (`selfcheck`), skipping the close of the pool."""
 
-    timer = threading.Timer(seconds, fire)
-    timer.daemon = True
-    timer.start()
-    return timer
+    def __init__(
+        self, seconds: float, before: Callable[[], None], log: TextIO, hard_exit: Callable[[int], None] = os._exit
+    ) -> None:
+        self.seconds = seconds
+        self.before = before
+        self.log = log
+        self.hard_exit = hard_exit
+        self.code = EXIT_FAILURE
+        self.armed = threading.Event()
+        self.cancelled = threading.Event()
+        self.thread = threading.Thread(target=self._watch, name="exit-watchdog", daemon=True)
+        self.thread.start()
+
+    def arm(self, code: int) -> None:
+        """From now on the process ends with `code` within `seconds`."""
+        self.code = code
+        self.armed.set()
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+        self.armed.set()
+
+    def _watch(self) -> None:
+        self.armed.wait()
+        if self.cancelled.wait(self.seconds):
+            return
+        with contextlib.suppress(Exception):
+            self.log.write(f"runner.exit_forced code={self.code} after_s={self.seconds:g}\n")
+            self.log.flush()
+        with contextlib.suppress(Exception):
+            self.before()
+        self.hard_exit(self.code)
 
 
 def _pool_task(task: asyncio.Task[Any]) -> bool:
@@ -275,6 +317,7 @@ async def _serve(
             log=log,
             install_signals=host.install_signals,
         )
+        context.restart = supervisor.restart
         code = await supervisor.run(context)
         return code
     finally:

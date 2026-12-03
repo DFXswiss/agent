@@ -814,18 +814,24 @@ def device_assign_org(account: Account, org: str, device: str | None) -> dict[st
 
 def device_unassign_org(account: Account, org: str, device: str) -> dict[str, Any]:
     """End the assignment to the whole organization (`device_unassign_org`) with the rotations it owes: every
-    workgroup the device can no longer read and the org scope when nothing is left (one atomic batch)."""
+    workgroup the device can no longer read and the org scope when nothing is left (one atomic batch). `joins_again`:
+    a platform device that joined by itself joins again while the org has platform access (ADR-471); `member remove`
+    (unpair) keeps it out."""
     if not is_uuid7(device):
         raise PlatformError("invalid_argument")
-    if not _admin_log(account, org).state.org_assigned(device):
+    state = _admin_log(account, org).state
+    if not state.org_assigned(device):
         raise PlatformError("invalid_argument", reason="not_assigned")
+    found = state.member(device)
+    joins_again = found is not None and found.self_joined
     built = _append(account, org, [{"type": "device_unassign_org", "device": device}])
     rotated = [
         {"scope": body["scope"], "scope_id": body["scope_id"], "epoch": body["epoch"]}
         for body in (cast(dict[str, object], entry["body"]) for entry in built.entries)
         if body["type"] == "rotate"
     ]
-    return {"org_id": org, "device_id": device, "seq": built.log.head.seq, "rotated": rotated}
+    head = built.log.head.seq
+    return {"org_id": org, "device_id": device, "seq": head, "rotated": rotated, "joins_again": joins_again}
 
 
 # --- placement (ADR-075 section 6) ---

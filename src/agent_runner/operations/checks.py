@@ -209,7 +209,7 @@ TYPES: Mapping[str, TypeRules] = {
     # HOT-58: head and base commit as a Git bundle for the work VM
     "github.bundle": TypeRules({"repo": REPO, "ref": REF, "base": REF, "github_identity": UUID}, ("repo",)),
     "github.get_pull_request": TypeRules(
-        {"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")
+        {"repo": REPO, "number": _number, "brief": BOOL, "github_identity": UUID}, ("repo", "number")
     ),
     "github.create_branch": TypeRules(
         {"repo": REPO, "branch": BRANCH, "from": REF, "github_identity": UUID}, ("repo", "branch", "from")
@@ -227,6 +227,7 @@ TYPES: Mapping[str, TypeRules] = {
             "signing": _one_of("none", "key"),
             "merge": lambda value: value is True,
             "decisions": _decisions,
+            "allow_empty": lambda value: value is True,
         },
         ("repo", "branch", "message"),
     ),
@@ -236,6 +237,8 @@ TYPES: Mapping[str, TypeRules] = {
     # ADR-094 section 4 (KOR-51)
     "github.list_reviews": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
     "github.get_checks": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo", "ref")),
+    # FIX-03: the commits of a pull request with GitHub's verification
+    "github.list_commits": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
     "github.merge": TypeRules(
         {
             "repo": REPO,

@@ -7,6 +7,7 @@ tools, the forwarded control socket a real Unix-socket HTTP server.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -30,6 +31,16 @@ from .conftest import CLAUDE, GUEST, STATE_ENV, FakeLimactl, install_binary
 from .test_golden import UnixServer, healthy
 
 PREFIX = "wp-cli-"
+
+
+def with_two_changes(load: Callable[..., golden.Source]) -> Callable[..., golden.Source]:
+    """`load` (`golden.load_source`) whose tree has the guest contract changes HOT-1 and HOT-2 (the checkout has
+    none yet), so a test sees which changes a golden records (ADR-491)."""
+
+    def loaded(*args: Any, **kwargs: Any) -> golden.Source:
+        return dataclasses.replace(load(*args, **kwargs), guest_changes=("HOT-1", "HOT-2"))
+
+    return loaded
 
 
 @pytest.fixture
@@ -250,7 +261,10 @@ class TestAdopt:
         lima.add(name, status=status)
         lima.save(run.env.state)
 
-    def test_adopt_registers_the_cache_as_the_ready_golden(self, run: Any, store_dsn: str) -> None:
+    def test_adopt_registers_the_cache_as_the_ready_golden(
+        self, run: Any, store_dsn: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(golden, "load_source", with_two_changes(golden.load_source))
         cache, tag = self.cache, self.cache.removeprefix("cache-golden-")
         self.add(run, cache)
         with psycopg.connect(store_dsn, autocommit=True) as conn:
@@ -270,6 +284,9 @@ class TestAdopt:
             ready = golden.ready_golden(conn)
         assert ready is not None
         assert (ready.version, ready.claude_version, ready.guest_version) == (tag, CLAUDE, GUEST)
+        with psycopg.connect(store_dsn, autocommit=True) as plain:
+            changes = plain.execute("SELECT guest_changes FROM runner.golden WHERE version = %s", (tag,)).fetchone()
+        assert changes == (["HOT-1", "HOT-2"],)  # the changes of the tree (ADR-491)
         # Adopting again refreshes the row; the cache instance is never touched.
         assert run("image", "adopt", cache, extra_env=TEST_MODE)[0] == 0
         assert (tag, cache, "ready") in self.rows(store_dsn)

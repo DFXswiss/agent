@@ -1342,6 +1342,35 @@
             },
             "kind": {
               "type": "string",
+              "const": "session.pr_missing"
+            },
+            "body": {
+              "$ref": "#/$defs/body_session_pr_missing"
+            }
+          },
+          "required": [
+            "seq",
+            "ts",
+            "session_id",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "../../common.json#/$defs/positive"
+            },
+            "ts": {
+              "$ref": "../../common.json#/$defs/time"
+            },
+            "session_id": {
+              "$ref": "../../common.json#/$defs/uuid"
+            },
+            "kind": {
+              "type": "string",
               "const": "usage"
             },
             "body": {
@@ -2094,6 +2123,23 @@
       },
       "required": [
         "tools",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_session_pr_missing": {
+      "type": "object",
+      "description": "the session's task made its first change of a repository (a file in its checkout directory, an accepted github.commit with a change) for which the guest knows no pull request of the task (agent_guest.draftpr; contracts/changes/DRAFT-PR.md): since = at = the time of that change; at most one per task and repository on a VM",
+      "properties": {
+        "since": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "at": {
+          "$ref": "../../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "since",
         "at"
       ],
       "additionalProperties": false

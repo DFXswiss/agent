@@ -208,7 +208,21 @@ def test_merge_criteria_and_separate_duties(tool: Tool, hub: HubFake, account: U
         {"merge_criteria": {"verdict_profile": "Bad"}},
         {"merge_criteria": {"checks_green": 1}},
         {"separate_duties": "yes"},
+        {"unsigned_commits": "yes"},
     ]
     for bad in bads:
         assert wgsettings.check_body({**wgsettings.DEFAULTS, **bad}) is None, bad
     assert wgsettings.merge_settings({"repositories": []}, {}) == {"repositories": []}
+
+
+def test_unsigned_commits_on_request(tool: Tool, hub: HubFake, account: User) -> None:
+    """FIX-03: off by default; set and cleared with `--unsigned-commits`, the other settings kept."""
+    wg = default_wg(hub, account)
+    assert "unsigned_commits" not in tool.run("wg", "settings", "--wg", wg)[1]["settings"]
+    code, saved = tool.run("wg", "settings", "--wg", wg, "--unsigned-commits", "true")
+    assert code == 0, saved
+    assert saved["settings"]["unsigned_commits"] is True
+    assert wgsettings.check_body(saved["settings"]) == saved["settings"]
+    cleared = tool.run("wg", "settings", "--wg", wg, "--unsigned-commits", "false")[1]
+    assert cleared["settings"]["unsigned_commits"] is False
+    assert cleared["settings"]["pr_draft_default"] is True

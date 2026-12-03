@@ -122,7 +122,9 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
-async def _checks(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
+async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
+    """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (two requests; also
+    the gate of `github.merge` and the `checks` of a brief `github.get_pull_request`)."""
     runs_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100})
     status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status")
     found_runs = ops.obj(runs_answer.data).get("check_runs")
@@ -176,7 +178,7 @@ async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str,
 
 
 async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
-    return await _checks(github, str(ctx.params["repo"]), str(ctx.params["ref"]))
+    return await checks_of(github, str(ctx.params["repo"]), str(ctx.params["ref"]))
 
 
 async def _decide(
@@ -209,7 +211,7 @@ async def _decide(
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
-    state = (await _checks(github, repo, head))["state"] if wanted.checks_green or gate else None
+    state = (await checks_of(github, repo, head))["state"] if wanted.checks_green or gate else None
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)

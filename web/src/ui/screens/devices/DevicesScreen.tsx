@@ -257,7 +257,8 @@ function DeviceRowView({ item }: { readonly item: DeviceEntry }) {
               {t('devices.assign-org.open')}
             </button>
           )}
-          {row.org && (
+          {/* a device that joined by itself would join again (ADR-471): "Unpair" keeps it out */}
+          {row.org && !row.selfJoined && (
             <button
               type="button"
               className={BUTTON}

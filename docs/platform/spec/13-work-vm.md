@@ -471,7 +471,8 @@ machine-id at first boot (cloud-init new instance-id).
   neu"), keeps its disk and starts again in its own slot on the next call or request; the slot pass of the daemon
   task frees slots whose VM is gone, no longer runs or whose sessions all ended.
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
-  (`workvm.release`), `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
+  (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
+  `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
   VM when the disk quota needs its space for a waiting request), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
@@ -510,15 +511,21 @@ machine-id at first boot (cloud-init new instance-id).
   goes on, and the start goes on when a call gives up. The marker goes when the start ends - created, failed or
   cancelled. A start that fails or is cancelled is logged (`runner.workvm implicit_start_failed workvm_id= scope=
   error=<code or exception type | cancelled>`), and the countdown ends with exactly one `deleted` event (reason
-  `failed`): a row it already inserted is torn down with its instance like any VM (shielded `delete`, which writes the
+  `failed`; `resized` and `released` below): a row it already inserted is torn down with its instance like any VM (shielded `delete`, which writes the
   event), so no `starting` row keeps its slot. Every call waiting for a failed start gets the failure (`unavailable`,
   "No work VM could be obtained: ..."); when none waited - a cold start takes far longer than a call waits - the
   failure is kept and answered once to the next `workvm_exec` or `workvm_browse` of the scope before any new start.
   A kept failure is forgotten when the scope itself gets a VM through `workvm.request` (a main session's own session
   VM leaves the task scope's failure), when its session ends (the task scope's with the last active session of the
   task) and when its task closes. A session end or task close first cancels a start of those scopes still in flight
-  and waits for it: it is torn down like any cancelled start (one `deleted` event, no live row) and keeps no failure,
-  so no start runs on for an ended session or a closed task. The teardown of a failed or cancelled start itself
+  and waits for it - until none is left: a call that was resizing it answers the cancellation instead of starting the
+  scope again -: it is torn down like any cancelled start (one `deleted` event, no live row) and keeps no failure,
+  so no start runs on for an ended session or a closed task. A main session that gives its own scope up (ADR-390:
+  `workvm.release` with scope `session`, or `workvm.request` of the task VM) cancels the start of its own scope in
+  flight the same way, also a larger one a resizing call begins meanwhile, before it forgets that scope and its kept
+  failure: what the start left goes with reason `released`, `workvm.release` answers `released: true` with the ID of
+  the start it cancelled when no row of the scope is left, and a call that was resizing that start answers the
+  cancellation instead of starting the scope again. The teardown of a failed or cancelled start itself
   cannot be cancelled: it runs shielded to its end, a cancel that arrives meanwhile takes effect afterwards, and a
   start that is already being cancelled is only waited for, not cancelled again.
   Calls waiting for a cancelled start get `unavailable` ("The start of the work VM was cancelled ..."); the next call
@@ -577,8 +584,10 @@ machine-id at first boot (cloud-init new instance-id).
   characters), output_bytes}`; written when the job starts and when the runner sees it final (a call, the idle pass
   or the teardown).
 - Event `workvm.state` (same scope, author and right): `{workvm_id, state: "starting"|"created"|"stopped"|"deleted",
-  scope, size, cpus, memory_mib, disk_gib, implicit, reason (deleted and stopped), started_at, ended_at, runtime_ms}`;
-  `starting` announces an implicit start, `stopped` a paused session's VM (KOR-43). Run VMs write none (§12).
+  scope, size, cpus, memory_mib, disk_gib, implicit, reason (deleted and stopped), started_at, ended_at, runtime_ms,
+  requested_at?}`; `starting` announces an implicit start, `stopped` a paused session's VM (KOR-43). Run VMs write none
+  (§12). `requested_at` (ADR-477 section 6): when the request that obtained the VM came, before any wait in the
+  capacity queue; absent from an older runner and for a VM no request of this run of the runner obtained.
   `started_at` and `ended_at` (as the times of `workvm_status`) are UTC with `Z`: a time read back from the store
   comes in PostgreSQL's session time zone (the device's local zone) and is converted to UTC before it is written,
   never formatted as it is (a device in CET wrote `started_at` one hour late until KOR-29-implicit-start).
@@ -612,11 +621,16 @@ session puts there itself is its own business (addendum 1).
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests. Until then the user ends the VM by stopping the session (`session_ended`). Live CPU, RAM,
   disk and network of the VM belong to the monitoring view (section 7, device → VM → session).
-- Monitoring (stage b, KOR-29 decisions MON-1…3): the runner samples every `starting`/`running` work VM each round as
-  entity kind `workvm` with `session_id` (its own session, else the requesting session); the hub stores it with its
+- Monitoring (stage b, KOR-29 decisions MON-1…3): the runner samples every work VM that is not deleted each round as
+  entity kind `workvm` with `session_id` (its own session, else the requesting session) and its vCPUs (`cpus`); only a
+  `starting`/`running` one has host values and a runtime, a stopped one carries its sizes for the platform overview
+  (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
-  below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
+  below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts). The memory inside a
+  running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
+  `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat` (2 s; ADR-059 addendum 7: operational
+  numbers only, nothing installed or watched inside the VM).
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the

@@ -252,8 +252,8 @@ class SessionService:
         checkpoints on another VM of the workgroup. A suspended session, one being resumed right now (it moves) and a
         resting child are left as they are; a
         working or idle main session is suspended like in a stopped VM (`vms_stopped`, reason `vm_lost`); only a
-        session still starting, or a child that was not resting (it lives in its parent's VM and never moves), fails
-        `guest_unreachable`. Returns the number of sessions changed."""
+        session still starting, or a child that was not resting (it has no checkpoint to continue from elsewhere),
+        fails `guest_unreachable`. Returns the number of sessions changed."""
         env = self.env
         ended: list[tuple[str, str]] = []
         async with env.transaction() as conn:

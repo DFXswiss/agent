@@ -109,6 +109,8 @@ SPEC_SESSION_FAILURES = (
     " vm_set_aside"
     # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
     " stalled"
+    # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
+    " local_unreachable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -126,6 +128,7 @@ SPEC_OUTBOX_AUDIT = (
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
+    " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -187,6 +190,8 @@ DECIDED_AUDIT = (
 )
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
+# ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
+ADR477_AUDIT = "consumption.price_added"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.
@@ -200,6 +205,8 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 """Rights profiles (ADR-094): own profiles of an org or a workgroup, the profile of a task."""
 # ADR-096 (KOR-56): the support release
 KOR56_AUDIT = "support.people support.write support.name"
+# ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
+ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
@@ -223,6 +230,11 @@ ADR113_AUDIT = "github.enablement"
 CI01_AUDIT = "ci.job"
 # 03-api.md section 4.1 (contracts/changes/REG-01.md): a withdrawn registration and its reason
 REG01_AUDIT = "auth.registration_failed"
+# 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
+# from INDEX.json.
+PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
+# the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
+DRAFT_PR_AUDIT = "session.pr_missing"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -274,6 +286,10 @@ SPEC_EVENT_MATRIX = [
     ("session.file", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
+    # the text log of a local session, by its starter (ADR-308 second revision, contracts/changes/E-47-setup.md)
+    ("session.output", "wg", "user", "local_session_starter"),
+    ("session.tool", "wg", "user", "local_session_starter"),
+    ("session.status", "wg", "user", "local_session_starter"),
     ("operation.params", "wg", "device", "device_assigned_wg"),
     ("operation.result", "wg", "device", "device_assigned_wg"),
     ("platform.read", "wg", "device", "device_assigned_wg"),

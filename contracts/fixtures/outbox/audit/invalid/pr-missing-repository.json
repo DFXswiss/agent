@@ -1,0 +1,12 @@
+{
+  "action": "session.pr_missing",
+  "result": "ok",
+  "task_id": "01930014-0000-7000-8000-000000000021",
+  "session_id": "01930014-0000-7000-8000-000000000022",
+  "target_kind": "session",
+  "target_id": "01930014-0000-7000-8000-000000000022",
+  "detail": {
+    "since": "2026-12-02T09:00:00.000Z",
+    "path": "repos/example-org/example-repo/a.py"
+  }
+}

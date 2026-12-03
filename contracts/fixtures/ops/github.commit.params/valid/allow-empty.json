@@ -1,0 +1,6 @@
+{
+  "repo": "example-org/example-repo",
+  "branch": "feature/x",
+  "message": "Open the draft pull request.",
+  "allow_empty": true
+}

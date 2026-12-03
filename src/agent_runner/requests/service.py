@@ -28,7 +28,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    `registry.request_handlers`) in its own asyncio task (`Flow`). At most one flow per user, kind and slot is active
    (the slot of a kind is a field of the **decrypted** body, `SLOTS`: `claude.login` - its `subscription_id`, so the
    logins of different subscriptions run side by side, KOR-73, ADR-100 section 2; `vnc.open` - the `id` of its
-   screen, so the owner holds one connection per screen, ADR-106; a body without it is a slot of its own): a newer
+   screen, so the owner holds one connection per screen, ADR-106; `process.profile` - its `vm` and `target`, so
+   captures of different processes run side by side, ADR-465; a body without it is a slot of its own): a newer
    root (header time, then ID) replaces the running flow of its slot (the hub has already failed the older chain),
    an older one is answered `{step:"failed", code:"busy"}`; so is a root of a new slot while `MAX_SLOTS` flows of the
    owner and kind run. A kind without handler is answered `failed` `upstream_error`. A follow-up request (`follows` =
@@ -98,8 +99,13 @@ MAX_WAITING = 10_000
 """Bound of the memory of requests waiting for a log refresh (the oldest entry is dropped when reached)."""
 MAX_SLOTS = 40
 """Flows of one owner and kind at the same time (the number of subscriptions a user may hold, ADR-100 section 2)."""
-SLOTS = {"claude.login": "subscription_id", "vnc.open": "id"}
-"""The body field that names the slot of a root of the kind (module docstring point 3)."""
+SLOTS: dict[str, str | tuple[str, ...]] = {
+    "claude.login": "subscription_id",
+    "vnc.open": "id",
+    "process.profile": ("vm", "target"),
+}
+"""The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
+`process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465)."""
 ACTIVE, ANSWERED, FAILED, ABANDONED, REJECTED = "active", "answered", "failed", "abandoned", "rejected"
 CLOSED = frozenset({ANSWERED, FAILED, ABANDONED, REJECTED})
 ATTRIBUTE = "request_service"
@@ -159,8 +165,11 @@ class Incoming:
 
     @property
     def slot(self) -> object:
-        """The subject of a root of its kind (`SLOTS`), None when the kind has none or the body does not name it."""
+        """The subject of a root of its kind (`SLOTS`), None when the kind has none or the body does not name it; for
+        several fields the tuple of their values."""
         name = SLOTS.get(self.kind)
+        if isinstance(name, tuple):
+            return tuple(self.body.get(field) for field in name)
         return None if name is None else self.body.get(name)
 
 

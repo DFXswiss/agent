@@ -26,7 +26,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "credentials_changed": [],
     "quota_poll_owners": [],
     "platform_budget": None,
-    "billing": {"api": 1, "active": False, "orgs": {}},
+    "billing": {"api": 2, "active": False, "orgs": {}},  # 2: reservations of every device (ADR-477 section 7)
     "github_defaults": [],
     "github_enablement": [],
     "model_fallback": {"api": 2},  # KOR-50; dfx_keys only for the issuer, dfx_key_held only for org devices
@@ -47,8 +47,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
-    "local_sessions": [],  # LCL-01 (ADR-308)
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
+    "restore_reports": True,  # agent_hub.contexts.start_failures
 }
 
 

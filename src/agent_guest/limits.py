@@ -51,6 +51,7 @@ KIND_BOUNDS: Mapping[str, str] = {
     "session.hook": "allow/none of PreToolUse/PostToolUse: one summary per HookLimits.summary_seconds; others single",
     "session.tools_ready": "one per agent run (its first tools/list, toolsready.py): bounded by starts and resumes",
     "session.file": "FileLimits: bulk passes summarised, window of files and bytes per session",
+    "session.pr_missing": "at most one per repository a task changes without a pull request (draftpr.py)",
     "usage": "one per model request (<= 32 in flight); the runner merges a session's deltas over 10 s",
     "operation.request": "one per request_operation call (MCP wait per call; hub limits per operation type)",
     "platform.query": "one per platform query (MCP read bucket: burst 120, 2/s per session)",

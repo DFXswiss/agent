@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-platform-key-wraps.request.json",
+  "title": "POST /v1/device/platform-key/wraps request",
+  "description": "Wraps a platform device made (03-api.md section 4.16, ADR-470): an epoch of the platform key it holds for other platform devices (`key_wraps`) and users' credential keys it holds sealed for the platform key (`cred_wraps`), each signed with the device key.",
+  "type": "object",
+  "properties": {
+    "key_wraps": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "objects.json#/$defs/platform_key_wrap_in"
+      }
+    },
+    "cred_wraps": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "cred_epoch": {
+            "$ref": "objects.json#/$defs/platform_epoch"
+          },
+          "platform_epoch": {
+            "$ref": "objects.json#/$defs/platform_epoch"
+          },
+          "wrap": {
+            "$ref": "objects.json#/$defs/platform_wrap"
+          },
+          "sig": {
+            "$ref": "../common.json#/$defs/b64u_64"
+          }
+        },
+        "required": [
+          "user_id",
+          "cred_epoch",
+          "platform_epoch",
+          "wrap",
+          "sig"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -12,7 +12,7 @@ import pytest
 
 pytestmark = pytest.mark.no_pg
 
-EXPECTED = {"downloads", "items", "links", "page_info", "pager", "tables", "text", "wait_for"}
+EXPECTED = {"downloads", "items", "links", "page_info", "pager", "tables", "text"}
 
 SMALL = """\
 // header comment
@@ -46,9 +46,12 @@ def test_helpers_carry_only_the_shared_functions_they_name(build: ModuleType) ->
     helpers = build.load()
     assert "const shown" not in helpers["page_info"].template
     assert "const clip" in helpers["page_info"].template
-    assert "const shown" in helpers["wait_for"].template
-    assert "const clip" not in helpers["wait_for"].template
+    assert "const shown" in helpers["pager"].template
+    assert "const root" not in helpers["pager"].template
     assert "const root" in helpers["tables"].template
+    assert "const count" in helpers["tables"].template
+    assert "const url" not in helpers["tables"].template
+    assert "const url" in helpers["downloads"].template
 
 
 def test_small_source_parses_compacts_and_renders(build: ModuleType) -> None:
@@ -125,7 +128,7 @@ def test_main_writes_checks_and_prints(
     assert build.main(["--check"]) == 1
     assert "stale: dist/helpers.json, dist/HELPERS.md" in capsys.readouterr().err
     assert build.main([]) == 0
-    assert "8 helpers: downloads@" in capsys.readouterr().out
+    assert "7 helpers: downloads@" in capsys.readouterr().out
     assert build.main(["--check"]) == 0
     (tmp_path / "dist" / "HELPERS.md").write_text("changed", encoding="utf-8")
     assert build.main(["--check"]) == 1

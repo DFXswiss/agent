@@ -1,13 +1,14 @@
 // U-WEB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the course of "net free" – the answer of
 // `GET /v1/me/subscriptions/history` checked item by item (token files only of granted organizations, the newest per
 // step), the measurement of a row up to a step's end (its newest, whatever its age, or a token file named like it), and
-// the chart computed with the page's own totals: one line per provider, the switch "Fable", gaps for steps in which no
-// subscription of a provider was measured.
+// the chart computed with the page's own totals: one line per category and provider, the switch "Fable", gaps for steps
+// in which no subscription of a line was measured.
 import { describe, expect, it } from 'vitest';
 import { RANGES, seriesWindow, type SeriesWindow } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   DEFAULT_HISTORY_RANGE,
+  entryAt,
   fresh,
   HISTORY_RANGES,
   historyChart,
@@ -21,6 +22,7 @@ import {
   rowsAt,
   sampleAt,
   STALE_MS,
+  stateAt,
 } from '../../../src/core/subscriptions/history';
 import { FULLEST, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 
@@ -94,9 +96,22 @@ const codeOf = (run: () => unknown) => {
 };
 
 describe('ranges and the read', () => {
-  it('uses the ranges of the monitoring read from the rollups', () => {
-    expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['24h', '7d', '30d', '90d']);
-    expect(HISTORY_RANGES.every((range) => RANGES.includes(range))).toBe(true);
+  it('offers 1 and 5 hours in 5-minute steps, then the ranges of the monitoring read from the rollups', () => {
+    expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
+    expect(HISTORY_RANGES.slice(2)).toEqual(RANGES.filter((range) => range.rollup));
+    expect(HISTORY_RANGES.slice(2).every((range) => RANGES.includes(range))).toBe(true);
+    // the hub's smallest step and at most `MAX_POINTS` (400) steps: 12 and 60
+    expect(HISTORY_RANGES.map((range) => range.seconds / range.step)).toEqual([12, 60, 288, 336, 360, 360]);
+    expect(HISTORY_RANGES.every((range) => range.step >= 300 && range.step % 300 === 0)).toBe(true);
+    // the monitoring's own 1 h stays in raw 15-second steps
+    expect(historyRange('1h').step).toBe(300);
+    expect(RANGES.find((range) => range.id === '1h')!.step).toBe(15);
+    expect(historyRange('5h').seconds).toBe(18_000);
+    expect(seriesWindow(historyRange('5h'), T + 1000)).toEqual({
+      from: T + 300_000 - 18_000_000,
+      to: T + 300_000,
+      step: 300,
+    });
     expect(historyRange('7d').step).toBe(1800);
     expect(historyRange('1y').id).toBe(DEFAULT_HISTORY_RANGE);
     expect(historyTarget(WINDOW)).toBe(
@@ -323,6 +338,210 @@ describe('rowsAt and historyChart', () => {
     expect(historyChart(passed, own, false, T).series[0]!.values.slice(4)).toEqual([10, 100]);
     expect(historyChart(passed, own, false, T - 3 * MIN).series[0]!.values[5]).toBe(10);
     expect(historyChart(passed, [], false, T)).toEqual({ x: data6(), series: [] });
+  });
+
+  it('counts a used-up record usable once its release passed, as the list does; a file keeps its state', () => {
+    const released = T - 2 * MIN;
+    const used = { usable: false, binding: 'five_hour', release: iso(released) };
+    const passed = parseHistory(
+      {
+        subscriptions: [
+          {
+            id: 'own',
+            samples: [
+              sample(T - 8 * MIN, [win('five_hour', 100, released)], false, false, {
+                state: used,
+                fable_state: used,
+              }),
+            ],
+          },
+          // used up without a known release: stays at 0 %
+          { id: 'unknown', samples: [sample(T - 8 * MIN, [win('five_hour', 100, null)], false)] },
+        ],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              {
+                label: 'seat-a',
+                samples: [
+                  {
+                    at: iso(T - 8 * MIN),
+                    entry: entry('seat-a', T - 8 * MIN, 100, { state: 'exhausted', until: iso(released) }),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG],
+    );
+    const own = [row('own', { use: 'own' })];
+    // before the release 0 %, after it the reset window is free again: 100 %, the figure the page shows now
+    expect(historyChart(passed, own, false, T).series[0]!.values.slice(4)).toEqual([0, 100]);
+    expect(historyChart(passed, own, true, T).series[0]!.values.slice(4)).toEqual([0, 100]);
+    expect(historyChart(passed, own, false, T - 3 * MIN).series[0]!.values[5]).toBe(0);
+    expect(historyChart(passed, [row('unknown')], false, T).series[0]!.values[5]).toBe(0);
+    const file = [row('operator:seat-a', { source: 'operator', name: 'seat-a' })];
+    expect(historyChart(passed, file, false, T).series[0]!.values[5]).toBe(0);
+    expect(stateAt(null, T)).toBeNull();
+    expect(stateAt({ state: 'exhausted', binding: 'five_hour', release: T }, T)).toEqual({
+      state: 'usable',
+      binding: null,
+      release: null,
+    });
+    expect(stateAt({ state: 'exhausted', binding: 'five_hour', release: T + 1 }, T)!.state).toBe('exhausted');
+  });
+
+  it("counts a token file with the hub's entry after a later reset and keeps the newest read of a label", () => {
+    const later = (from: number, used: number) => ({ from: iso(from), entry: entry('seat-a', T - 8 * MIN, used) });
+    const answer = (samples: unknown[]) => ({
+      subscriptions: [],
+      operator: [{ org_id: ORG, subscriptions: [{ label: 'seat-a', samples }] }],
+    });
+    const file = [row('operator:seat-a', { source: 'operator', name: 'seat-a' })];
+    // measured 11:52 with 80 % used; from 11:57 on (its 5 hours reset) the week binds with 40 %; malformed ones go
+    const measured = parseHistory(
+      answer([
+        {
+          at: iso(T - 8 * MIN),
+          entry: entry('seat-a', T - 8 * MIN, 80),
+          later: [later(T - 3 * MIN, 40), { from: 'noon', entry: {} }, 'noise'],
+        },
+      ]),
+      WINDOW,
+      [ORG],
+    );
+    const [sample] = measured.files.get('seat-a')!;
+    expect(sample!.later.map((item) => item.from)).toEqual([T - 3 * MIN]);
+    expect(entryAt(sample!, T - 4 * MIN).usedPercent).toBe(80);
+    expect(entryAt(sample!, T - 3 * MIN).usedPercent).toBe(40);
+    // the step to 11:55 counts before the reset (20 %), the step that holds now after it (60 %)
+    expect(historyChart(measured, file, false, T).series[0]!.values.slice(4)).toEqual([20, 60]);
+    // a sample of a device that never read the file, newer in the same step, does not replace the read one
+    const unread = entry('seat-a', T - 2 * MIN, null, { fetched_at: null });
+    const both = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-a', samples: [{ at: iso(T - 4 * MIN), entry: entry('seat-a', T - 4 * MIN, 30) }] },
+            ],
+          },
+          { org_id: OTHER, subscriptions: [{ label: 'seat-a', samples: [{ at: iso(T - 2 * MIN), entry: unread }] }] },
+        ],
+      },
+      WINDOW,
+      [ORG, OTHER],
+    );
+    expect(both.files.get('seat-a')!.map((item) => item.sub.usedPercent)).toEqual([30]);
+    // two read ones: the newer read wins, also when it arrives first
+    const reads = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-a', samples: [{ at: iso(T - 2 * MIN), entry: entry('seat-a', T - 2 * MIN, 10) }] },
+            ],
+          },
+          {
+            org_id: OTHER,
+            subscriptions: [
+              { label: 'seat-a', samples: [{ at: iso(T - 4 * MIN), entry: entry('seat-a', T - 4 * MIN, 30) }] },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG, OTHER],
+    );
+    expect(reads.files.get('seat-a')!.map((item) => item.sub.usedPercent)).toEqual([10]);
+  });
+
+  it('orders later entries, keeps a read sample over later unread ones and breaks a tie by the measurement', () => {
+    const later = (from: number, used: number) => ({ from: iso(from), entry: entry('seat-a', T - 8 * MIN, used) });
+    const file = [row('operator:seat-a', { source: 'operator', name: 'seat-a' })];
+    const unread = (at: number) => ({ at: iso(at), entry: entry('seat-a', at, null, { fetched_at: null }) });
+    const history = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              {
+                label: 'seat-a',
+                samples: [
+                  // later entries given out of order: the newest from before the time counts
+                  {
+                    at: iso(T - 28 * MIN),
+                    entry: entry('seat-a', T - 28 * MIN, 90),
+                    later: [later(T - 22 * MIN, 50), later(T - 26 * MIN, 70)],
+                  },
+                  // a device that never read the file reports later, in the following steps: the read one stays
+                  unread(T - 18 * MIN),
+                  unread(T - 8 * MIN),
+                  unread(T - 7 * MIN),
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG],
+    );
+    const samples = history.files.get('seat-a')!;
+    expect(samples[0]!.later.map((item) => item.sub.usedPercent)).toEqual([70, 50]);
+    // two unread ones in one step: the newer measurement
+    expect(samples.map((item) => item.at)).toEqual([T - 28 * MIN, T - 18 * MIN, T - 7 * MIN]);
+    expect(entryAt(samples[0]!, T - 25 * MIN).usedPercent).toBe(70);
+    // 11:30–11:35 at 11:35: 30 % (after the reset of 11:34), then 50 %: the read one of 11:32, never an unread one
+    expect(historyChart(history, file, false, T).series[0]!.values).toEqual([30, 50, 50, 50, 50, 50]);
+  });
+
+  it('keeps a gap while only a token file never read is reported, as the CLI does', () => {
+    const unread = (at: number) => ({ at: iso(at), entry: entry('seat-x', at, null, { fetched_at: null }) });
+    const stale = parseHistory(
+      {
+        // a record last measured an hour and a half ago (the newest before the range)
+        subscriptions: [{ id: 'pool', samples: [sample(T - 90 * MIN, [win('five_hour', 50)])] }],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-x', samples: [unread(T - 28 * MIN), unread(T - 18 * MIN), unread(T - 8 * MIN)] },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG],
+    );
+    const rows = [row('pool'), row('operator:seat-x', { source: 'operator', name: 'seat-x' })];
+    expect(historyChart(stale, rows, false, T).series[0]!.values).toEqual([null, null, null, null, null, null]);
+    expect(measuredLines(stale, rows, T - 5 * MIN, T)).toEqual(new Set());
+  });
+
+  it('measures the step that holds now at now: no gap just after a step boundary', () => {
+    // the 7-day steps of 30 minutes, one minute after a boundary: the window ends 29 minutes in the future
+    const now = T + MIN;
+    const week: SeriesWindow = { from: T - 30 * MIN, to: T + 30 * MIN, step: 1800 };
+    const measured = parseHistory(
+      { subscriptions: [{ id: 'own', samples: [sample(T - 9 * MIN, [win('five_hour', 0)])] }], operator: [] },
+      week,
+      [],
+    );
+    // measured 10 minutes before now (39 before the end of its step): still the page's figure, no gap
+    expect(historyChart(measured, [row('own')], false, now).series[0]!.values).toEqual([100, 100]);
+    // half an hour later without a new measurement: a gap
+    expect(historyChart(measured, [row('own')], false, T + 25 * MIN).series[0]!.values).toEqual([100, null]);
   });
 });
 

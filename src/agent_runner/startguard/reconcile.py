@@ -17,8 +17,9 @@ daemon restart starts the count again):
   background; `next=restart`, then `start_restarted ... from_vm= vm_id=`), and watched there from the start. When
   that is not possible, or the second start times out as well, it ends `failed` with `capacity_exhausted`: the hub
   creates the next attempt of the task at once (`agent_hub.sessions.retry`; the task never shows `failed` while an
-  attempt is possible). A subagent lives in its parent's VM and cannot start elsewhere: it ends `agent_start_failed`
-  as before. The ended start's guest session is stopped in the background.
+  attempt is possible). A subagent is not started a second time (its first instruction comes from the request that
+  started it, `Starter.restart`): it ends `agent_start_failed` as before. The ended start's guest session is stopped in
+  the background.
 
 What a start waited for on a workgroup VM on 1 December (`load_pct=40`): every session of a VM shares the one guest
 API process, which had a fixed 64 handlers, and a read tool holds its handler while it waits for the runner's answer
@@ -40,7 +41,7 @@ from agent_runner.prompts.resume import desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions import records
-from agent_runner.sessions.events import fail
+from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import ATTRIBUTE as SERVICE_ATTRIBUTE
 from agent_runner.sessions.service import SessionService
@@ -149,7 +150,7 @@ async def _end(context: Any, env: Any, sid: str, reason: str, waited: int | None
         row = await cur.fetchone()
         moved = None
         if row is not None and row[0] == "agent_starting":
-            moved = await fail(conn, env.outbox, sid, reason, at=env.at())
+            moved = await fail(conn, env.outbox, sid, reason, at=env.at(), report_restore=reports_restore(env))
     if moved is not None:
         after = "" if waited is None else f" waited_s={waited}"
         env.line(f"agent_start_timeout session_id={sid}{after} reason={reason}")

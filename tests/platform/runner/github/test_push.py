@@ -51,12 +51,19 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         start = len(r.journal())
         created = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
         assert created.state == "succeeded", created.answer
-        assert created.result == {"branch": "work", "sha": first, "url": f"{PUBLIC}/{REPO}/tree/work"}
+        valid = {"verified": True, "reason": "valid"}  # FIX-03: GitHub's verification of the commit brought
+        assert created.result == {
+            "branch": "work",
+            "sha": first,
+            "url": f"{PUBLIC}/{REPO}/tree/work",
+            "commits": [{"sha": first, "verification": valid}],
+        }
         assert SCHEMAS.errors("ops/github.push.result.json", created.result) == []
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"POST /repos/{REPO}/git/refs",
+            f"GET /repos/{REPO}/commits/{first}",
         ]
         assert refs(github)["refs/heads/work"] == first
         second = await committed(r, sid, "work", "two\n", checkout=False)
@@ -68,7 +75,10 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/compare/{first}...{second}",
             f"PATCH /repos/{REPO}/git/refs/heads/work",
+            f"GET /repos/{REPO}/commits/{second}",  # only the new commit: `first` was the branch's head
         ]
+        assert forward.result is not None
+        assert forward.result["commits"] == [{"sha": second, "verification": valid}]
         assert refs(github)["refs/heads/work"] == second
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})

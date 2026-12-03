@@ -187,8 +187,11 @@ def test_unknown_org_is_not_found(scene: Scene) -> None:
 
 
 def test_e3_kind_matrix_and_header_rules(scene: Scene) -> None:
+    hook = scene.wg_event(scene.writer, "session.hook", task=new_id(), session=new_id())
+    assert _error(scene.post(scene.writer, hook)) == (400, {"error": "kind_not_allowed"})
+    # a person writes the text log only of a local session they started (ADR-308 second revision, E7)
     output = scene.wg_event(scene.writer, "session.output", task=new_id(), session=new_id())
-    assert _error(scene.post(scene.writer, output)) == (400, {"error": "kind_not_allowed"})
+    assert _error(scene.post(scene.writer, output)) == (400, {"error": "author_not_writer"})
     in_wg = scene.wg_event(scene.admin, "org.profile")
     assert _error(scene.post(scene.admin, in_wg)) == (400, {"error": "kind_not_allowed"})
     foreign_ref = scene.org_event(scene.writer, "member.profile", ref=scene.admin.id)

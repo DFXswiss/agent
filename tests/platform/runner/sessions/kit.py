@@ -197,8 +197,11 @@ class FakeVms:
     calls: list[dict[str, Any]] = field(default_factory=list)
     bonds: list[Bond | None] = field(default_factory=list)
     full: set[str] = field(default_factory=set)
-    """Preferred VMs without room that a main session leaves (HOT-48; the full rule is `vm.lifecycle`'s, tested in
-    `tests/platform/runner/vm/test_preferred_room.py`)."""
+    """Preferred VMs without room that a main session or a new subagent leaves (HOT-48, ADR-075 addendum 9; the full
+    rule is `vm.lifecycle`'s, tested in `tests/platform/runner/vm/test_preferred_room.py` and
+    `test_subagent_placement.py`)."""
+    tasks: list[str | None] = field(default_factory=list)
+    """The task each placement named for the VM start queue (VM-QUEUE)."""
 
     async def ensure_vm(
         self,
@@ -210,9 +213,11 @@ class FakeVms:
         dedicated: str | None = None,
         bond: Bond | None = None,
         avoid: Sequence[str] = (),
+        task_id: str | None = None,
     ) -> VmRow:
         self.bonds.append(bond)
-        if bond is not None and bond.depth == 0:
+        self.tasks.append(task_id)
+        if bond is not None and (bond.depth == 0 or bond.new_child):
             prefer = [vm_id for vm_id in prefer if vm_id not in self.full]
         call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
         if dedicated is not None:

@@ -53,16 +53,22 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (contexts.expire)",
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "context_start_failure": (
+            "entity",
+            "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
+        ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
         "subscription_sample": (
             "retention",
-            "one reading per subscription and 5-minute bucket, 90 days (subscriptions.prune_history)",
+            "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
+            " (subscriptions.prune_history)",
         ),
         "operator_sample": (
             "retention",
-            "one reading per token file and 5-minute bucket, 90 days (subscriptions.prune_history)",
+            "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
+            " its age (subscriptions.prune_history)",
         ),
         "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
         "request_nonce": ("retention", "request nonces expire with their time window"),
@@ -77,6 +83,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
+        "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
@@ -90,7 +97,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "hosted_orchestrator": ("latest", "one row per user: the task of the user's hosted orchestrator (ADR-320)"),
         "usage_counter": ("latest", "one row per session: its usage totals"),
+        "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
+        "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
+        "reservation_counter": (
+            "latest",
+            "one row per session, VM, resource and price: the capacity it reserved (ADR-477 section 7)",
+        ),
         "user_settings": ("latest", "one row per user"),
+        "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
+        "push_subscription": (
+            "latest",
+            "one row per browser with push notifications, at most 20 per user; removed when its push service no longer"
+            " knows it (ADR-456)",
+        ),
         "platform_policy": ("latest", "one row per switch of the platform log"),
         "credit_account": ("latest", "one row per org: its balance"),
         "charge_pending": ("latest", "charges waiting for their booking, removed when booked"),
@@ -147,6 +166,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_member": ("entity", "one per community member"),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
+        "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
+        "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
+        "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
@@ -158,6 +180,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "operation_transition": ("record", "the state changes of an operation"),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
+        "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),
         "fx_rate": ("record", "the exchange rates (append-only)"),
         "credit_entry": ("record", "the credit bookings (append-only)"),
         "charge": ("record", "the charges (append-only)"),

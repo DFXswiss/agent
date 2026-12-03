@@ -85,7 +85,7 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
 15. **Ops.** New file `write`, changed `edit`, vanished `delete` (`sha256`/`size` null). The PostToolUse addon
     `hook_addons/file_changes.py` reports a written file at once through the api.sock op `capture.file_written` with
     the tool's op (`Write` → `write`, `Edit` → `edit`); the scanner then has nothing new to report. GST-03's file hints
-    are checked on every scan pass.
+    are checked on every scan pass, and since ADR-468 also every 5 s by the hint job without waiting for a walk.
 16. **Files above 10 MiB** are neither hashed nor reported (05 section 6.4 hashes only files of at most 10 MiB, and
     the contract requires `sha256` for `write`/`edit`); this also applies to the PostToolUse path, so a session cannot
     make root read a huge or sparse file. Names that are not UTF-8 are skipped (they cannot be journaled). The known

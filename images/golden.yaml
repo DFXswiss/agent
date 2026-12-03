@@ -37,14 +37,21 @@ portForwards:
 # Control token of the guest agent; set before boot with
 #   limactl start --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <instance>
 # and consumed at boot by agent-guest-harden.service (/etc/agent-guest/control-token, root 0600).
+# The operator's root in the guest (ADR-465 addendum): the runner sets it at every start from its setting
+# GUEST_OPERATOR_ROOT with
+#   limactl start --set '.param.AGENT_GUEST_OPERATOR_ROOT="on|off"' <instance>
+# and agent-guest-harden.service writes the root rule only for exactly "on"; empty (a runner that does not hand it
+# over) or any other value is the restricted rule.
 param:
   AGENT_GUEST_CONTROL_TOKEN: ""
+  AGENT_GUEST_OPERATOR_ROOT: ""
 provision:
 # Slim steps of Spike A; runs on every boot and returns at once after the first (guard file).
 - mode: system
   file: provision/10-slim.sh
-# Hands the control token parameter to agent-guest-harden.service on a root-only tmpfs; the unit validates it,
-# writes /etc/agent-guest/control-token and removes this copy (files/usr/local/lib/agent-guest/harden.sh).
+# Hands the control token and the operator-root parameter to agent-guest-harden.service on a root-only tmpfs; the
+# unit validates the token, writes /etc/agent-guest/control-token, picks the sudo rule and removes these copies
+# (files/usr/local/lib/agent-guest/harden.sh). Runs on every boot, so the rule follows the value of the last start.
 - mode: system
   script: |
     #!/bin/sh
@@ -53,4 +60,8 @@ provision:
     if [ -n "${PARAM_AGENT_GUEST_CONTROL_TOKEN:-}" ]; then
       install -d -m 0700 -o root -g root /run/agent-guest-param
       printf '%s' "$PARAM_AGENT_GUEST_CONTROL_TOKEN" >/run/agent-guest-param/control-token
+    fi
+    if [ -n "${PARAM_AGENT_GUEST_OPERATOR_ROOT:-}" ]; then
+      install -d -m 0700 -o root -g root /run/agent-guest-param
+      printf '%s' "$PARAM_AGENT_GUEST_OPERATOR_ROOT" >/run/agent-guest-param/operator-root
     fi

@@ -114,6 +114,8 @@ def test_status(kit: Kit) -> None:
         busy_sessions=2,
     )
     assert kit.run.calls[0][-2:] == ["status", "--json"]
+    kit.run.answer([SUDO], stdout=status_doc(kind="org"))
+    assert runnerctl.status(context(kit)).kind == "org"  # an own device: its golden only on demand
 
 
 def test_the_status_of_a_device_that_is_not_enrolled(kit: Kit) -> None:

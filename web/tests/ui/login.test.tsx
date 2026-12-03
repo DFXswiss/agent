@@ -6,6 +6,7 @@ import { register, type Registration } from '../../src/core/account/register';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
+import { pushPage } from './push-page';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -137,6 +138,21 @@ describe('LoginScreen', () => {
     expect(
       [...hub.users.get(user.registration.userId)!.bundles.keys()].some((slot) => slot.startsWith('passkey:')),
     ).toBe(true);
+  });
+
+  it('leaving the recovery prompt signs out with push switched off first', async () => {
+    const { hub } = await loginPage({ slot: false });
+    const push = pushPage(hub);
+    try {
+      fireEvent.click(screen.getByTestId('login.submit'));
+      await screen.findByTestId('prf-missing.recovery.input');
+      fireEvent.click(screen.getByTestId('prf-missing.cancel'));
+      await waitFor(() => expect(push.switchedOff()).toBe(true));
+      expect(push.deletedAt()).toBeLessThan(push.lastAt('POST /v1/session/end'));
+      expect(await screen.findByTestId('login.submit')).toBeEnabled();
+    } finally {
+      push.restore();
+    }
   });
 
   it('continues when the slot upload fails, and the recovery prompt can be left', async () => {

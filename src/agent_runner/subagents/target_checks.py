@@ -4,8 +4,8 @@ section 9, ADR-088 section 1).
 The hub cannot read the parameters, so the runner checks the target locally before the registration: `session_id`
 must name a child of the requesting session in the same task that has not ended (not `stopping`, `stopped` or
 `failed`); anything else is refused with `not_found`. An instruction for a `suspended` child resumes it; that is never
-refused because the VM of its task is full (HOT-32: a child belongs to running work; the placement of new tasks keeps
-the reserve for it, `vm.room`).
+refused because the child's own VM is full (HOT-32: a child belongs to running work; it resumes on its own VM, ADR-075
+addendum 9; the placement of new tasks keeps a reserve, `vm.room`).
 """
 
 from __future__ import annotations

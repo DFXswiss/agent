@@ -51,6 +51,7 @@ FAILURE_REASONS = frozenset(
         "model_access_unavailable",
         "vm_start_failed",
         "vm_set_aside",
+        "local_unreachable",
         "guest_unreachable",
         "sandbox_failed",
         "agent_start_failed",
@@ -225,11 +226,13 @@ async def advance(
     reason: str | None = None,
     now: datetime | None = None,
     fields: Mapping[str, object] | None = None,
+    extra: Mapping[str, object] | None = None,
 ) -> LocalSession | None:
     """Move the session to `state` and write its `session_transition`; None when that is no transition.
 
     `fields` are further columns set together with the state (`vm_id`, `model_access`, ...); they are written even
-    when the state does not change. `now` stamps `ready_at` (first `prompt_delivering`) and `ended_at`.
+    when the state does not change. `now` stamps `ready_at` (first `prompt_delivering`) and `ended_at`. `extra` are
+    further fields of the transition body (`restored_object` of a failed start, `sessions.events.fail`).
     """
     reason = check_reason(state, reason)
     await order_lock(conn)
@@ -252,7 +255,9 @@ async def advance(
     updated = await get(conn, session_id)
     assert updated is not None
     version = await agent_version(conn, updated.vm_id)
-    await outbox.enqueue(conn, "session_transition", transition_body(updated, state, reason, at, version))
+    body = transition_body(updated, state, reason, at, version)
+    body.update(extra or {})
+    await outbox.enqueue(conn, "session_transition", body)
     return updated
 
 

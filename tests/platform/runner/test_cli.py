@@ -9,6 +9,7 @@ stops it with SIGTERM.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -32,7 +34,8 @@ from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
-from agent_runner.store.cluster import ClusterTools
+from agent_runner.profiling import install as profiling_install
+from agent_runner.store.cluster import ClusterTools, lock_path
 from agent_runner.store.migrate import load_migrations
 
 SECRET = "sk-or-v1-" + "0" * 8 + "-not-a-real-value"
@@ -420,9 +423,19 @@ def test_run_until_sigterm(
 ) -> None:
     tools, calls = store_tools
     restarted: list[Path] = []
+    alone: list[bool] = []
 
     def restart(pg_dir: Path, _tools: ClusterTools) -> bool:
         restarted.append(pg_dir)
+        # the daemon holds the users' lock alone here: no command uses the cluster it restarts (`store_owner`)
+        descriptor = os.open(lock_path(pg_dir), os.O_RDWR)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            alone.append(False)
+        except BlockingIOError:
+            alone.append(True)
+        finally:
+            os.close(descriptor)
         return True
 
     # HOT-61: a cluster an older daemon left running is restarted before the store starts (here: reported so)
@@ -465,6 +478,8 @@ def test_run_until_sigterm(
         row = conn.execute("SELECT value FROM runner.sync_state WHERE key = 'open_files'").fetchone()
     assert row == (f"{started.group(1)} {started.group(2)}",)
     assert restarted == [runner_home / "pg"]
+    assert alone == [True]
+    assert "runner.store waiting" not in err  # nobody used the cluster at the start
     assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
 
 
@@ -669,13 +684,173 @@ def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
     ended: list[int] = []
     order: list[str] = []
     log = io.StringIO()
-    timer = lifecycle.exit_watchdog(0.01, 1, lambda: order.append("store"), log, hard_exit=ended.append)
-    timer.join(5)
-    assert (ended, order) == ([1], ["store"])
-    assert "runner.exit_forced code=1" in log.getvalue()
-    cancelled = lifecycle.exit_watchdog(60, 0, lambda: order.append("never"), log, hard_exit=ended.append)
+    watchdog = lifecycle.ExitWatchdog(0.01, lambda: order.append("store"), log, hard_exit=ended.append)
+    watchdog.arm(75)
+    watchdog.thread.join(5)
+    assert (ended, order) == ([75], ["store"])
+    assert "runner.exit_forced code=75 after_s=0.01" in log.getvalue()
+    cancelled = lifecycle.ExitWatchdog(60, lambda: order.append("never"), log, hard_exit=ended.append)
+    cancelled.arm(0)
     cancelled.cancel()
+    cancelled.thread.join(5)
+    never_armed = lifecycle.ExitWatchdog(0.0, lambda: order.append("never"), log, hard_exit=ended.append)
+    never_armed.cancel()
+    never_armed.thread.join(5)
+    assert not cancelled.thread.is_alive()
+    assert not never_armed.thread.is_alive()
+    assert (ended, order) == ([75], ["store"])
+
+
+def test_the_exit_watchdog_is_armed_without_starting_a_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-02: the daemon that had to end itself could start no thread any more. The watchdog's thread exists
+    before; arming it starts none (a refused start here would fail the test)."""
+    ended: list[int] = []
+    log = io.StringIO()
+    watchdog = lifecycle.ExitWatchdog(0.01, lambda: None, log, hard_exit=ended.append)
+
+    def refused(_self: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    watchdog.arm(75)
+    watchdog.thread.join(5)
+    assert ended == [75]
+
+
+def test_the_exit_watchdog_survives_a_broken_log_and_store_stop() -> None:
+    """The log and the stop of the store are best effort: the process still ends with its code."""
+
+    class Broken(io.StringIO):
+        def write(self, _text: str) -> int:
+            raise OSError("closed")
+
+    def stop() -> None:
+        raise RuntimeError("store")
+
+    ended: list[int] = []
+    watchdog = lifecycle.ExitWatchdog(0.0, stop, Broken(), hard_exit=ended.append)
+    watchdog.arm(1)
+    watchdog.thread.join(5)
     assert ended == [1]
+
+
+RESTART_TASK = """
+import asyncio, itertools, threading
+from agent_runner.registry import TaskSpec
+from agent_runner.selfcheck import tasks
+
+def refused(_thread):
+    raise RuntimeError("can't start new thread")
+
+async def run(context):
+    await asyncio.to_thread(lambda: None)  # the loop's default executor exists, as in the daemon
+    ticks = itertools.count(0, 30)
+    looks = []
+
+    def look():
+        looks.append(1)
+        if len(looks) == 3:  # from here on the process can start no thread, as on the night of the finding
+            threading.Thread.start = refused
+        return "threads"
+
+    # the system refuses every probe; the clock moves 30 s per round: the third round restarts the daemon
+    await tasks.watch(
+        context, probe_s=0.0, clock=lambda: float(next(ticks)), look_once=look, thread_limit=lambda _log: None
+    )
+
+TASKS = [TaskSpec("self-check", run)]
+"""
+
+
+def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    area_package: Callable[[dict[str, str]], str],
+    store_tools: tuple[ClusterTools, list[str]],
+) -> None:
+    """2026-12-02: every work VM step failed for 27 minutes with `can't start new thread` until a person restarted the
+    daemon. Now its check of itself ends it after a minute of refusals with exit 75, through the graceful stop (pool
+    closed, store stopped), so launchd's `KeepAlive` starts a new process - also when closing the event loop cannot
+    start the thread `asyncio.run` wants for the default executor. The executor's threads were then never shut down,
+    and the interpreter's exit would wait for one that hangs: the exit watchdog stays armed and ends the process."""
+    tools, calls = store_tools
+    pkg = area_package({"selfcheck/tasks.py": RESTART_TASK})
+    ended: list[int] = []
+    monkeypatch.setattr(lifecycle, "EXIT_GRACE_S", 0.05)
+    captured = make_host(env_for(runner_home), cluster=tools, package=pkg, hard_exit=ended.append)
+    start = threading.Thread.start
+    try:
+        assert run_cli(["run"], captured.host) == 75
+    finally:
+        threading.Thread.start = start  # type: ignore[method-assign]
+    deadline = time.monotonic() + 5
+    while not ended and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ended == [75]
+    text = captured.stderr.getvalue()
+    assert "runner.alert pass_failing area=selfcheck pass=probe reason=threads" in text
+    assert "runner.alert self_restart reason=threads failed_s=60" in text
+    assert "runner.supervisor restart_requested reason=threads" in text
+    assert text.index("restart_requested") < text.index("runner.supervisor stopped")
+    assert "runner.loop_close_failed code=75 error=RuntimeError reason=threads_exhausted at=" in text
+    assert "runner.exit_forced code=75" in text
+    assert calls.count("stop pg") == 1  # the watchdog's stop of the store is the main path's, run once
+    assert calls[-1] == "stop pg"
+
+
+def test_run_raises_when_the_loop_fails_before_the_daemon_decided_its_code(
+    monkeypatch: pytest.MonkeyPatch,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    store_tools: tuple[ClusterTools, list[str]],
+) -> None:
+    """Only a failure after the daemon decided its exit code is set aside; one before it ends the run as before. A
+    daemon that never decided to end (never armed its watchdog) ends on its own way: the watchdog is cancelled."""
+    tools, calls = store_tools
+
+    async def broken(*_args: object, **_keywords: object) -> int:
+        raise RuntimeError("the pool did not open")
+
+    ended: list[int] = []
+    monkeypatch.setattr(lifecycle, "_serve", broken)
+    monkeypatch.setattr(lifecycle, "EXIT_GRACE_S", 0.01)
+    captured = make_host(env_for(runner_home), cluster=tools, hard_exit=ended.append)
+    assert run_cli(["run"], captured.host) == 1
+    time.sleep(0.2)
+    assert ended == []
+    assert "loop_close_failed" not in captured.stderr.getvalue()
+    assert calls[-1] == "stop pg"
+
+
+def test_a_daemon_that_fails_after_it_decided_to_end_keeps_its_exit_watchdog(
+    monkeypatch: pytest.MonkeyPatch,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    store_tools: tuple[ClusterTools, list[str]],
+) -> None:
+    """Review of the self-check: `_serve` armed the watchdog and then failed (the stray tasks, the close of the pool).
+    The executor's threads may never have been shut down, so the watchdog stays armed and ends the process."""
+    tools, _calls = store_tools
+
+    async def armed_then_broken(*_args: object, arm_exit: Callable[[int], None], **_keywords: object) -> int:
+        arm_exit(1)
+        raise RuntimeError("the pool did not close")
+
+    ended: list[int] = []
+    monkeypatch.setattr(lifecycle, "_serve", armed_then_broken)
+    monkeypatch.setattr(lifecycle, "EXIT_GRACE_S", 0.01)
+    captured = make_host(env_for(runner_home), cluster=tools, hard_exit=ended.append)
+    assert run_cli(["run"], captured.host) == 1
+    deadline = time.monotonic() + 5
+    while not ended and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ended == [1]
+    assert "runner.exit_forced code=1" in captured.stderr.getvalue()
 
 
 def test_run_org_device_refuses_openrouter_key(
@@ -895,6 +1070,29 @@ def test_uninstall_as_account_without_system_service(
     assert captured.stdout.getvalue() == "runner.uninstall service=absent cleaners=1 store=deleted identity=deleted\n"
     assert not runner_home.exists()
     assert fake_tools.calls == []
+
+
+@pytest.mark.parametrize("euid", [0, 501])
+def test_service_uninstall_as_root_removes_the_profile_wrapper(
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    euid: int,
+) -> None:
+    """The py-spy wrapper and its sudoers rule (05-runner.md section 5.6) leave with the service, only as root."""
+    calls: list[bool] = []
+
+    def remove() -> bool:
+        calls.append(True)
+        return True
+
+    monkeypatch.setattr(profiling_install, "remove", remove)
+    env = env_for(runner_home)
+    del env["PYTEST_CURRENT_TEST"]
+    captured = make_host(env, geteuid=lambda: euid)
+    assert run_cli(["service", "uninstall"], captured.host) == 0
+    assert calls == ([True] if euid == 0 else [])
 
 
 @pytest.mark.parametrize("damage", ["keys_only", "bad_mode", "garbage"])

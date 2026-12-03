@@ -96,6 +96,8 @@ class RunnerStatus:
     removed: str = "no"
     last_connect: str = "never"
     busy_sessions: int = 0
+    kind: str = ""
+    """`org` (an own device) or `platform`; '' before the enrollment."""
 
 
 def status(ctx: Context) -> RunnerStatus:
@@ -113,6 +115,7 @@ def status(ctx: Context) -> RunnerStatus:
         removed=str(hub.get("removed", "no")),
         last_connect=str(hub.get("last_connect", "never")),
         busy_sessions=sum(1 for item in sessions if item.get("state") in BUSY_STATES),
+        kind=str(identity.get("kind", "")),
     )
 
 

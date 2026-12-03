@@ -1,5 +1,5 @@
 """U-RUN-vm retire hooks (`vm.extensions`, KOR-33 review no. 2): before a running VM is stopped or deleted the
-hooks run (bounded in time, failures logged), and a stopped VM a hook still needs is restarted instead of replaced by a
+hooks run (bounded in time, failures logged), and a stopped VM a hook still needs is kept instead of replaced by a
 clone of a newer golden."""
 
 from __future__ import annotations
@@ -15,8 +15,9 @@ from agent_runner.errors import RunnerError
 from agent_runner.vm.extensions import Retire, RetireHook, retire_hooks
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.room import Room
 
-from .guests import GOLDEN, ORG, WG_A, Harness
+from .guests import ORG, WG_A, Harness
 from .test_lifecycle import settings, stop_vm_of
 
 
@@ -79,7 +80,9 @@ def test_deleting_a_stopped_vm_runs_no_hook(harness: Harness) -> None:
     assert hooks.flushed == []
 
 
-def test_a_stopped_vm_a_hook_needs_is_restarted_instead_of_replaced(harness: Harness) -> None:
+def test_a_stopped_vm_a_hook_needs_is_kept_instead_of_replaced(harness: Harness) -> None:
+    """A stopped VM of an older golden that a retire hook still needs is not replaced; a new task does not restart it
+    either but gets a VM of the newest golden (ADR-075 addendum 8). Once nothing is due, the next start replaces it."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -89,22 +92,27 @@ def test_a_stopped_vm_a_hook_needs_is_restarted_instead_of_replaced(harness: Har
 
     async def kept(manager: VmManager) -> Any:
         manager.retire = keeping.retire()
-        row = await manager.ensure_vm(ORG, WG_A)
-        return row, await manager.stop_vm(row.id)
+        return await manager.ensure_vm(ORG, WG_A)
 
-    row, _ = harness.run(kept)
-    assert (row.id, row.golden_version) == (stopped.id, GOLDEN)
+    row = harness.run(kept)
+    assert (row.id != stopped.id, row.golden_version) == (True, "g2")
     assert keeping.asked == [stopped.id]
-    # nothing due any more: the next start replaces it
+    assert {item["id"]: item["state"] for item in harness.live()} == {stopped.id: "stopped", row.id: "running"}
+    # nothing due any more: the next start replaces it (the VM of the new task has no room left)
     releasing = Hooks(harness)
+
+    async def full(_row: Any) -> Room:
+        return Room(False, 3072, 430, 1.075)
 
     async def replaced(manager: VmManager) -> Any:
         manager.retire = releasing.retire()
+        manager.env.session_room = full
         return await manager.ensure_vm(ORG, WG_A)
 
     fresh = harness.run(replaced)
-    assert fresh.id != stopped.id
+    assert fresh.id not in (stopped.id, row.id)
     assert fresh.golden_version == "g2"
+    assert stopped.id not in {item["id"] for item in harness.live()}
 
 
 def test_failing_and_slow_hooks_never_block_the_vm(harness: Harness) -> None:

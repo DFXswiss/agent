@@ -37,6 +37,7 @@ KINDS = (
     "github.pull_status",
     "vnc.open",
     "mac.restore",
+    "process.profile",
 )
 ACTIVE = ("pending", "delivered")
 

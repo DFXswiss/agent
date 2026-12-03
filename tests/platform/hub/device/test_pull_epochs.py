@@ -264,8 +264,9 @@ def test_the_first_held_epoch_follows_the_holders_rule_of_the_runner(world: Worl
 
 
 def test_a_pull_records_the_drained_scopes(world: World, fleet: Fleet) -> None:
-    """Only a pull in the runner's form (cursors, no `kinds`) is recorded; a scope that left events behind and a scope
-    after the one that ended the page are not drained; a connect clears the record."""
+    """Only a pull in the runner's form (cursors, no `kinds`) is recorded; a scope that left events behind is not
+    drained; a scope after the one that ended the page is drained only when its probe finds no event left, and the
+    first probe that finds one ends the probing, so no scope after it is drained; a connect clears the record."""
     found = Epochs(world, fleet)
     scene = found.scene
     device, wg, org = scene.device, scene.wg, scene.org
@@ -284,5 +285,22 @@ def test_a_pull_records_the_drained_scopes(world: World, fleet: Fleet) -> None:
     head = max(seqs(found.pull(device, f"{first}:0"), first))
     found.pull(device, f"{first}:{head}", f"{second}:0", limit="1")  # the first is drained, the second is not
     assert found.drained(device) == [first]
+    # the first scope ends the page; the probe of the second finds nothing after its cursor: it is drained
+    tail = max(seqs(found.pull(device, f"{second}:0"), second))
+    answer = found.pull(device, f"{first}:0", f"{second}:{tail}", limit="1")
+    assert (len(seqs(answer, first)), seqs(answer, second), answer["more"]) == (1, [], True)
+    assert found.drained(device) == [second]
+    # a third scope, a second workgroup of the device: in the cursor order wg, org, third, the workgroup ends the page
+    # and the probe of the org finds an event, which ends the probing - the third is not drained though nothing is left
+    third, draft, admin = new_id(), scene.draft, scene.admin
+    draft.add("wg_create", admin, wg=third, epoch=1)
+    draft.add("device_assign", admin, device=device.id, wg=third)
+    assert draft.post(admin, draft.wraps(admin, "wg", third, 1, [admin, device])).status_code == 200
+    end = max(seqs(found.pull(device, f"{third}:0"), third), default=0)
+    answer = found.pull(device, f"{wg}:0", f"{org}:0", f"{third}:{end}", limit="1")
+    assert (seqs(answer, org), seqs(answer, third), answer["more"]) == ([], [], True)
+    assert found.drained(device) == []
+    found.pull(device, f"{third}:{end}")
+    assert found.drained(device) == [third]  # alone, the same cursor drains it
     found.online(device)
     assert found.drained(device) is None

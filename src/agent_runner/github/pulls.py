@@ -31,7 +31,7 @@ import re
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import ops
+from agent_runner.github import merge, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -93,7 +93,8 @@ def comment_entry(item: object) -> tuple[dict[str, Any], bool] | None:
     return {**entry, "body": body}, shortened
 
 
-def _header(pull: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+def _header(pull: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
+    """The fields every answer has, whether the title was cut and whether the body was cut."""
     title, cut_title = cut(ops.text(pull.get("title"), re.compile(r"^.*$", re.S)), MAX_TITLE)
     text = pull.get("body")
     body: str | None = None
@@ -113,7 +114,7 @@ def _header(pull: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         "base": ref_of(pull.get("base")),
         "url": ops.text(pull.get("html_url"), ops.URL_RE),
     }
-    return found, cut_title or cut_body
+    return found, cut_title, cut_body
 
 
 async def read_pull(client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
@@ -140,8 +141,11 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     pull = await read_pull(client, repo, number)
-    result, truncated = _header(pull)
+    result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
+    if ctx.params.get("brief") is True:
+        return await _brief(client, repo, result, cut_title)
+    truncated = cut_title or cut_body
     files: list[tuple[dict[str, Any], str | None]] = []
     for item in await client.items(f"/repos/{repo}/pulls/{number}/files"):
         found = _file(item)
@@ -241,6 +245,25 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
             raise OperationFailed("not_found", message="The head or base branch does not exist.") from None
         raise OperationFailed("upstream_error", message="GitHub refused to open the pull request.") from None
     return {**_created(answer.data, False), **forked}
+
+
+async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool) -> dict[str, Any]:
+    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (two
+    requests, as `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title
+    (there is no body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
+    cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
+    `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the
+    operation waits for GitHub, and so does a refused token or an SSO requirement, whose answer names the person's
+    next step."""
+    result.update(body=None, files=[], comments=[], truncated=cut_title, brief=True)
+    try:
+        found = await merge.checks_of(client, repo, str(result["head"]["sha"]))
+    except GitHubError as error:
+        if error.retryable or error.kind in ("rate_limited", "unauthorized") or error.sso:
+            raise
+        return result
+    result["checks"] = {"state": found["state"]}
+    return result
 
 
 execute_get = ops.executor(get_pull_request)

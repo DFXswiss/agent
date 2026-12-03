@@ -8,6 +8,7 @@
 | `image adopt LIMA_NAME` | register a stopped shared golden cache `cache-golden-<sha12>` as the ready golden |
 | `pool status` | pool VMs, refill state and capacity (`cli_pool.py`, VM-02) |
 | `vm replace VM_ID` | replace a workgroup VM by a fresh one: checkpoint, stop, rebuild (`cli_replace.py`, HOT-38) |
+| `vm cordon VM_ID` / `vm uncordon VM_ID` | close a workgroup VM for new sessions, or open it again (`cli_cordon.py`) |
 
 `--tag` replaces `<claude>-<guest>-<yyyymmdd>` in the instance name, so `AGENT_RUNNER_VM_PREFIX=cache-` and
 `--tag <sha12>` build the shared cache `cache-golden-<sha12>` of `tools/wp/golden-cache.sh` (ADR-027 section 7).
@@ -38,9 +39,9 @@ from agent_cli import pg
 from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
-from agent_runner.store.cluster import start_store, stop_store, store_exists
+from agent_runner.store.cluster import start_store, stop_if_unused, store_exists, store_user
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import cli_pool, cli_replace, golden, lima
+from agent_runner.vm import cli_cordon, cli_pool, cli_replace, golden, lima
 
 EXIT_OK = 0
 IMAGE_LOG = "image.log"
@@ -70,7 +71,7 @@ def register(subparsers: Any) -> None:
     adopt.add_argument("lima_name")
     adopt.set_defaults(handler=cmd_adopt)
     cli_pool.register(subparsers)
-    cli_replace.register(subparsers)
+    cli_cordon.register(cli_replace.register(subparsers))
 
 
 def make_lima(config: Config, env: Any) -> lima.Lima:
@@ -79,21 +80,25 @@ def make_lima(config: Config, env: Any) -> lima.Lima:
 
 @contextlib.contextmanager
 def store(config: Config, ctx: Any, *, running: Callable[[Path], bool] | None = None) -> Iterator[str]:
-    """DSN of the runner store (migrated); started and stopped afterwards only when it does not run yet."""
+    """DSN of the runner store (migrated); started when it does not run yet, and then stopped afterwards unless another
+    user - the daemon - uses it by then (`store.cluster.store_user`, `stop_if_unused`)."""
     probe = running or pg.cluster_running
+    started_here = False
     try:
-        was_running = probe(config.pg_dir)
-    except (pg.PgError, OSError):
-        raise RunnerError("store_unavailable") from None
-    dsn = start_store(config.pg_dir, ctx.host.cluster)
-    try:
-        result = migrate(dsn)
-        if result.status == "failed":
-            raise RunnerError("migration_failed", result.step)
-        yield dsn
+        with store_user(config.pg_dir):
+            try:
+                was_running = probe(config.pg_dir)
+            except (pg.PgError, OSError):
+                raise RunnerError("store_unavailable") from None
+            dsn = start_store(config.pg_dir, ctx.host.cluster)
+            started_here = not was_running
+            result = migrate(dsn)
+            if result.status == "failed":
+                raise RunnerError("migration_failed", result.step)
+            yield dsn
     finally:
-        if not was_running:
-            stop_store(config.pg_dir, ctx.host.cluster)
+        if started_here:
+            stop_if_unused(config.pg_dir, ctx.host.cluster)
 
 
 @contextlib.contextmanager

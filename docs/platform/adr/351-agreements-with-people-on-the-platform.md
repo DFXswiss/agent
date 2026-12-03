@@ -57,8 +57,8 @@ manages other sessions): an agreement with a person is one more kind of task it 
    answers with `get_whiteboard` (level task) and `get_task`.
 6. **GitHub** carries only what belongs into a pull request: review findings and decisions about its content.
    Agreements with people never go there. The session rules of the harness (`images/harness/RULES.md`, "When only
-   a person can decide" and the operation list) say so for sessions on the platform; `docs/platform/agents.md` (the
-   guide of local agents with the agent tool, maintained by its owners) for the agent tool.
+   a person can decide" and the operation list) say so for sessions on the platform; the agent guide (the
+   guide of local agents with the agent tool, `src/agent_platform/guide.md` since ADR-492) for the agent tool.
 7. **Rollout.** Migration `0054_person_requests` widens `task_attention.ref_kind` by `user` and the notification kinds
    by `task.reply`, adds `task.request_operation_id`, and removes the records of the waiting tasks captured before, so that `attention.backfill`
    derives them again without notifying anybody. The contracts add the reason `assigned`, the ref kind `user`, the

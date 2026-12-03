@@ -42,6 +42,7 @@ class Vms(Protocol):
         dedicated: str | None = None,
         bond: Bond | None = None,
         avoid: Sequence[str] = (),
+        task_id: str | None = None,
     ) -> VmRow: ...
 
     async def client(self, row: VmRow) -> GuestClient: ...

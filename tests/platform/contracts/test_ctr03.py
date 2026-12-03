@@ -44,7 +44,7 @@ SPEC_PLATFORM_TYPES = (
 # 04-crypto.md section 4.4 and 02-data-model.md section 2.7 (device_request.kind).
 SPEC_CREDENTIAL_KINDS = "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
 SPEC_REQUEST_KINDS = (
-    "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore"
+    "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -98,8 +98,22 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # later packages add device rows of their own (KOR-33: context checkpoints; KOR-44: the browser; KOR-57: the
     # orchestrator session; KOR-69: subscriptions; KOR-53: the analysis reads of a workgroup; KOR-74: mailboxes;
     # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel; KOR-75: working modes; HOT-53: what
-    # became of the pull requests of a task)
-    owners = ("KOR-33", "KOR-44", "KOR-57", "KOR-69", "KOR-53", "KOR-74", "ATT-01", "ADR-106", "KOR-75", "HOT-53")
+    # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
+    # platform key)
+    owners = (
+        "KOR-33",
+        "KOR-44",
+        "KOR-57",
+        "KOR-69",
+        "KOR-53",
+        "KOR-74",
+        "ATT-01",
+        "ADR-106",
+        "KOR-75",
+        "HOT-53",
+        "E-50",
+        "ADR-470",
+    )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
         e["path"] for e in index["endpoints"] if e["path"].startswith("/v1/device/")
@@ -328,8 +342,9 @@ def test_closed_lists_are_not_copied_with_drift(contracts: Contracts) -> None:
 def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     sample = defs(contracts, "outbox/objects.json")["metric_sample"]
     row = defs(contracts, "api/objects.json")["metric_sample"]
-    # `session_id`: work VM samples only (KOR-29), optional in the schema
-    assert set(sample["properties"]) == set(row["properties"]) | {"entity_kind", "entity_id", "session_id"}
+    # `session_id`: work VM samples only (KOR-29), optional in the schema; `vm_queue`: device samples only, not a column
+    # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`)
+    assert set(sample["properties"]) == set(row["properties"]) | {"entity_kind", "entity_id", "session_id", "vm_queue"}
     assert sample["required"] == ["entity_kind", "entity_id", *row["required"]]
 
 

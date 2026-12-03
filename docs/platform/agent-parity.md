@@ -21,7 +21,7 @@ calls – every route of a `request(METHOD, path)` or `anon(METHOD, path)` call 
 with the action rows that cover it; every route the client calls is registered at the hub; the table names no route
 that neither the client nor the hub has; every route of the table that a person's browser calls at the hub has a
 `done` row (its own command) or only `n/a`/`pending` rows with their reason; every command of a `done` row exists in
-the tool with the options it names; and the agent guide (`agents.md`) has an example of every command of the tool. A
+the tool with the options it names; and the agent guide (`src/agent_platform/guide.md`, served as `/agents.md`) has an example of every command of the tool. A
 new screen, section or route of the web client therefore fails the test until it has a row and a command; a new
 button inside an existing screen that calls no new route needs a new row by review.
 
@@ -44,9 +44,15 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | stay-signed-in | shell, screens/login, settings/passkeys (rule E-40: a browser that stays signed in renews its session by itself) | (renews a browser session; an agent's own key does not expire and needs no renewal) | n/a |
 | me-view | shell | `status` | done |
 | settings-language | settings/language | `settings set --locale` | done |
+| push-devices | settings/push (every push subscription of the account, stored on the hub: push service, since, last used; this browser's own row marked) | `notifications push-devices` | done |
+| push-remove | settings/push (stop push notifications to one app or browser of the account, also another device's) | `notifications push-remove --id` | done |
+| push-subscribe | settings/push, shell (switch push on for this browser: the browser's consent, its service worker, the hub's key and the subscription, renewed at every start of the app) | (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`) | n/a |
 | settings-model | settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on) | `settings set --model-access --model --fallback --fallback-platform` | done |
 | settings-billing | settings/billing (credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
 | task-charges | screens/task (tab "Costs": charges per session and the total, KOR-31) | `task charges --task` | done |
+| task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, charges beside the comparison value, runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job; the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
+| task-order-consumption | screens/tasks (task overview and task list sorted by tokens, comparison value, CPU core time, memory peak, runtime or USD equivalent – `--order` `tokens`, `value`, `core_time`, `memory_peak`, `runtime` or `equivalent` – with the figures in each row; ADR-477 §4, §7) | `task overview --order`, `task list --order` | done |
+| market-prices | settings/billing (the market prices of the USD equivalent with their sources, for admins; ADR-477 §7) | `market-prices --org` | done |
 | credential-list | settings/credentials | `credentials list` | done |
 | credential-claude-login | settings/credentials | `claude connect`, `claude setup-token` | done |
 | credential-claude-relay | settings/credentials | `claude login --device --mode --request --code --wait` | done |
@@ -58,7 +64,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | quotas | settings/quotas | `quotas` | done |
 | subscriptions-list | screens/subscriptions and the card "My subscriptions" of screens/home (every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
 | subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; usage through DFX access per person; ADR-103) | `subscriptions usage --period --since --until` (DFX access: `billing --org`) | done |
-| subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
+| subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
+| subscriptions-preview | screens/subscriptions, the switch "Preview next 7 days" of the chart at the top (on by default: how each line recovers over the next 7 days if nothing more is used – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free; computed in the client from the list, no route of its own; ADR-091 §3d) | `subscriptions history --preview --fable` | done |
 | settings-subscriptions | settings/subscriptions (the link to the page "My subscriptions", ADR-091) | `subscriptions list` | done |
 | subscriptions-add | screens/subscriptions ("Add subscription") and settings/subscription-logins (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
 | subscriptions-add-many | screens/subscriptions ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
@@ -182,6 +189,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
 | local-session-input | screens/task (Claude Code of a local session: its starter's keys and paste into the screen, E-47, ADR-308 §8) | `local input` (a text message from anywhere, as the starter's agent too: 11-agent-access.md §6), `local open` (on the session's Mac the keys go straight into its terminal, as the line below the web's screen says) | done |
+| task-window | screens/home, screens/task (chat and composer of a task as text in a tmux window of the person's computer, the task running on the platform; E-51, ADR-484) | `window new --wg --text`, `window open`, `window log`, `window input`, `window install --org --wg`, `window list` | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
@@ -197,6 +205,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | audit | screens/audit | `audit --org --verify --action --actor --wg --task --session --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
+| platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them) | `platform fleet` | done |
 | task-model-access | screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079) | `task show`, `claude connect` | done |
 | task-auto-assign | screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079) | `task create` | done |
 | security | screens/security | `security` | done |
@@ -301,6 +310,10 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/community/wraps` | community-key |
 | `GET /v1/notifications` | notifications-list |
 | `POST /v1/notifications/read` | notifications-read |
+| `GET /v1/push/key` | push-subscribe |
+| `GET /v1/me/push-subscriptions` | push-devices, push-remove, push-subscribe |
+| `POST /v1/me/push-subscriptions` | push-subscribe |
+| `DELETE /v1/me/push-subscriptions/{id}` | push-remove |
 | `GET /v1/operations/{operation}` | operations, triggered-by |
 | `POST /v1/orgs` | org-create |
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
@@ -311,6 +324,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
+| `GET /v1/orgs/{org}/market-prices` | market-prices |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
 | `GET /v1/orgs/{org}` | key-rotation |
 | `GET /v1/orgs/{org}/catch-up` | key-catch-up |
@@ -326,10 +340,11 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/passkeys/register/begin` | register, passkey-add |
 | `POST /v1/passkeys/register/finish` | register, passkey-add, recover |
 | `DELETE /v1/passkeys/{credential}` | passkey-remove |
+| `GET /v1/platform/fleet` | platform-fleet |
 | `GET /v1/platform/invites` | platform-invites |
 | `POST /v1/platform/invites` | platform-invites |
 | `POST /v1/platform/invites/{invite}/revoke` | platform-invites |
-| `GET /v1/platform/log` | devices-assign, platform-invites |
+| `GET /v1/platform/log` | devices-assign, platform-invites, platform-fleet |
 | `POST /v1/recovery/begin` | recover |
 | `POST /v1/recovery/finish` | recover |
 | `GET /v1/scopes/{scope}/events` | task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters |
@@ -338,6 +353,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/sessions/{session}` | session-view, monitoring, session-workvm, task-runtime, triggered-by |
 | `POST /v1/sessions/{session}/control` | session-control |
 | `POST /v1/sessions/{session}/input` | local-session-input |
+| `POST /v1/sessions/{session}/local` | local-session-input |
 | `GET /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
@@ -345,6 +361,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `PUT /v1/tasks/{task}/fields` | task-fields |
 | `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details |
 | `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
+| `GET /v1/tasks/{task}/consumption` | task-consumption, task-details |
 | `POST /v1/tasks/{task}/close` | task-close |
 | `GET /v1/tasks/{task}/logs/{object}` | test-runs |
 | `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` | test-runs |
@@ -367,7 +384,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/attachments/{object}/commit` | prompt-attachments |
 | `POST /v1/workgroups/{wg}/vms/{vm}/switch` | wg-vm-switch |
-| `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard |
+| `GET /v1/workgroups/{wg}/tasks` | tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption |
 | `GET /v1/workgroups/{wg}/pr-links` | pr-view, task-details |
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |

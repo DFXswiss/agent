@@ -66,6 +66,8 @@ agent_runner_vm_room_checks_total{result="room"} 7
 agent_runner_vm_room_checks_total{result="full"} 1
 agent_runner_vm_room_checks_total{result="unmeasured"} 0
 agent_runner_vm_room_checks_total{result="size"} 0
+agent_runner_vm_room_checks_total{result="golden"} 0
+agent_runner_vm_room_checks_total{result="cordoned"} 0
 # HELP agent_runner_operator_github_connects_total GitHub connections made with the operator's GitHub token (approved users).
 # TYPE agent_runner_operator_github_connects_total counter
 agent_runner_operator_github_connects_total 0
@@ -75,6 +77,9 @@ agent_runner_operator_github_connect_failures_total 0
 # HELP agent_runner_device_reads_slow_total Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.
 # TYPE agent_runner_device_reads_slow_total counter
 agent_runner_device_reads_slow_total 0
+# HELP agent_runner_device_target_moved_idle_total Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no conflict (ADR-497).
+# TYPE agent_runner_device_target_moved_idle_total counter
+agent_runner_device_target_moved_idle_total 0
 # HELP agent_runner_workvm_starts_total Work VMs started (from the warm pool or cloned on demand).
 # TYPE agent_runner_workvm_starts_total counter
 agent_runner_workvm_starts_total 3
@@ -99,6 +104,23 @@ agent_runner_workvm_start_boot_seconds_total 30.0
 # HELP agent_runner_workvm_start_ready_seconds_total Seconds work VM starts spent until the job helper in the VM answered.
 # TYPE agent_runner_workvm_start_ready_seconds_total counter
 agent_runner_workvm_start_ready_seconds_total 4.125
+# HELP agent_runner_workvm_step_failures_total Steps of the work VM passes (health, idle, reconcile, ...) that failed unexpectedly.
+# TYPE agent_runner_workvm_step_failures_total counter
+agent_runner_workvm_step_failures_total 0
+# HELP agent_runner_device_self_check_failures_total Probes of the runner process (a thread, a pipe, a process) the system refused, by reason.
+# TYPE agent_runner_device_self_check_failures_total counter
+agent_runner_device_self_check_failures_total{reason="threads"} 0
+agent_runner_device_self_check_failures_total{reason="threads_in_system"} 0
+agent_runner_device_self_check_failures_total{reason="open_files"} 0
+agent_runner_device_self_check_failures_total{reason="open_files_in_system"} 0
+agent_runner_device_self_check_failures_total{reason="processes"} 0
+# HELP agent_runner_device_self_restarts_total Times the runner ended itself for a restart by reason, over all daemons of the device (stored).
+# TYPE agent_runner_device_self_restarts_total counter
+agent_runner_device_self_restarts_total{reason="threads"} 0
+agent_runner_device_self_restarts_total{reason="threads_in_system"} 0
+agent_runner_device_self_restarts_total{reason="open_files"} 0
+agent_runner_device_self_restarts_total{reason="open_files_in_system"} 0
+agent_runner_device_self_restarts_total{reason="processes"} 0
 # HELP agent_runner_vm_probe_ok 1 when the guest of a VM that should run answered.
 # TYPE agent_runner_vm_probe_ok gauge
 agent_runner_vm_probe_ok{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1
@@ -123,7 +145,7 @@ agent_runner_vm_state{vm="vm-0000dead",wg="01930002-0000-7000-8000-00000000000a"
 # HELP agent_runner_vm_cpu_ratio CPU of the VM in cores.
 # TYPE agent_runner_vm_cpu_ratio gauge
 agent_runner_vm_cpu_ratio{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 0.75
-# HELP agent_runner_vm_memory_bytes Host memory of the VM (VZ and hostagent resident).
+# HELP agent_runner_vm_memory_bytes Host memory of the VM (VZ and hostagent physical footprint).
 # TYPE agent_runner_vm_memory_bytes gauge
 agent_runner_vm_memory_bytes{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1500000000
 # HELP agent_runner_vm_memory_limit_bytes Memory configured for the VM.
@@ -144,6 +166,11 @@ agent_runner_vm_disk_limit_bytes{vm="vm-0000dead",wg="01930002-0000-7000-8000-00
 # TYPE agent_runner_vm_uptime_seconds gauge
 agent_runner_vm_uptime_seconds{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 120
 agent_runner_vm_uptime_seconds{vm="vm-0000beef",wg=""} 120
+# HELP agent_runner_vm_cordoned 1 while the workgroup VM is closed for new sessions (vm cordon, vm replace).
+# TYPE agent_runner_vm_cordoned gauge
+agent_runner_vm_cordoned{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 0
+agent_runner_vm_cordoned{vm="vm-0000beef",wg=""} 0
+agent_runner_vm_cordoned{vm="vm-0000dead",wg="01930002-0000-7000-8000-00000000000a"} 1
 # HELP agent_runner_vm_network_receive_bytes_total Bytes received by the VM.
 # TYPE agent_runner_vm_network_receive_bytes_total counter
 agent_runner_vm_network_receive_bytes_total{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1000

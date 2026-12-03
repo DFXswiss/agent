@@ -36,8 +36,10 @@ A repeated resume of a session the guest already resumed is answered by the gues
 
 A **child session** (`depth` > 0, ADR-088 section 1) is resumed the same way by the subagent area with its parent and
 depth (the guest's identity of the session) and the caller's `amend(session, request)`, which adds what a child's
-start had (resource limits, harness line). A child lives in its parent's VM, so it is never moved: when its VM cannot
-be made ready again, the resume fails `vm_start_failed`.
+start had (resource limits, harness line). A child has no context checkpoint (ADR-072 takes them of main sessions), so
+its conversation and workspace exist only on its own VM - which need not be its parent's (ADR-075 addendum 9) - and a
+resumed child is never moved: its own VM without room keeps it (`stay=subagent`), and when that VM cannot be made ready
+again, the resume fails `vm_start_failed`.
 
 The steps reuse the start's building blocks (`sessions.start.Starter`: VM and guest checks, model choice, harness
 context, guest calls), so a resumed session gets exactly what a started one gets.
@@ -62,10 +64,10 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import policy
 from agent_runner.prompts import queue
-from agent_runner.sessions import harness, records
+from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
-from agent_runner.sessions.events import fail
+from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.start import Starter, StartFailed
 from agent_runner.sessions.stop import stop_guest
@@ -180,7 +182,7 @@ class Resumer:
                 env.line(f"resume_retry session_id={sid} attempt={attempts}")
                 return RETRY
             self.attempts.pop(sid, None)
-            return await self._fail(sid, exc.reason)
+            return await self._fail(sid, exc.reason, exc.details)
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -199,21 +201,21 @@ class Resumer:
             model = await instructions.requested_model(conn, desired.session_id)
         return desired if not model else replace(desired, model_id_pref=model, model_required=True)
 
-    async def _resume(
-        self, session: LocalSession, desired: Desired, amend: Amend | None = None, made: list[str] | None = None
-    ) -> None:
+    async def _resume(self, session: LocalSession, desired: Desired, amend: Amend | None, made: list[str]) -> None:
         """`made` gets the VM on which the guest session is created, before the request goes out (its side effects
         may follow even when the answer is lost)."""
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
             bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
-            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, bond=bond, **vm_choice(desired))
+            row = await env.vms.ensure_vm(
+                session.org_id, session.wg_id, prefer=prefer, bond=bond, task_id=session.task_id, **vm_choice(desired)
+            )
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id
         if moved and session.depth > 0:
-            raise StartFailed("vm_start_failed")  # a child lives in its parent's VM
+            raise StartFailed("vm_start_failed")  # a child has no checkpoint to continue from on another VM
         if moved:
             # another VM: the session's directories and transcript are not there; it is restored there (KOR-33). The
             # row keeps the old VM until the guest took the request (a retry restores again).
@@ -245,8 +247,7 @@ class Resumer:
                     await amender.amend(env.context, session, request)
             if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
-            if made is not None:
-                made.append(row.id)
+            made.append(row.id)
             await self._create(guest, session, request)
             if moved:
                 async with env.transaction() as conn:
@@ -268,17 +269,21 @@ class Resumer:
         except GuestRefused as exc:
             if exc.error == "id_conflict" and session.state == "resuming":
                 return
-            raise StartFailed("sandbox_failed") from None
-        except GuestError:
-            raise StartFailed("sandbox_failed") from None
+            details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
+            raise StartFailed("sandbox_failed", details) from None
+        except GuestError as exc:
+            details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
+            raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
 
-    async def _fail(self, session_id: str, reason: str) -> str:
+    async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> str:
         env = self.env
-        env.line(f"resume_failed session_id={session_id} reason={reason}")
+        env.line(f"resume_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         async with env.transaction() as conn:
-            await fail(conn, env.outbox, session_id, reason, at=env.at())
+            await fail(
+                conn, env.outbox, session_id, reason, at=env.at(), details=details, report_restore=reports_restore(env)
+            )
         with contextlib.suppress(Exception):
             await stop_guest(env, session_id)
         return reason

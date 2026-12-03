@@ -16,6 +16,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { unlockSignIn, uploadMissingSlot } from '../../prf-missing/device';
 import { PrfMissing } from '../../prf-missing/PrfMissing';
+import { signOutHere } from '../../push/start';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { safeNext } from '../../shell/guard';
@@ -77,7 +78,7 @@ export function LoginScreen() {
   };
 
   const signOut = async () => {
-    await app.signOut();
+    await signOutHere(app);
     setStatus({ step: 'idle', notice: null });
   };
 

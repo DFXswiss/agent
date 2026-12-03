@@ -46,6 +46,7 @@
   "range.label": "Time range",
   "range.15m": "15 min",
   "range.1h": "1 h",
+  "range.5h": "5 h",
   "range.6h": "6 h",
   "range.24h": "24 h",
   "range.7d": "7 days",

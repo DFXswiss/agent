@@ -321,6 +321,10 @@ def test_an_unreadable_state_report_ends_the_session_failed(rig: Rig, body: dict
         ("session.tools_ready", {"tools": True, "at": AT}),
         ("session.tools_ready", {"tools": 3}),
         ("session.tools_ready", {"tools": 3, "at": AT, "names": ["get_context"]}),
+        ("session.pr_missing", {"at": AT}),
+        ("session.pr_missing", {"since": 5, "at": AT}),
+        ("session.pr_missing", {"since": "2026-12-02", "at": AT}),
+        ("session.pr_missing", {"since": AT, "at": AT, "repo": "example-org/example-repo"}),
     ],
 )
 def test_invalid_records_are_skipped_and_the_next_one_is_handled(rig: Rig, kind: str, body: dict[str, Any]) -> None:
@@ -588,6 +592,33 @@ def test_a_hook_outage_during_a_turn_ends_the_session_failed(rig: Rig) -> None:
         assert not any("record_skipped" in line or "state_unreadable" in line for line in found.lines)
         assert (await found.transitions(sid))[-2:] == [("working", None), ("failed", "hook_unavailable")]
         assert (await found.stored(sid)).state == "failed"
+
+    run(rig, body)
+
+
+def test_a_task_without_a_pull_request_becomes_the_audit_the_hub_flags(rig: Rig) -> None:
+    """DRAFT-PR: `session.pr_missing {since, at}` is the outbox audit `session.pr_missing {since}` of the session -
+    a time only, never a repository - and a record of another VM's session sends nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        since = "2026-12-02T09:00:00.000Z"
+        found.guest.emit(OTHER_SESSION, "session.pr_missing", {"since": since, "at": AT})  # not this VM's session
+        found.guest.emit(sid, "session.pr_missing", {"since": since, "at": AT})
+        await consume(found, reader)
+        assert reader.skipped == 0
+        assert await found.of_kind("audit") == [
+            {
+                "action": "session.pr_missing",
+                "result": "ok",
+                "task_id": TASK,
+                "session_id": sid,
+                "target_kind": "session",
+                "target_id": sid,
+                "detail": {"since": since},
+            }
+        ]
 
     run(rig, body)
 

@@ -27,6 +27,7 @@ from agent_runner.install.layout import MAINTENANCE_LABEL, PACKAGE_ID, RUNNER_LA
 from agent_runner.install.release import Manifest
 from agent_runner.install.state import Maintenance, read_json, write_state
 from agent_runner.install.system import System
+from agent_runner.vm import demand
 
 from .conftest import (
     COMMIT,
@@ -1134,6 +1135,21 @@ def test_a_golden_with_other_pins_is_built_as_the_owner(kit: Kit, keys: Keys, re
     assert root.ensure_golden(context(kit)) == result
     assert seen == ["image list", "image build"]
     assert all(call[:3] == [SUDO, "-u", "alice"] for call in kit.run.calls)
+
+
+def test_an_own_device_builds_its_golden_only_on_demand(kit: Kit, keys: Keys) -> None:
+    """An own device that only runs local sessions builds no golden (rule of HOT-50, `vm.on_demand`); once a VM session
+    asked for one (the marker below the runner's home) it is built and renewed like on every device."""
+    make_current(kit.layout, keys)
+    ctx = context(kit)
+    assert root.ensure_golden(ctx, "org") == demand.ON_DEMAND
+    assert kit.run.calls == []
+    ctx.home.mkdir(parents=True, exist_ok=True)
+    demand.mark(ctx.home)
+    other = {**READY, "claude_version": "2.1.329"}
+    seen = runner_commands(kit.run, {"image list": runner_doc(other), "image build": runner_doc()})
+    assert root.ensure_golden(ctx, "org") == "built"
+    assert seen == ["image list", "image build"]
 
 
 def test_a_failed_golden_list_is_an_error(kit: Kit, keys: Keys) -> None:

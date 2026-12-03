@@ -154,14 +154,18 @@ def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
         assert (await starter.start(desired())).started
         first = await found.stored(session_id())
         assert found.vms.calls[-1] == {"session_id": session_id(), "prefer": []}
+        assert found.vms.tasks[-1] == desired().task_id  # a refusal names the task in the VM start queue (VM-QUEUE)
         pinned = desired(2, vm_id_pref="vm-0000abcd", resume_from=session_id())
         assert (await starter.start(pinned)).started
         assert found.vms.calls[-1] == {"session_id": session_id(2), "prefer": ["vm-0000abcd", first.vm_id]}
         child = desired(3, depth=1, parent_session_id=session_id(2))
         assert (await starter.start(child)).started
         assert found.vms.calls[-1]["prefer"] == [first.vm_id]
-        # HOT-48: what ties the session to a full preferred VM - a subagent stays in its parent's VM
+        # HOT-48: what ties the session to a full preferred VM - a new subagent (no own VM yet) leaves it like a new
+        # task (ADR-075 addendum 9)
         assert found.vms.bonds[-2:] == [Bond(session_id(2), pinned.task_id), Bond(session_id(3), child.task_id, 1)]
+        assert found.vms.bonds[-1] is not None
+        assert found.vms.bonds[-1].new_child
         unknown = desired(4, resume_from=session_id(99))
         assert (await starter.start(unknown)).started
         assert found.vms.calls[-1]["prefer"] == []

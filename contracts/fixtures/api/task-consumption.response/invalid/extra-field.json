@@ -1,0 +1,162 @@
+{
+  "task_id": "01930028-0000-7000-8000-000000000020",
+  "at": "2026-12-02T11:00:00.000Z",
+  "measured_at": "2026-12-02T10:59:45.000Z",
+  "sample_seconds": 15,
+  "total": {
+    "sessions": 2,
+    "workvms": 1,
+    "requests": 24,
+    "input_tokens": 80000,
+    "output_tokens": 16000,
+    "cache_read_tokens": 600000,
+    "cache_write_tokens": 40000,
+    "thinking_tokens": 3000,
+    "tokens": 736000,
+    "value_micro_usd": 2500000,
+    "value_bases": [
+      "list_price",
+      "subscription_equivalent"
+    ],
+    "charged_micro_usd": 445200,
+    "runtime_ms": 4800000,
+    "workvm_measured_ms": 1200000,
+    "cpu": {
+      "core_seconds": 912.5,
+      "mean_cores": 0.76,
+      "peak_cores": 1.9,
+      "measured_seconds": 1200
+    },
+    "memory": {
+      "mean_bytes": 1610612736,
+      "peak_bytes": 2147483648,
+      "gib_hours": 0.5,
+      "measured_seconds": 1200
+    },
+    "equivalent": {
+      "total_micro_usd": 2500000,
+      "tokens_micro_usd": 2500000,
+      "resources": [],
+      "held_ms": 0,
+      "unpriced": []
+    }
+  },
+  "models": [
+    {
+      "model_id": "claude-opus-5-5",
+      "requests": 12,
+      "input_tokens": 40000,
+      "output_tokens": 8000,
+      "cache_read_tokens": 300000,
+      "cache_write_tokens": 20000,
+      "thinking_tokens": 1500,
+      "tokens": 368000,
+      "value_micro_usd": 1250000
+    },
+    {
+      "model_id": "claude-sonnet-5-5",
+      "requests": 12,
+      "input_tokens": 40000,
+      "output_tokens": 8000,
+      "cache_read_tokens": 300000,
+      "cache_write_tokens": 20000,
+      "thinking_tokens": 1500,
+      "tokens": 368000,
+      "value_micro_usd": 1250000
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "01930028-0000-7000-8000-000000000029",
+      "parent_session_id": "01930028-0000-7000-8000-000000000028",
+      "depth": 1,
+      "role": "subagent",
+      "state": "stopped",
+      "model_id": "claude-sonnet-5-5",
+      "created_at": "2026-12-02T10:00:00.000Z",
+      "ended_at": "2026-12-02T10:20:00.000Z",
+      "runtime_ms": 1200000,
+      "requests": 12,
+      "input_tokens": 40000,
+      "output_tokens": 8000,
+      "cache_read_tokens": 300000,
+      "cache_write_tokens": 20000,
+      "thinking_tokens": 1500,
+      "tokens": 368000,
+      "value_micro_usd": 1250000,
+      "cost_basis": "subscription_equivalent",
+      "charged_micro_usd": 0,
+      "cpu": null,
+      "memory": null,
+      "equivalent": {
+        "total_micro_usd": 1250000,
+        "tokens_micro_usd": 1250000,
+        "resources": [],
+        "held_ms": 0,
+        "unpriced": []
+      }
+    },
+    {
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "parent_session_id": null,
+      "depth": 0,
+      "role": "main",
+      "state": "working",
+      "model_id": "claude-opus-5-5",
+      "created_at": "2026-12-02T10:00:00.000Z",
+      "ended_at": null,
+      "runtime_ms": 3600000,
+      "requests": 12,
+      "input_tokens": 40000,
+      "output_tokens": 8000,
+      "cache_read_tokens": 300000,
+      "cache_write_tokens": 20000,
+      "thinking_tokens": 1500,
+      "tokens": 368000,
+      "value_micro_usd": 1250000,
+      "cost_basis": "subscription_equivalent",
+      "charged_micro_usd": 0,
+      "cpu": {
+        "core_seconds": 912.5,
+        "mean_cores": 0.76,
+        "peak_cores": 1.9,
+        "measured_seconds": 1200
+      },
+      "memory": {
+        "mean_bytes": 1610612736,
+        "peak_bytes": 2147483648,
+        "gib_hours": 0.5,
+        "measured_seconds": 1200
+      },
+      "equivalent": {
+        "total_micro_usd": 1250000,
+        "tokens_micro_usd": 1250000,
+        "resources": [],
+        "held_ms": 0,
+        "unpriced": []
+      }
+    }
+  ],
+  "workvms": [
+    {
+      "workvm_id": "wvm-0a1b2c3d",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "measured_ms": 1200000,
+      "first_at": "2026-12-02T10:00:00.000Z",
+      "last_at": "2026-12-02T10:20:00.000Z",
+      "cpu": {
+        "core_seconds": 912.5,
+        "mean_cores": 0.76,
+        "peak_cores": 1.9,
+        "measured_seconds": 1200
+      },
+      "memory": {
+        "mean_bytes": 1610612736,
+        "peak_bytes": 2147483648,
+        "gib_hours": 0.5,
+        "measured_seconds": 1200
+      }
+    }
+  ],
+  "unexpected_field": 1
+}

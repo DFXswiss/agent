@@ -67,6 +67,8 @@ Decisions taken where `03-api.md` sections 4.7, 8.3, 9 and 12, `02-data-model.md
     `sessions` section of `GET /v1/device/state` lists the child (it lists every session of the device), so no own
     device-state section is needed. The re-scheduler only touches sessions without a device, so children are never
     moved.
+    *Changed (2026-12-02, ADR-075 addendum 9): the parent's VM is recorded only until the runner's transition names
+    the VM it placed the child on, which may be another VM of the workgroup.*
 
 ## Expiry (`operations/jobs.py`)
 

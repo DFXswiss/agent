@@ -3,9 +3,11 @@
 // several workgroups (KOR-32), the state badge in the words of the start page (`core/attention/agent-state.ts`:
 // "Result ready – waiting for you", never "Ready"), the owner's display name (the signed author of the task's first
 // user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with
-// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). The working
-// modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098 section 3) – in
-// the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
+// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
+// names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
+// tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
+// The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
+// section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
 // "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
 // when set (their names come in the item).
 //
@@ -20,8 +22,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { type AgentState, agentState, overviewHint } from '../../../core/attention/agent-state';
+import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatBytes, formatDuration } from '../../../core/monitoring/units';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
@@ -81,6 +85,32 @@ export function durationLabel(locale: string, ms: number): string {
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
 
+/**
+ * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
+ * market prices, tokens, the comparison value (never money charged), CPU core time, memory peak and runtime of the
+ * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them.
+ */
+function RowFigures({ row }: { readonly row: TaskRow }) {
+  const { t, locale } = useI18n();
+  const figures = rowFigures(row.consumption);
+  if (figures === null) return null;
+  return (
+    <span className="text-xs text-gray-700" data-testid="tasks.row.consumption">
+      {t('tasks.row.consumption', {
+        equivalent: formatMoney(figures.equivalent / 1_000_000, locale),
+        tokens: formatNumber(figures.tokens, locale),
+        value: formatMoney(figures.value / 1_000_000, locale),
+        cpu:
+          figures.core_time === null
+            ? t('tasks.row.not-measured')
+            : t('tasks.row.core', { core: formatDuration(figures.core_time / 1000) }),
+        memory: figures.memory_peak === null ? t('tasks.row.not-measured') : formatBytes(figures.memory_peak, locale),
+        runtime: formatDuration(figures.runtime / 1000),
+      })}
+    </span>
+  );
+}
+
 /** Everything one row shows. */
 export interface TaskItemData {
   readonly org: string;
@@ -97,6 +127,9 @@ export interface TaskItemData {
   readonly topic?: string | null;
   /** The overview the list is filtered by (`waiting`, `working`, `no_agent`), null or absent: none. */
   readonly overview?: string | null;
+  /** The list is ordered by a consumption figure (ADR-477 section 4): only then the row shows the figures, which the
+   * store keeps from such a list (they are not refreshed in another order). */
+  readonly figures?: boolean;
 }
 
 export const taskKey = (item: TaskItemData): string => item.row.task_id;
@@ -111,6 +144,7 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.assignee === b.assignee &&
   a.topic === b.topic &&
   a.overview === b.overview &&
+  a.figures === b.figures &&
   sameTitle(a.title, b.title);
 
 export const taskRowAttributes = (item: TaskItemData): RowAttributes => ({
@@ -140,7 +174,7 @@ function Columns({
   readonly card?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null } = item;
+  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null, figures = false } = item;
   const activity = parseTime(row.last_activity_at);
   // the words of the start page: the task's record where the browser holds it, else what the list's overview filter
   // says of it, with the main session's state (the same word as the card, 06-web.md section 4.0)
@@ -178,8 +212,20 @@ function Columns({
             </span>
           )}
         </span>
+        {figures && <RowFigures row={row} />}
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
+      {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
+        <span
+          className="self-start rounded bg-red-100 px-2 text-xs text-red-900"
+          data-testid="tasks.row.no_pr"
+          title={t('tasks.no-pr.title', {
+            time: formatEventTime(parseTime(row.no_pr_at), { locale, timeZone: localTimeZone(), now }),
+          })}
+        >
+          {t('tasks.no-pr')}
+        </span>
+      )}
       {workgroup !== null && (
         <span className="text-sm text-gray-700" data-testid="tasks.row.wg" data-wg={row.wg_id}>
           {workgroup}

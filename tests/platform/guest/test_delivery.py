@@ -981,6 +981,89 @@ def test_interrupt_sends_escape_under_the_pane_lock(engine: delivery.Delivery, t
     assert engine.pane_lock(SESSION_ID) is engine.pane_lock(SESSION_ID)
 
 
+def test_a_prompt_held_for_a_working_session_is_typed_shortly_after_an_interrupt(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """2026-12-02: the runner hands the next instruction to the guest while the session works; a person's interrupt
+    ends the turn and the instruction goes in after ``INTERRUPT_SETTLE_SECONDS``, once."""
+    put(context, "working")
+    register(context, "Stopp. Nichts mehr bauen.")
+
+    def interrupted(elapsed: float) -> None:
+        if elapsed >= 3.0 and context.state.session(SESSION_ID).state == "working":  # type: ignore[union-attr]
+            engine.interrupt(SESSION_ID)
+            set_state(context, "idle")  # control.interrupt marks it idle
+
+    clock_.on_sleep = interrupted
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Stopp. Nichts mehr bauen.")
+    assert tui.submitted == ["Stopp. Nichts mehr bauen."]
+    assert clock_.slept.count(delivery.INTERRUPT_SETTLE_SECONDS) == 1
+    assert engine._interrupted == {}
+    # an interrupt long ago does not hold a prompt back
+    engine._interrupted[SESSION_ID] = context.journal.clock.now() - delivery.INTERRUPT_SETTLE_SECONDS
+    assert not engine._settle(SESSION_ID)
+    assert not engine._settle(SESSION_ID)
+
+
+def test_a_prompt_held_for_a_working_session_that_a_pause_suspends_is_withdrawn_without_a_refusal(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """A credit or model pause interrupts the working session and suspends it: the held prompt is neither typed into
+    the paused session nor refused for good; its registration goes, and the runner hands it over again with the
+    resume."""
+    put(context, "working")
+    register(context, "Weiter mit Schritt 2.")
+    engine = make(wait_seconds=1.0)
+    engine._queued.add((SESSION_ID, PROMPT_ID))  # queued by the registration (submit would run it inline here)
+
+    def paused(elapsed: float) -> None:
+        state = context.state.session(SESSION_ID).state  # type: ignore[union-attr]
+        if elapsed >= 2.0 and state == "working":
+            engine.interrupt(SESSION_ID)
+            set_state(context, "idle")
+        elif state == "idle":
+            set_state(context, "suspended")  # the pause's suspend, within the settle time
+
+    clock_.on_sleep = paused
+    assert not engine.deliver(SESSION_ID, PROMPT_ID, "Weiter mit Schritt 2.")
+    assert tui.submitted == []
+    assert journal(context) == []  # no prompt_refused: the instruction is not ended
+    assert not registered(context)
+    assert (SESSION_ID, PROMPT_ID) not in engine._queued
+    # a prompt that never waited for a working session is refused as before when the session stays suspended
+    register(context, "Hallo.", SECOND_ID)
+    assert not engine.deliver(SESSION_ID, SECOND_ID, "Hallo.")
+    assert without_at(journal(context)) == [refused(SECOND_ID)]
+
+
+def test_a_prompt_held_for_a_working_session_waits_for_a_slow_resume_after_a_pause(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """The pause ends within the wait, but the resumed agent is still starting when the limit is over: the held prompt
+    goes on waiting and is typed once the resumed agent is ready - neither refused nor dropped."""
+    put(context, "working")
+    register(context, "Weiter.")
+    engine = make(wait_seconds=1.0)
+    phases = [(1.0, "working", "idle"), (1.6, "idle", "suspended"), (1.8, "suspended", "agent_starting")]
+
+    def pause_and_slow_resume(elapsed: float) -> None:
+        state = context.state.session(SESSION_ID).state  # type: ignore[union-attr]
+        for at, before, after in phases:
+            if elapsed >= at and state == before:
+                if before == "working":
+                    engine.interrupt(SESSION_ID)
+                set_state(context, after)
+                return
+        if elapsed >= 6.0 and state == "agent_starting":  # far beyond the 1 s limit
+            set_state(context, "idle")
+
+    clock_.on_sleep = pause_and_slow_resume
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Weiter.")
+    assert tui.submitted == ["Weiter."]
+    assert sum(clock_.slept) >= 6.0
+    assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
+
+
 # -------------------------------------------------------------------------------------------- TUI ready
 
 

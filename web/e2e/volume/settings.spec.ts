@@ -20,6 +20,7 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   subscriptions: (page) => page.getByTestId('settings.subscriptions.link'),
   'subscription-logins': (page) => page.getByTestId('submanage.add'),
   'personal-rules': (page) => page.getByTestId('rules.section'),
+  push: (page) => page.locator('[data-testid="push.section"]:not(:has([data-testid="push.devices.loading"]))'),
 };
 
 export const COVERS = [
@@ -35,6 +36,7 @@ export const COVERS = [
   'settings:model-quotas',
   'settings:passkeys',
   'settings:personal-rules',
+  'settings:push',
   'settings:quotas',
   'settings:subscriptions',
   'settings:subscription-logins',

@@ -158,6 +158,25 @@ def test_platform_invitations(tool: Tool, hub: HubFake, account: User) -> None:
         assert tool.run("platform", *argv)[1]["error"] == "invalid_argument", argv
 
 
+def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
+    """`platform fleet` reads every device and VM as the hub sends them to a platform admin; the hub refuses others."""
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("platform", "fleet")[1]["hub_error"] == "forbidden"
+    device = {"device_id": uuid7(), "kind": "platform"}
+    answer = {"devices": [device, "x"], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": [], "vms_truncated": True}
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
+    code, shown = tool.run("platform", "fleet")
+    assert code == 0, shown
+    shown.pop("ok", None)  # the tool's own success flag
+    assert shown == {"devices": [device], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": [], "vms_truncated": True}
+    cut = {**answer, "devices_truncated": True, "orgs_truncated": True}
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, cut)
+    shown = tool.run("platform", "fleet")[1]
+    assert (shown["devices_truncated"], shown["orgs_truncated"]) == (True, True)
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, {"devices": {}})
+    assert tool.run("platform", "fleet")[1]["error"] in ("response_invalid", "hub_refused")
+
+
 def test_security_page(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     fingerprint = hashlib.sha256(b64u_decode(hub.root_text, 32)).hexdigest()
     manifest = {"version": "1.2.3", "commit": "abc", "root_key_fingerprint": fingerprint}

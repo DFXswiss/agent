@@ -9,7 +9,9 @@ sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`); the sessio
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
 (`key_wrap`) and, for a task, of its owner's current credential key (`with_owner`), else it counts with `keys`
-False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devices' free resources decide.
+False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devices' free resources decide. A platform
+device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
+org has no platform access: every verifier excludes it then (`PlatformState.excluded`).
 
 Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `failed` with `capacity_exhausted`):
 
@@ -47,6 +49,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.billing import credit
+from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -143,7 +146,12 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL ORDER BY d.id",
+        " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL"
+        # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
+        # verifier excludes it then, `PlatformState.excluded`)
+        " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
+        f" AND {self_joined('w.org_id', 'd.id')})"
+        " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()
 

@@ -82,7 +82,9 @@ def capture(context: ControlContext) -> Iterator[tuple[Capture, Clock, list[str]
         return subprocess.CompletedProcess([], 0, "", "")
 
     tmux_double = tmux.Tmux(run=run, scope=False)
-    created = Capture(context, tmux_double, monotonic=clock, scan_seconds=0.01, cpu_time=clock.cpu_time)
+    created = Capture(
+        context, tmux_double, monotonic=clock, scan_seconds=0.01, reconcile_seconds=0.01, cpu_time=clock.cpu_time
+    )
     scans: list[str] = []
 
     def scan(session: Session, scanner: WorkspaceScanner) -> None:
@@ -173,7 +175,7 @@ def test_a_long_walk_stretches_the_wait(
     save(context, base, "working")
     created.ensure_scanner(SID)
     until(lambda: len(scans) >= 1)
-    time.sleep(0.3)  # thirty intervals of scan_seconds
+    time.sleep(0.3)  # thirty intervals of reconcile_seconds
     assert len(scans) == 1
     assert capture_routes.SCAN_SHARE == 10
 
@@ -185,7 +187,7 @@ def test_waiting_during_a_walk_does_not_stretch_the_wait(
     clock.step = 100.0  # each walk spends 100 s waiting for the scanner lock or the CPU, but no CPU of its own
     save(context, base, "working")
     created.ensure_scanner(SID)
-    until(lambda: len(scans) >= 5)  # passes every scan_seconds as before
+    until(lambda: len(scans) >= 5)  # passes every reconcile_seconds as before
 
 
 def test_a_busy_scanner_is_skipped_and_scanned_later(
@@ -197,11 +199,12 @@ def test_a_busy_scanner_is_skipped_and_scanned_later(
     save(context, base, "working")
     held = created.ensure_scanner(SID)
     with held.scanner._lock:
+        before = len(scans)  # a first pass may have run before the lock was taken
         assert held.scanner.busy()
-        time.sleep(0.1)  # ten intervals of scan_seconds
-        assert scans == []
+        time.sleep(0.1)  # ten intervals of scan_seconds (the retry of a busy scanner)
+        assert len(scans) == before
     assert not held.scanner.busy()
-    until(lambda: len(scans) >= 1)
+    until(lambda: len(scans) > before)
 
 
 def test_the_default_walk_clock_is_the_thread_cpu_time(context: ControlContext) -> None:
@@ -232,12 +235,17 @@ def test_a_scan_records_the_bytes_it_walked(context: ControlContext, base: Path)
     scanner = WorkspaceScanner(context.journal, SID, str(base), os.getuid())
     walked: list[int | None] = [scanner.walked_bytes]
     scanner.start()
+    walked.append(scanner.walked_bytes)  # the baseline walked the tree (ADR-468: the first reconciliation is late)
+    (base / "work" / "d.txt").write_text("12")
     scanner.scan()
     walked.append(scanner.walked_bytes)
     (base / "work" / "c.txt").write_text("1234567890")
     scanner.scan()
     walked.append(scanner.walked_bytes)
-    assert walked == [None, 8, 18]
+    assert walked == [None, 8, 10, 20]
+    indexed = WorkspaceScanner(context.journal, SID, str(base), os.getuid())
+    indexed.start()
+    assert indexed.walked_bytes is None  # from the index: nothing walked yet
 
 
 def test_the_transcript_follower_backs_off_while_nobody_writes(context: ControlContext, base: Path) -> None:

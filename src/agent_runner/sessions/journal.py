@@ -21,6 +21,11 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   (never the path).
 - `session.tools_ready {tools, at}` (HOT-09): the session's agent listed the platform tools; only measured - the start
   step `tools_ready` of the start budget (`start.Starter.observe_journal`), nothing is stored or sent.
+- `session.pr_missing {since, at}` (contracts/changes/DRAFT-PR.md): the session's task made its first change of a
+  repository without a pull request its guest knew (`agent_guest.draftpr`); it becomes the outbox audit
+  `session.pr_missing {since}` with the session as target - the hub marks the task "no PR" ten minutes later while it
+  has no linked pull request that is open or merged (`agent_hub.contexts.outbox`). An older hub rejects that one item
+  (`outbox.rejected`); nothing else changes.
 - `usage`: handled by the model area (`model/journal.py`, RUN-12).
 - `guest.error`: a fact line `runner.journal guest_error` with the code; a record of a session on this VM with a code
   of the closed list (`GUEST_ERROR_CODES`, `contracts/guest/journal/record.json`) also becomes the device event
@@ -47,7 +52,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
 from agent_runner.sessions import records
 from agent_runner.sessions.clip import cap, clip
-from agent_runner.sessions.events import fail, session_event
+from agent_runner.sessions.events import fail, reports_restore, session_event
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import outbox as deferred
 
@@ -203,7 +208,8 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None
-            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields)
+            report = reports_restore(journal.env)
+            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
         else:
             moved = await records.advance(conn, outbox, session.id, target, at=at, reason=reason, fields=fields)
         if moved is not None:
@@ -251,6 +257,20 @@ async def tools_ready(journal: Any, conn: AsyncConnection[Any], record: JournalR
     journal.reached(session.id, "tools_ready")
 
 
+# -- the draft pull request before the code ------------------------------------------------------------------------
+
+
+async def pr_missing(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
+    """`session.pr_missing {since, at}`: the audit `session.pr_missing {since}` of the session (module docstring)."""
+    session = await journal.session(conn, record)
+    if session is None:
+        return
+    since = record.body.get("since")
+    if set(record.body) != {"since", "at"} or not isinstance(since, str) or not _TIME_RE.fullmatch(since):
+        raise JournalRecordInvalid(record.kind)
+    await _audit(journal, conn, session, action="session.pr_missing", result="ok", detail={"since": since})
+
+
 # -- guest errors ----------------------------------------------------------------------------------------------------
 
 
@@ -273,5 +293,6 @@ HANDLERS: dict[str, Callable[..., Any]] = {
     "session.state": session_state,
     **{kind: event_handler(kind) for kind in EVENT_KINDS},
     "session.tools_ready": tools_ready,
+    "session.pr_missing": pr_missing,
     "guest.error": guest_error,
 }

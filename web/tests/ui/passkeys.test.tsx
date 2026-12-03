@@ -14,6 +14,7 @@ import { deviceKeys } from '../../src/ui/prf-missing/device';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
 import { renderApp } from './harness';
+import { pushPage } from './push-page';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -86,6 +87,29 @@ describe('passkeys section', () => {
     fireEvent.click(screen.getByTestId('passkeys.add.confirm'));
     expect(await screen.findByTestId('prf-required.not-removed')).toHaveTextContent('could not be removed');
     expect(hub.users.get(userId)!.credentials.has(id)).toBe(true);
+  });
+
+  it('removing the passkey of this session switches push off first, then signs out', async () => {
+    const { hub, router } = await settingsPage();
+    const push = pushPage(hub);
+    try {
+      fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+      fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
+      await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
+      const current = screen
+        .getAllByTestId('passkeys.item')
+        .find((item) => item.textContent!.includes('this sign-in'))!;
+      fireEvent.click(current.querySelector('[data-testid="passkeys.remove"]')!);
+      fireEvent.click(await screen.findByTestId('passkeys.remove.confirm'));
+      await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+      expect(push.switchedOff()).toBe(true);
+      expect(push.deletedAt()).toBeGreaterThan(-1);
+      expect(push.deletedAt()).toBeLessThan(
+        push.lastAt(`DELETE /v1/passkeys/${current.getAttribute('data-credential')}`),
+      );
+    } finally {
+      push.restore();
+    }
   });
 
   it('closes the removal dialog with Escape and reports a refused removal even when the reload fails', async () => {

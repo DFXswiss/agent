@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/session-local.request.json",
+  "title": "POST /v1/sessions/{session}/local request",
+  "description": "Body of POST /v1/sessions/{session}/local (03-api.md section 4.6, ADR-308 second revision): the state of a local session its starter's agent reports from the starter's own computer; the session's current state again is the heartbeat. reason only for failed (a session failure reason).",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "working",
+        "stopped",
+        "failed"
+      ]
+    },
+    "reason": {
+      "oneOf": [
+        {
+          "$ref": "../common.json#/$defs/session_failure_reason"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

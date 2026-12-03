@@ -12,6 +12,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_vm_placements_total{reason}` | `VmEnv.placements` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
+| `agent_runner_device_target_moved_idle_total` | `github.moved_target.counts(context).found` (ADR-497) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
@@ -19,12 +20,16 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_device_start_timeouts_total` | `startguard.counts.timeouts(context)` (HOT-42) |
 | `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
+| `agent_runner_workvm_step_failures_total` | `WorkVms.step_failures` (`metrics.workvm`) |
+| `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
+| `agent_runner_device_self_restarts_total{reason}` | `SelfCheck.restarts[<reason>]`, kept in the store across daemons |
 
 Session counters come from the guest's `GET /v1/metrics` (cgroup and journal counts of the guest, contracts/changes/
 RUN-15.md); a counter the guest does not send is left out for that session.
 
 Counters live in the daemon's memory: a restart starts them at 0 again, which Prometheus' `rate`/`increase` treat as
-a counter reset.
+a counter reset. The one exception is `agent_runner_device_self_restarts_total`, kept in the store: until the daemon
+has read it its value is None and the series is left out of the textfile.
 """
 
 from __future__ import annotations
@@ -33,9 +38,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
+from agent_runner.selfcheck import check as selfcheck
 from agent_runner.sessions import readwatch
 from agent_runner.startguard import counts as start_counts
 from agent_runner.sync import runtime as sync_runtime
@@ -54,7 +61,8 @@ PHASE_HELP = {
 class DeviceCounter:
     name: str
     help: str
-    read: Callable[[Any, int], float]
+    read: Callable[[Any, int], float | None]
+    """The value, or None while it is not known (the series is left out)."""
     labels: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -99,9 +107,11 @@ def _vm_count(field: str, key: str) -> Callable[[Any, int], int]:
 PLACEMENT_REASONS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
 """Reasons of a session placement (`vm.lifecycle`, HOT-32): a preferred VM, a running VM with measured room, a
 restarted or replaced stopped VM, a new VM (pool or clone), or refused (`capacity_exhausted` and other refusals)."""
-ROOM_RESULTS = ("room", "full", "unmeasured", "size")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
 """Results of the room check of a VM before a placement: room, full (measured), not measured (its guest did not
-answer, no room), an older size (takes no new session)."""
+answer, no room), an older size (takes no new session), an older golden while a newer one is ready (takes no new task;
+a running one still does when no VM of the newest golden can be made), closed for new sessions by an operator
+(`agent-runner vm cordon`, a requested `vm replace`)."""
 
 
 def _start_timeouts(context: Any, _dropped: int) -> int:
@@ -124,6 +134,15 @@ def _operator_connects(context: Any, _dropped: int) -> int:
 
 def _operator_failures(context: Any, _dropped: int) -> int:
     return operator_github.state_for(context).failures
+
+
+def _self_check(read_count: Callable[[Any, str], int | None], reason: str) -> Callable[[Any, int], int | None]:
+    """A count of one reason of the daemon's check of itself (`selfcheck.check`: refused probes, restarts)."""
+
+    def read(context: Any, _dropped: int) -> int | None:
+        return read_count(context, reason)
+
+    return read
 
 
 DEVICE_COUNTERS = (
@@ -181,6 +200,12 @@ DEVICE_COUNTERS = (
         _reads_slow,
     ),
     DeviceCounter(
+        "agent_runner_device_target_moved_idle_total",
+        "Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no"
+        " conflict (ADR-497).",
+        moved_target.found_total,
+    ),
+    DeviceCounter(
         "agent_runner_workvm_starts_total",
         "Work VMs started (from the warm pool or cloned on demand).",
         workvm.starts,
@@ -208,6 +233,29 @@ DEVICE_COUNTERS = (
         )
         for phase in START_PHASES
     ),
+    DeviceCounter(
+        "agent_runner_workvm_step_failures_total",
+        "Steps of the work VM passes (health, idle, reconcile, ...) that failed unexpectedly.",
+        workvm.step_failures,
+    ),
+    *(
+        DeviceCounter(
+            "agent_runner_device_self_check_failures_total",
+            "Probes of the runner process (a thread, a pipe, a process) the system refused, by reason.",
+            _self_check(selfcheck.failures, reason),
+            (("reason", reason),),
+        )
+        for reason in selfcheck.REASONS
+    ),
+    *(
+        DeviceCounter(
+            "agent_runner_device_self_restarts_total",
+            "Times the runner ended itself for a restart by reason, over all daemons of the device (stored).",
+            _self_check(selfcheck.restarts, reason),
+            (("reason", reason),),
+        )
+        for reason in selfcheck.REASONS
+    ),
 )
 
 TOKENS_HELP = "Model tokens of the session (input: input and cache tokens, output: output and thinking tokens)."
@@ -234,5 +282,5 @@ SESSION_COUNTERS = (
 )
 
 
-def device_values(context: Any, dropped: int) -> dict[str, float]:
+def device_values(context: Any, dropped: int) -> dict[str, float | None]:
     return {counter.key: counter.read(context, dropped) for counter in DEVICE_COUNTERS}

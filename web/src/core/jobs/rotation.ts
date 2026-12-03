@@ -2,9 +2,11 @@
 // section 3). The
 // hub's `rotation_pending` of an org is derived from two facts the browser verifies itself, so the job works from the
 // verified logs only (a hub cannot make a browser rotate or unassign anything the logs do not owe):
-// 1. platform devices of the org whose certification ended (verified platform log, refreshed first) but that are still
-//    assigned: an admin owes `device_unassign_org` (assigned to the organization, ADR-075) and `device_unassign` for
-//    every explicit assignment of such a device plus R (built by `buildBatch`);
+// 1. platform devices of the org that every verifier excludes (`PlatformState.excluded`: the certification ended in
+//    the verified platform log, refreshed first, or the device joined by itself and the org has no platform access,
+//    ADR-471) but that are still assigned: an admin owes `device_unassign_org` (assigned to the organization, ADR-075)
+//    and `device_unassign` for every explicit assignment of such a device plus R (built by `buildBatch`); a device
+//    that joined by itself joins again by itself once the org has platform access again;
 // 2. scopes a member could read before leaving by itself or an admin before demoting itself (`OrgState.pending`):
 //    one `rotate` per scope the user may rotate (org: admin; workgroup: admin or writer), with the wraps of the new
 //    epochs for every reader;

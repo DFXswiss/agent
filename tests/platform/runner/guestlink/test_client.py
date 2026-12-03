@@ -14,7 +14,9 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_guest import profiler
 from agent_runner import httpshare
+from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import GuestClient, Health, JournalPage
 from agent_runner.guestlink.errors import (
     GuestError,
@@ -239,6 +241,25 @@ def test_session_endpoints_send_the_documented_requests() -> None:
     assert json.loads(seen[4].content) == {"prompt_id": "p2", "text": "more", "speaker": speaker}
 
 
+def test_a_profile_waits_for_its_duration() -> None:
+    """05-runner.md section 5.6: `POST /v1/profile`, read limit = duration (default 30 s) + margin; a dump none."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.profile({"process": "control", "mode": "record", "seconds": 200})
+            await client.profile({"process": "control", "mode": "record"})
+            await client.profile({"process": "server", "mode": "dump"})
+
+    run(body())
+    assert [(r.method, r.url.path) for r in seen] == [("POST", "/v1/profile")] * 3
+    assert json.loads(seen[2].content) == {"process": "server", "mode": "dump"}
+    margin = client_module.PROFILE_MARGIN_S
+    reads = [r.extensions["timeout"]["read"] for r in seen]
+    assert reads == [200 + margin, profiler.DEFAULT_SECONDS + margin, margin]
+    assert margin == profiler.GRACE_SECONDS + 30
+
+
 def test_orchestrator_endpoints_send_the_documented_requests() -> None:
     """05-runner.md section 17.3 (KOR-57): keys, handover and the answer of a relay record."""
     seen, client = recorder()
@@ -370,6 +391,29 @@ def test_error_bodies_and_bad_answers() -> None:
 
         caught = run(body())
         assert getattr(caught, "error", None) == error
+
+
+def test_a_schema_refusal_keeps_the_fields_it_names() -> None:
+    """A `400 request_invalid` names the failing fields of the request (`detail.pointers`); the refusal keeps them."""
+    cases: list[tuple[httpx.Response, tuple[str, ...]]] = [
+        (
+            httpx.Response(400, json={"error": "request_invalid", "detail": {"pointers": ["/restore/note", 7]}}),
+            ("/restore/note",),
+        ),
+        (httpx.Response(400, json={"error": "request_invalid", "detail": "x"}), ()),
+        (httpx.Response(400, json={"error": "request_invalid"}), ()),
+        (httpx.Response(500, content=b"not json"), ()),
+    ]
+    for response, pointers in cases:
+        _, client = recorder(response)
+
+        async def body(client: GuestClient = client) -> GuestRefused:
+            async with client:
+                with pytest.raises(GuestRefused) as caught:
+                    await client.create_session({"session_id": SESSION})
+                return caught.value
+
+        assert run(body()).pointers == pointers
 
 
 def test_timeout_is_unreachable() -> None:

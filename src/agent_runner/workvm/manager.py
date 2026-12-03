@@ -88,12 +88,12 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio
-from agent_runner.admission import CI, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import CI, DISK, TURN, WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -278,6 +278,10 @@ class Waiter:
     """Its place in the device's admission while it waits (fewest active first, then the older)."""
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
+    task_id: str | None = None
+    """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
+    cpus: int | None = None
+    """The vCPUs of the size it asked for."""
 
 
 @dataclass(frozen=True)
@@ -422,6 +426,12 @@ class Starting:
     failure: str | None = None
     resized: bool = False
     """Cancelled because a call needs a larger VM (ADR-390): what it left goes with reason `resized`."""
+    ended: str | None = None
+    """The teardown reason of a cancellation for another cause (`_cancel_starts`): `released` when its session gave its
+    own scope up (`workvm.release`, or `workvm.request` of the task VM); else what it left goes with reason `failed`."""
+    given_up: bool = False
+    """Cancelled because its scope was given up (release, request of the task VM, session end, task close), not for a
+    larger start: a call resizing it answers the cancellation and starts the scope no more (`_implicit`)."""
 
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
@@ -467,6 +477,11 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
 
 
 class WorkVms:
+    step_failures = 0
+    """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
+    `runner.workvm step_failed`; in memory, a restart starts at 0; `agent_runner_workvm_step_failures_total`, alert
+    `agent-runner-workvm-steps-failing`)."""
+
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
@@ -572,6 +587,12 @@ class WorkVms:
 
     # -- request / release -------------------------------------------------------------------------------------
 
+    @cached_property
+    def requested(self) -> dict[str, datetime]:
+        """Per VM a request obtained: when that request came, before any wait in the capacity queue - its
+        `workvm.state` events name it (`requested_at`, ADR-477 section 6), until the VM is gone."""
+        return {}
+
     async def request(
         self,
         session: LocalSession,
@@ -596,9 +617,8 @@ class WorkVms:
         # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
         scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
         if scope == "task" and session.parent_id is None:
-            # the session asked for the task VM: its calls look there again, a kept failure of its own scope is stale
-            self.own_scope.discard(session.id)
-            self.start_failed.pop(("session", session.id), None)
+            # the session asked for the task VM: its calls look there again, its own start in flight is given up
+            await self._leave_own_scope(session, reason="released")
         started = self.deps.now()
         own = session.id if scope == "session" else None
         existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
@@ -766,9 +786,18 @@ class WorkVms:
         triggered_by: str | None = None,
         kind: str = WORK,
     ) -> WorkVm:
+        requested = self.deps.now()
+
         async def from_pool() -> WorkVm | None:
             return await self._from_pool(
-                session, scope, size, image, implicit=implicit, workvm_id=workvm_id, triggered_by=triggered_by
+                session,
+                scope,
+                size,
+                image,
+                implicit=implicit,
+                workvm_id=workvm_id,
+                triggered_by=triggered_by,
+                requested=requested,
             )
 
         if not self.queue:
@@ -791,7 +820,7 @@ class WorkVms:
             )
 
         memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
-        waiter = Waiter(secrets.token_hex(8), kind=kind)
+        waiter = Waiter(secrets.token_hex(8), kind=kind, task_id=_task_of(session.task_id), cpus=SIZES[size][0])
 
         async def attempt() -> WorkVm | None:
             """A ready pool entry (`running`, standard size only), else a free slot with RAM and disk: the row
@@ -805,10 +834,15 @@ class WorkVms:
                     slot = await self._free_slot()
                     fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
                     disk = await self._disk_fits(disk_gib)
+                    if fits and not disk and waiter.admit is not None:
+                        waiter.admit.reason = DISK  # the admission let it through; the disk quota holds it back
                     if slot is not None and fits and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
-                        return await self._insert(row)
+                        inserted = await self._insert(row)
+                        # only a VM whose row exists; an implicit start names the earlier time of its call
+                        self.requested.setdefault(inserted.id, requested)
+                        return inserted
                 if await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
                     continue
                 if not disk and await self._drop_one_stopped():
@@ -853,7 +887,9 @@ class WorkVms:
         deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
         try:
             await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
-            async with self.deps.admission.waits(waiter.kind, memory_mib) as admit:
+            async with self.deps.admission.waits(
+                waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
+            ) as admit:
                 waiter.admit = admit
                 while True:
                     # taken before the look: a slot freed while the request looks wakes the pause below at once
@@ -863,6 +899,8 @@ class WorkVms:
                         if found is not None:
                             waiter.granted = True
                             return found
+                    else:
+                        admit.reason = TURN  # a request before it in the FIFO goes first
                     if self.deps.now() >= deadline:
                         raise OperationFailed(
                             "timeout", message="No capacity for a work VM became free in time; request again."
@@ -1060,6 +1098,7 @@ class WorkVms:
             self.start_times.failures += 1
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
+            self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         running = await records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now())
         assert running is not None
@@ -1081,10 +1120,11 @@ class WorkVms:
         *,
         implicit: bool,
         workvm_id: str | None = None,
+        requested: datetime,
         triggered_by: str | None = None,
     ) -> WorkVm | None:
         """Assign a ready pool entry (a row update) when the size is the pool's; None: none fits or it is unhealthy
-        (then the request continues on the cold path)."""
+        (then the request continues on the cold path). `requested`: when the request came (`self.requested`)."""
         if self.deps.settings.pool_size == 0 or size != POOL_SIZE:
             return None
 
@@ -1108,6 +1148,7 @@ class WorkVms:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
         if vm is None:
             return None
+        self.requested.setdefault(vm.id, requested)  # only once the row is assigned
         self.pool_wanted.set()
         result = await self.deps.shell_for(vm)(
             jobs.list_argv(), stdin=None, timeout=POOL_HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT
@@ -1115,6 +1156,7 @@ class WorkVms:
         if result.returncode != 0:
             self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
             await self._remove(vm, reason="failed")
+            self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
             return None
         self.deps.log(
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} size={vm.size} scope={vm.scope} pooled=1"
@@ -1260,15 +1302,30 @@ class WorkVms:
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
         own = session.id if params.get("scope", "task") == "session" else None
+        cancelled = None
         if own is not None and session.parent_id is None:
-            # a main session that gives its own VM back works in the task VM again (`_own_scope`, ADR-390)
-            self.own_scope.discard(session.id)
-            self.start_failed.pop(("session", session.id), None)
+            # a main session that gives its own VM back works in the task VM; its own VM still starting goes as well
+            cancelled = await self._leave_own_scope(session, reason="released")
         vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if vm is None:
-            return {"released": False}
+            return {"released": False} if cancelled is None else {"released": True, "workvm_id": cancelled.vm.id}
         await self.delete(vm, reason="released")
         return {"released": True, "workvm_id": vm.id}
+
+    async def _leave_own_scope(self, session: LocalSession, *, reason: str | None = None) -> Starting | None:
+        """The session leaves its own scope - a main session works in the task VM again (`_own_scope`, ADR-390): a
+        start of its own scope still in flight is cancelled (`_cancel_starts`; what it left goes with `reason`, else
+        `failed`), and its own scope and its kept start failure are forgotten. A call resizing that start (`_implicit`)
+        may begin a larger one meanwhile: that one goes as well, until no start of the scope is in flight. Returns the
+        last start it cancelled itself."""
+        key = ("session", session.id)
+        cancelled: Starting | None = None
+        while self.starting.get(key) is not None:
+            for start in await self._cancel_starts([key], reason=reason):
+                cancelled = start
+        self.own_scope.discard(session.id)
+        self.start_failed.pop(key, None)
+        return cancelled
 
     async def delete(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
@@ -1350,6 +1407,8 @@ class WorkVms:
         self.last_call.pop(vm.id, None)
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
+        if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
+            self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
@@ -1375,8 +1434,12 @@ class WorkVms:
             "ended_at": None if ended is None else _iso(ended),
             "runtime_ms": runtime,
         }
+        if vm.id in self.requested:  # when the request came, before its wait in the queue (ADR-477 section 6)
+            body["requested_at"] = _iso(self.requested[vm.id])
         identity = Identity(vm.org_id, vm.wg_id, vm.task_id, vm.session_id or vm.requested_by)
         await self._emit(identity, "workvm.state", body)
+        if state == "deleted":
+            self.requested.pop(vm.id, None)
 
     async def _emit(self, identity: Identity, kind: str, body: Mapping[str, Any]) -> None:
         try:
@@ -1610,7 +1673,7 @@ class WorkVms:
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
         within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk."""
-        waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id)
+        waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id, task_id=_task_of(vm.task_id), cpus=vm.cpus)
 
         async def attempt() -> WorkVm | None:
             while True:
@@ -1696,7 +1759,8 @@ class WorkVms:
         """Every VM of a closed task goes at once (`task_closed`, ADR-080 section 5): first every implicit start of the
         task still in flight is cancelled (`_cancel_starts`), then every kept start failure of the task
         (`start_failed`, task and subagent scopes) is forgotten; returns the IDs of the VMs."""
-        await self._cancel_starts([key for key, start in self.starting.items() if start.vm.task_id == task_id])
+        while keys := [key for key, start in self.starting.items() if start.vm.task_id == task_id]:
+            await self._cancel_starts(keys)  # until none is left: no call resizing one starts it again
         for key in [key for key, failed in self.start_failed.items() if failed.vm.task_id == task_id]:
             del self.start_failed[key]
         removed: list[str] = []
@@ -1919,28 +1983,34 @@ class WorkVms:
         observer (`testrun.TestRuns.cancel`). An implicit start of its session scope still in flight is cancelled
         (`_cancel_starts`) and a kept start failure of that scope forgotten - for the task scope too when no other
         session of the task is active - before the VMs go."""
-        await self._cancel_starts([("session", session.id)])
-        self.start_failed.pop(("session", session.id), None)
-        self.own_scope.discard(session.id)
+        await self._leave_own_scope(session)  # also a subagent's own scope (it has no `own_scope` entry)
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None:
             await self.delete(own, reason=reason)
         if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
-            await self._cancel_starts([("task", session.task_id)])
+            while ("task", session.task_id) in self.starting:
+                await self._cancel_starts([("task", session.task_id)])
             self.start_failed.pop(("task", session.task_id), None)
             task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
 
-    async def _cancel_starts(self, keys: Sequence[tuple[str, str]]) -> None:
+    async def _cancel_starts(
+        self, keys: Sequence[tuple[str, str]], *, reason: str | None = None, given_up: bool = True
+    ) -> list[Starting]:
         """Cancel the implicit starts in flight of these scopes and wait until each has ended: a cancelled start tears
-        down what it left (`_end_start`, one `deleted` event) and keeps no failure (`_start_done`)."""
-        tasks = [start.task for key in keys if (start := self.starting.get(key)) is not None]
-        for task in tasks:
-            if not task.cancelling():  # a start already being cancelled is only waited for
-                task.cancel()
-        if tasks:
-            await asyncio.wait(tasks)
+        down what it left (`_end_start`, one `deleted` event, with `reason` when given, else `failed`) and keeps no
+        failure (`_start_done`). Returns the starts this call cancelled - not one already being cancelled, which it only
+        waits for."""
+        starts = [start for key in keys if (start := self.starting.get(key)) is not None]
+        cancelled = [start for start in starts if not start.task.cancelling()]
+        for start in cancelled:
+            start.ended = reason
+            start.given_up = given_up  # False only for a start resized by `_implicit`
+            start.task.cancel()
+        if starts:
+            await asyncio.wait([start.task for start in starts])
+        return cancelled
 
     async def left_over(self) -> list[WorkVm]:
         """The live VMs at the start of the daemon (taken before the test-run reconciliation, `tasks.py`), taken once
@@ -2076,10 +2146,12 @@ class WorkVms:
     async def _step(self, step: str, subject: str, work: Awaitable[Any]) -> bool:
         """One step of a pass for one VM, pool entry or instance (HOT-59): an unexpected failure is logged with its
         place (`runner.workvm step_failed step=<pass> <subject> error= at=`, `failplace.describe`) and the pass goes
-        on with the next one, so no single VM or instance ends the daemon task. False when it failed."""
+        on with the next one, so no single VM or instance ends the daemon task. Each failure is counted
+        (`step_failures`): a series of them is the alarm `agent-runner-workvm-steps-failing`. False when it failed."""
         try:
             await work
         except Exception as error:
+            self.step_failures += 1
             self.deps.log(f"runner.workvm step_failed step={step} {subject} {self._unexpected(error)}")
             return False
         return True
@@ -2125,6 +2197,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
             return 0
         except Exception as error:
+            self.step_failures += 1
             self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
             return 0
         self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
@@ -2346,8 +2419,10 @@ class WorkVms:
             self.deps.log(f"runner.workvm start_resized workvm_id={start.vm.id} size={start.vm.size} needed={size}")
             # a start that replaced a smaller VM hands its mark on: the larger start replaces that VM as well
             previous = previous or self.enlarged.get(start.vm.id)
-            start.resized = True
-            await self._cancel_starts([key])
+            start.resized = start.resized or not start.task.cancelling()  # a start given up keeps its reason
+            await self._cancel_starts([key], given_up=False)
+            if start.given_up:  # its scope was given up meanwhile (release, session end, task close): no new start
+                raise CallFailed("unavailable", START_CANCELLED)
         if start is None:
             failed = self.start_failed.pop(key, None)
             if failed is not None:
@@ -2413,13 +2488,14 @@ class WorkVms:
         async with self.deps.db.connection() as conn:
             stamp = await acting.stamp(conn, session)
         await self.check_new(session, size=size)
+        self.requested.setdefault(start.vm.id, start.vm.created_at)  # the call that asked for the VM
         await self._emit_state(start.vm, "starting")
         try:
             return await self.obtain(
                 session, scope=scope, size=size, implicit=True, workvm_id=start.vm.id, triggered_by=stamp
             )
         except BaseException:  # a failure, an unexpected error or the cancellation: the countdown ends, then re-raised
-            reason = "resized" if start.resized else "failed"
+            reason = "resized" if start.resized else start.ended or "failed"
             await _to_the_end(
                 asyncio.create_task(self._end_start(start.vm, reason=reason), name=f"{TEARDOWN}{start.vm.id}")
             )
@@ -2815,6 +2891,11 @@ async def _to_the_end(coroutine: Awaitable[None]) -> None:
     if cancelled:
         raise asyncio.CancelledError
     future.result()
+
+
+def _task_of(task_id: str) -> str | None:
+    """The task a queued VM is for; None for the login VM (no task, `NO_ID`)."""
+    return None if task_id == NO_ID else task_id
 
 
 def _mark_queued(ticket: str) -> None:

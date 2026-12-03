@@ -33,7 +33,8 @@ Status: Accepted (2026-11-23)
    the surveyed mtime and size are those of the installed files; a change by the session after the rename alters
    mtime or size (or the content `check` hashes) and is reported normally. A failed move keeps the known state.
    A session without a running capture (suspended, stopping) gets a scanner that loads and writes the index under
-   the capture lock, so a later start does not report the import either; after a restart of the control process
+   the capture lock (since ADR-468: while it holds the session's start, which a start of the capture waits for), so
+   a later start does not report the import either; after a restart of the control process
    the index already holds the import.
 2. **Excluded directories.** Directories named `node_modules`, `bower_components`, `.venv`, `venv`, `__pycache__`,
    `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.nox`, `.gradle`, `.next`, `.nuxt`, `.svelte-kit`,
@@ -62,10 +63,12 @@ Status: Accepted (2026-11-23)
 ## Consequences
 - If the index cannot be written right after the move, the in-memory baseline stays and the import still
   succeeds (a line on stderr); the next record writes the index.
-- Summaries are not counted against the window: at most one per scan pass (5 s), each a few kilobytes.
+- Summaries are not counted against the window: at most one per scan pass (a reconciliation, every 300 s by default
+  since ADR-468, the last pass of a session or the pre-scan of an import), each a few kilobytes.
 - A transient scanner (session without capture) holds the capture lock while it starts; without an index this
   hashes the workspace once and delays other sessions' capture events for that time (rare: an import into a
-  suspended or stopping session).
+  suspended or stopping session). Since ADR-468 it holds only the start of its own session; other sessions' events
+  go on.
 - A checkout produces the operation card and no file records; the first edit of an imported file has its patch as
   long as the file's text fit into the scanner's text cache (16 MiB per session, as for the start baseline).
 - Changes the session makes inside `dir` in the instant between the pre-scan and the rename are overwritten by the

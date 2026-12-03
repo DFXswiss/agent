@@ -1,11 +1,12 @@
 """Re-scheduling of waiting sessions (03-api.md section 4.6.2: "the hub re-runs the scheduler when a device of the
 workgroup connects or reports capacity"; ADR-075).
 
-A waiting session is a session in state `requested` without a device whose task is not closed and whose
-`not_before` (an attempt held back after repeated refusals, ADR-075 section 7) has passed. `reschedule(context,
-wg_ids)` loads the scheduler's inputs once per workgroup and runs the scheduler for each of its waiting sessions,
-oldest first, with the task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen
-candidate (a pending session there; a new VM it needs takes a slot), so a
+A waiting session is a session in state `requested` without a device, not a local session (it runs on no device,
+ADR-308 second revision), whose task is not closed and whose `not_before` (an attempt held back after repeated
+refusals, ADR-075 section 7) has passed. `reschedule(context, wg_ids)` loads the scheduler's inputs once per
+workgroup and runs the scheduler for each of its waiting sessions, oldest first, with the task's chosen device and
+VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending session there; a new VM it
+needs takes a slot), so a
 device that comes back with one free slot does not get every waiting session: with a device the session is placed
 (hint `session.start`, task `starting`); without one the task keeps waiting and gets the current reason; a session
 whose reason did not change is left untouched. Each session is handled in its own short transaction under the lock
@@ -31,8 +32,10 @@ from agent_hub.sessions.transitions import SessionRow, lock_session
 
 _WAITING_FROM = (
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id IS NULL AND s.state = 'requested'"
-    " AND t.state <> 'closed' AND (s.not_before IS NULL OR s.not_before <= %s)"
+    " AND NOT s.local_session AND t.state <> 'closed' AND (s.not_before IS NULL OR s.not_before <= %s)"
 )
+"""A local session (ADR-308 second revision) runs on its starter's own computer, which is no device: it waits for its
+starter's agent, never for the scheduler."""
 BY_DEVICE = " AND s.wg_id IN (SELECT a.wg_id FROM hub.wg_device a WHERE a.device_id = %s AND a.unassigned_seq IS NULL)"
 """Restriction of `waiting_wgs` to the workgroups of a device."""
 BY_ORG = " AND s.org_id = %s"

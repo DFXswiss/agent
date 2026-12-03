@@ -1,0 +1,16 @@
+/* The LOCAL BUILD marker of `npm run local` (local/badge/badge.js); never part of a build. */
+.agent-local-build {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2147483647;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #b91c1c;
+  color: #fff;
+  font:
+    600 12px/18px system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}

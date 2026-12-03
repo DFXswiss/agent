@@ -15,13 +15,15 @@
 -- requests of the orchestrator's agent tool, forwarded by the runner and answered with the hub's answer.
 -- journal kind session.terminal removed (E-46: text only, no screen or terminal recording); a journal created by an
 -- older image keeps the wider check, and agent_guest.journal deletes its records at every open.
+-- journal kind session.pr_missing (contracts/changes/DRAFT-PR.md): a task's first change of a repository without a
+-- known pull request (agent_guest.draftpr); its state lives in guest_meta (key draft_pr:<task_id>), no new table.
 
 CREATE TABLE journal (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
     session_id TEXT,
     kind TEXT NOT NULL CHECK (kind IN ('session.state', 'session.output', 'session.tool', 'session.hook',
-        'session.file', 'session.tools_ready', 'usage', 'operation.request', 'platform.query', 'workvm.call', 'hub.relay',
+        'session.file', 'session.tools_ready', 'session.pr_missing', 'usage', 'operation.request', 'platform.query', 'workvm.call', 'hub.relay',
         'ping.delivered', 'platform.read', 'platform.refused', 'metrics', 'guest.error')),
     body TEXT NOT NULL,
     acked_at REAL

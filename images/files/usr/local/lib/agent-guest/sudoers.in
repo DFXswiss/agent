@@ -1,5 +1,8 @@
-# Written at every boot by agent-guest-harden.service (docs/platform/spec/05-runner.md section 3.1): the Lima
-# default user may only restart the guest services; cloud-init's unrestricted rule is removed.
+# Written at every boot by agent-guest-harden.service (docs/platform/spec/05-runner.md section 3.1): the restricted
+# rule, the default of every device - the Lima default user may only restart the guest services; cloud-init's
+# unrestricted rule is removed. Only a device whose runner hands the guest AGENT_GUEST_OPERATOR_ROOT=on (the runner
+# setting GUEST_OPERATOR_ROOT, on by default on platform devices; ADR-465 addendum) gets sudoers-operator-root.in
+# instead; a missing or unknown value keeps this rule.
 # LIMA_READ (HOT-34): the two reads Lima's host agent runs as this user with sudo at every `limactl start` - every
 # readiness script begins with `sudo cat /mnt/lima-cidata/param.env` (the parameters the host itself set), and a start
 # that stalls shows the end of the cloud-init log with `sudo tail -n 20`. Without them every start after the hardening

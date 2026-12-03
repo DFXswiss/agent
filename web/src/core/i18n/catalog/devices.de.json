@@ -17,6 +17,8 @@
   "no-workgroups": "Keiner Workgroup zugewiesen",
   "capacity": "{used} von {total} GiB Arbeitsspeicher belegt",
   "capacity-low": "Kapazität knapp",
+  "serves": "Bediente Organisationen: {orgs}",
+  "serves.joined": "Von selbst beigetreten, ohne Zuweisung durch einen Admin",
   "decertified": "Nicht mehr zertifiziert",
   "cancel": "Abbrechen",
   "expiry": "Gültig für",

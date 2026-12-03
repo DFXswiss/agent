@@ -10,7 +10,9 @@ were long done (their pull request merged or closed) and stayed open until a per
 outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An item whose session is unknown, did not
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
 another session's, answers `found: false` and changes nothing. The same outcome again changes nothing; a change is
-audited `pr.outcome {epoch, outcome}` (actor the device, target the link).
+audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
+request does not complete gets its `task` frame when it carries a "no PR" mark (`contexts.store.mark_frame`,
+contracts/changes/DRAFT-PR.md): a pull request closed without a merge can bring the mark back.
 
 **The rule** (`complete_if_done`, for every task of the request after its items, under the task lock): the system books
 a task as completed when
@@ -68,7 +70,7 @@ from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.contexts.store import own_session
+from agent_hub.contexts.store import mark_frame, own_session
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -146,8 +148,9 @@ def _link(connection: Connection, view: DeviceView, device: UUID, item: Item) ->
     return None if found is None else (session.org_id, session.wg_id, cast(UUID, found[0]))
 
 
-def _record(connection: Connection, device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> None:
-    """Store the item's outcome on its link (the task is locked); audited when it changed (module docstring)."""
+def _record(connection: Connection, device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> bool:
+    """Store the item's outcome on its link (the task is locked); audited when it changed (module docstring). True
+    when it changed."""
     org_id, wg_id, task_id = scope
     final = item.outcome in FINAL_OUTCOMES
     changed = connection.execute(
@@ -164,7 +167,7 @@ def _record(connection: Connection, device: UUID, item: Item, scope: tuple[UUID,
         ),
     ).fetchone()
     if changed is None:
-        return
+        return False
     append_audit(
         connection,
         AuditRow(
@@ -183,6 +186,7 @@ def _record(connection: Connection, device: UUID, item: Item, scope: tuple[UUID,
             detail={"epoch": item.epoch, "outcome": item.outcome},
         ),
     )
+    return True
 
 
 def _reopened_at(connection: Connection, task_id: UUID) -> datetime | None:
@@ -345,12 +349,16 @@ def report(
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring)."""
     scopes = [_link(connection, view, device, item) for item in items]
     tasks = sorted({scope[2] for scope in scopes if scope is not None})
+    moved: set[UUID] = set()
     for task_id in tasks:  # one lock order for every request: by task ID
         lock_task(connection, task_id)
         for item, scope in zip(items, scopes, strict=True):
-            if scope is not None and scope[2] == task_id:
-                _record(connection, device, item, scope, now)
+            if scope is not None and scope[2] == task_id and _record(connection, device, item, scope, now):
+                moved.add(task_id)
     verdicts = {task_id: complete_if_done(connection, task_id, now, effects) for task_id in tasks}
+    for task_id in sorted(moved):  # a closed link may bring the "no PR" mark back (DRAFT-PR); a completed task framed
+        if verdicts[task_id].state != COMPLETED:
+            mark_frame(connection, effects, task_id)
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
         unchanged()
     answers = []

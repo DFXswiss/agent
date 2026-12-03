@@ -1,7 +1,9 @@
 """Child sessions of accepted `subagent.request` operations (03-api.md section 9, 05-runner.md section 13, ADR-017).
 
 The hub creates the child in the registration's transaction, right after the decision `accepted`: a new session of the
-parent's task on the parent's device and VM, `parent_session_id` = the requesting session, `origin_operation_id` = the
+parent's task on the parent's device and - until the runner's transition names the VM it placed the child on, which
+may be another VM of the workgroup (ADR-075 addendum 9; `outbox.handlers_session`) - the parent's VM,
+`parent_session_id` = the requesting session, `origin_operation_id` = the
 operation, `depth` = parent depth + 1, owner = the task owner, agent `claude-code`, state `requested` with its first
 transition. The trigger `session_agent_path` gives it its place below the main agent (`agent_path`, ADR-095 section 1;
 the caller's task lock serialises the ordinals). It writes the audit row `session.requested` (actor: the requesting

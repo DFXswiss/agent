@@ -1,0 +1,330 @@
+"""U-HUB-equivalent (ADR-477 section 7): the USD equivalent of a task at market prices - the capacity a VM reserved
+for a session, recorded from the `runtime` items of every device and priced at the market price of its time.
+
+- a VM shared by two sessions: the parts add up to the VM's capacity over its time, and to the task's total;
+- a price change whose valid-from lies inside an item's interval: the interval is split by length, each part keeps
+  its price;
+- a resource without a price (disk, a dedicated Mac): its quantity is shown and left out of the total;
+- rounding: the micro-USD of a counter row is rounded once over its summed quantity (half away from zero);
+- an item of an older runner without capacity: a work VM's size, a workgroup VM only its held time;
+- an org device's items count too (nothing is charged);
+- the list order `equivalent`, the admin route of the price list, and the operator CLI with its audit row.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub import cli as hub_cli
+from agent_hub.consumption import cli, prices, read
+from agent_hub.consumption.outbox import capacity
+from agent_hub.consumption.routes import market_prices
+from agent_hub.crypto.encoding import format_time
+from agent_hub.outbox.bodies import RuntimeBody
+from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.orgs.support import new_id
+
+SOURCE = {
+    "provider": "Example Cloud",
+    "product": "General-purpose VM, on-demand",
+    "region": "Test region",
+    "url": "https://cloud.example/pricing",
+}
+
+
+def _price(bill: Bill, resource: str, usd: str, valid_from: datetime) -> int:
+    entry = prices.checked(resource, usd, SOURCE, "2026-11-20", valid_from)
+    with bill.hub.pool.connection() as connection, connection.transaction():
+        return prices.add(connection, entry, valid_from)
+
+
+def _second_session(bill: Bill, session: str) -> str:
+    other = new_id()
+    bill.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 0, state, created_at FROM hub.session"
+        " WHERE id = %s",
+        other,
+        session,
+    )
+    return other
+
+
+def _consumption(bill: Bill, task: str) -> dict[str, Any]:
+    with bill.hub.pool.connection() as connection:
+        return read.task_consumption(connection, UUID(task), bill.hub.clock())
+
+
+def _equivalent_figure(bill: Bill, task: str) -> int:
+    figures = read.order_figures(bill.hub.clock())
+    query = f"WITH {read.LIVE} SELECT {figures['equivalent']} FROM {read.ORDER_FROM} WHERE t.id = %s"
+    return int(bill.rows(query, task)[0][0])
+
+
+def test_a_shared_vm_priced_at_the_price_of_its_time(bill: Bill) -> None:
+    now = bill.hub.clock()
+    first_vcpu = _price(bill, "vcpu", "0.036", now - timedelta(hours=2))
+    second_vcpu = _price(bill, "vcpu", "0.072", now - timedelta(seconds=15))  # inside the interval
+    memory = _price(bill, "memory", "0.0036", now - timedelta(hours=2))
+    task, first = bill.meter.session("platform")
+    second = _second_session(bill, first)
+    capacity_fields: dict[str, Any] = {"cpus": 4, "memory_mib": 8192, "disk_gib": 100}
+    # the workgroup VM held by both sessions for 30 s ending now: the meter gives each half of it
+    interval = {"from": format_time(now - timedelta(seconds=30)), "to": format_time(now)}
+    for session in (first, second):
+        assert bill.runtime(session, 30_000, runtime_ms=15_000, extra=interval, **capacity_fields) == ("ok", None)
+    rows = bill.rows(
+        "SELECT session_id::text, resource, price_id, quantity FROM hub.reservation_counter ORDER BY 1, 2, 3"
+    )
+    for session in (first, second):
+        mine = {(resource, price): quantity for sid, resource, price, quantity in rows if sid == session}
+        assert mine == {
+            ("disk", 0): 100 * 15_000,  # no disk price: kept without one
+            ("held", 0): 15_000,
+            ("memory", memory): 8192 * 15_000,
+            ("vcpu", first_vcpu): 4 * 7_500,  # 15 s before the new price ...
+            ("vcpu", second_vcpu): 4 * 7_500,  # ... and 15 s after it
+        }
+    # the parts add up to the VM: 4 vCPUs for 30 s
+    assert sum(quantity for _s, resource, _p, quantity in rows if resource == "vcpu") == 4 * 30_000
+    body = _consumption(bill, task)
+    per_session = [session["equivalent"] for session in body["sessions"]]
+    for equivalent in per_session:
+        # vCPU: 30 000 vCPU-ms at 0.036 = 300 micro-USD, 30 000 at 0.072 = 600; memory: 8 GiB x 15 s at 0.0036 = 120
+        assert equivalent["total_micro_usd"] == 1020
+        assert equivalent["unpriced"] == ["disk"]
+        assert equivalent["held_ms"] == 15_000
+        disk = next(item for item in equivalent["resources"] if item["resource"] == "disk")
+        assert disk["amount_micro_usd"] == 0
+        assert disk["unpriced_quantity"] == disk["quantity"] == pytest.approx(100 * 15_000 / (730 * 3_600_000))
+    total = body["total"]["equivalent"]
+    assert total["total_micro_usd"] == sum(item["total_micro_usd"] for item in per_session) == 2040
+    vcpu = next(item for item in total["resources"] if item["resource"] == "vcpu")
+    assert (vcpu["unit"], vcpu["quantity"], vcpu["amount_micro_usd"]) == ("vcpu_hour", 120_000 / 3_600_000, 1800)
+    assert _equivalent_figure(bill, task) == 2040
+    # the tokens' comparison value is part of it
+    bill.execute(
+        "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis, updated_at)"
+        " VALUES (%s, 1, 10, 5000, 'list_price', now())",
+        first,
+    )
+    assert _consumption(bill, task)["total"]["equivalent"]["total_micro_usd"] == 7040
+    assert _equivalent_figure(bill, task) == 7040
+    # a price added later does not change what was priced
+    _price(bill, "disk", "0.1", now + timedelta(days=1))
+    assert _consumption(bill, task)["total"]["equivalent"]["total_micro_usd"] == 7040
+
+
+def test_rounding_once_over_the_summed_quantity(bill: Bill) -> None:
+    now = bill.hub.clock()
+    _price(bill, "vcpu", "0.036", now - timedelta(hours=1))
+    task, session = bill.meter.session("platform")
+    # 50 vCPU-ms at 0.036 USD per vCPU-hour = 0.5 micro-USD: rounded once, half away from zero
+    for _ in range(50):
+        assert bill.runtime(session, 1, cpus=1, memory_mib=512) == ("ok", None)
+    equivalent = _consumption(bill, task)["total"]["equivalent"]
+    vcpu = next(item for item in equivalent["resources"] if item["resource"] == "vcpu")
+    assert (vcpu["amount_micro_usd"], equivalent["unpriced"]) == (1, ["memory"])
+
+
+def test_a_part_of_no_time_is_not_recorded(bill: Bill) -> None:
+    """1 ms split over two prices: one part gets the millisecond, the other none and no row."""
+    now = bill.hub.clock()
+    _price(bill, "vcpu", "0.036", now - timedelta(hours=1))
+    later = _price(bill, "vcpu", "0.072", now - timedelta(milliseconds=600))
+    _task, session = bill.meter.session("platform")
+    interval = {"from": format_time(now - timedelta(seconds=1)), "to": format_time(now)}
+    assert bill.runtime(session, 1000, runtime_ms=1, cpus=1, memory_mib=512, extra=interval) == ("ok", None)
+    rows = bill.rows("SELECT resource, price_id, quantity FROM hub.reservation_counter WHERE resource = 'vcpu'")
+    assert rows == [("vcpu", later, 1)]  # the larger part (600 ms of 1000) gets the millisecond
+
+
+def test_macs_old_runners_and_org_devices(bill: Bill) -> None:
+    task, session = bill.meter.session("platform")  # an org device: nothing is charged, the equivalent counts
+    assert bill.runtime(session, 60_000, vm_id="mac-0a1b2c3d", vm_kind="mac", size="mac") == ("ok", None)
+    assert bill.runtime(session, 60_000, vm_id="wvm-0a1b2c3d", vm_kind="work", size="large") == ("ok", None)
+    assert bill.runtime(session, 60_000) == ("ok", None)  # a workgroup VM without its capacity: only held
+    assert bill.charges() == []
+    equivalent = _consumption(bill, task)["total"]["equivalent"]
+    found = {item["resource"]: item for item in equivalent["resources"]}
+    assert found["mac"]["unpriced_quantity"] == pytest.approx(60_000 / 3_600_000)
+    assert found["vcpu"]["quantity"] == pytest.approx(8 * 60_000 / 3_600_000)  # the size `large`
+    assert found["disk"]["quantity"] == pytest.approx(100 * 60_000 / (730 * 3_600_000))
+    assert (equivalent["held_ms"], equivalent["total_micro_usd"]) == (180_000, 0)
+    assert equivalent["unpriced"] == ["disk", "mac", "memory", "vcpu"]  # the test clock lies before every price
+
+
+def test_capacity_of_an_item() -> None:
+    def body(**fields: Any) -> RuntimeBody:
+        base = {
+            "session_id": "01930028-0000-7000-8000-000000000028",
+            "vm_id": "vm-0000abcd",
+            "vm_kind": "session",
+            "size": "session",
+            "from": "2026-11-21T11:59:00.000Z",
+            "to": "2026-11-21T12:00:00.000Z",
+            "runtime_ms": 1000,
+        }
+        return RuntimeBody.model_validate(base | fields)
+
+    assert capacity(body()) == {}
+    assert capacity(body(cpus=2, memory_mib=4096)) == {"vcpu": 2, "memory": 4096}
+    assert capacity(body(cpus=2, memory_mib=4096, disk_gib=20)) == {"vcpu": 2, "memory": 4096, "disk": 20}
+    assert capacity(body(vm_kind="work", size="xlarge")) == {"vcpu": 16, "memory": 32768, "disk": 200}
+    assert capacity(body(vm_kind="work", size="tiny")) == {}
+    assert capacity(body(vm_kind="mac", size="mac", cpus=8, memory_mib=8192)) == {"mac": 1}
+    # the capacity is left out or a number, never null (the contract has no null for it)
+    for name in ("cpus", "memory_mib", "disk_gib"):
+        with pytest.raises(ValueError, match="an optional field is null"):
+            body(**{name: None})
+
+
+def test_periods_and_shares() -> None:
+    start = datetime.fromisoformat("2026-11-21T12:00:00+00:00")
+    end = start + timedelta(seconds=3)
+    third = start + timedelta(seconds=1)
+    periods = [(1, start, third), (2, third, end)]
+    assert prices.shares(10, periods) == [(1, 3), (2, 7)]
+    assert prices.shares(2, [(0, start, start)]) == [(0, 2)]
+    assert sum(share for _id, share in prices.shares(1001, [(1, start, third), (2, third, end)])) == 1001
+
+
+def test_price_entries_are_checked_and_never_back_dated(bill: Bill) -> None:
+    now = bill.hub.clock()
+    cases = [
+        (("gpu", "1"), "resource must be one of"),
+        (("vcpu", "x"), "price must be a number"),
+        (("vcpu", "-1"), "price must be a number from 0"),
+        (("vcpu", "0.0000000000001"), "at most 12 decimals"),
+        (("vcpu", "NaN"), "price must be a number from 0"),
+    ]
+    for (resource, usd), message in cases:
+        with pytest.raises(prices.PriceInvalid, match=message):
+            prices.checked(resource, usd, SOURCE, "2026-11-20", now)
+    with pytest.raises(prices.PriceInvalid, match="provider must name the source"):
+        prices.checked("vcpu", "1", {**SOURCE, "provider": " "}, "2026-11-20", now)
+    with pytest.raises(prices.PriceInvalid, match="url must be the https address"):
+        prices.checked("vcpu", "1", {**SOURCE, "url": "http://cloud.example"}, "2026-11-20", now)
+    with pytest.raises(prices.PriceInvalid, match="read-on must be the day"):
+        prices.checked("vcpu", "1", SOURCE, "yesterday", now)
+    entry = prices.checked("vcpu", "1", SOURCE, "2026-11-20", now - timedelta(seconds=1))
+    with bill.hub.pool.connection() as connection, pytest.raises(prices.PriceInvalid, match="must not lie in the past"):
+        prices.add(connection, entry, now)
+    future = prices.checked("vcpu", "1", SOURCE, "2026-11-22", now)
+    with bill.hub.pool.connection() as connection, pytest.raises(prices.PriceInvalid, match="read-on must not"):
+        prices.add(connection, future, now)
+    _price(bill, "vcpu", "1", now)
+    with bill.hub.pool.connection() as connection, pytest.raises(prices.PriceInvalid, match="already valid"):
+        prices.add(connection, prices.checked("vcpu", "2", SOURCE, "2026-11-20", now), now)
+
+
+def test_the_price_list_for_admins(bill: Bill) -> None:
+    now = bill.hub.clock()
+    price_id = _price(bill, "mac", "0.65", now)
+    with bill.hub.pool.connection() as connection:
+        listed = market_prices(connection, now)
+    assert listed["currency"] == "USD"
+    mine = next(entry for entry in listed["prices"] if entry["price_id"] == price_id)
+    assert mine == {
+        "price_id": price_id,
+        "resource": "mac",
+        "unit": "hour",
+        "price_usd": "0.65",
+        "source": SOURCE,
+        "read_on": "2026-11-20",
+        "valid_from": format_time(now),
+        "created_at": format_time(now),
+    }
+    # the seeded entries (2026-12-02) are not in force yet at the test clock
+    assert listed["in_force"] == {"vcpu": None, "memory": None, "disk": None, "egress": None, "mac": price_id}
+    assert {entry["resource"] for entry in listed["prices"]} >= {"vcpu", "memory"}
+    assert Decimal(next(e for e in listed["prices"] if e["resource"] == "vcpu")["price_usd"]) == Decimal("0.02290217")
+    # the route: an admin of the org reads it, read-logged; a member who is no admin and an unknown org get 404
+    response = bill.scene.admin.browser.get(f"/v1/orgs/{bill.org}/market-prices")
+    assert response.status_code == 200, response.text
+    assert response.json()["in_force"]["mac"] == price_id
+    assert bill.rows("SELECT count(*) FROM hub.audit WHERE action = 'read.org.market_prices'")[0][0] >= 1
+    assert bill.scene.reader.browser.get(f"/v1/orgs/{bill.org}/market-prices").status_code == 404
+    assert bill.scene.admin.browser.get(f"/v1/orgs/{new_id()}/market-prices").status_code == 404
+
+
+@pytest.fixture
+def run(
+    bill: Bill, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Any:
+    for name in [name for name in os.environ if name.startswith("AGENT_HUB_") and "TEST" not in name]:
+        monkeypatch.delenv(name)
+    for name, value in hub_environ(migrated_db).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli, "CLOCK", [bill.hub.clock])
+
+    def invoke(*args: str) -> tuple[int, list[Any], str]:
+        code = hub_cli.main(["consumption", "price", *args])
+        captured = capsys.readouterr()
+        return code, [json.loads(line) for line in captured.out.splitlines()], captured.err
+
+    return invoke
+
+
+def test_the_operator_adds_and_shows_prices(run: Any, bill: Bill) -> None:
+    now = bill.hub.clock()
+    source = ["--provider", "Example Cloud", "--product", "Disk", "--region", "Test", "--url", "https://x.example/p"]
+    code, out, err = run("add", "--resource", "disk", "--usd", "0.1", *source, "--read-on", "2026-11-21")
+    assert (code, err) == (0, ""), err
+    assert (out[0]["resource"], out[0]["valid_from"]) == ("disk", format_time(now))
+    detail = bill.rows("SELECT detail FROM hub.audit WHERE action = 'consumption.price_added'")[0][0]
+    assert detail == {
+        "price_id": out[0]["price_id"],
+        "resource": "disk",
+        "unit": "gib_month",
+        "price_usd": "0.1",
+        "read_on": "2026-11-21",
+        "valid_from": format_time(now),
+    }
+    disk = [*source, "--read-on", "2026-11-21"]
+    later = format_time(now + timedelta(days=1))
+    code, out, _err = run("add", "--resource", "disk", "--usd", "0.2", *disk, "--valid-from", later)
+    assert (code, out[0]["valid_from"]) == (0, later)
+    code, out, _err = run("show")
+    assert code == 0
+    mine = [entry for entry in out if entry["source"]["provider"] == "Example Cloud"]
+    assert [entry["price_usd"] for entry in mine] == ["0.2", "0.1"]  # newest valid-from first
+    assert {entry["resource"] for entry in out if entry["source"]["provider"] != "Example Cloud"} == {
+        "vcpu",
+        "memory",
+        "disk",
+        "egress",
+        "mac",
+    }  # the entries of the migration
+    # refusals: no source, a past valid-from, an unreadable time
+    wrong = [*source[:-2], "--url", "ftp://x", "--read-on", "2026-11-21"]
+    code, out, err = run("add", "--resource", "disk", "--usd", "0.1", *wrong)
+    assert (code, out) == (1, [])
+    assert "url must be the https address" in err
+    past = format_time(now - timedelta(days=1))
+    code, _out, err = run("add", "--resource", "disk", "--usd", "0.1", *disk, "--valid-from", past)
+    assert code == 1
+    assert "must not lie in the past" in err
+    code, _out, err = run("add", "--resource", "disk", "--usd", "0.1", *disk, "--valid-from", "soon")
+    assert code == 1
+    assert "--valid-from must be a time with a zone" in err
+
+
+def test_configuration_and_database_errors(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HUB_BILLING_START_CREDIT_USD", "-1")
+    code, _out, err = run("show")
+    assert code == cli.EXIT_USAGE
+    assert "AGENT_HUB_BILLING_START_CREDIT_USD" in err
+    monkeypatch.setenv("AGENT_HUB_BILLING_START_CREDIT_USD", "1")
+    monkeypatch.setenv("AGENT_HUB_DATABASE", "postgresql://writer:" + "0" * 64 + "@127.0.0.1:9/hub?sslmode=disable")
+    monkeypatch.setattr(cli, "CONNECT_TIMEOUT_SECONDS", 0.5)
+    code, _out, err = run("show")
+    assert (code, err) == (cli.EXIT_UNAVAILABLE, "agent-hub: the hub database is not reachable\n")

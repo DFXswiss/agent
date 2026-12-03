@@ -126,7 +126,7 @@ def test_events_failing_verification_are_audited_and_skipped(rig: Rig) -> None:
         forged = prompt(spec, label="forged")
         forged["sig"] = prompt(spec, label="other")["sig"]
         not_writer = prompt(spec, "bob", label="early", lh=2)  # bob was no member at lh 2
-        device_kind = seal(spec, "alice", "session.output", label="o", session=pid("s"), task=pid("t"))
+        device_kind = seal(spec, "alice", "session.hook", label="o", session=pid("s"), task=pid("t"))
         wrong_scope = prompt(spec, label="w", scope_id=one, key=b"\x01" * 32)
         world.add_event(wg, 1, forged)
         world.add_event(wg, 2, not_writer)

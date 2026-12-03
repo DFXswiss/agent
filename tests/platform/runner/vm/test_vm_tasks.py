@@ -47,6 +47,11 @@ class Stopper:
         self.reconciled = False
         self.golden_switch = self
         self.golden_cleanup = SimpleNamespace(run_pass=self.cleanup)
+        self.on_demand: Any = None
+
+    async def clean_pass(self) -> dict[str, int]:
+        self.calls.append("on_demand")
+        return {}
 
     async def run_pass(self) -> list[str]:
         self.calls.append("switch")
@@ -120,6 +125,18 @@ def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
     ]  # fmt: skip
 
 
+def test_an_own_device_cleans_up_before_every_refill(fake_clock: Any) -> None:
+    async def body() -> list[str]:
+        ctx = context(fake_clock)
+        fake = Stopper(ctx.stopping, rounds=1)
+        fake.on_demand = fake  # `vm.on_demand`: what nobody asked for goes before the pool is filled
+        vars(ctx)[tasks.MANAGER_KEY] = fake
+        await tasks.run_pool(ctx)
+        return fake.calls
+
+    assert asyncio.run(body())[:3] == ["reconcile", "on_demand", "refill"]
+
+
 def test_a_failing_pass_is_logged_and_the_round_goes_on(fake_clock: Any) -> None:
     """HOT-59: one failing pass of a round ended the task (and, through the restart limit, the daemon)."""
 
@@ -174,7 +191,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     config = SimpleNamespace(
         vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
         pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
-        cpu_load_max_percent=80,
+        cpu_load_max_percent=80, guest_operator_root=True,
     )  # fmt: skip
     ctx = context(fake_clock)
     ctx.config = config
@@ -187,6 +204,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.lima.prefix == PREFIX
     assert manager.env.tokens.directory == tmp_path / "home" / "vm"
     assert manager.env.settings.pool_size == POOL_SIZE == 1
+    assert manager.env.settings.operator_root is True  # the device's GUEST_OPERATOR_ROOT (ADR-465 addendum)
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
     assert manager.env.admission.cpu_load_max == 0.8
     assert manager.env.cpus() == os.cpu_count()
@@ -208,6 +226,15 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.stopping() is False
     ctx.stopping.set()
     assert manager.env.stopping() is True
+    # a platform device builds and pools as before; an own device only on demand (`vm.on_demand`)
+    assert manager.on_demand is None
+    own = context(fake_clock)
+    own.config, own.pool = config, object()
+    own.identity = SimpleNamespace(device=SimpleNamespace(kind="org"))
+    found = tasks.manager_for(own).on_demand
+    assert found is not None
+    assert found.home == tmp_path / "home"
+    assert found.is_wanted() is False
 
 
 # -- uninstall --------------------------------------------------------------------------------------------------
@@ -330,7 +357,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             ctx.config = SimpleNamespace(
                 vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, pool_size=POOL_SIZE,
                 memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
-                vm_load_max_percent=85, cpu_load_max_percent=85,
+                vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False,
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)

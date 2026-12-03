@@ -1,14 +1,15 @@
 // The notification bell (06-web.md section 6.2): a link to the center with the unread badge (`unread_notifications`
-// of `GET /v1/me`, updated by live `notification` frames), and the toasts of live notifications – a polite live region
-// (06-web.md section 12.3), each toast closes by itself after `TOAST_MS` (paused while hovered or focused, WCAG 2.2.1)
-// or with its button; a click on the text marks
-// it read and navigates like the center.
+// of `GET /v1/me`, updated by live `notification` frames; the installed app's badge shows the same count), and the
+// toasts of live notifications – a polite live region (06-web.md section 12.3), each toast closes by itself after
+// `TOAST_MS` (paused while hovered or focused, WCAG 2.2.1) or with its button; a click on the text marks it read and
+// navigates like the center.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dismissToast, type NotificationRow, selectUnread } from '../../../core/store/slices/notifications';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { appBadge } from '../../push/start';
 import { useOpen } from '../../screens/notifications/useOpen';
 import { NotificationText, useNames } from '../../screens/notifications/text';
 import { useAppEnv } from '../context';
@@ -63,6 +64,8 @@ export function Bell() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const unread = useStore(selectUnread, app.store);
+  // the badge of the installed app shows the same count
+  useEffect(() => appBadge(unread), [unread]);
   const ids = useStore((state) => state.notifications.toasts, app.store);
   const all = useStore((state) => state.notifications.rows, app.store);
   const toasts = useMemo(() => ids.map((id) => all[id]!), [ids, all]);

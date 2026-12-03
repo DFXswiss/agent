@@ -743,6 +743,11 @@ def test_device_add_refusals_before_the_dialog(mac: Mac, hub: HubFake, account: 
     mac.state(enrolled=True, device_id="dev-9", golden="build_failed")
     failed = ownmac.device_add(opened, mac.machine, None, [], wait=True)
     assert (failed["ready"], failed["next"]) == (False, ownmac.NEXT_GOLDEN_FAILED)
+    # an own device builds its image only when a VM session needs it: nothing to wait for, no failure
+    mac.state(enrolled=True, device_id="dev-9", golden=ownmac.ON_DEMAND_GOLDEN)
+    later = ownmac.device_add(opened, mac.machine, None, [], wait=True)
+    assert (later["ready"], later["next"]) == (False, ownmac.NEXT_PREPARING)
+    assert "only when a VM session" in later["next"]
     mac.state(enrolled=True, device_id="dev-9")
     # an installation that runs as another account is never enrolled with this user's org
     mac.state(enrolled=False, enrollment="failed", owner="bob")

@@ -211,6 +211,15 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("working", "queued"),
         ),
         (_inputs("scheduling", main_id=None), Attention("working", "queued")),
+        # a local main session (ADR-308 second revision) waits for its starter's agent, never for a device
+        (
+            _inputs("scheduling", main_state="requested", device_assigned=False, main_local=True),
+            Attention("working", "starting"),
+        ),
+        (
+            _inputs("scheduling", main_state="requested", task_reason="no_device", main_local=True),
+            Attention("working", "starting"),
+        ),
         # 5. starting and working
         (_inputs("starting", main_state="vm_assigning"), Attention("working", "starting")),
         (_inputs("working", main_state="working", main_working=True), Attention("working", "working")),

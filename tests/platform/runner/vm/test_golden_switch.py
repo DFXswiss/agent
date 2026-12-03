@@ -459,7 +459,7 @@ def test_a_start_restarts_a_stopped_vm_whose_checkpoint_is_incomplete(harness: H
 
     async def body(manager: VmManager) -> VmRow:
         manager.retire = hook.retire()
-        return await manager.ensure_vm(ORG, WG_A)
+        return await manager.ensure_vm(ORG, WG_A, prefer=[old.id])  # the start of its own session
 
     assert harness.run(body).id == old.id
 
@@ -748,8 +748,8 @@ def test_a_vm_held_by_a_never_savable_session_stays_and_is_never_started_or_stop
     hook.times[paused] = None
     hot24_pass(harness, hook)
     assert "checkpoint_at" not in upgrades(harness, old.id)[-1]["holds"][0]
-    # a running VM with such a session (a start restarted it) is not stopped for the switch either
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A)).id == old.id
+    # a running VM with such a session (a start of that session restarted it) is not stopped for the switch either
+    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id])).id == old.id
     assert hot24_pass(harness, hook) == []
     assert hook.flushed == []
     assert [item["state"] for item in harness.live()] == ["running"]
@@ -833,8 +833,8 @@ def test_refresh_attempts_survive_restarts_and_a_vm_that_ran_gets_fresh_ones(har
     attempts = [line[1]["attempt"] for line in harness.logs if line[0] == "vm.golden_refresh"]
     assert attempts == [1, 2, 3]
     assert harness.sql("SELECT kind, count FROM runner.golden_switch_attempt") == [{"kind": "refresh", "count": 3}]
-    # the VM ran for its sessions (a start restarted it): fresh chances
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A)).id == old.id
+    # the VM ran for its sessions (a start of its session restarted it): fresh chances
+    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id])).id == old.id
     hot24_pass(harness, hook)  # stopped with its final checkpoints, still missing
     harness.now += timedelta(hours=2)
     hot24_pass(harness, hook)
@@ -880,7 +880,7 @@ def test_a_start_replaces_a_requested_vm_whose_only_holds_the_request_covers(har
         manager.retire = hook.retire()
         switch = manager.golden_switch
         switch.hub_reads_status = switch.hub_reads_impossible = True
-        held = await manager.ensure_vm(ORG, WG_A)  # not requested: the old VM is restarted
+        held = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])  # not requested: its session restarts the old VM
         assert held.id == old.id
         await manager._stop(held)
         await switch.request([old.id], {old.id: NOW + timedelta(minutes=1)})

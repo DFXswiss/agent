@@ -272,6 +272,17 @@
       "request": "guest/metrics.request.json",
       "response_kind": "json",
       "response": "guest/metrics.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/profile",
+      "name": "profile",
+      "section": "7.1",
+      "path_params": {},
+      "request_kind": "body",
+      "request": "guest/profile.request.json",
+      "response_kind": "json",
+      "response": "guest/profile.response.json"
     }
   ]
 }

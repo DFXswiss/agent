@@ -81,7 +81,8 @@ def test_while_no_supported_golden_is_ready_nothing_changes(harness: Harness) ->
     old_and_new(harness)
     first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5, guest="0.2.1")  # rebuilt, but still below the minimum
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A)).id == first.id
+    # the VM below the minimum is not left out: a session that prefers it (a resume) still goes there
+    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[first.id])).id == first.id
     assert not [line for line in harness.logs if line[0] == "vm.guest_unsupported"]
 
 
