@@ -412,8 +412,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       on this computer; what is re-signed follows the logs and the hub alone (the rule above), so a Disconnect
       journaled here re-signs nothing. `replacements.jsonl` is checked like every file of the state directory (`0600`, owned by the user, no
       symlink: `state_damaged` otherwise), and before every step at the hub that cannot be undone - the start of
-      `pair`, `register` and `recover`, the claim of `pair --wait` and of a session's handover, `agents confirm` - so
-      no pairing goes through and then fails to store its state for the line it owes.
+      `pair`, `register` and `recover`, the claim of `pair --wait` and of a session's handover, `agents confirm`,
+      `agents revoke` of the agent itself - so no pairing or revocation goes through and then fails to store or delete
+      its state for the line it owes.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.

@@ -115,6 +115,8 @@ def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str,
     if every == (agent is not None):
         raise PlatformError("invalid_argument")
     itself = every or agent == account.agent_id
+    if itself:  # the deletion of this state owes a journal line: check it before any step at the hub
+        account.home.check_journal()
     result: dict[str, Any] = {}
     if agent is not None and not itself:
         target = uuid_argument(agent)

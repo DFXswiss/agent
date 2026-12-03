@@ -311,8 +311,9 @@ class Home:
 
     def check_journal(self) -> None:
         """`state_damaged` when `replacements.jsonl` exists but is unsound (another mode or owner, a symlink): checked
-        before a step at the hub that cannot be undone - a pairing's start, its claim, `agents confirm` - so no pairing
-        goes through and then fails to store its state for the line it owes (`replace_state`)."""
+        before a step at the hub that cannot be undone - a pairing's start, its claim, `agents confirm`, `agents
+        revoke` of the agent itself - so no pairing or revocation goes through and then fails to store or delete its
+        state for the line it owes (`replace_state`, `revoked_state`)."""
         with contextlib.suppress(FileNotFoundError):
             _check(self.replacements_file, directory=False)
 

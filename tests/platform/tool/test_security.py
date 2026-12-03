@@ -119,6 +119,20 @@ def test_revoking_all_agents_and_itself(tool: Tool, hub: HubFake, account: User)
     ]
 
 
+@pytest.mark.parametrize("argv", [("--all",), ("--id", "itself")])
+def test_an_unsound_journal_stops_revoking_itself_before_the_hub(
+    tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...]
+) -> None:
+    itself = next(row.id for row in hub.agents.values() if row.user == account.id)
+    journal = tool.home / "replacements.jsonl"
+    journal.write_text("")
+    journal.chmod(0o644)
+    argv = tuple(itself if arg == "itself" else arg for arg in argv)
+    assert tool.run("agents", "revoke", *argv)[1]["error"] == "state_damaged"
+    assert {row.state for row in hub.agents.values()} == {"active"}
+    assert (tool.home / "state.json").exists()
+
+
 def test_revoke_all(tool: Tool, hub: HubFake, account: User) -> None:
     done = tool.run("agents", "revoke", "--all")[1]
     assert (done["revoked"], done["this_agent_revoked"]) == (1, True)
