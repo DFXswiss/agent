@@ -220,8 +220,7 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert second.device.values.ok is True
     assert (second.device.held, second.device.held_scopes) == (3, 2)
     check_cpu(vm_entry)
-    assert second.device.threads is not None
-    assert second.device.threads >= 1  # the threads of this test process, as the system counts them
+    assert (second.device.threads or 0) >= 1  # the threads of this test process (none would fail), as counted
 
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)
