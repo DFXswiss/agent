@@ -641,7 +641,7 @@ session puts there itself is its own business (addendum 1).
   numbers only, nothing installed or watched inside the VM).
 - CPU health and job timelines (CPU-HEALTH, JOB-TIMELINE, ADR-059 addendum 8, 08-monitoring.md §1 and §4.1): the
   CPU of a running work VM is measured inside it every round (one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu`
-  and `/proc/loadavg` over its control channel, 5 s at most; `unavailable` when it does not answer): the samples carry
+  and `/proc/loadavg` over its control channel, 2 s at most; `unavailable` when it does not answer): the samples carry
   the busy share of its vCPUs and of its job limit (vCPUs - 1, `cpu_job_busy_ratio`), the CPU pressure and the load,
   and the overview gives its `cpu_state`. The job helper (`workvm-job`, section 5) samples every job's own memory and
   CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`

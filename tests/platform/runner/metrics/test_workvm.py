@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import cpu, outbox, probes
+from agent_runner.metrics import cpu, outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.memory import Watch
@@ -178,7 +178,8 @@ def test_the_cpu_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str)
         assert reading is None or reading.counters is None
     else:
         assert reading == cpu.parse_proc(FILES)
-    assert calls == [(list(cpu.WORKVM_ARGV), probes.PROBE_TIMEOUT_S, cpu.PROBE_LIMIT)]
+    # the guest probe's limit, as for the memory read of the same VM and a workgroup VM's guest read
+    assert calls == [(list(cpu.WORKVM_ARGV), metrics_vm.GUEST_TIMEOUT_S, cpu.PROBE_LIMIT)]
 
 
 def test_a_starting_work_vm_has_no_cpu_probe(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

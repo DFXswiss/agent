@@ -16,8 +16,9 @@ that does not answer has no memory values that round.
 
 CPU inside a running work VM (CPU-HEALTH, `agent_runner.metrics.cpu`): beside the memory read, one `tail` of three
 world-readable `/proc` files per round over the same control channel (`cpu_health`; ADR-059 addendum 8), concurrently
-for all running work VMs and bounded by `probes.PROBE_TIMEOUT_S` (the host probes' bound), so a busy VM costs the round
-at most that long and is `unavailable` for it. These two reads are the only commands the monitoring runs in a work VM.
+for all running work VMs and bounded by `vm.GUEST_TIMEOUT_S` like the memory read and a workgroup VM's guest read, so
+a busy VM costs the round at most that long and is `unavailable` for it. These two reads are the only commands the
+monitoring runs in a work VM.
 
 With slot accounts the runner may not be able to read a slot's Lima home or its processes (homes are 0700, `lsof` sees
 only the runner's own processes); the probes then answer None and the entry still carries the configured memory and
@@ -48,7 +49,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.metrics import cpu, vm
 from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
-from agent_runner.metrics.probes import PROBE_TIMEOUT_S, Tools
+from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import Shell
@@ -213,9 +214,10 @@ async def entries(
 
 async def cpu_health(shell: Shell) -> cpu.Reading | None:
     """The CPU health inside a running work VM (`agent_runner.metrics.cpu`): one `tail` over the VM's control channel
-    within `PROBE_TIMEOUT_S`; no answer in time, a refusal or an answer outside the format is None (`unavailable`)."""
+    within the guest probe's limit `vm.GUEST_TIMEOUT_S` (like `read_memory`); no answer in time, a refusal or an answer
+    outside the format is None (`unavailable`)."""
     try:
-        result = await shell(cpu.WORKVM_ARGV, stdin=None, timeout=PROBE_TIMEOUT_S, limit=cpu.PROBE_LIMIT)
+        result = await shell(cpu.WORKVM_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=cpu.PROBE_LIMIT)
     except (OSError, RunnerError):
         return None
     # `tail` exits 1 when a kernel without PSI has no /proc/pressure/cpu; the other files still count

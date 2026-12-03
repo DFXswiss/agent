@@ -32,7 +32,7 @@ at its own limit. The runner therefore measures the CPU inside every VM it manag
 (`runner.vm`) through the guest's `GET /v1/metrics` (optional fields `cpu_total_usec`, `cpu_psi_some_avg10` and
 `cpu_psi_some_total_usec` of `guest/objects.json#/$defs/vm_metrics`), work VMs (`runner.workvm`) with one `tail -n +1`
 of `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg` over their control channel (the shell of the job helper; no
-agent in the VM, ADR-059 addendum 8), bounded by 5 s and concurrent for all VMs (`agent_runner/metrics/cpu.py`). Each
+agent in the VM, ADR-059 addendum 8), bounded by 2 s and concurrent for all VMs (`agent_runner/metrics/cpu.py`). Each
 VM sample carries `cpu_busy_ratio` (the busy share of the guest's vCPUs between this and the previous answer: the busy
 time of `/proc/stat` - user, nice, system, irq, softirq, steal - over the time of all CPUs including idle and iowait, so
 neither clock is trusted; null for the first answer of a VM and after its counters fell, never 0), for a work VM
