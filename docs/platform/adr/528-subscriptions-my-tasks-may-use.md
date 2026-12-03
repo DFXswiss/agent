@@ -4,7 +4,7 @@ Status: Accepted (2026-12-03)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: `GET /v1/me/subscriptions` and its history also give, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - labelled by its ID, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`
+- Summary: `GET /v1/me/subscriptions` and its history also give, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`
 
 Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count) and
 [ADR-103](103-subscription-usage-per-person.md) (the use per person) on the use of
@@ -64,14 +64,14 @@ The user decided (2026-12-03):
    (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`); `subscriptions usage` names a subscription of `shared` by the
-   same label and leaves its `owner_id` out, as the page's sub-page "Who used how much" names it "Shared subscription"
-   (its rows come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
+   same label and leaves its `owner_id` out; the page's sub-page "Who used how much" names it like the page, "Shared
+   subscription" with its ID as a second line (its rows come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
    by its owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
 
 ## Consequences
 
 - ADR-091 §5 ("Only the owner") is narrowed: the owner alone sees name, address, note, use and the people of an own
-  subscription; a person whose sessions may use it sees its label, its quota and their own use.
+  subscription; a person whose sessions may use it sees its ID, its quota and their own use.
 - A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
   organization hold and how full they are. That is the information the decision asks for; it names no person.
 - The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
@@ -79,7 +79,7 @@ The user decided (2026-12-03):
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
 - The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
   contract requires it and older clients read it. That is no new information (ADR-103 §3 gave it before this decision);
-  what the page and the tool show of a subscription of `shared` is its label.
+  the page and the tool show a subscription of `shared` by its ID (the tool's label, the page's second line).
 
 ## Alternatives considered
 

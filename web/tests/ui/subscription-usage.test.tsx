@@ -148,7 +148,9 @@ describe('who used how much', () => {
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [foreign] }));
     open(t);
     await waitFor(() => expect(blocks()).toHaveLength(1));
-    expect(within(blocks()[0]!).getByRole('heading', { level: 2 })).toHaveTextContent('Shared subscription');
+    expect(within(blocks()[0]!).getByRole('heading', { level: 2 })).toHaveTextContent(
+      `Shared subscriptionID: ${OTHER}`,
+    );
     expect(blocks()[0]).not.toHaveTextContent('Subscription of');
   });
 
