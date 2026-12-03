@@ -316,9 +316,8 @@ tests:
         alertname: agent-runner-agent-start-timeout
         exp_alerts: []
 
-  # VM memory short (ADR-364 addendum 1): fires after 5 minutes of a state other than `ok`, per VM - `low` (vm a) as
-  # well as `critical` alone (vm c) -, clears once the VM is `ok` again (vm a from 12m30s); a VM that stays `ok` never
-  # fires.
+  # Requests waiting for the device's admission (ADR-364 addendum 1): no `for`, fires once the longest wait of a kind
+  # is above 120 s, per server and kind, and clears once the wait is 0 again; a kind that never waits never fires.
   - interval: 15s
     input_series:
       - series: 'agent_runner_admission_wait_seconds{server="test-device",kind="work"}'
@@ -337,8 +336,8 @@ tests:
         alertname: agent-runner-admission-wait
         exp_alerts: []
 
-  # OOM kill inside a VM: no `for`, fires as soon as the counter rose and clears once the increase has left the
-  # 10-minute window; a VM whose counter stays never fires.
+  # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
+  # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s
     input_series:
       - series: 'agent_runner_device_reads_slow_total{server="test-device"}'

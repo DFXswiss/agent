@@ -575,9 +575,7 @@ class VmManager:
         if exc.code != "capacity_exhausted" or bond is None or not bond.new_child:
             return None
         for row in placement.sized:
-            room = placement.rooms.get(row.id)
-            if room is None:
-                room = placement.rooms[row.id] = await self.env.session_room(row)
+            room = placement.rooms[row.id] = await self.env.session_room(row)  # measured now, also on a new round
             if room.fits:
                 return await self._stay(placement, row, exc.code)
         return None
@@ -609,14 +607,13 @@ class VmManager:
 
     async def _stay(self, placement: Placement, row: VmRow, why: str) -> VmRow:
         """The session stays on the preferred VM `row` it had left for the reason `why` (HOT-48): without room, closed
-        for new sessions, or - a new subagent - of an older size or golden, whose room is measured now for the log
-        (ADR-075 addendum 9); a closed stopped VM is restarted for it, the last resort (addendum 10). The placement
-        names the stay only once the VM is taken: a failed restart leaves no `stay=` on the refusal. Only a last resort
-        with room uses it - the fallbacks of `capacity_exhausted` to a parent's VM of an older golden or size and to
-        a closed VM (`_closed_fallback`); a VM without room never gets a start (ADR-364 addendum 1, `_choose`)."""
+        for new sessions, or - a new subagent - of an older size or golden (ADR-075 addendum 9); a closed stopped VM is
+        restarted for it, the last resort (addendum 10). Every caller has measured a running VM before (its room is in
+        `placement.rooms`, the log names it). The placement names the stay only once the VM is taken: a failed restart
+        leaves no `stay=` on the refusal. Only a last resort with room uses it - the fallbacks of `capacity_exhausted`
+        to a parent's VM of an older golden or size and to a closed VM (`_closed_fallback`); a VM without room never
+        gets a start (ADR-364 addendum 1, `_choose`)."""
         room = placement.rooms.get(row.id)
-        if room is None and row.state not in STOPPED_STATES:
-            room = placement.rooms[row.id] = await self.env.session_room(row)
         if row.state in STOPPED_STATES:
             row = await self._restart(row)
         else:
@@ -843,7 +840,7 @@ class VmManager:
                 raise RunnerError("vm_full", why)
         elif result == "golden":
             placement.outdated.append(found)
-        elif result == "size":
+        else:  # "size", the only other answer of `_new_task_rule`
             placement.sized.append(found)
         self._leave(found, result, placement)
         return False

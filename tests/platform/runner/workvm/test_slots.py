@@ -377,6 +377,25 @@ def test_parallel_requests_of_one_session_do_not_carry_their_first_age_forward(w
     assert places == []  # cancelled requests keep no place
 
 
+def test_a_parallel_request_that_times_out_keeps_no_place_of_its_key(world: World) -> None:
+    """Two requests of one session wait at once: the second has a place of its own. When it times out while the key's
+    place belongs to the first, nothing is kept for it - the key keeps the first one's place, and that one is kept when
+    the first times out."""
+    key = ("run", main_of(TASK_B))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        first, second = Waiter("00000000000000e1", place=key), Waiter("00000000000000e2", place=key)
+        mine, own = vms._place(key), vms._place(key)
+        vms._keep_place(second, own)
+        after_second = (vms.places[key] is mine, own.kept_until, mine.kept_until)
+        vms._keep_place(first, mine)
+        return [after_second, vms.places[key] is mine, mine.kept_until is not None]
+
+    after_second, still_first, kept = world.run(body)
+    assert after_second == (True, None, None)
+    assert (still_first, kept) == (True, True)
+
+
 def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half_hour(world: World) -> None:
     """The estimate is the place times the mean interval of the work VMs admitted in the last 30 minutes - or, when
     none was admitted, says that there is no estimate instead of inventing one."""

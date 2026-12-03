@@ -171,7 +171,9 @@ counts as "no limit" (the behaviour before this ADR).
 > - A subagent, a task with another working session there and a resume without a complete checkpoint keep the VM, and
 >   so does a session whose move found no VM (`capacity_exhausted` and the like): nothing running is refused. The
 >   placement names the reason (`stay=`) and the runner writes `runner.alert vm_placed_full`. *Changed by addendum 9:
->   a new subagent leaves the VM like a new task; only a resumed child keeps its own VM.*
+>   a new subagent leaves the VM like a new task; only a resumed child keeps its own VM.* *Changed by ADR-364
+>   addendum 1: only a resume tied to its own VM stays, with room for itself, else it waits (`vm_full`, `runner.alert
+>   vm_full_wait`); a new session leaves, also while its task works there, and is refused when its move finds no VM.*
 > - A move is logged `reason=moved from=<vm> via=<step>` and counted under `moved`.
 > - Not chosen: moving a working session (it would end running work), a second move mechanism beside the checkpoint
 >   restore, and a bound on sessions per VM (addendum 2).

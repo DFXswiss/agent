@@ -640,7 +640,7 @@ the like) takes it back as the last resort with room for itself or for a new tas
 (`stay=<code>`); without that room it waits (`code=vm_full`, detail the code). A new session is refused with the code
 instead, also by a closed VM with room, and a closed stopped VM is not restarted for it (ADR-364 addendum 1). Every
 placement on a closed VM names it (`cordoned=cordon|replace|cordon,replace`), also a resume refused with `vm_full`
-there; a stay with room writes no `vm_placed_full`. The sessions that live on the VM are not touched - nothing is
+there; only a `vm_full` refusal writes `runner.alert vm_full_wait`. The sessions that live on the VM are not touched - nothing is
 stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
 `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
 The state is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once

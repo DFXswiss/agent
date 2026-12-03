@@ -324,6 +324,15 @@ def test_a_partial_set_of_pressure_values_is_no_reading() -> None:
     assert room.judge(full, cpus=4, load_max=0.85).fits is False
 
 
+def test_a_guest_without_a_memory_section_is_judged_by_its_ram_alone() -> None:
+    """An older guest sends no memory section (no PSI, no swap): no pressure, no stall, and the RAM decides."""
+    bare = replace(measured(2, 1.0), memory=None)
+    assert room.psi(bare) is None
+    judged = room.judge(bare, cpus=4, load_max=0.85)
+    assert (judged.fits, judged.stalled, judged.pressure) == (True, False, None)
+    assert room.judge(replace(measured(6.5, 1.0, [2 * GIB]), memory=None), cpus=4, load_max=0.85).fits is False
+
+
 @pytest.mark.parametrize(
     ("swap_used_mib", "fits"),
     [
