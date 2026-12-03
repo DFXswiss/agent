@@ -148,12 +148,12 @@
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web gate (release checks, lint, types, unit tests with coverage, build) on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
-      "workflow": ".github/workflows/platform-web.yml",
+      "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "e2e",
-      "reason": "Playwright suite of the platform web client against the real hub on a throwaway PostgreSQL, on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; it takes far longer than ten minutes, so it runs every night on develop and by hand, never on a pull request or a push (ADR-552); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/test.yml",

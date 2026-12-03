@@ -22,15 +22,32 @@ concurrency:
 
 jobs:
   runner:
-    name: platform tests ${{ matrix.shard }}/5
+    # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
+    # all) plus about 2.5 minutes of setup; ten shards keep every job at about 6 minutes.
+    name: platform tests ${{ matrix.shard }}/10
     runs-on: ubuntu-latest
     timeout-minutes: 9
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    services:
+      # The hub tests (tests/platform/hub) need a PostgreSQL server; throwaway, the password is a constant of this
+      # container only. The runner tests start ephemeral clusters of their own (initdb).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
-      PYTEST_SHARD: ${{ matrix.shard }}/5
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+      PYTEST_SHARD: ${{ matrix.shard }}/10
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:

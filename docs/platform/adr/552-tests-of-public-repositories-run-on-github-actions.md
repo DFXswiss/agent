@@ -70,5 +70,11 @@ This repository sets it.
 - No work VM runs tests or A38 for a public repository; the capacity stays for private repositories and sessions.
 - A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
   repository whose Actions are off gets no test evidence until they are on.
+- This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): two
+  legacy shards, ten platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate and
+  the quick web checks, each run under ten minutes. Until now only the legacy suite and the static gate ran on these
+  pull requests. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
+  teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
+  (`platform-web-e2e.yml`), never on a pull request or a push.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the
   message explains it, and `workvm_exec` stays available.
