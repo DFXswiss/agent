@@ -331,6 +331,12 @@ Operation types and parameter examples:
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
   check that all commits of your pull request are verified:
   `{"type": "github.list_commits", "params": {"repo": "example-org/example-repo", "number": 42}}`
+- `loki.query` – a read-only LogQL query of the production logs (Loki), next to `dfx.debug` for the production
+  database, with the Loki login your task owner released to this workgroup, only in a session on an Anthropic model:
+  `query`, either `since_minutes` (default 60) or `start` and `end` (at most 24 h apart, at most 30 days back), `limit`
+  (default 100), `direction`, `step`. There is no write. Never sign in to the log store yourself, never run `logcli`
+  in a work VM and never ask for the password:
+  `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -533,8 +539,8 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
    (`task mode on`). Switching any other mode on needs the operation `task.mode`, which you do not have: tell the
    user that you cannot do it and that they switch it on in the web, on the task page under "Arbeitsweisen".
 3. Everything else is forbidden to you and refused by the platform: every operation (GitHub, work VMs, the browser,
-   test runs, scans, mail, `dfx.debug`, subagents), reading or writing files, web search, members, workgroups,
-   devices, whiteboards and billing. Work of any kind is a task you capture and instruct.
+   test runs, scans, mail, `dfx.debug`, `loki.query`, subagents), reading or writing files, web search, members,
+   workgroups, devices, whiteboards and billing. Work of any kind is a task you capture and instruct.
 4. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the
    user's own words, quoted verbatim. A note alone is not enough; a directive goes into a concept file only when the
    user asks for that explicitly.
