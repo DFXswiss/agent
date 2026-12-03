@@ -298,7 +298,12 @@ def test_the_subscriptions_of_other_owners_count_in_the_workspace(tool: Tool, hu
         **answer([{"id": primary, "samples": [own]}]),
         "shared": [{"id": shared, "samples": [theirs]}],
     }
-    assert points(tool.run("subscriptions", "history")[1])["12:00"] == pytest.approx(75.0)
+    found = tool.run("subscriptions", "history")[1]
+    assert (points(found)["12:00"], found["shared_truncated"]) == (pytest.approx(75.0), False)
+    # the hub's bound left shared subscriptions out: the course says so, as `list` does (ADR-086 section 2)
+    state_of(hub).raw_list = {"subscriptions": [], "shared": state_of(hub).shared, "shared_truncated": True}
+    assert tool.run("subscriptions", "history")[1]["shared_truncated"] is True
+    state_of(hub).raw_list = None
     # only shared samples: the list is read for them as well
     state_of(hub).history = {**answer([]), "shared": [{"id": shared, "samples": [theirs]}]}
     assert points(tool.run("subscriptions", "history")[1])["12:00"] == pytest.approx(50.0)

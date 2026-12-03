@@ -537,7 +537,8 @@ function Accounts({
           {t('subscriptions.shared.title')}
         </span>
         <span className="block text-xs text-gray-600">{t('subscriptions.shared.hint')}</span>
-        {shared.some((row) => row.shared?.truncated === true) && (
+        {/* every shared row carries `shared` (`sharedRows`) */}
+        {shared.some((row) => row.shared!.truncated) && (
           <span className="block text-xs font-semibold text-amber-900" data-testid="subscriptions.shared.truncated">
             {t('subscriptions.shared.truncated')}
           </span>

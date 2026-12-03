@@ -364,7 +364,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
   the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
   window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them, each a
-  link to its page; refreshed every minute. Every account names the source of its
+  link to its page (at most the 100 most recently changed; when the hub's bound left some out, a note under them says
+  so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
   `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
