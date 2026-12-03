@@ -1380,9 +1380,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    mergeable: …" with the number to take when a migration number is taken on the base, doubled, leaves a gap or when a
    migration of the base is changed; else `success` with the numbers and the other open pull requests that take the
    same number, or "no migration". In a series the base names in `.agent/migration-ids.json` the rules of
-   [ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6 hold instead of numbers: a new numbered file, an ID the
-   base, the pull request or an open pull request with a lower number already has, or a `-- requires:` header that
-   does not hold is `failure` with a suggested ID; a late ID is named in the `success`. The base's declarations and
+   [ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6 hold instead of numbers: a new file that is not
+   `<id>_<name>.sql` and an ID the base, the pull request or an open pull request with a lower number already has are
+   `failure` with a suggested ID, a `-- requires:` header that does not hold is `failure` without one; a late ID is
+   named in the `success`. The base's declarations and
    directories are read on every poll (conditional requests), a pull request's files and the texts of its new
    migrations with IDs once per head; a status is posted only when it changes. A read that fails is
    `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll; on a base with IDs it holds
