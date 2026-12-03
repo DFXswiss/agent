@@ -256,10 +256,12 @@ def test_the_reader_assesses_several_pull_requests_and_reads_each_base_once() ->
         ]
 
     seven, eight, nine, other = _run(double, act)
-    assert seven == Assessment(
+    assert seven is not None
+    assert (seven.findings, seven.added, seven.free, seven.ids) == (
         (Finding("hub", "changed", "0002_hub2.sql"), Finding("hub", "gap", "0060_x.sql", 53)),
         (("runner", 49), ("hub", 60)),
         {"runner": 49, "hub": 53},
+        frozenset(),
     )
     assert eight is not None
     assert not eight.blocked
@@ -301,3 +303,231 @@ def test_reads_that_fail_or_do_not_fit() -> None:
             _run(double, listing)
     double.faults["contents"] = [(200, [{"type": "dir", "name": "sub"}, "x", {"type": "file", "name": "0001_a.sql"}])]
     assert _run(double, listing) == ("0001_a.sql",)
+
+
+# -- series with IDs (ADR-504 section 6) -----------------------------------------------------------------------------
+
+ID = 20261203101530
+IDS = frozenset({"runner", "hub"})
+ID_BASE = {
+    "runner": [*BASE["runner"], f"{ID}_runner_on_base.sql"],
+    "hub": [*BASE["hub"], f"{ID + 100}_hub_on_base.sql"],
+}
+"""The baseline numbers and one ID in each series; the highest ID of the base is `ID + 100` (hub)."""
+BLOB = "a" * 40
+
+
+def test_the_declaration_of_ids_names_declared_series() -> None:
+    assert mn.parse_ids(b'{"series": ["runner", "hub"]}', SERIES) == IDS
+    assert mn.parse_ids(b'{"series": []}', SERIES) == frozenset()
+    for raw, pointer in [
+        (b"x" * (mn.MAX_DECLARATION_BYTES + 1), ""),
+        (b"not json", ""),
+        (b'{"series": ["hub"], "more": 1}', ""),
+        (b'{"series": "hub"}', "/series"),
+        (b'{"series": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]}', "/series"),
+        (b'{"series": ["web"]}', "/series/0"),
+        (b'{"series": ["hub", 1]}', "/series/1"),
+        (b'{"series": ["hub", "hub"]}', "/series/1"),
+    ]:
+        with pytest.raises(SeriesError) as caught:
+            mn.parse_ids(raw, SERIES)
+        assert (caught.value.pointer, caught.value.path) == (pointer, mn.IDS_PATH)
+        assert str(caught.value).startswith(".agent/migration-ids.json invalid at ")
+
+
+def test_in_a_series_with_ids_numbers_and_bad_names_are_name_findings_with_suggested_ids() -> None:
+    changes = [
+        added(RUNNER, "0049_numbered.sql"),
+        added(RUNNER, "2026120310153_short.sql"),
+        added(HUB, f"{ID + 200}_fine.sql"),
+    ]
+    found = assess(SERIES, ID_BASE, changes, ids=IDS)
+    assert found.findings == (
+        Finding("runner", "name", "0049_numbered.sql", ID + 201),
+        Finding("runner", "name", "2026120310153_short.sql", ID + 202),
+    )
+    assert (found.added, found.files, found.free, found.ceiling) == (
+        (("hub", ID + 200),),
+        (f"{ID + 200}_fine.sql",),
+        {},
+        ID + 200,
+    )
+    assert describe(found, (), "develop") == (
+        "failure",
+        f"not mergeable: runner 0049_numbered.sql has no ID, run scripts/new_migration.py --convert, use {ID + 201}"
+        " (+1 more)",
+    )
+    # a series the declaration of IDs does not name keeps the numbers
+    mixed = assess(SERIES, ID_BASE, [added(RUNNER, "0049_numbered.sql"), added(HUB, "0053_x.sql")], ids={"runner"})
+    assert mixed.findings == (Finding("runner", "name", "0049_numbered.sql", ID + 1),)
+    assert (mixed.added, mixed.free) == ((("hub", 53),), {"hub": 53})
+
+
+def test_an_id_is_unique_across_every_series_with_ids() -> None:
+    changes = [
+        added(RUNNER, f"{ID + 100}_same_as_hub_on_base.sql"),  # the hub of the base has it
+        added(HUB, f"{ID}_same_as_runner_on_base.sql"),  # the runner of the base has it
+        added(RUNNER, f"{ID + 300}_first.sql"),
+        added(HUB, f"{ID + 300}_second.sql"),  # the pull request's runner file took it first
+        added(HUB, f"{ID + 400}_fine.sql"),
+    ]
+    found = assess(SERIES, ID_BASE, changes, ids=IDS)
+    assert found.findings == (
+        Finding("runner", "duplicate", f"{ID + 100}_same_as_hub_on_base.sql", ID + 401),
+        Finding("hub", "duplicate", f"{ID}_same_as_runner_on_base.sql", ID + 402),
+        Finding("hub", "duplicate", f"{ID + 300}_second.sql", ID + 403),
+    )
+    assert found.added == (("runner", ID + 300), ("hub", ID + 400))
+    assert describe(found, (), "develop")[1] == (
+        f"not mergeable: runner {ID + 100} is used twice, use {ID + 401} (+2 more)"
+    )
+
+
+def test_a_late_id_is_no_finding_and_the_status_says_so() -> None:
+    changes = [added(HUB, f"{ID + 50}_late.sql"), added(RUNNER, f"{ID + 1}_not_late.sql")]
+    found = assess(SERIES, ID_BASE, changes, ids=IDS)
+    assert not found.blocked
+    assert found.late == (("hub", ID + 50, ID + 100),)
+    assert describe(found, (), "develop") == (
+        "success",
+        f"runner {ID + 1}, hub {ID + 50} free on develop; applies after {ID + 100} on existing databases",
+    )
+    assert body_of(found, ())["added"] == [
+        {"series": "runner", "version": ID + 1},
+        {"series": "hub", "version": ID + 50, "late": True},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "holds"),
+    [
+        (b"-- requires: 0052_hub52\nSELECT 1;\n", True),  # a number of the base
+        (f"-- requires: {ID + 100}_hub_on_base\n".encode(), True),  # an ID of the base
+        (f"-- requires: {ID + 150}_mine\n".encode(), True),  # a migration of the pull request
+        (b"SELECT 1;\n-- requires: 0099_x\n", True),  # below the header: not a requirement
+        (b"-- requires: 0053_missing\n", False),
+        (f"-- requires: {ID}_runner_on_base\n".encode(), False),  # another series
+        (f"-- requires: {ID + 250}_newer\n".encode(), False),  # not older
+        (f"-- requires: {ID + 200}_self\n".encode(), False),
+        (b"-- requires: 0001_hub1 0002_hub2\n", False),  # malformed
+        (b"-- caf\xe9\n", False),  # no UTF-8
+        (mn.TOO_LARGE, False),
+    ],
+)
+def test_requirements_of_a_new_migration(text: bytes, holds: bool) -> None:
+    path = f"{HUB.dir}/{ID + 200}_self.sql"
+    changes = [
+        Change(path, "added", sha=BLOB),
+        added(HUB, f"{ID + 150}_mine.sql"),
+        added(HUB, f"{ID + 250}_newer.sql"),
+    ]
+    found = assess(SERIES, ID_BASE, changes, ids=IDS, texts={path: text})
+    expected = () if holds else (Finding("hub", "requires", f"{ID + 200}_self.sql"),)
+    assert found.findings == expected
+    if not holds:
+        assert body_of(found, ())["findings"][0]["free"] is None
+        assert describe(found, (), "develop")[1] == (
+            f"not mergeable: hub {ID + 200}_self.sql requires a migration that is missing or not older"
+        )
+    # a text the caller did not read is not judged
+    assert not assess(SERIES, ID_BASE, changes, ids=IDS).blocked
+
+
+def test_the_lower_pull_request_number_keeps_a_shared_id() -> None:
+    first = assess(SERIES, ID_BASE, [added(RUNNER, f"{ID + 500}_a.sql")], ids=IDS)
+    second = assess(SERIES, ID_BASE, [added(HUB, f"{ID + 500}_b.sql"), added(HUB, f"{ID + 600}_c.sql")], ids=IDS)
+    third = assess(SERIES, ID_BASE, [added(HUB, f"{ID + 900}_d.sql")], ids=IDS)
+    others_of_second = [(7, first), (12, third)]
+    assert mn.against(7, first, [(9, second), (12, third)]) is first  # the lowest number is not blocked
+    judged = mn.against(9, second, others_of_second)
+    assert judged.findings == (Finding("hub", "duplicate", f"{ID + 500}_b.sql", ID + 901),)
+    assert (judged.added, judged.files, judged.ceiling) == ((("hub", ID + 600),), (f"{ID + 600}_c.sql",), ID + 900)
+    assert mn.against(9, second, [(12, third)]) is second  # no lower number shares it
+    # overlaps name the pull requests with the same ID in any series
+    assert overlaps(first, [(9, second), (12, third)]) == (Overlap(9, "hub", ID + 500),)
+    assert describe(first, overlaps(first, [(9, second)]), "develop") == (
+        "success",
+        f"runner {ID + 500} free; #9 adds the same ID and restamps",
+    )
+    assert describe(judged, (), "develop")[0] == "failure"
+    # without IDs nothing changes
+    plain = assess(SERIES, BASE, [added(RUNNER, "0049_a.sql")])
+    assert mn.against(9, plain, [(7, plain)]) is plain
+    # a late ID that the tie-break removes is no longer late
+    late = assess(SERIES, ID_BASE, [added(HUB, f"{ID + 50}_late.sql")], ids=IDS)
+    assert late.late
+    other = assess(SERIES, ID_BASE, [added(RUNNER, f"{ID + 50}_x.sql")], ids=IDS)
+    assert mn.against(9, late, [(8, other)]).late == ()
+
+
+def test_a_migration_with_a_broken_requirement_also_gets_the_duplicate_of_the_tie_break() -> None:
+    changes = [Change(f"{HUB.dir}/{ID + 500}_b.sql", "added", sha=BLOB)]
+    own = assess(SERIES, ID_BASE, changes, ids=IDS, texts={changes[0].path: b"-- requires: 0099_missing\n"})
+    lower = assess(SERIES, ID_BASE, [added(RUNNER, f"{ID + 500}_a.sql")], ids=IDS)
+    assert mn.against(9, own, [(7, lower)]).findings == (
+        Finding("hub", "duplicate", f"{ID + 500}_b.sql", ID + 501),
+        Finding("hub", "requires", f"{ID + 500}_b.sql"),
+    )
+
+
+def test_the_texts_to_read_are_new_ids_of_series_with_ids() -> None:
+    changes = [
+        Change(f"{HUB.dir}/{ID + 1}_a.sql", "added", sha=BLOB),
+        Change(f"{HUB.dir}/{ID + 2}_b.sql", "renamed", f"{HUB.dir}/0099_b.sql", BLOB),
+        Change(f"{HUB.dir}/{ID + 3}_c.sql", "added"),  # no blob named
+        Change(f"{HUB.dir}/{ID + 4}_d.sql", "modified", sha=BLOB),
+        Change(f"{HUB.dir}/0053_e.sql", "added", sha=BLOB),
+        Change(f"{RUNNER.dir}/{ID + 5}_f.sql", "added", sha=BLOB),  # not a series with IDs here
+        Change("README.md", "added", sha=BLOB),
+    ]
+    assert mn.to_read(SERIES, {"hub"}, changes) == tuple(changes[:2])
+
+
+def _id_double() -> CiGitHub:
+    double = _double()
+    double.files[(REPO, "develop", mn.IDS_PATH)] = b'{"series": ["runner", "hub"]}'
+    double.directories[(REPO, "develop", RUNNER.dir)] = ID_BASE["runner"]
+    double.directories[(REPO, "develop", HUB.dir)] = ID_BASE["hub"]
+    double.pull_files[(REPO, 7)] = [
+        {"filename": f"{HUB.dir}/{ID + 200}_x.sql", "status": "added", "sha": BLOB},
+        {"filename": f"{RUNNER.dir}/{ID + 300}_y.sql", "status": "added", "sha": "not a sha"},
+    ]
+    double.blobs[(REPO, BLOB)] = b"-- requires: 0099_missing\n"
+    return double
+
+
+def test_the_reader_reads_the_ids_and_the_texts_of_new_migrations() -> None:
+    double = _id_double()
+
+    async def act(client: GitHubClient) -> Assessment | None:
+        return await Reader(client).check(REPO, 7, "develop")
+
+    found = _run(double, act)
+    assert found is not None
+    assert found.ids == IDS
+    assert found.findings == (Finding("hub", "requires", f"{ID + 200}_x.sql"),)
+    assert ("GET", f"/repos/{REPO}/git/blobs/{BLOB}") in double.journal
+    double.files[(REPO, "develop", mn.IDS_PATH)] = b'{"series": ["web"]}'
+    with pytest.raises(SeriesError):
+        _run(double, act)
+
+
+def test_a_blob_read() -> None:
+    double = _id_double()
+
+    async def blob(client: GitHubClient) -> bytes:
+        return await mn.read_blob(client, REPO, BLOB)
+
+    assert _run(double, blob) == b"-- requires: 0099_missing\n"
+    double.faults["blobs"] = [(200, {"size": mn.MAX_BLOB_BYTES + 1, "encoding": "base64", "content": ""})]
+    assert _run(double, blob) == mn.TOO_LARGE
+    double.faults["blobs"] = [(200, {"encoding": "utf-8"}), (404, {"message": "Not Found"})]
+    for _ in range(2):
+        with pytest.raises(GitHubError):
+            _run(double, blob)
+
+    async def ids(client: GitHubClient) -> frozenset[str]:
+        return await mn.read_ids(client, REPO, "main", SERIES)
+
+    assert _run(double, ids) == frozenset()  # main names no series with IDs

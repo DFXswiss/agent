@@ -151,7 +151,9 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
   the highest applied ID ("late") is applied like any other and gets no line of its own. Which migrations are
   pending, late ones included, shows `agent-hub migrate --plan` (section 9).
 - `-- requires: <stem>` headers are checked when loading: the required migration must exist in the same series and
-  have a smaller ID, else the loader refuses (hub `files`, runner `migration_invalid`). This makes an intended
+  have a smaller ID, else the loader refuses (hub `files`, runner `migration_invalid`). A header line that starts like
+  a requirement (`-- requires:`, in any case and spacing) but does not name exactly one stem is refused the same way,
+  so a typo never turns a requirement into a plain comment. This makes an intended
   dependency explicit and refuses the one case ID order gets wrong: a migration created before another branch's
   migration and later changed to build on it. The fix is `--restamp`.
 - `schema_version.version` becomes `bigint`. This is a step of the loader, not a migration: as a numbered migration
@@ -247,8 +249,8 @@ there the findings become:
   has - compared across all of them, so the uniqueness of section 1 holds also for a file named by hand - or that an
   open pull request with a lower number also adds (the tie-break of section 1; the other pull requests are named in
   `overlaps` as before, and the one with the lowest number is not blocked by them);
-- `requires`: a required stem that is not in the same series on the base or in the pull request, or has a larger ID
-  (the loader's rule of section 3).
+- `requires`: a required stem that is not in the same series on the base or in the pull request, or has a larger ID,
+  or a malformed requirement line (the loader's rules of section 3).
 
 `taken` and `gap` disappear for these series. A late migration is no finding; the status names it as information
 ("applies after 20261203120000 on existing databases"). For `requires` the check reads the new migration files of a
@@ -442,7 +444,8 @@ when the platform names a duplicate ID or a requirement. In every other series t
 
 Built in this order, one pull request each, as the owner set it on 2026-12-03: (1) the shared file loader of hub
 and runner, the widening to `bigint`, the `requires` checks and `scripts/new_migration.py` with `--convert` and
-`--restamp`, with tests (#526); (3) check, keeper conversion, contract, web, harness rules; (0) the repair exception
+`--restamp`, with tests (#526); (3) check, keeper conversion, contract, web, harness rules, in two pull requests: the
+check with the contract and the web (#534), then the keeper conversion and the harness rules; (0) the repair exception
 for numbered series of section 7 (`released.txt` with the numbered files seeded from the release commits so far,
 harness rules, `changed` finding with the interim repair text, the target numbers of a repair in the check, no keeper
 renumbering of a repair branch, the keeper notice and its closing sentence, the notes "Amended by ADR-504 §7" in

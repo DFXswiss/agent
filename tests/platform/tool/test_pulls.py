@@ -231,7 +231,23 @@ def test_pull_states_with_the_migration_check() -> None:
     changed = {"series": "hub", "code": "changed", "file": "0001_hub.sql", "free": None}
     assert pullstate.valid_pull({**found, "migrations": {**check, "findings": [changed]}})
     finding, added, overlap = check["findings"][0], check["added"][0], check["overlaps"][0]  # type: ignore[index]
+    # ADR-504: IDs, the finding `requires` and the optional `late`
+    ident = 20261203101530
+    with_ids = {
+        "blocked": True,
+        "findings": [{"series": "hub", "code": "requires", "file": f"{ident}_x.sql", "free": None}],
+        "added": [{"series": "hub", "version": ident, "late": True}, {"series": "runner", "version": ident + 1}],
+        "overlaps": [{"number": 7, "series": "runner", "version": 99_999_999_999_999}],
+    }
+    assert pullstate.valid_pull({**found, "migrations": with_ids})
     for wrong in (
+        "x",
+        {**check, "extra": 1},
+        {**check, "added": [{**added, "late": False}]},
+        {**check, "added": [{**added, "late": 1}]},
+        {**check, "added": [{**added, "more": True}]},
+        {**check, "added": [{**added, "version": 100_000_000_000_000}]},
+        {**check, "overlaps": [{**overlap, "version": 100_000_000_000_000}]},
         "x",
         {**check, "extra": 1},
         {**check, "blocked": "yes"},
@@ -243,7 +259,6 @@ def test_pull_states_with_the_migration_check() -> None:
         {**check, "findings": [{**finding, "file": ""}]},
         {**check, "findings": [{**finding, "file": "x" * 256}]},
         {**check, "findings": [{**finding, "free": 0}]},
-        {**check, "added": [{**added, "version": 10000}]},
         {**check, "added": [{**added, "version": True}]},
         {**check, "added": [{"series": "runner"}]},
         {**check, "overlaps": [{**overlap, "number": 0}]},

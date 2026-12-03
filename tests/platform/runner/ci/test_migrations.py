@@ -19,7 +19,7 @@ from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import Repository
-from agent_runner.github.migration_numbers import CONTEXT, SERIES_PATH, Change, Series, SeriesError
+from agent_runner.github.migration_numbers import CONTEXT, IDS_PATH, SERIES_PATH, Change, Series, SeriesError
 
 from .kit import REPO, SHA, config
 
@@ -46,6 +46,8 @@ class FakeReads:
             8: (Change(f"{RUNNER.dir}/0003_theirs.sql", "added"),),
             9: (Change("README.md", "modified"),),
         }
+        self.with_ids: dict[str, frozenset[str] | Exception] = {}
+        self.blobs: dict[str, bytes] = {}
         self.fail: dict[str, list[str]] = {}
         self.calls: list[tuple[str, Any]] = []
         self.statuses: list[tuple[str, str, str, str]] = []
@@ -63,10 +65,23 @@ class FakeReads:
             raise found
         return found
 
+    async def ids(self, repository: Repository, ref: str, series: tuple[Series, ...]) -> frozenset[str]:
+        self.calls.append(("ids", ref))
+        self._fail("ids")
+        found = self.with_ids.get(ref, frozenset())
+        if isinstance(found, Exception):
+            raise found
+        return found
+
     async def listing(self, repository: Repository, ref: str, directory: str) -> tuple[str, ...]:
         self.calls.append(("listing", (ref, directory)))
         self._fail("listing")
         return self.listings[(ref, directory)]
+
+    async def blob(self, repository: Repository, sha: str) -> bytes:
+        self.calls.append(("blob", sha))
+        self._fail("blob")
+        return self.blobs[sha]
 
     async def changes(self, repository: Repository, number: int) -> tuple[Change, ...]:
         self.calls.append(("changes", number))
@@ -157,6 +172,46 @@ def test_reads_that_fail_leave_the_pull_request_for_the_next_poll() -> None:
     ]
 
 
+ID = 20261203101530
+BLOB = "e" * 40
+CONVERT = "run scripts/new_migration.py --convert"
+
+
+def test_ids_the_lower_number_keeps_a_shared_id_and_requirements_are_read_once() -> None:
+    gate, reads, logs, failed = _gate()
+    reads.with_ids["develop"] = frozenset({"runner", "hub"})
+    reads.listings[("develop", HUB.dir)] = ("0001_h.sql", f"{ID + 100}_h.sql")
+    reads.files = {
+        7: (Change(f"{RUNNER.dir}/{ID + 500}_mine.sql", "added", sha=BLOB),),
+        8: (Change(f"{HUB.dir}/{ID + 500}_theirs.sql", "added"),),
+        9: (Change(f"{RUNNER.dir}/0003_numbered.sql", "added"),),
+    }
+    reads.blobs[BLOB] = b"-- requires: 0002_b\nSELECT 1;\n"
+    pulls = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop"), Pull(9, OTHER, "develop")]
+    reads.fail = {"blob": ["server_error"]}
+    _poll(gate, pulls)  # #7's text fails: #8 is judged without it
+    assert reads.statuses == [
+        (NEW, CONTEXT, "success", f"hub {ID + 500} free on develop"),
+        (OTHER, CONTEXT, "failure", f"not mergeable: runner 0003_numbered.sql has no ID, {CONVERT}, use {ID + 101}"),
+    ]
+    assert "ci.migrations_failed call=blob error=server_error" in logs
+    reads.statuses.clear()
+    _poll(gate, pulls)
+    assert reads.statuses == [
+        (SHA, CONTEXT, "success", f"runner {ID + 500} free; #8 adds the same ID and restamps"),
+        (NEW, CONTEXT, "failure", f"not mergeable: hub {ID + 500} is used twice, use {ID + 501}"),
+    ]
+    _poll(gate, pulls)
+    assert [call for call in reads.calls if call[0] == "blob"] == [("blob", BLOB), ("blob", BLOB)]  # once per head
+    # a declaration of IDs that does not fit or cannot be read leaves the base for the next poll
+    reads.with_ids["develop"] = SeriesError("/series/0", ".agent/migration-ids.json")
+    reads.fail = {"ids": ["rate_limited"]}
+    _poll(gate, pulls)
+    _poll(gate, pulls)
+    assert "ci.migrations_failed call=ids error=declaration_invalid" in logs
+    assert failed == ["migrations_blob", "migrations_ids", "migrations_ids"]
+
+
 def test_the_controller_runs_the_gate_for_every_repository(tmp_path: Path) -> None:
     gate, reads, _logs, _failed = _gate()
 
@@ -188,6 +243,8 @@ def test_the_app_reads_the_declaration_directories_and_files() -> None:
     double.files[(REPO, "develop", SERIES_PATH)] = json.dumps(declaration).encode()
     double.directories[(REPO, "develop", RUNNER.dir)] = ["0001_a.sql"]
     double.pull_files[(REPO, 7)] = [{"filename": f"{RUNNER.dir}/0002_x.sql", "status": "added"}]
+    double.files[(REPO, "develop", IDS_PATH)] = b'{"series": ["runner"]}'
+    double.blobs[(REPO, BLOB)] = b"SELECT 1;\n"
 
     def handler(request: httpx.Request) -> httpx.Response:
         status, headers, body = double.handle(
@@ -209,6 +266,8 @@ def test_the_app_reads_the_declaration_directories_and_files() -> None:
             await app.series(repository, "main"),
             await app.listing(repository, "develop", RUNNER.dir),
             await app.changes(repository, 7),
+            await app.ids(repository, "develop", (RUNNER,)),
+            await app.blob(repository, BLOB),
         )
 
     assert asyncio.run(main()) == (
@@ -216,4 +275,6 @@ def test_the_app_reads_the_declaration_directories_and_files() -> None:
         (),
         ("0001_a.sql",),
         (Change(f"{RUNNER.dir}/0002_x.sql", "added"),),
+        frozenset({"runner"}),
+        b"SELECT 1;\n",
     )
