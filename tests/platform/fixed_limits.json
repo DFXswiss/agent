@@ -1346,6 +1346,9 @@
    "MAX_RATE": "rate",
    "MAX_SECONDS": "time"
   },
+  "src/agent_runner/platformjoin/reconcile.py": {
+   "MAX_JOINS": "page"
+  },
   "src/agent_runner/profiling/install.py": {
    "MAX_WHEEL": "size"
   },
@@ -1540,6 +1543,7 @@
    "/oneOf/1/properties/github_defaults/maxItems": "answer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
    "/oneOf/1/properties/orgs/maxItems": "answer",
+   "/oneOf/1/properties/platform_join/maxItems": "page",
    "/oneOf/1/properties/pending_prompts/maxItems": "answer",
    "/oneOf/1/properties/pings/maxItems": "answer",
    "/oneOf/1/properties/prompt_queue/properties/via_agent/maxItems": "answer",
