@@ -253,6 +253,12 @@
       "params": "ops/github.bundle.params.json",
       "result": "ops/github.bundle.result.json",
       "dedupe": false
+    },
+    {
+      "type": "loki.query",
+      "params": "ops/loki.query.params.json",
+      "result": "ops/loki.query.result.json",
+      "dedupe": false
     }
   ]
 }

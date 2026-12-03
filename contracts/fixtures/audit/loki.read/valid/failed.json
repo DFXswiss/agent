@@ -1,0 +1,8 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b4",
+  "owner_id": "0193000a-0000-7000-8000-00000000000a",
+  "range_seconds": 1,
+  "limit": 1000,
+  "entries": 0,
+  "result": "params_invalid"
+}
