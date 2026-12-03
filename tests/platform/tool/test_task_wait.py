@@ -200,6 +200,38 @@ def test_wait_does_not_take_an_earlier_answer_for_the_answer_to_a_waiting_prompt
     assert len(reads) == 2  # waiting while the prompt was in the queue, settled once it had left it
 
 
+def test_a_prompt_delivered_between_the_reads_is_waited_for(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task row read `idle` while the prompt still waited; the device delivered it before the queue was read (the
+    queue is empty, the task `working`): the row read again after the queue shows it, so the wait goes on."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", {"message_id": "m1", "role": "assistant", "text": "First answer", "turn": 1})
+    hub.tasks[task]["task"]["state"] = "idle"
+    delivered: list[int] = []
+
+    def answer(_body: object, _request: object) -> tuple[int, dict[str, object]]:
+        if not delivered:
+            delivered.append(1)
+            hub.tasks[task]["task"]["state"] = "working"  # delivered just now, in the same hub transaction
+        return 200, {"prompts": [], "withdrawals": []}
+
+    hub.hooks[("GET", f"/v1/tasks/{task}/queue")] = answer
+
+    def answered() -> None:
+        write("session.output", {"message_id": "m2", "role": "assistant", "text": "Second answer", "turn": 2})
+        hub.tasks[task]["task"]["state"] = "idle"
+
+    clock = clocked(monkeypatch, [answered])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "60")[1]
+    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (
+        "Second answer",
+        False,
+        False,
+        1,
+    )
+
+
 @pytest.mark.parametrize("state", ["waiting", "waiting_for_device", "withdrawing"])
 def test_wait_marks_an_earlier_answer_when_the_time_runs_out(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, state: str

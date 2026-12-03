@@ -731,7 +731,13 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         for items in scope_pages(account, wg, query, after):
             after = max(after, _pulls(account, place, ring, items, pulls))
         row = _task_row(account, task)
-        pending = row.get("state") in WAITING_FOR_ANSWER and bool(task_queue(account, task)["prompts"])
+        pending = False
+        if row.get("state") in WAITING_FOR_ANSWER:
+            waiting = bool(task_queue(account, task)["prompts"])
+            # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
+            # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
+            row = _task_row(account, task)
+            pending = waiting and row.get("state") in WAITING_FOR_ANSWER
         settled = row.get("state") in SETTLED and not pending
         remaining = deadline - time.monotonic()
         if settled or remaining <= 0:
