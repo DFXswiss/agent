@@ -656,7 +656,8 @@ describe('CPU health of VMs and work VMs', () => {
     expect(badge).toHaveTextContent('CPU: full');
     // a workgroup VM's busy time stands once, in its "CPU" cell; beside it the CPU pressure and the load
     expect(first.queryByTestId('monitoring.vm.cpu-health')).toBeNull();
-    expect(first.getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('25.5%');
+    // the CPU pressure in #385's format of the memory pressure on the same row
+    expect(first.getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('25.5 %');
     expect(first.getByTestId('monitoring.vm.load')).toHaveTextContent('3.25');
     // no state, no sample (and an older hub): neither badge nor values
     const pool = within(vm('vm-00000002'));
@@ -685,7 +686,7 @@ describe('CPU health of VMs and work VMs', () => {
     );
     expect(metrics).toEqual(expect.arrayContaining(['guest_mem_available_bytes', 'guest_mem_total_bytes']));
     expect(within(chart('wait')!).getByRole('heading')).toHaveTextContent('CPU pressure');
-    expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25%');
+    expect(within(chart('wait')!).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25 %');
     expect(metrics).toEqual(expect.arrayContaining(['cpu_ratio', 'cpu_psi_some_avg10', 'load1']));
     expect(metrics).not.toContain('cpu_busy_ratio');
     expect(metrics).not.toContain('cpu_job_busy_ratio');
@@ -699,7 +700,7 @@ describe('CPU health of VMs and work VMs', () => {
     expect(busy!.getByTestId('monitoring.workvm.cpu-state')).toHaveTextContent('CPU: tight');
     expect(busy!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('70%');
     expect(busy!.getByTestId('monitoring.workvm.job-busy')).toHaveTextContent('93.3%');
-    expect(busy!.getByTestId('monitoring.workvm.cpu-wait')).toHaveTextContent('1%');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-wait')).toHaveTextContent('1 %');
   });
 });
 

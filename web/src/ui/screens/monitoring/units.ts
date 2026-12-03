@@ -12,6 +12,7 @@ import {
   formatPercent,
   formatRate,
 } from '../../../core/monitoring/units';
+import { formatPsi } from '../../../core/monitoring/memory';
 import type { ChartUnit } from '../../../core/monitoring/series';
 import { useI18n } from '../../i18n';
 
@@ -20,7 +21,7 @@ export interface Units {
   readonly rate: (value: number) => string;
   readonly cores: (value: number) => string;
   readonly percent: (value: number) => string;
-  /** A pressure share (PSI) in percent 0…100, as the kernel reports it, as a percent text. */
+  /** A pressure share (PSI) in percent 0…100, as the kernel reports it, in #385's format of the memory pressure. */
   readonly psi: (value: number) => string;
   /** A plain number with two decimals (the load). */
   readonly load: (value: number) => string;
@@ -64,7 +65,7 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     rate: (value) => formatRate(value, locale),
     cores: (value) => t('monitoring.unit.cores', { value: formatCores(value, locale) }),
     percent: (value) => formatPercent(value, locale),
-    psi: (value) => formatPercent(value / 100, locale),
+    psi: (value) => formatPsi(value, locale),
     load: (value) => formatLoad(value, locale),
     duration: formatDuration,
     money: (usd) => formatMoney(usd, locale),

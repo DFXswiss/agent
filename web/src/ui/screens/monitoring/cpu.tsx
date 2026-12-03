@@ -8,6 +8,7 @@ import { cpuHealth, type CpuState, type Sampled } from '../../../core/monitoring
 import { useI18n } from '../../i18n';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
+import '../../../core/i18n/lazy/vm-memory';
 
 const COLORS: Readonly<Record<CpuState, string>> = {
   ok: 'bg-green-100 text-green-900',
