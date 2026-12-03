@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from agent_platform import security
+from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
 from agent_runner.crypto.encoding import P, b64u_decode
 from agent_runner.crypto.ids import uuid7
@@ -111,6 +112,11 @@ def test_revoking_all_agents_and_itself(tool: Tool, hub: HubFake, account: User)
     done = tool.run("agents", "revoke", "--id", itself)[1]
     assert done["this_agent_revoked"] is True
     assert not (tool.home / "state.json").exists()
+    # the deletion is journaled first, like a state revoked at the hub (ADR-082 section 9.14)
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (itself, None, SELF_REVOKED_REASON)
+    ]
 
 
 def test_revoke_all(tool: Tool, hub: HubFake, account: User) -> None:

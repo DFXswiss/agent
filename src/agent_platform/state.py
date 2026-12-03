@@ -52,6 +52,8 @@ PARALLEL_REASON = "confirmed in the browser while another pairing completed on t
 """The journaled reason of a pairing that replaces one stored here meanwhile (`Home.replace_state`)."""
 REVOKED_REASON = "revoked at the hub (key_revoked): its state and keys were deleted on this computer"
 """The journaled reason of a revoked state deleted after `key_revoked` (`Home.revoked_state`)."""
+SELF_REVOKED_REASON = "agents revoke: this agent revoked itself; its state and keys were deleted on this computer"
+"""The journaled reason of the state an agent deletes when it revokes itself (`revoke.run`, `Home.revoked_state`)."""
 KEYCHAIN_SERVICE = "agent-platform"
 DEFAULT_SECURITY = "/usr/bin/security"
 SECURITY_TIMEOUT_S = 30.0
@@ -292,18 +294,19 @@ class Home:
         if previous:
             self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
-    def revoked_state(self, previous: Mapping[str, Any]) -> None:
-        """After `key_revoked` (ADR-082 section 9.14): the state and its keys go, and every such deletion is journaled
-        first - the keys of the revoked agent are deleted on this computer, as by a replacement here. The line names no
-        new agent and `REVOKED_REASON`: the hub revokes the stored agent when the person confirms a new pairing, before
-        that pairing stores its state, but also on a Disconnect, so only the pairing that then stores its state here
-        names itself and its reason (`replace_state`). The journal is the record of what happened on this computer;
-        what is re-signed follows the logs and the hub alone (`resign`), so a Disconnect journaled here re-signs
-        nothing. Only while that state is still the one stored here: a further `key_revoked` of the same command, or
-        one after another pairing stored its state, deletes and journals nothing."""
+    def revoked_state(self, previous: Mapping[str, Any], reason: str = REVOKED_REASON) -> None:
+        """After `key_revoked`, or when the stored agent revokes itself with `agents revoke` (`SELF_REVOKED_REASON`)
+        (ADR-082 section 9.14): the state and its keys go, and every such deletion is journaled first - the keys of the
+        revoked agent are deleted on this computer, as by a replacement here. The line names no new agent and the
+        reason: the hub revokes the stored agent when the person confirms a new pairing, before that pairing stores its
+        state, but also on a Disconnect, so only the pairing that then stores its state here names itself and its reason
+        (`replace_state`). The journal is the record of what happened on this computer; what is re-signed follows the
+        logs and the hub alone (`resign`), so a Disconnect journaled here re-signs nothing. Only while that state is
+        still the one stored here: a further `key_revoked` of the same command, or one after another pairing stored its
+        state, deletes and journals nothing."""
         if self.stored_agent() != previous.get("agent_id"):
             return
-        self.note_replacement(previous, None, REVOKED_REASON)
+        self.note_replacement(previous, None, reason)
         self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
     def check_journal(self) -> None:

@@ -361,7 +361,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       here: it is stored, and the line names that it replaced one stored meanwhile (`state.PARALLEL_REASON`). A
       command that meets `key_revoked` (the hub revokes the stored agent when the person confirms a new pairing,
       before that pairing stores its state, and on a Disconnect) journals the deletion of the revoked state first
-      (`Home.revoked_state`), with no new agent and a fixed reason: a pending pairing may never be confirmed. The
+      (`Home.revoked_state`), with no new agent and a fixed reason: a pending pairing may never be confirmed; so does
+      `agents revoke` of the stored agent itself, with its own fixed reason (`state.SELF_REVOKED_REASON`). The
       pairing that then stores its state here with a reason (`pair --remote --replace --reason` at `--wait`, or a
       loopback pairing) journals itself and that reason, once, naming the revoked agent of that line - only when that
       agent was the one stored here when the pairing started (`Pairing.replacing`, kept in `pending.json`); any other

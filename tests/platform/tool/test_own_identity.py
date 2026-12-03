@@ -18,6 +18,7 @@ from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
+from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -181,10 +182,11 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert (result["revoked"], result["this_agent_revoked"], result["credentials"]) == (1, False, {"status": "rotated"})
     assert stub.calls == [("DELETE", f"/v1/me/agents/{v.pid('bot')}")]
     # --all: the others first, then this agent leaves and the hub revokes every agent
-    deleted: list[tuple[str, Any]] = []
-    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=SimpleNamespace(delete=lambda *a: deleted.append(a)))
+    deleted: list[tuple[Any, ...]] = []
+    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=SimpleNamespace(revoked_state=lambda *a: deleted.append(a)))
     every = revoke.agents_revoke(stub, None, True)  # type: ignore[arg-type]
     assert (every["revoked"], every["this_agent_revoked"], every["left"]) == (2, True, [])
+    assert deleted == [({}, SELF_REVOKED_REASON)]  # its state goes, journaled first (ADR-082 section 9.14)
     assert stub.calls == [("DELETE", "/v1/me/agents")]
     assert rotations == ["x", "x"]
 

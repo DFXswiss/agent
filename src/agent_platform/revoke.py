@@ -8,7 +8,9 @@ clean-up).
   (`credkey.rotate_if_owed`: the agent was a credential reader and lost it). Nothing new is wrapped to its key.
 - `agents revoke --id <this agent>`: an agent with its own identity first leaves every log in which it is active
   (`remove{subject: self, by: self}`: its R becomes `pending` and is rotated by its user's other clients or the
-  admins, as for a member that leaves), then the hub revokes it and the tool deletes its state.
+  admins, as for a member that leaves), then the hub revokes it and the tool deletes its state, journaled first in
+  `replacements.jsonl` like a state revoked at the hub (`Home.revoked_state`, ADR-082 section 9.14), so a pairing
+  started with `--replace --reason` before still names its reason.
 - `agents revoke --all`: the other agents as above, then this agent as above, then `DELETE /v1/me/agents`.
 - `cleanup`, an upkeep step before every writing command (`upkeep.prepare`): every agent of the user other than this
   one that is still active in a verified log but revoked - superseded or removed in any verified log
@@ -28,6 +30,7 @@ from agent_platform.account import OWN, Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto.log.state import AGENT
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import revoked_agents
@@ -133,5 +136,5 @@ def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str,
     else:
         account.call("DELETE", f"/v1/me/agents/{segment(account.agent_id)}")
         result.update(revoked=1, agent_id=account.agent_id)
-    account.home.delete(account.agent_id, account.state.get("key_store"))
+    account.home.revoked_state(account.state, SELF_REVOKED_REASON)
     return {**result, "left": left, "this_agent_revoked": True}

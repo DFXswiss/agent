@@ -15,7 +15,7 @@ import pytest
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing
 from agent_platform.resign import REPAIR, SKEW, Resigner, left, replaced_agents
-from agent_platform.state import PARALLEL_REASON, REVOKED_REASON, Home
+from agent_platform.state import PARALLEL_REASON, REVOKED_REASON, SELF_REVOKED_REASON, Home
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
@@ -399,13 +399,27 @@ def test_a_pairing_without_a_revoked_state_before_it_journals_nothing(tmp_path: 
 
 
 def test_a_pairing_in_a_state_directory_without_a_journal_journals_nothing(tmp_path: Path) -> None:
-    """The state directory exists but holds neither a state nor `replacements.jsonl` (a state deleted without a line,
-    as an agent that revokes itself with `agents revoke` leaves it): a pairing with a reason that finds nothing paired
-    journals nothing."""
+    """The state directory exists but holds neither a state nor `replacements.jsonl` (a state removed by hand): a
+    pairing with a reason that finds nothing paired journals nothing."""
     home = Home(tmp_path / "state", "security", False)
     home.ensure_dir()
     home.replace_state("s1", "a reason", "a1")
     assert not home.replacements_file.exists()
+
+
+def test_an_agent_that_revoked_itself_is_journaled_and_the_pairing_names_its_reason(tmp_path: Path) -> None:
+    """`agents revoke` of the stored agent deletes its state through `Home.revoked_state` with `SELF_REVOKED_REASON`:
+    a pairing started with `--replace --reason` while it was stored still journals itself and its reason."""
+    home = Home(tmp_path / "state", "security", False)
+    home.save({"agent_id": "a1", "key_store": "file"})
+    home.revoked_state({"agent_id": "a1", "key_store": "file"}, SELF_REVOKED_REASON)
+    assert not home.state_file.exists()
+    home.replace_state("a2", "new key", "a1")
+    lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        ("a1", None, SELF_REVOKED_REASON),
+        ("a1", "a2", "new key"),
+    ]
 
 
 def test_a_log_held_back_leaves_nobody_replaced() -> None:

@@ -312,7 +312,7 @@ platform root key of `/v1/config`, pairing ID, nonce, mode, kind `pair`/`registe
 available, else a `0600` key file; an existing paired state stays until the new pairing completes. Every terminal
 case of `pair --wait` (success, timeout, failure) deletes both. `replacements.jsonl` (`0600`, ADR-082 §9.14) keeps
 one line `{at, replaced, agent_id, reason}` per pairing that replaced the state of this computer and per state
-deleted on `key_revoked` (`agent_id` null); no pairing and no deletion removes it, and it is checked like the other
+deleted on `key_revoked` or by `agents revoke` of this agent itself (`agent_id` null); no pairing and no deletion removes it, and it is checked like the other
 files.
 
 ### 8.2 Loopback listener
