@@ -110,7 +110,6 @@ def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
     (held back by `slot`) until a task closes. A wait longer than `SLOW_QUEUE_SECONDS` (0 here) raises the alarm: the
     log line `runner.alert workvm_start_wait` and the audit row of `Deps.slow_start`."""
     working(world, TASK, TASK_B, TASK_C)
-    monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", 0.0)
     raised: list[tuple[str, str]] = []
 
     async def body(vms: WorkVms) -> list[Any]:
@@ -120,6 +119,7 @@ def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
         vms.deps.slow_start = slow_start
         await vms.request(of(TASK), {})
         await vms.request(of(TASK_B), {})
+        monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", 0.0)  # only the start that waits counts here
         polled = asyncio.Event()
 
         async def hold(_seconds: float) -> None:
@@ -174,7 +174,7 @@ def test_the_default_alarm_does_nothing(world: World, monkeypatch: pytest.Monkey
 
 
 def test_a_ready_pool_entry_gives_its_slot_to_a_larger_request(world: World) -> None:
-    """A large VM cannot take the standard pool entry; with every slot held, the entry gives its slot back."""
+    """A large VM cannot take the standard pool entry; with every slot held, the entry gives its slot back at once."""
     world.settings = dataclasses.replace(world.settings, slots=2, pool_size=1)
     working(world, TASK, TASK_B)
 
@@ -187,7 +187,6 @@ def test_a_ready_pool_entry_gives_its_slot_to_a_larger_request(world: World) -> 
 
     size, pool, sleeps = world.run(body)
     assert (size, pool, sleeps) == ("large", [], [])
-    assert any(line.startswith("runner.workvm gave_slot slot=1 pooled=1") for line in world.logs)
 
 
 def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
@@ -214,19 +213,21 @@ def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
 
 
 def test_a_stopped_vm_whose_own_slot_a_busy_vm_holds_waits_for_it(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
-    working(world, TASK, TASK_B)
+    """Its own slot holds a VM used just now; an idle VM in another slot is no help (its disk is in its own slot's
+    Lima home) and keeps running."""
+    world.settings = dataclasses.replace(world.settings, slots=2, queue_seconds=4)
+    working(world, TASK, TASK_C)
 
-    async def body(vms: WorkVms) -> str:
+    async def body(vms: WorkVms) -> list[Any]:
         await vms.request(of(TASK), {})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
-        await vms.request(of(TASK_B), {})  # used just now by a working session
+        await vms.request(of(TASK_B), {})  # slot 1 (no stopped VM there); no working session: idle
+        await vms.request(of(TASK_C), {})  # slot 0, beside the stopped VM's disk; in use
         with pytest.raises(OperationFailed) as late:
             await vms.request(of(TASK), {})
-        return late.value.code
+        return [late.value.code, (await vm_of(vms, TASK_B)).slot, (await vm_of(vms, TASK_B)).state]
 
-    assert world.run(body) == "timeout"
-    assert any("held_back" not in line for line in world.logs)
+    assert world.run(body) == ["timeout", 1, "running"]
 
 
 # -- a busy CPU paces the starts instead of holding all of them back -------------------------------------------------

@@ -207,7 +207,7 @@ def check_workvm_queue(facts: StoreFacts) -> Check:
     """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
     it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
     `WORKVM_QUEUE_MAX_S`, fail `stuck` when it waited longer (value `waiting=<n>,oldest_s=<s>`); warn `unknown` when
-    the store cannot be read. The runner log names what held it back (`runner.alert workvm_start_wait ... held_back=`)."""
+    the store cannot be read. The runner log names what held it back (`runner.alert workvm_start_wait`)."""
     if not facts.reachable:
         return Check(WORKVM_QUEUE, WARN, "unknown")
     waiting, oldest = facts.workvm_waiting

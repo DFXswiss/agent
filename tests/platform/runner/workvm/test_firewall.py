@@ -171,8 +171,8 @@ def test_render_without_slots_holds_only_the_table() -> None:
 @pytest.mark.parametrize(
     ("slots", "field"),
     [
-        ([Slot(i, f"a{i}", 601 + i, 47200 + i) for i in range(101)], "slots"),
-        ([Slot(100, "a", 601, 47200)], "index"),
+        ([Slot(i, f"a{i}", 601 + i, 47200 + i) for i in range(firewall.MAX_SLOTS + 1)], "slots"),
+        ([Slot(firewall.MAX_SLOTS, "a", 601, 47200)], "index"),
         ([Slot(-1, "a", 601, 47200)], "index"),
         ([Slot(0, "a", 601, 47200), Slot(0, "b", 602, 47201)], "index"),
         ([Slot(0, "A", 601, 47200)], "account"),
@@ -1057,7 +1057,9 @@ def test_render_blocks_retired_accounts_entirely() -> None:
     assert firewall.render(SLOTS, EGRESS, 500) == rendered()  # without retired accounts unchanged
 
 
-@pytest.mark.parametrize("retired", [[601], [620, 620], [100], [2**31 + 1], list(range(700, 801))])
+@pytest.mark.parametrize(
+    "retired", [[601], [620, 620], [100], [2**31 + 1], list(range(700, 700 + firewall.MAX_SLOTS + 1))]
+)
 def test_render_refuses_bad_retired_accounts(retired: list[int]) -> None:
     with pytest.raises(RunnerError) as caught:
         firewall.render(SLOTS, None, 500, retired)

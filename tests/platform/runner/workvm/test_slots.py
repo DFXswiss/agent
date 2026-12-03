@@ -297,6 +297,7 @@ def test_a_stopped_vm_waits_while_a_starting_pool_entry_holds_its_slot(world: Wo
 
 def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=2)
+    add_session(world, main_of(TASK_B), TASK_B, "working")  # the VM in its slot is in use: it does not give way
 
     async def body(vms: WorkVms) -> CallFailed:
         await vms.request(of(TASK), {})

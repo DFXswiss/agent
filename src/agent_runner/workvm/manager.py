@@ -505,6 +505,8 @@ async def _no_slow_start(_vm: WorkVm, _seconds: int, _held_back: str) -> None:
 
 
 class WorkVms:
+    alarms: set[asyncio.Future[None]]
+    """Alarms of slow starts being raised (`_slow_start`, kept until they end)."""
     step_failures = 0
     """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
     `runner.workvm step_failed`; in memory, a restart starts at 0; `agent_runner_workvm_step_failures_total`, alert
@@ -533,9 +535,7 @@ class WorkVms:
         """Implicit starts in flight per scope (`_start_key`)."""
         self.start_failed: dict[tuple[str, str], Starting] = {}
         """The last failed implicit start per scope that no waiting call saw: its failure goes once to the next call."""
-        self.start_times = StartTimes()
-        self.alarms: set[asyncio.Future[None]] = set()
-        """Alarms of slow starts being raised (`_slow_start`, kept until they end)."""
+        self.start_times, self.alarms = StartTimes(), set()
         self.silent: dict[str, datetime] = {}
         """Per running work VM: since when it has not answered (HOT-45; `heard`, `unheard`, `health_pass`)."""
         self.alerted: set[str] = set()
@@ -934,15 +934,11 @@ class WorkVms:
 
     async def _free_a_slot(self, slot: int | None = None) -> bool:
         """Every slot account is held while the host still has room (or `slot`, the own slot of a stopped VM, is held):
-        the slot of a ready pool entry, else of the least recently used idle task or session VM (`idle`: no call, no job
-        and not used for `WORKVM_IDLE_SECONDS` or no working session) is given back - the VM is stopped (`idle`), its
-        disk stays. The accounts only isolate; they never hold a request back while an idle VM could give way (owner,
-        2026-12-03, the queue of up to six minutes after a restart). True when a slot was freed."""
-        for entry in await records.pool(self.deps.db):
-            if entry.state == "ready" and slot in (None, entry.slot):
-                await self._drop(entry)
-                self.deps.log(f"runner.workvm gave_slot slot={entry.slot} pooled=1")
-                return True
+        the slot of the least recently used idle task or session VM (`idle`: no call, no job and not used for
+        `WORKVM_IDLE_SECONDS` or no working session) is given back - the VM is stopped (`idle`), its disk stays (a ready
+        pool entry gave its slot before: `_drop_one_pooled`, `_drop_pooled_in`). The accounts only isolate; they never
+        hold a request back while an idle VM could give way (owner, 2026-12-03, the queue of up to six minutes after a
+        restart). True when a slot was freed."""
         for vm in await self.idle():
             if slot in (None, vm.slot) and await self.stop(vm, reason="idle", unless_busy=True):
                 self.deps.log(f"runner.workvm gave_slot slot={vm.slot} workvm_id={vm.id}")
