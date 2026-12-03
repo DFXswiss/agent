@@ -4,8 +4,9 @@
 line and the comment when one is given (`answer_text`, the same text the web client sends).
 
 `task wait` blocks, reading the chat after a position as `task follow` does, until the task no longer works (`idle`,
-`closed`, `failed`, `waiting`) or its time is up, and answers once: state, reason, the last answer, the pull request
-addresses the task's sessions and operations named, `timed_out` and `next_after`.
+`closed`, `failed`, `waiting`) - an idle or waiting task with a prompt still in its queue still works - or its time
+is up, and answers once: state, reason, the last answer, the pull request addresses the task's sessions and operations
+named, `timed_out`, `prompt_pending` and `next_after`.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
@@ -103,7 +104,7 @@ WAIT_DEFAULT_S = 600
 WAIT_MAX_S = 3600
 SETTLED = ("idle", "closed", "failed", "waiting")
 WAITING_FOR_ANSWER = ("idle", "waiting")
-"""Settled states in which a newer, unanswered prompt still starts work (`task_wait`, `unanswered`)."""
+"""Settled states in which a prompt in the task's queue still starts work (`task_wait`)."""
 ANSWER_MAX = 4000
 # HOT-29: the newest chat events `task show` reads without `--limit`; the outputs read per page for the answer
 SHOW_DEFAULT = 200
@@ -699,27 +700,6 @@ def _pulls(account: Account, place: tuple[str, str, str], ring: KeyRing, items: 
     return max((scope_seq(item) for item in items), default=0)
 
 
-def _newest(account: Account, place: tuple[str, str, str], ring: KeyRing, kind: str) -> dict[str, Any] | None:
-    """The task's newest opened and verified event of `kind`, None without one."""
-    tail = newest_events(account, place[1], {"kinds": kind, "task": place[2]}, 1)
-    events, _skipped = _opened(account, place, tail.items, ring)
-    return events[-1] if events else None
-
-
-def unanswered(account: Account, place: tuple[str, str, str], ring: KeyRing) -> bool:
-    """The task's newest prompt is newer than its newest answer (`session.output`) and was not withdrawn: a prompt that
-    waits, so the newest answer belongs to an earlier one (`task_wait`)."""
-    prompt = _newest(account, place, ring, "prompt")
-    if prompt is None:
-        return False
-    answer = _newest(account, place, ring, "session.output")
-    if answer is not None and answer["seq"] > prompt["seq"]:
-        return False
-    withdrawals = task_queue(account, place[2])["withdrawals"]
-    withdrawn = {row.get("event_id") for row in withdrawals if row.get("state") in WITHDRAW_STATES}
-    return prompt["id"] not in withdrawn
-
-
 def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     """Waits up to `timeout` seconds until the task no longer works (`SETTLED`) and answers once.
 
@@ -730,10 +710,11 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     characters), read from the end of the chat (`task_outputs`). `timed_out` is true when the time ran out while the
     task still worked.
 
-    A task that waits (`idle`, `waiting`) while its newest prompt is still unanswered (`unanswered`: a prompt sent
-    just before, whose session has not started yet) has not settled: its newest answer belongs to an earlier prompt.
-    The wait goes on; when the time runs out first, `prompt_pending` is true, so the caller never takes the earlier
-    answer for the answer to its prompt.
+    A task that waits (`idle`, `waiting`) while a prompt is still in its queue (`task_queue`: routed to a live main
+    session and not delivered yet, also one whose withdrawal may still end too late) has not settled: its newest answer
+    belongs to an earlier prompt. The wait goes on; when the time runs out first, `prompt_pending` is true, so the
+    caller never takes the earlier answer for the answer to its prompt. A failed task keeps its undelivered prompts for
+    "Retry" (not in the queue): its state says so.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -750,7 +731,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         for items in scope_pages(account, wg, query, after):
             after = max(after, _pulls(account, place, ring, items, pulls))
         row = _task_row(account, task)
-        pending = row.get("state") in WAITING_FOR_ANSWER and unanswered(account, place, ring)
+        pending = row.get("state") in WAITING_FOR_ANSWER and bool(task_queue(account, task)["prompts"])
         settled = row.get("state") in SETTLED and not pending
         remaining = deadline - time.monotonic()
         if settled or remaining <= 0:

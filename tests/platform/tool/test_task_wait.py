@@ -77,6 +77,7 @@ def test_wait_returns_once_the_task_is_done(
         last.append(write("session.output", {"message_id": "m2", "role": "assistant", "text": text, "turn": 2}))
         hub.tasks[task]["task"]["state"] = "idle"
 
+    queue(hub, task, [[]])
     clock = clocked(monkeypatch, [progress, lambda: None, done])
     code, waited = tool.run("task", "wait", "--task", task)
     assert code == 0, waited
@@ -139,36 +140,43 @@ def test_wait_reports_a_failed_task_with_its_reason(
 def test_wait_returns_at_once_for_a_task_that_no_longer_works(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
-    task, write = working_task(tool, hub, account)
-    write("session.output", {"message_id": "m1", "role": "assistant", "text": "Which branch?", "turn": 1})
+    task, _write = working_task(tool, hub, account)
     hub.tasks[task]["task"]["state"] = state
+    reads = queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
     assert (waited["state"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (state, False, False, 0)
+    assert len(reads) == (1 if state == "waiting" else 0)  # a closed task has no live session: its queue is not read
 
 
-def queue(hub: HubFake, task: str, withdrawals: list[dict[str, str]]) -> list[int]:
-    """The task's queue answered by the hub double; the list counts the reads."""
+def queued(event: str, state: str = "waiting") -> dict[str, object]:
+    """One row of `GET /v1/tasks/{task}/queue`."""
+    return {
+        "event_id": event,
+        "author_id": "01930001-0000-7000-8000-000000000001",
+        "via_agent": False,
+        "state": state,
+        "scope_seq": 9,
+        "received_at": "2026-12-03T10:14:59.000Z",
+        "session_id": "01930002-0000-7000-8000-000000000001",
+        "device_id": "01930003-0000-7000-8000-000000000001",
+    }
+
+
+def queue(hub: HubFake, task: str, answers: list[list[dict[str, object]]]) -> list[int]:
+    """The task's queue answered by the hub double, one list of prompts per read (the last one stays); the reads."""
     reads: list[int] = []
 
     def answer(_body: object, _request: object) -> tuple[int, dict[str, object]]:
         reads.append(1)
-        return 200, {"prompts": [], "withdrawals": withdrawals}
+        prompts = answers.pop(0) if len(answers) > 1 else answers[0]
+        return 200, {"prompts": prompts, "withdrawals": []}
 
     hub.hooks[("GET", f"/v1/tasks/{task}/queue")] = answer
     return reads
 
 
-def follow_up(tool: Tool, task: str) -> str:
-    """A second prompt of the person, after the first answer; its event ID."""
-    code, sent = tool.run("task", "prompt", "--task", task, "--text", "And the tests?")
-    assert code == 0, sent
-    shown = tool.run("task", "show", "--task", task)[1]
-    found = [event for event in shown["events"] if event["kind"] == "prompt"]
-    return str(found[-1]["id"])
-
-
-def test_wait_does_not_take_an_earlier_answer_for_the_answer_to_a_newer_prompt(
+def test_wait_does_not_take_an_earlier_answer_for_the_answer_to_a_waiting_prompt(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """2026-12-03: a prompt to an idle task waited 25 minutes for its session while `task wait` returned at once with
@@ -176,8 +184,7 @@ def test_wait_does_not_take_an_earlier_answer_for_the_answer_to_a_newer_prompt(
     task, write = working_task(tool, hub, account)
     write("session.output", {"message_id": "m1", "role": "assistant", "text": "First answer", "turn": 1})
     hub.tasks[task]["task"]["state"] = "idle"
-    follow_up(tool, task)
-    reads = queue(hub, task, [])
+    reads = queue(hub, task, [[queued("01930004-0000-7000-8000-000000000001")], []])
 
     def answered() -> None:
         write("session.output", {"message_id": "m2", "role": "assistant", "text": "Second answer", "turn": 2})
@@ -190,44 +197,33 @@ def test_wait_does_not_take_an_earlier_answer_for_the_answer_to_a_newer_prompt(
         False,
         1,
     )
-    assert reads == [1]  # read while the prompt waited, not once it was answered
+    assert len(reads) == 2  # waiting while the prompt was in the queue, settled once it had left it
 
 
+@pytest.mark.parametrize("state", ["waiting", "waiting_for_device", "withdrawing"])
 def test_wait_marks_an_earlier_answer_when_the_time_runs_out(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
+    """Any prompt in the queue holds the wait - also one whose withdrawal may still end too late."""
     task, write = working_task(tool, hub, account)
     write("session.output", {"message_id": "m1", "role": "assistant", "text": "First answer", "turn": 1})
     hub.tasks[task]["task"]["state"] = "idle"
-    follow_up(tool, task)
-    queue(hub, task, [{"event_id": "x", "state": "too_late", "requested_at": "2026-12-03T10:15:00.000Z"}])
+    queue(hub, task, [[queued("01930004-0000-7000-8000-000000000001", state)]])
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
     assert (waited["answer"], waited["timed_out"], waited["prompt_pending"]) == ("First answer", True, True)
 
 
-def test_a_withdrawn_newest_prompt_does_not_hold_the_wait(
+def test_a_failed_task_is_not_held_by_its_prompts(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    task, write = working_task(tool, hub, account)
-    write("session.output", {"message_id": "m1", "role": "assistant", "text": "First answer", "turn": 1})
-    hub.tasks[task]["task"]["state"] = "idle"
-    event = follow_up(tool, task)
-    queue(hub, task, [{"event_id": event, "state": "withdrawn", "requested_at": "2026-12-03T10:15:00.000Z"}])
-    clock = clocked(monkeypatch, [])
-    waited = tool.run("task", "wait", "--task", task)[1]
-    assert (waited["answer"], waited["prompt_pending"], clock.sleeps) == ("First answer", False, 0)
-
-
-def test_a_task_without_a_readable_prompt_is_not_held(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    """A failed task keeps its undelivered prompts for "Retry", outside the queue; its state says so."""
     task, _write = working_task(tool, hub, account)
-    hub.tasks[task]["task"]["state"] = "idle"
-    monkeypatch.setattr(tasks, "_opened", lambda *_args: ([], 0))
+    hub.tasks[task]["task"] |= {"state": "failed", "state_reason": "stalled"}
+    reads = queue(hub, task, [[queued("01930004-0000-7000-8000-000000000001")]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
-    assert (waited["prompt_pending"], clock.sleeps) == (False, 0)
+    assert (waited["state"], waited["prompt_pending"], clock.sleeps, reads) == ("failed", False, 0, [])
 
 
 def test_pull_request_addresses() -> None:

@@ -303,7 +303,7 @@ agent-platform task attachment --task <task_id> --object <object_id> --output re
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, prompt_pending, next_after;
-# an idle task whose newest prompt is still unanswered is waited for; prompt_pending true: the answer is an older one
+# an idle task with a prompt still in its queue is waited for; prompt_pending true: the answer is an older one
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 

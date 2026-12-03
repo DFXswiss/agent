@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from agent_hub.failover import watchdog
 from agent_hub.sessions import prompts
 from tests.platform.hub.tasks.support import Desk
@@ -32,7 +34,7 @@ def test_a_step_delivers_only_a_prompt_received_before_it() -> None:
     one, two, three = prompt(1, 0), prompt(2, 3830), prompt(3, 4799)
     steps = (at(6), at(1738), at(3833))
     assert prompts.delivered_count([one, two, three], steps) == 2
-    main = prompts.Main("s1", at(-1), len(steps), "idle", done_at=steps)
+    main = prompts.Main("s1", at(-1), 0, "idle", done_at=steps, since=at(-1))
     (routed,) = prompts.route([one, two, three], [main], "t")
     assert (routed.delivered, routed.pending) == ((one, two), (three,))
     # counted without times: the first n prompts, as before (the old rule took the third prompt as delivered)
@@ -46,8 +48,34 @@ def test_a_step_delivers_only_a_prompt_received_before_it() -> None:
     assert prompts.delivered_count([], (at(1),)) == 0
 
 
-def started_on_its_device(desk: Desk) -> tuple[str, str, str]:
-    """A task whose main session delivered its first prompt and is idle; `(task, session, device ID)`."""
+def test_steps_before_the_time_matching_began_are_counted_as_before() -> None:
+    """The routing recorded under the counting rule stays: the incident with its resend (10:40:46, delivered at
+    10:40:51) shows nothing pending - the never delivered prompt of 10:14:59 stays taken, the resend stays delivered -
+    so nothing is delivered twice after the deploy."""
+    one, two, three, resend = prompt(1, 0), prompt(2, 3830), prompt(3, 4799), prompt(4, 6346)
+    since = at(7200)  # the deploy, after all of it
+    assert prompts.delivered_count([one, two, three, resend], (), counted=4, since=since) == 4
+    main = prompts.Main("s1", at(-1), 4, "idle", done_at=(), since=since)
+    (routed,) = prompts.route([one, two, three, resend], [main], "t")
+    assert routed.pending == ()
+
+
+def test_a_turn_counted_before_the_time_matching_takes_no_later_prompt() -> None:
+    """A session idle at the deploy with one turn counted more than it had prompts: the next prompt stays pending."""
+    one, later = prompt(1, 0), prompt(2, 7300)
+    since = at(7200)
+    assert prompts.delivered_count([one, later], (), counted=2, since=since) == 1
+    # and a step after the deploy delivers it
+    assert prompts.delivered_count([one, later], (at(7305),), counted=2, since=since) == 2
+
+
+def started_on_its_device(desk: Desk, *, since: timedelta | None = timedelta(0)) -> tuple[str, str, str]:
+    """A task whose main session delivered its first prompt and is idle; `(task, session, device ID)`. The time
+    matching began `since` from now (`hub.prompt_steps_by_time`; None: no row)."""
+    if since is None:
+        desk.execute("DELETE FROM hub.prompt_steps_by_time")
+    else:
+        desk.execute("UPDATE hub.prompt_steps_by_time SET since = %s", desk.hub.clock() + since)
     task, first = desk.started()
     placed = desk.session(first)["device_id"]
     device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
@@ -78,6 +106,25 @@ def test_a_prompt_after_an_uncounted_turn_is_pending_and_the_watchdog_delivers_i
         found = prompts.routing(connection, [task])
     attempt = next(sid for sid in found if sid != first)
     assert [p.event_id for p in found[attempt].pending] == [follow_id]
+
+
+@pytest.mark.parametrize("since", [timedelta(days=1), None])
+def test_history_before_the_time_matching_stays_as_it_was(desk: Desk, since: timedelta | None) -> None:
+    """Recorded before the time matching began (or without its row): the same history is routed by the counting rule
+    as before - the prompt after the uncounted turn counts as delivered, nothing becomes pending, the watchdog ends
+    nothing and nothing is delivered twice."""
+    task, first, placed = started_on_its_device(desk, since=since)
+    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    desk.hub.clock.advance(60)
+    desk.walk(first, "working", "idle", device=device)
+    desk.hub.clock.advance(60)
+    desk.prompt(desk.scene.writer, task, desk.prompt_event(desk.scene.writer, task))
+    with desk.hub.pool.connection() as connection:
+        assert prompts.routing(connection, [task])[first].pending == ()
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    assert watchdog.run(desk.hub.app.state.hub) == 0
 
 
 def test_a_delivery_after_the_prompt_still_counts(desk: Desk) -> None:
