@@ -14,8 +14,8 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
    `agent-hub migrate --plan [--list]` applies nothing and prints `plan <applied> <pending>` (ADR-504 §9). Failure
    steps: `config` (variables missing or malformed, same role for owner and writer, different databases, libpq < 16),
    `files` (package files that break the rules of `agent_hub.db.migration_files`: a name that is not
-   `<NNNN or 14-digit ID>_<name>.sql`, a number twice or a gap among the numbered files, an ID twice, a `-- requires:`
-   line on no older stem, or not UTF-8), `owner`
+   `<NNNN or 14-digit ID>_<name>.sql`, a number twice or a gap among the numbered files, an ID twice, a malformed
+   `-- requires:` line or one on no older stem of the series, or not UTF-8), `owner`
    (superuser, a role that does not own the database – this is how the writer role is refused when its credentials
    are given as owner –, connection failure), `lock` (lock timeout, SQLSTATE 55P03, also during a statement),
    `checksum` (= `migration_checksum_mismatch`: an applied version is unknown to the code or its name or checksum

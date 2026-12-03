@@ -2152,7 +2152,8 @@ that take one of its numbers. Reads: the declaration and each directory once per
 response cache. A read that fails leaves `migrations` out for that pull request. In a series that the base's
 `.agent/migration-ids.json` names ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6) `version` is a
 14-digit ID, the codes are `changed`, `name`, `duplicate` and `requires` (`free` a suggested ID, null while none
-exists or fits), an added ID below the newest of the base carries `late`, and the `-- requires:` lines of the new ID
+exists or fits), an added ID below the newest ID of its series on the base carries `late` (a `duplicate` never does),
+and the `-- requires:` lines of the new ID
 files are read from their blobs (`GET …/git/blobs/{sha}`); the tie-break of ADR-504 §1 sees the pull requests of the
 request. A repair of a duplicate on the base (ADR-504 §7) also reads `released.txt` of the renamed series.
 
