@@ -56,7 +56,8 @@ const COMPLETED: HistoryValue = { type: 'code', value: 'completed' };
 const LOCKED: HistoryValue = { type: 'locked' };
 
 /** What changed: an event of the task (`created`, `captured`, `imported`, `closed`, `reopened`, `linked`,
- * `unlinked`, `sealed` for a locked event), a hub field, a sealed field, `labels`, or `field:<id>`. */
+ * `unlinked`, `sealed` for a locked event, `earliest` for the oldest event a partial reading holds), a hub field, a
+ * sealed field, `labels`, or `field:<id>`. */
 export type HistoryField = string;
 
 export interface HistoryEntry {
@@ -138,6 +139,9 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
         if (!Object.hasOwn(detail, name)) continue;
         const value = hubValue(field, detail[name]);
         const old = previous.get(field)!;
+        // a value equal to the one before is no change (the hub records `task.fields {status: completed}` right after
+        // `task.close`, which made the status completed already; as the agent tool's history)
+        if (JSON.stringify(old) === JSON.stringify(value)) continue;
         add(field, old, value);
         if (field === 'status' && old.type === 'code' && old.value === 'completed' && detail[name] !== 'completed') {
           add('reopened', NONE, NONE);
@@ -171,12 +175,17 @@ const text = (value: string): HistoryValue => (value === '' ? NONE : { type: 'te
 const fieldValue = (field: string, value: FieldValue | undefined): HistoryValue =>
   value === undefined ? NONE : { type: 'value', field, value };
 
-/** The entries of the task's `task.meta` and `task.fields` events in `scope_seq` order. */
-function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): HistoryEntry[] {
+/**
+ * The entries of the task's `task.meta` and `task.fields` events in `scope_seq` order. `partial`: older events were not
+ * read – the oldest read event of each kind is the first known state (`earliest`), never a change from empty.
+ */
+function eventEntries(entries: readonly EventEntry[], people: HistoryPeople, partial: boolean): HistoryEntry[] {
   const meta = new Map<string, string>();
   let set: TaskFieldSet = { values: {}, labels: [] };
   // the kinds whose newest event so far was locked
   const lockedKinds = new Set<string>();
+  // the kinds whose first known state is still to come (a partial read)
+  const unknownKinds = new Set<string>(partial ? KINDS : []);
   const out: HistoryEntry[] = [];
   for (const entry of entries) {
     const header = entry.header!;
@@ -194,9 +203,23 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): Hi
       add('sealed', NONE, LOCKED);
       // what the locked event changed is unknown: the next readable event of its kind starts from `locked`
       lockedKinds.add(header.kind as string);
+      unknownKinds.delete(header.kind as string);
       continue;
     }
     const afterLock = lockedKinds.delete(header.kind as string);
+    if (unknownKinds.delete(header.kind as string)) {
+      // the oldest event read of a partial reading: its state is the first one known, not a change
+      add('earliest', NONE, NONE);
+      if (header.kind === TITLE_KIND) {
+        for (const field of META_FIELDS) {
+          const value = isRecord(entry.body) ? entry.body[field] : undefined;
+          if (typeof value === 'string') meta.set(field, value);
+        }
+      } else {
+        set = parseSet(entry.body);
+      }
+      continue;
+    }
     if (header.kind === TITLE_KIND) {
       for (const field of META_FIELDS) {
         const value = isRecord(entry.body) ? entry.body[field] : undefined;
@@ -220,17 +243,28 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): Hi
   return out;
 }
 
-/** The history entries of the task, oldest first (audit rows newest first as the hub sends them). */
+/**
+ * The history entries of the task, oldest first (audit rows newest first as the hub sends them; events in `scope_seq`
+ * order). The events keep the hub's order among themselves – the client's `ts` of an event can be off – and the audit
+ * rows go in between them by time. `partialEvents`: older events were not read (`eventEntries`).
+ */
 export function historyEntries(
   auditRows: readonly AuditRow[],
   events: readonly EventEntry[],
   people: HistoryPeople,
+  partialEvents = false,
 ): HistoryEntry[] {
-  const audit = auditEntries([...auditRows].reverse(), people);
-  const sealed = eventEntries(events, people);
   // the creation opens the history: the first task.meta is sealed by the client before the hub records the creation
   const at = (entry: HistoryEntry) => (CREATION.has(entry.field) ? Number.NEGATIVE_INFINITY : entry.at);
-  return [...audit, ...sealed].sort((a, b) => at(a) - at(b));
+  const audit = auditEntries([...auditRows].reverse(), people).sort((a, b) => at(a) - at(b));
+  const sealed = eventEntries(events, people, partialEvents);
+  const out: HistoryEntry[] = [];
+  let next = 0;
+  for (const entry of sealed) {
+    while (next < audit.length && at(audit[next]!) <= entry.at) out.push(audit[next++]!);
+    out.push(entry);
+  }
+  return [...out, ...audit.slice(next)];
 }
 
 const KINDS = [TITLE_KIND, TASK_FIELDS_KIND];

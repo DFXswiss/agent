@@ -148,6 +148,32 @@ describe('the history tab', () => {
     expect(what()).toEqual(before);
   });
 
+  it('reads the audit rows again on a live change of the task, keeping the shown history meanwhile', async () => {
+    const t = await world();
+    let rows = [row(t, 1, 'task.create', { captured: true })];
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [...rows].reverse(), next_before: null, actors: {} }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(what()).toEqual(['Captured the task', 'Ticket status: – → To do']));
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/audit`).length;
+    // the task is closed elsewhere: its row arrives live, the audit is read again
+    rows = [...rows, row(t, 2, 'task.close', {})];
+    act(() =>
+      putTasks(t.store, [
+        taskRow(t, { number: 7, state: 'closed', last_activity_at: '2026-11-21T12:00:02.000Z' }) as TaskRow,
+      ]),
+    );
+    expect(screen.queryByTestId('task.history.loading')).toBeNull();
+    await waitFor(() =>
+      expect(what()).toEqual([
+        'Captured the task',
+        'Ticket status: – → To do',
+        'Closed the task',
+        'Ticket status: To do → Completed',
+      ]),
+    );
+    expect(t.client.of(`GET /v1/orgs/${t.org}/audit`).length).toBe(reads + 1);
+  });
+
   it('names the person behind an agent account, marked "by agent"', async () => {
     const t = await world();
     const bot = await actor('bot');

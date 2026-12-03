@@ -106,6 +106,14 @@ export type ColumnFilter =
 /** Normalized text for a search (the title search and the text filters). */
 export const searchText = (text: string): string => text.normalize('NFKC').toLocaleLowerCase().trim();
 
+const two = (value: number) => String(value).padStart(2, '0');
+
+/** The calendar day `YYYY-MM-DD` of an ISO time in the reader's local time zone. */
+export function localDay(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
 const bound = (text: string, value: number | string): number | string | null => {
   if (text.trim() === '') return null;
   return typeof value === 'number' ? Number(text) : text.trim();
@@ -128,8 +136,9 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
     case 'range': {
       if (filter.min.trim() === '' && filter.max.trim() === '') return true;
       if (typeof value !== 'number' && typeof value !== 'string') return false;
-      // a time (created, last activity) compares by its day `YYYY-MM-DD`, as a date field does
-      const compared = typeof value === 'string' ? value.slice(0, 10) : value;
+      // a time (created, last activity) compares by its calendar day in the reader's time zone (the contract's
+      // `view_date_range`), a date field by its day `YYYY-MM-DD`
+      const compared = typeof value === 'string' ? (value.includes('T') ? localDay(value) : value) : value;
       const [min, max] = [bound(filter.min, value), bound(filter.max, value)];
       return (min === null || compared >= min) && (max === null || compared <= max);
     }

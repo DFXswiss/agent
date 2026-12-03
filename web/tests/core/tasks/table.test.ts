@@ -20,6 +20,7 @@ import {
   hubOrder,
   isColumn,
   matchesColumns,
+  localDay,
   matchesFilter,
   moveColumn,
   sealedColumn,
@@ -154,11 +155,19 @@ describe('filters', () => {
     expect(matchesFilter(range('', '5'), -4)).toBe(true);
     expect(matchesFilter(range(' 2026-01-01 ', ''), '2026-03-01')).toBe(true);
     expect(matchesFilter(range('', '2026-01-31'), '2026-03-01')).toBe(false);
-    // a time (created, last activity) by its day: the whole day of the upper bound counts
+    // a time (created, last activity) by its calendar day in the reader's own time zone (`view_date_range`): the whole
+    // local day of each bound counts, on either side of local midnight
     const day = (min: string, max: string): ColumnFilter => ({ column: 'created', kind: 'range', min, max });
-    expect(matchesFilter(day('2026-11-21', '2026-11-21'), '2026-11-21T23:59:00.000Z')).toBe(true);
-    expect(matchesFilter(day('', '2026-11-20'), '2026-11-21T00:00:00.000Z')).toBe(false);
-    expect(matchesFilter(day('2026-11-22', ''), '2026-11-21T12:00:00.000Z')).toBe(false);
+    const local = (hour: number, minute: number, date = 21) => new Date(2026, 10, date, hour, minute).toISOString();
+    expect(matchesFilter(day('2026-11-21', '2026-11-21'), local(0, 0))).toBe(true);
+    expect(matchesFilter(day('2026-11-21', '2026-11-21'), local(23, 59))).toBe(true);
+    // a minute before local midnight is still the 21st, a minute after is the 22nd
+    expect(matchesFilter(day('', '2026-11-21'), local(23, 59))).toBe(true);
+    expect(matchesFilter(day('', '2026-11-21'), local(0, 1, 22))).toBe(false);
+    expect(matchesFilter(day('2026-11-22', ''), local(23, 59))).toBe(false);
+    expect(matchesFilter(day('2026-11-22', ''), local(0, 1, 22))).toBe(true);
+    expect(localDay(local(0, 1, 22))).toBe('2026-11-22');
+    expect(localDay(local(23, 59))).toBe('2026-11-21');
     expect(matchesFilter(bool('yes'), true)).toBe(true);
     expect(matchesFilter(bool('yes'), false)).toBe(false);
     expect(matchesFilter(bool('no'), false)).toBe(true);

@@ -40,7 +40,17 @@ type Loaded =
 const LOADING: Loaded = { status: 'loading' };
 
 /** The sentences of an event of the task (no old → new). */
-const EVENTS = new Set(['created', 'captured', 'imported', 'closed', 'reopened', 'linked', 'unlinked', 'sealed']);
+const EVENTS = new Set([
+  'created',
+  'captured',
+  'imported',
+  'closed',
+  'reopened',
+  'linked',
+  'unlinked',
+  'sealed',
+  'earliest',
+]);
 /** The words of the fields of the hub and of `task.meta`. */
 const FIELD_KEYS: Readonly<Record<string, string>> = {
   status: 'tickets.field.status',
@@ -66,15 +76,18 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const labels = useLabels(orgId);
   const now = useNow(false);
   const [round, setRound] = useState(0);
-  // what was read, for the reading it belongs to (a new reading shows "loading" until it answers)
-  const reading = `${orgId} ${wg} ${taskId} ${round}`;
-  const [answer, setAnswer] = useState<{ readonly reading: string; readonly loaded: Loaded } | null>(null);
-  const loaded: Loaded = answer?.reading === reading ? answer.loaded : LOADING;
+  // what was read, for the task it belongs to (another task, or "Try again", shows "loading" until it answers); a live
+  // change of the task (its activity, state, status) reads the audit rows again and keeps the last reading meanwhile
+  const row = tasks[taskId];
+  const base = `${orgId} ${wg} ${taskId} ${round}`;
+  const reading = `${base} ${row?.last_activity_at ?? ''} ${row?.state ?? ''} ${row?.status ?? ''}`;
+  const [answer, setAnswer] = useState<{ readonly base: string; readonly loaded: Loaded } | null>(null);
+  const loaded: Loaded = answer?.base === base ? answer.loaded : LOADING;
   useEffect(() => {
     if (wg === '') return;
     let live = true;
     const done = (next: Loaded) => {
-      if (live) setAnswer({ reading, loaded: next });
+      if (live) setAnswer({ base, loaded: next });
     };
     loadHistory(app.tasks, orgId, wg, taskId)
       .then((source) => done({ status: 'ready', ...source }))
@@ -82,7 +95,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
     return () => {
       live = false;
     };
-  }, [app, orgId, wg, taskId, reading]);
+  }, [app, orgId, wg, taskId, base, reading]);
   const events = useStore(
     useMemo(() => selectHistoryEvents(wg, taskId), [wg, taskId]),
     app.store,
@@ -90,10 +103,15 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const entries = useMemo(() => {
     if (loaded.status !== 'ready') return [];
     const principals = state?.principals;
-    return historyEntries(loaded.rows, events, {
-      kindOf: (id) => principals?.get(id)?.kind ?? 'user',
-      isAgent: (id) => principals?.get(id)?.kind === AGENT,
-    });
+    return historyEntries(
+      loaded.rows,
+      events,
+      {
+        kindOf: (id) => principals?.get(id)?.kind ?? 'user',
+        isAgent: (id) => principals?.get(id)?.kind === AGENT,
+      },
+      !loaded.eventsComplete,
+    );
   }, [loaded, events, state]);
   const defs = useMemo(
     () => new Map([...byTopic.values()].flat().map((def): [string, FieldDef] => [def.id, def])),

@@ -114,7 +114,7 @@ describe('the audit rows', () => {
       ['person', NONE, { type: 'person', id: PERSON }],
       ['status', code('inProgress'), code('completed')],
       ['urgency', code('high'), code('low')],
-      ['status', code('completed'), code('completed')],
+      // row 3 sets the status it had already: no change
       ['status', code('completed'), code('todo')],
       ['reopened', NONE, NONE],
       ['person', { type: 'person', id: PERSON }, NONE],
@@ -214,6 +214,28 @@ describe('the audit rows', () => {
       ['closed', NONE, NONE],
     ]);
   });
+
+  it("reads the hub's own order of a close – task.close, then task.fields {status: completed} – as one change", () => {
+    // src/agent_hub/tasks/fields.py: closing records `task.close` and then the status it set
+    const entries = historyEntries(
+      [
+        audit(4, 'task.fields', { status: 'completed', urgency: 'low' }),
+        audit(3, 'task.close'),
+        audit(2, 'task.fields', { status: 'todo' }),
+        audit(1, 'task.create', { captured: true }),
+      ],
+      [],
+      people,
+    );
+    expect(brief(entries)).toEqual([
+      ['captured', NONE, NONE],
+      ['status', NONE, code('todo')],
+      ['closed', NONE, NONE],
+      ['status', code('todo'), code('completed')],
+      // the equal status after the close is no second change ("Completed → Completed"); the urgency is one
+      ['urgency', UNRECORDED, code('low')],
+    ]);
+  });
 });
 
 describe('the sealed events', () => {
@@ -290,6 +312,73 @@ describe('the sealed events', () => {
       people,
     );
     expect(entries.map((item) => item.key)).toEqual(['a1 created', 'a1 status', 'e9 title', 'a5 closed', 'a5 status']);
+  });
+
+  it("keeps the events in the hub's order, whatever time their writers' clocks gave them", () => {
+    // event 8 was written after event 7, by a browser whose clock is behind: it still comes after it
+    const entries = historyEntries(
+      [audit(5, 'task.close'), audit(1, 'task.create', {})],
+      [
+        event(7, 'task.meta', { title: 'One' }, { second: 6 }),
+        event(8, 'task.meta', { title: 'Two' }, { second: 2 }),
+        event(9, 'task.meta', { title: 'Three' }, { second: 9 }),
+      ],
+      people,
+    );
+    expect(entries.map((item) => item.key)).toEqual([
+      'a1 created',
+      'a1 status',
+      'a5 closed',
+      'a5 status',
+      'e7 title',
+      'e8 title',
+      'e9 title',
+    ]);
+  });
+
+  it('takes the oldest event of a partial reading as the first known state, not as a change from empty', () => {
+    const events = [
+      event(10, 'task.meta', { title: 'Known', description: 'Text', github_org: 7 }),
+      event(11, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
+      event(12, 'task.meta', { title: 'Renamed', description: 'Text' }),
+      event(13, 'task.fields', { values: { f1: 2 }, labels: ['l1'] }),
+      event(14, 'task.meta', null, { status: 'locked' }),
+    ];
+    expect(brief(historyEntries([], events, people, true))).toEqual([
+      ['earliest', NONE, NONE],
+      ['earliest', NONE, NONE],
+      ['title', { type: 'text', text: 'Known' }, { type: 'text', text: 'Renamed' }],
+      ['field:f1', { type: 'value', field: 'f1', value: 1 }, { type: 'value', field: 'f1', value: 2 }],
+      ['sealed', NONE, { type: 'locked' }],
+    ]);
+    // a malformed oldest task.meta holds no field: the next one starts from nothing
+    expect(
+      brief(
+        historyEntries(
+          [],
+          [event(30, 'task.meta', 'broken'), event(31, 'task.meta', { title: 'Named' })],
+          people,
+          true,
+        ),
+      ),
+    ).toEqual([
+      ['earliest', NONE, NONE],
+      ['title', NONE, { type: 'text', text: 'Named' }],
+    ]);
+    // a locked oldest event: what follows starts from "locked"
+    expect(
+      brief(
+        historyEntries(
+          [],
+          [event(20, 'task.fields', null, { status: 'locked' }), event(21, 'task.fields', { values: {}, labels: [] })],
+          people,
+          true,
+        ),
+      ),
+    ).toEqual([
+      ['sealed', NONE, { type: 'locked' }],
+      ['labels', { type: 'locked' }, { type: 'labels', ids: [] }],
+    ]);
   });
 
   it('selects the verified or locked task.meta and task.fields of a task in scope_seq order', async () => {
