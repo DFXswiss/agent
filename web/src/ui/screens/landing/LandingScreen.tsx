@@ -16,7 +16,6 @@ import { LandingFooter, supportUrl } from './LandingFooter';
 
 const SECTIONS = ['how', 'features', 'security', 'teams'] as const;
 const STEPS = ['1', '2', '3'] as const;
-const BADGES = ['e2e', 'passkey', 'audit'] as const;
 const HIDDEN = ['content', 'names', 'credentials', 'keys'] as const;
 const TEAMS = ['rights', 'shared', 'whiteboards', 'devices', 'subscriptions', 'support'] as const;
 
@@ -90,14 +89,6 @@ function Hero() {
           {t('landing.hero.title.after')}
         </h1>
         <p className={LEAD}>{t('landing.hero.lead')}</p>
-        <ul aria-label={t('landing.hero.badges')} className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-x-6">
-          {BADGES.map((id) => (
-            <li key={id} className="flex items-center gap-2 font-medium text-white">
-              <span aria-hidden="true" className="inline-block h-5 w-1 rounded bg-dfx-accent" />
-              {t(`landing.hero.badge.${id}`)}
-            </li>
-          ))}
-        </ul>
         <div className="flex flex-wrap gap-3">
           <EntryButton className={PRIMARY} testId="landing.hero" />
           <a className={OUTLINE} href="#how" data-testid="landing.hero.how">

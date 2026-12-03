@@ -166,15 +166,16 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
 - **Button.** "Sign in" → `/login` (after the sign-in `/app`); on an unlocked browser "Open app" → the landing org, else
   `/settings` – the target of `/app`. The page never redirects: an unlocked browser stays on it until the button is used.
   The same button stands in the hero and in the closing band.
-- **Sections, in this order.** Hero (title, lead, three marks: end-to-end encryption, passkey without password, every
-  action logged; the button and "How it works") · how it works (invitation and passkey, a task per request,
-  decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
+- **Sections, in this order.** Hero (title, lead, the button and "How it works") · how it works (passkey sign-in, a
+  task per request, decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
   browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
   execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
   devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
   VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
   Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown; each piece
-  of information is shown once (§12.3b: access by invitation only in the closing band).
+  of information is shown once (§12.3b): the hero names no single feature, the execution devices are named once in
+  security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in
+  the closing band.
 - **Footer.** As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG. The
   legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
@@ -1422,7 +1423,7 @@ English.
   `login_automation_failed`.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
-  (`AppSession.landingOrg`; also the target of `/`). The sections of the active org ("Model access of the
+  (`AppSession.landingOrg`; also the target of `/app`). The sections of the active org ("Model access of the
   organization", "Credit and usage") name it and let the user choose another in place (it becomes the active and the
   last used one); without any org they say so instead of loading. No section waits for an org that never comes.
 - **My own subscription** (section `quotas`, titled "Quotas" before KOR-68: the user's own subscription, the same in
