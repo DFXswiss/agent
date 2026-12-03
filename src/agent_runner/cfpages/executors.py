@@ -24,8 +24,8 @@ retryable and names the upload token; a `5xx` or no answer is retryable (`upstre
 the create (or rollback) request left the device, a `429` and a connection that was never made always; a lost answer
 after it says to check the project's deployments first, as a retry could deploy twice. A deployment that failed
 names the production deployment that still serves; one that did not finish in time says it may still go live and
-names the way back. A message passes only as printable ASCII, bounded, without the token or the account ID (the client removes the
-upload JWT from its own refusals; `credentials.released.scrubbed`).
+names the way back. A message passes only as printable ASCII, bounded, without the token or the account ID (the
+client removes the upload JWT from its own refusals; `credentials.released.scrubbed`).
 
 **Audit**: every attempt that passed the access check writes `cloudflare.pages` through the outbox (target the token's
 record): the operation, the owner, `kind` (`deploy`, `rollback`), project, commit hash, deployment ID, the previous
