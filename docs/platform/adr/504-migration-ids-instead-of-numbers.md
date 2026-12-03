@@ -125,7 +125,8 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
   the runner each in its own (as today). The output line stays `applied <n>` / `unchanged <n>` / `failed <step>`; `n`
   is what the code prints today - on the hub the number of migration files, on the runner the number applied or
   present - and no longer reads as a schema version (HUB-01 §3 is corrected accordingly). A pending migration below
-  the highest applied ID ("late") is applied like any other and gets no line of its own. Which migrations are pending, late ones included, shows `agent-hub migrate --plan` (section 9).
+  the highest applied ID ("late") is applied like any other and gets no line of its own. Which migrations are
+  pending, late ones included, shows `agent-hub migrate --plan` (section 9).
 - `-- requires: <stem>` headers are checked when loading: the required migration must exist in the same series and
   have a smaller ID, else the loader refuses (hub `files`, runner `migration_invalid`). This makes an intended
   dependency explicit and refuses the one case ID order gets wrong: a migration created before another branch's
