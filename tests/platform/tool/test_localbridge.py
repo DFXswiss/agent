@@ -411,6 +411,30 @@ def test_a_kept_stop_whose_answer_names_no_final_state_reports_stopped(
     assert lines(found) == [f"stopped_before_adoption session_id={SESSION}"]
 
 
+def test_an_ended_session_whose_answer_carries_no_stop_is_not_adopted(
+    tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #480: the hub takes the report of an ended session but keeps no stop for it (`_stop_kept`): the
+    session is not adopted, its tmux session stays and no end is reported."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="stopped")
+    found = bridge(tmp_path, hub, fake)
+    real_call = hub.call
+
+    def no_stop(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if body == {"state": "working"}:
+            return {"state": "stopped", "control": None}
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(hub, "call", no_stop)
+    found.tick()
+    assert NAME in fake.sessions
+    assert hub.reports == []
+    assert found.refused == {SESSION}
+    assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="session_ended")
+
+
 def test_a_followed_session_failed_with_a_kept_stop_ends_and_clears_it(tmp_path: Path, hub: Hub) -> None:
     """Review of #480: the bridge kept following the session while the computer slept; the hub failed it with
     `local_unreachable` and kept the stop. The heartbeat gets the stop, the tmux session ends, and the bridge's
