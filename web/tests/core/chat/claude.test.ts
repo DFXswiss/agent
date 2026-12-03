@@ -6,6 +6,7 @@ import {
   deliveredOrder,
   diffRows,
   duration,
+  editedFiles,
   groupTools,
   INTERRUPTED,
   mcpTool,
@@ -24,7 +25,7 @@ import {
   turnSince,
   withoutFileCalls,
 } from '../../../src/core/chat/claude';
-import { FILE_GROUP } from '../../../src/core/chat/files';
+import { FILE_GROUP, groupFiles } from '../../../src/core/chat/files';
 import type { TimelineItem } from '../../../src/core/chat/timeline';
 
 let seq = 0;
@@ -299,6 +300,23 @@ describe('edits drawn once', () => {
     const items = [failed, outside, child, read, noInput, noPath, malformed, changed];
     expect(withoutFileCalls(items)).toEqual(items);
     expect(withoutFileCalls([])).toEqual([]);
+  });
+
+  it('keeps two edits in a row two changes with their diffs, while other file runs still fold', () => {
+    const a = edit('Edit', { file_path: './a.py' });
+    const fileA = file({ path: 'a.py', op: 'edit' });
+    const b = edit('Write', { file_path: `${WORK}/b.py` });
+    const fileB = file({ path: 'b.py', op: 'write' });
+    const other = file({ path: 'b.py' }, { sessionId: 'child' });
+    const several = file({ paths: ['a.py'] });
+    const loose = [file({ path: 'c.py' }), file({ path: 'd.py' })];
+    const items = [a, fileA, b, fileB, other, several, ...loose, file(null)];
+    const edits = editedFiles(items);
+    expect([...edits]).toEqual([fileA.key, fileB.key, several.key]);
+    const shown = groupFiles(withoutFileCalls(items), (entry) => edits.has(entry.key));
+    expect(shown.map((entry) => entry.kind)).toEqual(['session.file', 'session.file', 'session.file', 'session.file', FILE_GROUP]);
+    expect(shown.slice(0, 2)).toEqual([fileA, fileB]);
+    expect(editedFiles([])).toEqual(new Set());
   });
 });
 

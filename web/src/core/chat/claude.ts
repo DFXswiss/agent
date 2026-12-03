@@ -235,6 +235,25 @@ export function withoutFileCalls(items: readonly TimelineItem[]): TimelineItem[]
   });
 }
 
+/**
+ * The keys of the `session.file` items that are the change of a successful edit tool call of the same session (its
+ * `path` is the call's path): Claude Code draws every edit as `● Update(path)` with its diff, so such an item is never
+ * folded into a run of file changes (`groupFiles` `alone`), also when two edits follow without text between them.
+ */
+export function editedFiles(items: readonly TimelineItem[]): ReadonlySet<string> {
+  const edited = new Set<string>();
+  for (const item of items) {
+    const path = editedPath(item);
+    if (path !== null) edited.add(`${item.sessionId ?? ''} ${path}`);
+  }
+  const keys = new Set<string>();
+  for (const item of items) {
+    const [path] = filePaths(item);
+    if (path !== undefined && edited.has(`${item.sessionId ?? ''} ${path}`)) keys.add(item.key);
+  }
+  return keys;
+}
+
 /** The most items of one run: a longer run continues in the next group, so an opened run stays a short list. */
 export const RUN_MAX = 50;
 

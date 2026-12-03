@@ -206,7 +206,11 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   the Markdown of an answer is styled by `index.css`, which the reference test does not read (it compares the text and
   the inline styles of each item); the secondary colour
   on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; Claude Code's header line "◐ medium ·
-  /effort" and its tips are left out.
+  /effort" and its tips are left out. The text of a queued message comes from the loaded part of the timeline: while
+  its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
+  `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
+  edits follow without text between them (`editedFiles`); a run of file changes without an edit call (a checkout, a
+  formatter) folds as in the chat.
 - **Operation stays as it was:** one input, Enter sends a signed prompt, Esc interrupts, the same permissions; Ctrl+O
   only switches what is shown.
 
@@ -227,11 +231,11 @@ Decision (changes decision 1 as far as it sets the default, and [KONZEPT E-43](.
   The places that produce one give the plain link: the web app's own links and the push notification
   (`agent_hub/push/sender.py`); a link pasted from outside is resolved the same way. The `task_url` of a commit status
   is the template a repository's CI configuration names (`agent_runner/ci/repos.py`, which fills in only `{task_id}`):
-  its documented example `https://agent.dfx.swiss/tasks/{task_id}` is no route of the web client and opened no task
-  before this change either; only a template that names the plain task link (`/o/<org>/t/{task_id}`, the organization
-  written into the configuration) opens "Details" – an open point for the owner. The agent tool, the session tools and
-  mails produce no task link today. A link with `tab` opens that
-  tab as before (`?tab=terminal` "Claude Code").
+  its documented example was `https://agent.dfx.swiss/tasks/{task_id}`, no route of the web client, and is now the
+  plain task link `https://agent.dfx.swiss/o/<org id>/t/{task_id}` (the organization written into the configuration),
+  which opens "Details"; a configuration written after the old example needs the same change. The agent tool, the
+  session tools and mails produce no task link today. A link with `tab` opens that tab as before (`?tab=terminal`
+  "Claude Code").
 - **Starting an agent opens "Claude Code".** After the home composer, an analysis or the hosted orchestrator started
   an agent, the client goes to `?tab=terminal`: the person chose to work with the agent and sees its start there
   (06-web.md WEB-04). This is no link handed out; the plain link of the same task opens "Details".

@@ -19,8 +19,14 @@ export interface FileGroupBody {
   readonly last: number;
 }
 
-/** The timeline with every run of two or more consecutive `session.file` items of one session as one group item. */
-export function groupFiles(items: readonly TimelineItem[]): TimelineItem[] {
+/**
+ * The timeline with every run of two or more consecutive `session.file` items of one session as one group item. A file
+ * item `alone` names stays an item of its own and ends a run (the tab "Claude Code" draws an edit as its own change).
+ */
+export function groupFiles(
+  items: readonly TimelineItem[],
+  alone: (item: TimelineItem) => boolean = () => false,
+): TimelineItem[] {
   const out: TimelineItem[] = [];
   let run: TimelineItem[] = [];
   const close = () => {
@@ -33,8 +39,9 @@ export function groupFiles(items: readonly TimelineItem[]): TimelineItem[] {
     run = [];
   };
   for (const item of items) {
-    if (run.length > 0 && (item.kind !== FILE || item.sessionId !== run[0]!.sessionId)) close();
-    if (item.kind === FILE) run.push(item);
+    const file = item.kind === FILE && !alone(item);
+    if (run.length > 0 && (!file || item.sessionId !== run[0]!.sessionId)) close();
+    if (file) run.push(item);
     else out.push(item);
   }
   if (run.length > 0) close();

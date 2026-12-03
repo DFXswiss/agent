@@ -14,7 +14,7 @@
 // after each finished turn (`core/chat/claude.ts`), one blank line between the items as Claude Code leaves it, a
 // subagent's items indented by two columns per level without a frame, an unverifiable item as a dim line.
 import type { TimelineItem } from '../../../core/chat/timeline';
-import { deliveredOrder, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
+import { deliveredOrder, editedFiles, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';
 import { createContext, useContext, useMemo } from 'react';
@@ -128,9 +128,12 @@ export function Timeline({
     const rendered = items.filter((item) => item.kind === 'unverifiable' || known.has(item.kind));
     if (!claude) return groupFiles(rendered);
     // Claude Code shows a queued prompt after the turn it waited for and draws an edit once, as its file change; its
-    // normal view folds runs of tool calls into one line and ends a finished turn with a line
-    const ordered = withoutFileCalls(deliveredOrder(rendered, withdrawn));
-    return turns(groupTools(groupFiles(ordered)), working, withdrawn);
+    // normal view folds runs of tool calls into one line and ends a finished turn with a line; an edit's file change
+    // stays its own `● Update(path)`, also when two edits follow without text between them
+    const ordered = deliveredOrder(rendered, withdrawn);
+    const edits = editedFiles(ordered);
+    const files = groupFiles(withoutFileCalls(ordered), (item) => edits.has(item.key));
+    return turns(groupTools(files), working, withdrawn);
   }, [items, look, claude, working, withdrawn]);
   return (
     <LookContext.Provider value={look}>

@@ -272,6 +272,11 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     const { events } = await lookPage('working');
     const spinner = await screen.findByTestId('claude.spinner');
     expect(shown(spinner, events).replace(/\((?:\d+[hms] ?)+\)/, '({elapsed})')).toBe(expected('spinner'));
+    // as in Claude Code, the queued message stands below the spinner and above the input with its status line
+    const queue = screen.getByTestId('chat.queue');
+    const status = screen.getByTestId('claude.status');
+    expect(spinner.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(queue.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status working'));
     // the first turn is over (a later prompt came), the last one still runs
     expect(items('turn')).toHaveLength(1);

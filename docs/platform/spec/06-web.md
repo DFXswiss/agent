@@ -838,8 +838,8 @@ sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("n
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
 link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
 the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
-names (it opens "Details" when that template is the plain task link; the documented example `/tasks/{task_id}` is no
-route of the client, ADR-105 addendum);
+names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens "Details"; the old
+example `/tasks/{task_id}` was no route of the client, ADR-105 addendum);
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
