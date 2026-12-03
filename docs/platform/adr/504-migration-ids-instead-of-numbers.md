@@ -254,10 +254,13 @@ develop - the old failure, but now needing the same second instead of the same n
 The repair of that case is the one exception to "a merged migration is never renamed": of two files on develop with
 the same ID - in one series or in two - that is not in `released.txt` (no release shipped it, so no long-lived database
 applied it), the one merged later is restamped in a repair pull request, as #495, #514 and #517 did with numbers.
-The check lets exactly this rename through instead of `changed`, and `scripts/new-migration --restamp --repair` makes
-it. A test or staging database that already applied the old ID is recreated. The repair pull request also rewrites
-the references to the restamped stem, which can only be lines of the pull request that brought it, merged moments
-before.
+With it are restamped, in their order and to consecutive IDs, the later migrations of the same series that the same
+pull request brought, so none of them runs before the one it was created after; and in these files and in the other
+files of that pull request, references to the restamped stems (also `-- requires:` headers) are rewritten. All of
+them are unreleased like the duplicate. The check lets exactly this set of renames and rewrites through instead of
+`changed` - the files of one merged pull request in one series, from the duplicate on, while none of their IDs is in
+`released.txt` - and `scripts/new-migration --restamp --repair` makes it. A test or staging database that already
+applied an old ID is recreated.
 
 Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
 the new files of a pull request. So the test suite gets a uniqueness test over all ID series of the repository: it
@@ -285,7 +288,8 @@ Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel
 series named in `.agent/migration-ids.json` of the base, create a migration with the repository's tool where it has
 one (here `scripts/new-migration`), otherwise name it `<UTC timestamp>_<name>.sql`; never edit, rename or remove a
 migration of the base, except the repair of an unreleased duplicate ID on develop when the platform or the uniqueness
-test names it (`--restamp --repair`, with the references to it); name requirements with `-- requires:`; restamp only
+test names it (`--restamp --repair`, with the later migrations of its pull request and the references to them); name
+requirements with `-- requires:`; restamp only
 when the platform names a duplicate ID or a requirement. In every other series the numbered rules stay.
 
 ### 7. Transition and open pull requests
@@ -348,7 +352,8 @@ when the platform names a duplicate ID or a requirement. In every other series t
   `agent_runner.ci.migrations`, `agent_runner.github.keeper_migrations` (conversion and restamp by the tie-break).
 - Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, a finding kind
   `requires` and a field `late` are added. `free` (an integer or null, "the number the file has to take") holds in an
-  ID series a suggested ID for `name` and `duplicate` (greater than every ID of base and pull request) and null for
+  ID series a suggested ID for `name` and `duplicate` (greater than every ID of the base, of the pull request and of
+  the other pull requests that share the ID, as the tie-break of section 1 needs) and null for
   `changed` and `requires`. A strict older client would refuse a 14-digit version or the new kind, so this is not
   additive: a `contracts/changes/` note, rollout hub and web client first, agent tool with them, runners last; until a
   runner runs A it sends no ID (it has none to send).
