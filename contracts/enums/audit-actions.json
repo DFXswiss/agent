@@ -518,6 +518,22 @@
       "group": "platform"
     },
     {
+      "action": "platform_key.put",
+      "group": "platform"
+    },
+    {
+      "action": "platform_key.wraps",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.key",
+      "group": "read"
+    },
+    {
+      "action": "read.device.platform_key",
+      "group": "read"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },

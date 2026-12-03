@@ -361,6 +361,19 @@ the next run, which fetches and verifies the organization's log; the devices and
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
 there (`keys_pending`).
 
+### 2.5b Platform key **(new, ADR-470)**
+
+Reconcile step 35 (`platformkey.reconcile`), on a certified platform device only: `GET /v1/device/platform-key` (page by
+page), the certificates verified under `AGENT_RUNNER_PLATFORM_ROOT_KEY`; the device's own wraps of the platform key
+are taken from the root or a platform device the verified platform log certifies now, with key confirmation against
+the certificate, and stored as scope `platform` (nil scope ID, source `platform`); every user's `CK` sealed for an
+epoch it holds is taken only from a platform device the verified platform log certifies now and stored as scope `cred` with source
+`platform`. Then the newest usable epoch (04-crypto.md §4.15) is wrapped for the platform devices the hub lists as
+missing (keys from the verified platform log) and every user `CK` the device holds is sealed for it
+(`POST /v1/device/platform-key/wraps`, at most 200 per run, each slot once per daemon; refused wraps are isolated by
+halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
+verified platform log (§2.6). A device of an organization never runs the step.
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),

@@ -3794,6 +3794,74 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/key",
+      "name": "platform-key-get",
+      "section": "4.16",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-key-get.request.json",
+      "response": "api/platform-key-get.response.json",
+      "read_resource": "platform.key",
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/key",
+      "name": "platform-key-post",
+      "section": "4.16",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-key-post.request.json",
+      "response": "api/platform-key-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/platform-key",
+      "name": "device-platform-key-get",
+      "section": "4.16",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-platform-key-get.request.json",
+      "response": "api/device-platform-key-get.response.json",
+      "read_resource": "device.platform_key",
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/platform-key/wraps",
+      "name": "device-platform-key-wraps",
+      "section": "4.16",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-platform-key-wraps.request.json",
+      "response": "api/device-platform-key-wraps.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",
       "section": "4.10",

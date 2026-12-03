@@ -162,6 +162,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_member": ("entity", "one per community member"),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
+        "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
+        "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
+        "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),

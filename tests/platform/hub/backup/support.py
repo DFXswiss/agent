@@ -407,6 +407,21 @@ class Estate:
                 " deleted_as, deleted_by) VALUES (2, %s, %s, 1, %s, 48, %s, 'moderator', %s)",
                 (new_id(), scene.admin.id, now, now, writer.id),
             ),
+            # the platform key (ADR-470): hub-wide, one row in every table
+            (
+                "INSERT INTO hub.platform_key (epoch, kem, seq, sig, created_at) VALUES (1, %s, 0, %s, %s)",
+                (secrets.token_bytes(32), secrets.token_bytes(64), now),
+            ),
+            (
+                "INSERT INTO hub.platform_key_wrap (epoch, device_id, wrap, wrapped_by, sig, created_at)"
+                " VALUES (1, %s, %s, NULL, %s, %s)",
+                (device.id, secrets.token_bytes(80), secrets.token_bytes(64), now),
+            ),
+            (
+                "INSERT INTO hub.platform_cred_wrap (user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig,"
+                " created_at) VALUES (%s, 1, 1, %s, %s, %s, %s)",
+                (writer.id, secrets.token_bytes(80), device.id, secrets.token_bytes(64), now),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"

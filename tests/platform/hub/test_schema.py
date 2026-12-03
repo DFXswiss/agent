@@ -918,6 +918,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the community (KOR-26, ADR-069, 14-community.md section 2, migration 0018)
     "community_epoch": [("epoch", INT), ("key_check", B), ("created_by", U), ("created_at", TS)],
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
+    # the platform key (ADR-470, migration 0071_platform_key)
+    "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
+    "platform_key_wrap": [
+        ("epoch", INT),
+        ("device_id", U),
+        ("wrap", B),
+        ("wrapped_by", U),
+        ("sig", B),
+        ("created_at", TS),
+    ],
+    "platform_cred_wrap": [
+        ("user_id", U),
+        ("cred_epoch", INT),
+        ("platform_epoch", INT),
+        ("wrap", B),
+        ("wrapped_by", U),
+        ("sig", B),
+        ("created_at", TS),
+    ],
     "community_request": [
         ("user_id", U),
         ("id", U),
@@ -1029,6 +1048,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "audit_checkpoint": ("hub_key_id", "seq"),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
+    "platform_key_wrap": ("epoch", "device_id"),
+    "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
 

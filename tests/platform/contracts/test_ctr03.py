@@ -98,7 +98,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # later packages add device rows of their own (KOR-33: context checkpoints; KOR-44: the browser; KOR-57: the
     # orchestrator session; KOR-69: subscriptions; KOR-53: the analysis reads of a workgroup; KOR-74: mailboxes;
     # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel; KOR-75: working modes; HOT-53: what
-    # became of the pull requests of a task; E-50: a platform device joins every organization by itself)
+    # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
+    # platform key)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -111,6 +112,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "KOR-75",
         "HOT-53",
         "E-50",
+        "ADR-470",
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
