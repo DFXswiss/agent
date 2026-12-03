@@ -58,7 +58,9 @@ every other session of the task (an instruction to a subagent, a subagent's answ
 same way ("Production logs may only be read while every running session of this task runs on an Anthropic model
 (personal-data exception of the log store).") while any session of the task that has not ended (`stopped`, `failed`)
 has a recorded model access outside these, or none yet (`agent_runner.loki.reads.task_outside`): for example a
-subagent on a platform model, or a main session already moved to `platform`. The check runs in the pre-check and again
+subagent on a platform model, or a main session already moved to `platform`. A session in state `resuming` counts as
+outside whatever its recorded access: a resume (also the suspend and resume of a fallback move) records the new access
+only once the session runs again, so while it resumes the column may still name the old Anthropic access. The check runs in the pre-check and again
 at the execution, so a session switched to another model in between is refused too.
 
 **After a read, the logs stay with Anthropic.** Log lines a session has read stay in its transcript and can reach the

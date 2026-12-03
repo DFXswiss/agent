@@ -10,7 +10,7 @@ moves a session of that task to the platform access (OpenRouter), whatever the o
 - **subagent**: a child that requires a model of the platform access is refused with the plain reason, and its start
   fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`); a new subagent that prefers the
   platform access is never started there, already while the query executes; once it ended `failed` it may again;
-- **unaffected**: a query of another task, or one that did not succeed, changes nothing.
+- **unaffected**: a query of another task, or one that ended `failed`, changes nothing.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store."""
 

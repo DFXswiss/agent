@@ -12,7 +12,9 @@ restarted session continues from), so the mark holds for the whole task.
 
 For the same reason a read is allowed only while every session of the task that has not ended
 (`sessions.records.FINAL`) runs on an Anthropic access (`task_outside`, checked by `loki.access.login_for`): a session
-whose model access is not yet known counts as outside.
+whose model access is not yet known counts as outside, and so does a session in state `resuming` whatever its
+`model_access`: a resume (`prompts.resume`, also the suspend and resume of a fallback move) writes the new access only
+once the session runs again, so while it resumes the column may still name the old Anthropic access.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ TYPE = "loki.query"
 """The operation type (`loki.limits.TYPE`; not imported: `model.access` loads this module and nothing more)."""
 READ_STATES = ("executing", "succeeded")
 """The states of a `loki.query` whose lines may already sit in a transcript (module docstring)."""
+RESUMING = "resuming"
+"""The session state whose `model_access` may still name the access before the resume (module docstring)."""
 
 
 async def task_read(conn: AsyncConnection[Any], task_id: str) -> bool:
@@ -40,11 +44,11 @@ async def task_read(conn: AsyncConnection[Any], task_id: str) -> bool:
 
 
 async def task_outside(conn: AsyncConnection[Any], task_id: str, accesses: Collection[str]) -> bool:
-    """A session of the task that has not ended runs on a model access outside `accesses`, or on none known yet
-    (module docstring)."""
+    """A session of the task that has not ended runs on a model access outside `accesses`, on none known yet, or is
+    resuming (module docstring)."""
     cursor = await conn.execute(
         "SELECT 1 FROM runner.session WHERE task_id = %s AND state <> ALL(%s)"
-        " AND (model_access IS NULL OR model_access <> ALL(%s)) LIMIT 1",
-        (task_id, sorted(FINAL), sorted(accesses)),
+        " AND (state = %s OR model_access IS NULL OR model_access <> ALL(%s)) LIMIT 1",
+        (task_id, sorted(FINAL), RESUMING, sorted(accesses)),
     )
     return await cursor.fetchone() is not None

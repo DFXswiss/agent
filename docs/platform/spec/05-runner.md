@@ -2400,7 +2400,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   only be read by sessions that run on an Anthropic model ...", the personal-data exception of the log store); and only
   while every session of the task that has not ended (`stopped`, `failed`) is on such an access too, else
   `rights_denied` ("Production logs may only be read while every running session of this task runs on an Anthropic
-  model ...", `loki.reads.task_outside`: the lines can reach a subagent or the main session).
+  model ...", `loki.reads.task_outside`: the lines can reach a subagent or the main session); a session in state
+  `resuming` counts as outside whatever its `model_access`, which a resume (also of a fallback move) writes only once
+  the session runs again.
 - **Logs kept** (`loki.reads.task_read`, `model.access.walk`): once a loki.query of a task is executing or succeeded
   (its row in `runner.operation`; no runner migration), no session of the task is started, resumed or moved by a
   fallback onto the platform access; a query that ended `failed` stops counting.

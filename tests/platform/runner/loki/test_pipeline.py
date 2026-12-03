@@ -4,8 +4,9 @@ formal checks, pre-check, registration with the sealed `operation.params` event,
 
 - the owner's session on an Anthropic model in a released workgroup gets the entries;
 - a session on the platform model, one whose owner did not release the login to the workgroup, or one of a task with
-  another session that has not ended and runs outside Anthropic (or on no known access yet), is rejected
-  (`rights_denied`) and the log store sees no request; a task whose running sessions are all on Anthropic reads;
+  another session that has not ended and runs outside Anthropic (or on no known access yet, or is resuming), is
+  rejected (`rights_denied`) and the log store sees no request; a task whose running sessions are all on Anthropic
+  reads;
 - the queries of one owner are bounded at once and per minute (the shared admission of `credentials.owner_bounds`,
   counted per type: `dfx.debug` queries do not count for `loki.query`);
 - the user and the password are in no event, outbox item, answer or log line of the device;
@@ -144,6 +145,7 @@ def test_another_model_or_a_missing_release_is_rejected_and_nothing_is_read(
         pytest.param("platform", "working", False, id="subagent-on-the-platform"),
         pytest.param("platform", "suspended", False, id="suspended-on-the-platform"),
         pytest.param(None, "requested", False, id="access-not-known-yet"),
+        pytest.param("subscription", "resuming", False, id="resuming-on-the-subscription"),
         pytest.param("deepseek", "idle", False, id="another-access"),
         pytest.param("api_key", "working", True, id="all-anthropic"),
         pytest.param("subscription", "idle", True, id="all-on-the-subscription"),
