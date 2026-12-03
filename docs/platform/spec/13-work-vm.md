@@ -266,7 +266,9 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   the runner's own sources, the daemon logs `runner.alert workvm_image_outdated` (at its start and once per image) and
   sets `agent_runner_workvm_image_outdated`, `doctor` warns (`workvm_image outdated`), `workvm image list` prints
   `runner.workvm.image.source ... state=outdated`, and the root maintenance builds a new image (like the golden) on a
-  device with work VMs. The VMs keep using the old image until the new one is `ready`.
+  device with work VMs. The VMs keep using the old image until the new one is `ready`. After each build only the two
+  newest `ready` images stay (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
+  and its clone template and becomes `retired`; one that cannot be removed stays `ready` until the next build.
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests. With `vmType: vz` every

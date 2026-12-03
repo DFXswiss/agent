@@ -81,6 +81,9 @@ systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-dai
   unattended-upgrades.service
 printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Download-Upgradeable-Packages "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' \
   >/etc/apt/apt.conf.d/99-workvm-no-auto-updates
+# A stopped catch-up run or a build interrupted earlier may have left dpkg half-configured; apt refuses to remove a
+# package until it is repaired.
+dpkg --configure -a
 # needrestart restarts the services and the units of jobs whose processes use an upgraded library after every
 # package install: it killed running jobs and ran finished ones again. Removed; should a session install it again,
 # it leaves the units of the work VM alone.

@@ -39,6 +39,7 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     # `_run` would replace pytest's handlers: they are recorded instead, so a test can deliver a signal to them
     monkeypatch.setattr(module.signal, "signal", handlers.__setitem__)
     setattr(module, "handlers", handlers)  # noqa: B010 - the recorded handlers, read by the tests
+    setattr(module, "real_lower_own_oom", module.lower_own_oom)  # noqa: B010 - tested on its own with `open` replaced
     monkeypatch.setattr(module, "lower_own_oom", lambda: None)  # and lower pytest's own OOM score as root
     monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
     killed: list[tuple[int, int]] = []
@@ -441,8 +442,75 @@ def test_out_of_memory_kills_are_read_from_the_jobs_cgroup(job: Any, monkeypatch
 
     monkeypatch.setattr(job, "open", fake_open, raising=False)
     assert job.oom_kills() == 1
+    files["/sys/fs/cgroup/workvm-jobs.slice/workvm-job-j-1.service/memory.events"] = "low 0\noom 0\n"
+    assert job.oom_kills() == 0  # an older kernel without the `oom_kill` line
     files.pop("/proc/self/cgroup")
     assert job.oom_kills() == 0  # unknown: no reason is guessed
+
+
+def test_the_supervisor_lowers_its_own_oom_score(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    written: list[str] = []
+
+    class Score(io.StringIO):
+        def close(self) -> None:
+            written.append(self.getvalue())
+            super().close()
+
+    def fake_open(path: str, mode: str = "r", **kwargs: Any) -> io.StringIO:
+        assert (path, mode) == ("/proc/self/oom_score_adj", "w")
+        return Score()
+
+    monkeypatch.setattr(job, "open", fake_open, raising=False)
+    job.real_lower_own_oom()
+    assert written == [str(job.SUPERVISOR_OOM)]
+
+    def refused(path: str, *args: Any, **kwargs: Any) -> io.StringIO:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(job, "open", refused, raising=False)
+    job.real_lower_own_oom()  # without the right the command and the supervisor keep the unit's score: no error
+
+
+def test_the_start_time_of_a_process_that_is_gone_is_none(job: Any) -> None:
+    assert job.process_start(2**31 - 1) is None  # above every pid_max
+    assert isinstance(job.process_start(os.getpid()), int)
+
+
+def test_kill_refuses_an_unknown_signal_and_leaves_an_ended_job_alone(
+    job: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = job_dir(job, "j-00000000d001", {"state": "exited", "exit_code": 0, "started_at": 1, "ended_at": 2})
+    with pytest.raises(SystemExit):
+        job.cmd_kill("j-00000000d001", "USR1")
+    assert "invalid signal" in capsys.readouterr().err
+    job.cmd_kill("j-00000000d001", "TERM")
+    assert json.loads(capsys.readouterr().out) == {"job_id": "j-00000000d001", "state": "exited"}
+    assert not (directory / "kill").exists()
+    assert job.killed == []
+
+
+def test_wait_for_an_unknown_job_says_not_found(job: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    job.cmd_wait("j-00000000d002", "-1", "100", "0")
+    assert json.loads(capsys.readouterr().out) == {"error": "not_found"}
+
+
+def test_start_refuses_an_invalid_spec_and_keeps_the_stdin_of_a_valid_one(
+    job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    systemd(monkeypatch, job)
+    monkeypatch.setattr(job.sys, "stdin", io.StringIO(json.dumps({"command": 7})))
+    with pytest.raises(SystemExit):
+        job.cmd_start("j-00000000d003", "/workspace", "0")
+    assert "invalid job spec" in capsys.readouterr().err
+    assert not (Path(job.ROOT) / "j-00000000d003").exists()
+    spec = {"command": "cat", "stdin": "input text\n", "env": {"A": 1}}
+    monkeypatch.setattr(job.sys, "stdin", io.StringIO(json.dumps(spec)))
+    job.cmd_start("j-00000000d004", "/workspace", "30")
+    directory = Path(job.ROOT) / "j-00000000d004"
+    assert (directory / "stdin").read_text(encoding="utf-8") == "input text\n"
+    written = json.loads((directory / "spec.json").read_text())
+    assert (written["env"], written["timeout"], written["cwd"]) == ({"A": "1"}, 30, "/workspace")
+    assert json.loads(capsys.readouterr().out) == {"job_id": "j-00000000d004", "state": "running"}
 
 
 # -- the unit and the version ----------------------------------------------------------------------------------------

@@ -292,6 +292,26 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
     assert ("delete", 1) in world.calls
 
 
+def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world: World) -> None:
+    """HOT-59/HOT-60 review: the take-up of a VM beyond the daemon's slot count fails - it stays the leftover and the
+    reconciliation is not done, so the next round tries it again."""
+
+    async def body(vms: WorkVms) -> tuple[bool, list[int]]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(_vm: Any, _statuses: Any) -> None:
+            raise RuntimeError("once")
+
+        fewer._take_up = broken  # type: ignore[method-assign,assignment]
+        await fewer.reconcile()
+        return fewer.reconciled, sorted(vm.slot for vm in fewer.left or [])
+
+    assert world.run(body) == (False, [0, 1])
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
 def test_reconcile_lists_a_slot_once_for_all_its_vms(world: World) -> None:
     """A stopped VM and a running one share the only slot: Lima is asked for that slot once, both are taken up."""
     world.settings = replace(world.settings, slots=1)

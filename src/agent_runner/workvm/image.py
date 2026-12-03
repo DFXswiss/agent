@@ -340,3 +340,40 @@ def list_images(dsn: str) -> list[Image]:
     with golden.connect(dsn) as conn:
         rows = conn.execute("SELECT name, state, built_at FROM runner.workvm_image ORDER BY built_at, name").fetchall()
     return [Image(name=row["name"], state=row["state"], built_at=row["built_at"]) for row in rows]
+
+
+KEEP_READY = 2
+"""Ready work images kept after a build (HOT-60 review): the new one and the one before it, so a clone that read the
+previous image just before the new one was registered still finds its source."""
+
+
+def retire_superseded(
+    dsn: str, lima: Lima, export_dir: Path | None, announce: Announce = lambda _name, _fields: None
+) -> list[str]:
+    """Retire every `ready` work image older than the `KEEP_READY` newest (HOT-60 review): the root maintenance builds
+    one per change of the image's sources, and each kept its instance in the runner's Lima home and its exported disk.
+    Per image the instance is deleted, the exported disk and the clone template the slots made from it
+    (`<export_dir>/<name>.img`, `.yaml`) are removed, and its record becomes `retired`. A VM is a clone of its own and
+    keeps running. An image that cannot be removed stays `ready` and is tried again after the next build
+    (`workvm.image.retire_failed name=<name>`). Returns the retired names, oldest first."""
+    newest_first = sorted(
+        (row for row in list_images(dsn) if row.state == "ready"),
+        key=lambda row: (row.built_at, row.name),
+        reverse=True,
+    )
+    retired: list[str] = []
+    for row in reversed(newest_first[KEEP_READY:]):
+        try:
+            if lima.owns(row.name):
+                lima.delete(row.name)
+            if export_dir is not None:
+                for suffix in (".img", ".yaml"):
+                    (export_dir / f"{row.name}{suffix}").unlink(missing_ok=True)
+        except (LimaError, OSError):
+            announce("workvm.image.retire_failed", {"name": row.name})
+            continue
+        with golden.connect(dsn) as conn:
+            conn.execute("UPDATE runner.workvm_image SET state = 'retired' WHERE name = %s", (row.name,))
+        announce("workvm.image.retired", {"name": row.name})
+        retired.append(row.name)
+    return retired

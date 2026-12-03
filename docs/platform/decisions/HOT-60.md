@@ -216,6 +216,18 @@ every other end must say why.
    older mirror's result could serve a later `make lint`. Now every mirror carries the command of the call that began
    it, a joining or later call takes it only for that command, and an ended mirror's result is kept only while no
    later mirror of the VM and session began (test `test_an_older_mirror_never_serves_another_command`).
-14. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
-   reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
+14. **First PR review with Claude Opus 5.5 of `01fa821` (develop merged; 7 defects, fixed).** The changed functions
+   of the job helper and `WorkVms.reconcile` were not fully covered: tests for a PID that is gone, `memory.events`
+   without `oom_kill`, the supervisor's own OOM score, `kill` with an unknown signal or of an ended job, `wait` of an
+   unknown job, `start` with an invalid spec or with stdin, and a VM beyond the slot count whose take-up fails. The
+   purge of `unattended-upgrades`/`needrestart` ran before the repair of a half-configured dpkg: `dpkg --configure -a`
+   now runs right after the stop of the catch-up run. Superseded work images were never removed now that the
+   maintenance builds one per change: `image build` keeps the two newest `ready` images and retires the older ones
+   (`image.retire_superseded`: instance, exported disk, clone template, state `retired`). The per-slot clone bases
+   `wbase-<hash>` of a retired image stay in the slot accounts' Lima homes (one per slot and image, as before; their
+   removal needs the slot's own Lima and belongs to a follow-up). The reason `stopped` named `systemctl stop`, which the
+   unit refuses; it names `systemctl kill` or a shutdown. The open point (now 15) asked for a rebuild by hand against 4.; the PR text's lists are completed.
+15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
+   merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
+   masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

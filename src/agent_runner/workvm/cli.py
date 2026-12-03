@@ -44,9 +44,11 @@ runner's own Lima home (`image_lima`, replaced by tests) as `<prefix>wimg-<yyyym
 HOT-60; `--name` replaces `<yyyymmdd>-<source tag>`), exports the disk to `service.IMAGES_DIR` unless in self mode, and
 records the image `ready` in
 the runner store (started for the command when it does not run, like `agent-runner image build`). One fact per step
-`runner.workvm.image step=<step> name=<instance> seconds=<s>`, then `runner.workvm.image name=<name> state=ready
-seconds=<s>`; Lima's stderr tail of a failed step goes to `$AGENT_RUNNER_HOME/log/image.log` (0600). `image list`
-prints `runner.workvm.image.source tag=<the runner's source tag> ready=<newest ready image|-> state=current|outdated|
+`runner.workvm.image step=<step> name=<instance> seconds=<s>`, then `runner.workvm.image.retired name=<name>` (or
+`runner.workvm.image.retire_failed name=<name>`) per superseded image (`image.retire_superseded`: only the
+`image.KEEP_READY` newest stay `ready`), then `runner.workvm.image name=<name> state=ready seconds=<s>`; Lima's
+stderr tail of a failed step goes to `$AGENT_RUNNER_HOME/log/image.log` (0600). `image list` prints
+`runner.workvm.image.source tag=<the runner's source tag> ready=<newest ready image|-> state=current|outdated|
 missing|unknown enabled=yes|no` first (HOT-60; the root maintenance builds a new image when it is not `current` on a
 device with work VMs), then `runner.workvm.image name=<name> state=<state> built_at=<UTC>` per row and
 `runner.workvm.images count=<n>`.
@@ -672,16 +674,19 @@ def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
         vm_cli.store(config, ctx) as dsn,
         tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="workvm-image-") as scratch,
     ):
+        lima = image_lima(config, ctx.host.env)
+        export_dir = None if config.workvm_slots_self else service.IMAGES_DIR
         builder = image.Builder(
-            lima=image_lima(config, ctx.host.env),
+            lima=lima,
             template=config.workvm_template or service.default_template(),
             scratch=Path(scratch),
             register=lambda name, at: image.register_ready(dsn, name, at),
-            export_dir=None if config.workvm_slots_self else service.IMAGES_DIR,
+            export_dir=export_dir,
             announce=announce,
             log=_image_log(config),
         )
         built = builder.build(args.name)
+        image.retire_superseded(dsn, lima, export_dir, announce)
     ctx.out.fact("workvm.image", {"name": built.name, "state": "ready", "seconds": f"{built.seconds:.3f}"})
     return EXIT_OK
 
