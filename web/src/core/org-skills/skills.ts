@@ -32,20 +32,11 @@ export const AUDIT_ACTION = 'session.skills';
 export const RECENT = 20;
 /** `owner/name` of 03-api.md section 9. */
 export const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-/** A branch name or a full commit SHA (`contracts/ops/objects.json` `ref`). */
+/** A branch name or a full commit SHA (`contracts/events/objects.json` `skill_ref`). */
 export const REF_RE = /^(?!\/)(?!.*\/\/)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/-]{1,255}(?<![./])$/;
-/** The protected names of a session (`agent_runner.github.tarsafe.PROTECTED_SEGMENTS`). */
-const PROTECTED = new Set([
-  '.claude',
-  '.claude.json',
-  '.mcp.json',
-  'claude.md',
-  'claude.local.md',
-  'agents.md',
-  '.gitconfig',
-]);
 // eslint-disable-next-line no-control-regex -- the contract refuses control characters in a path
 const BAD_CHARS = /[\u0000-\u001f\u007f\\]/;
+const PRINTABLE = /^[\x20-\x7e]+$/;
 
 export interface SkillSource {
   readonly repo: string;
@@ -65,12 +56,12 @@ export interface UsedSource extends SourceSetting {
   readonly origin: 'org' | 'wg';
 }
 
-/** A repository-relative path of plain segments (`contracts/skills/manifest.json`, ADR-433 section 3). */
+/** A repository-relative path of plain segments and printable ASCII, none in a dot directory
+ *  (`contracts/events/objects.json` `skill_manifest_path`, ADR-433 section 1; the manifest is never installed into a
+ *  session, so the protected names of a session do not apply to it). */
 export function manifestOk(path: string): boolean {
-  if (path.length === 0 || path.length > 255 || BAD_CHARS.test(path)) return false;
-  return path
-    .split('/')
-    .every((segment) => segment.length > 0 && !segment.startsWith('.') && !PROTECTED.has(segment.toLowerCase()));
+  if (path.length === 0 || path.length > 255 || BAD_CHARS.test(path) || !PRINTABLE.test(path)) return false;
+  return path.split('/').every((segment) => segment.length > 0 && !segment.startsWith('.'));
 }
 
 /** The source of a body: the source, `null` for `source: null`, `false` for a body outside the contract. */

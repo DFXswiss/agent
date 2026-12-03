@@ -36,10 +36,11 @@ class Setting:
 
 @dataclass(frozen=True)
 class Unreadable:
-    """A stored event of `origin` that does not open or parse."""
+    """A stored event of `origin` that does not open or parse; `setting` None when no event came yet
+    (`session_request._caught_up`)."""
 
     origin: str
-    setting: str
+    setting: str | None
 
 
 async def keep(

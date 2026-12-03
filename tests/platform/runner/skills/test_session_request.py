@@ -90,13 +90,21 @@ def prepared(
     *,
     guest: bool = True,
     loaded: SkillSet | fetch.Failed = SET,
+    caught_up: bool = True,
+    after_pull: Setting | Unreadable | None = None,
 ) -> tuple[Env, list[dict[str, Any]]]:
     env = Env()
     events: list[dict[str, Any]] = []
+    pulled: list[bool] = []
 
     async def load_setting(_conn: object, key: bytes, org: str, wg: str) -> Setting | Unreadable | None:
         assert (key, org, wg) == (b"k", local().org_id, local().wg_id)
-        return found
+        return after_pull if pulled else found
+
+    async def caught(_context: object, org: str) -> bool:
+        assert org == local().org_id
+        pulled.append(True)
+        return caught_up
 
     async def current(_pool: object, vm: str | None, version: Feature) -> bool:
         assert (vm, version) == ("vm-00000001", Change("ADR-433-skills"))
@@ -118,6 +126,7 @@ def prepared(
     monkeypatch.setattr(session_request, "current_guest", current)
     monkeypatch.setattr(fetch, "load", load_set)
     monkeypatch.setattr(session_request, "session_event", event)
+    monkeypatch.setattr(session_request, "_caught_up", caught)
     return env, events
 
 
@@ -138,6 +147,50 @@ def test_without_a_source_nothing_is_added_or_recorded(monkeypatch: pytest.Monke
     amend(request)
     assert request == {"harness": {"context_markdown": "c"}}
     assert (env.outbox.items, events, env.transactions) == ([], [], 0)
+
+
+def test_no_source_counts_only_once_the_org_scope_was_pulled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 round 9 of #433: a device that has not pulled the org scope to the end (newly assigned, or replaying
+    it after migration 0066) may not have the setting yet - the start fails `settings_unreadable` instead of starting
+    without the skills; a setting the catch-up pull brought is used."""
+    env, events = prepared(monkeypatch, None, caught_up=False)
+    with pytest.raises(StartFailed):
+        amend({"harness": {"context_markdown": "c"}})
+    detail = env.outbox.items[0][1]["detail"]
+    assert (detail["error"], detail["setting"], detail["origin"]) == ("settings_unreadable", None, "org")
+    assert events[0]["body"]["repo"] is None
+    _env, _events = prepared(monkeypatch, None, after_pull=Setting("org", SETTING, SOURCE))
+    request: dict[str, Any] = {"harness": {"context_markdown": "c"}}
+    amend(request)
+    assert request["harness"]["skills"] == SET.body()
+
+
+def test_caught_up_pulls_once_when_the_org_scope_was_not_drained(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.inbox import pull  # noqa: PLC0415
+
+    org = local().org_id
+    calls: list[str] = []
+
+    class Inbox:
+        def __init__(self) -> None:
+            self.drained: set[str] = set()
+
+        async def pull_all(self) -> int:
+            calls.append("pull")
+            if len(calls) > 1:
+                raise RuntimeError("hub down")
+            self.drained.add(org)
+            return 0
+
+    inbox = Inbox()
+    monkeypatch.setattr(pull, "inbox_for", lambda _context: inbox)
+    assert asyncio.run(session_request._caught_up(object(), org))
+    assert asyncio.run(session_request._caught_up(object(), org))  # drained: no second pull
+    assert calls == ["pull"]
+    inbox.drained = set()
+    assert not asyncio.run(session_request._caught_up(object(), org))  # the pull failed
+    monkeypatch.setattr(pull, "inbox_for", lambda _context: None)
+    assert not asyncio.run(session_request._caught_up(object(), org))  # not enrolled
 
 
 def test_a_source_gives_the_pinned_set_and_records_it(monkeypatch: pytest.MonkeyPatch) -> None:

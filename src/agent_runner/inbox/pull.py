@@ -128,6 +128,8 @@ class Inbox:
         self.lock = asyncio.Lock()
         self.pulls = 0
         self.seen: set[str] = set()
+        self.drained: set[str] = set()
+        """The scopes this daemon pulled to the end at least once (a start reads settings only once they came)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.inbox {text}\n")
@@ -167,7 +169,11 @@ class Inbox:
                     run, conn, items, cursors=cursors, refreshed=keys_refreshed, blocked=blocked
                 )
                 handled += advanced
-                if not more or advanced == 0:
+                if not more:
+                    # the hub has nothing more of these scopes: the device knows every event of them up to now
+                    self.drained.update(scope_id for scope_id in scopes if scope_id not in blocked)
+                    break
+                if advanced == 0:
                     break
             self.pulls += 1
             return handled

@@ -30,7 +30,8 @@ describe('the rules of a source', () => {
   it('accepts plain manifest paths only', () => {
     expect(manifestOk('skills.json')).toBe(true);
     expect(manifestOk('claude/team/skills.json')).toBe(true);
-    for (const path of ['', 'a'.repeat(256), '.claude/s.json', 'a/.hidden', 'a//b', 'a/CLAUDE.md', 'a\\b', 'a\nb'])
+    expect(manifestOk('a/CLAUDE.md')).toBe(true); // only read by the runner, never installed into a session
+    for (const path of ['', 'a'.repeat(256), '.claude/s.json', 'a/.hidden', 'a//b', 'a\\b', 'a\nb', 'ä.json'])
       expect(manifestOk(path)).toBe(false);
   });
 
@@ -52,8 +53,15 @@ describe('the rules of a source', () => {
       { source: { ...SOURCE, repo: 'not a repo' } },
       { source: { ...SOURCE, ref: '../x' } },
       { source: { ...SOURCE, manifest: '.claude/x' } },
+      // the contract's skill_ref and skill_manifest_path (review 1 round 9 of #433)
+      { source: { ...SOURCE, ref: 'v1+2' } },
+      { source: { ...SOURCE, manifest: '.github/skills.json' } },
+      { source: { ...SOURCE, manifest: 'a\\b' } },
+      { source: { ...SOURCE, manifest: 'ä.json' } },
     ])
       expect(checkSource(body)).toBe(false);
+    for (const manifest of ['team/a b/skills.json', 'docs/CLAUDE.md'])
+      expect(checkSource({ source: { ...SOURCE, manifest } })).not.toBe(false);
   });
 
   it('parses the form input and names the wrong field', () => {

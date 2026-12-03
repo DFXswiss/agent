@@ -81,6 +81,7 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
             assert first.sealed["header"] == dict(first.header)
             assert first.received_at == "2026-11-21T12:31:00.000Z"
             assert await cursors(env) == {wg: 5, spec.org: 2}
+            assert inbox.drained == {wg, spec.org}  # pulled to the end (ADR-433: a start reads settings only then)
             assert await rejections(env) == []
             assert await inbox.pull_all() == 0
             assert len(recorder.seen) == 2

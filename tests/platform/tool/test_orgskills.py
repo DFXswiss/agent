@@ -161,5 +161,6 @@ def test_the_rules_of_a_body() -> None:
     ):
         assert orgskills.source_of(body) is False
     assert orgskills.manifest_ok("a/b/skills.json") is True
-    for path in ("", "a" * 256, "a//b", ".x", "a/CLAUDE.md", "a\\b"):
+    assert orgskills.manifest_ok("a/CLAUDE.md") is True  # only read by the runner, never installed into a session
+    for path in ("", "a" * 256, "a//b", ".x", "a/.claude/s.json", "a\\b", "ä.json"):
         assert orgskills.manifest_ok(path) is False

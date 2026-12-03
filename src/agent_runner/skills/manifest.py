@@ -58,6 +58,7 @@ _REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 _REF_RE = re.compile(r"^(?!/)(?!.*//)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/-]{1,255}(?<![./])$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _BAD_CHARS = re.compile(r"[\x00-\x1f\x7f\\]")
+_PRINTABLE_RE = re.compile(r"[\x20-\x7e]+")
 _KEY_RE = re.compile(r"^([A-Za-z0-9_-]+):(.*)$")
 
 
@@ -164,8 +165,12 @@ def path_ok(path: str) -> bool:
 
 
 def manifest_path_ok(path: str) -> bool:
-    """The manifest's path: a plain path like a skill's (it may not hide in a dot directory either)."""
-    return path_ok(path)
+    """The manifest's path (`contracts/events/objects.json` `skill_manifest_path`): printable ASCII, plain segments,
+    none hiding in a dot directory; the manifest is only read here, never installed, so a protected name of a session
+    is no concern for it."""
+    if _PRINTABLE_RE.fullmatch(path) is None or len(path) > MAX_PATH or _BAD_CHARS.search(path):
+        return False
+    return all(segment and not segment.startswith(".") for segment in path.split("/"))
 
 
 def source_of(body: object) -> Source | None:

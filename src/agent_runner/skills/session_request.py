@@ -5,7 +5,10 @@ organization with a skill source starts with the organization's skills, pinned t
 also for a session resumed on its own VM, so no start ever goes without the set:
 
 1. the source of the session's workgroup (`skills.settings.load`: the workgroup's override, else the organization's
-   source). None: nothing is added and nothing recorded (no admin named a source; the platform has no default);
+   source). None counts as "no admin named a source" (the platform has no default; nothing is added and nothing
+   recorded) only once this daemon has pulled the organization's scope to the end (`_caught_up`: the inbox's
+   `drained`, else one pull bounded by `CATCH_UP_S`) - a device newly assigned, or one whose org scopes migration
+   `0066_skill_settings` replays, may not have the setting yet, so such a start fails `settings_unreadable`;
 2. the guest must take `harness.skills` (its golden has the change `SKILLS_GUEST`, `guest_features.current_guest`), else
    `guest_outdated` - an older guest would start the session without the skills;
 3. the set (`skills.fetch.load`: pinned with the task owner's own GitHub connection, read, validated, kept per commit);
@@ -22,6 +25,8 @@ kept set is never used instead of the pinned commit.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from typing import Any, NoReturn
 
 from agent_runner.contexts.env import audit_body
@@ -37,6 +42,21 @@ SKILLS_GUEST = Change("ADR-433-skills")
 """The guest change that takes `harness.skills` (ADR-433 section 4; a gate names its change, ADR-491)."""
 ACTION = "session.skills"
 REASON = "skills_unavailable"
+CATCH_UP_S = 20.0
+"""How long a start waits for one pull of the inbox when this daemon has not pulled the org scope to the end yet."""
+
+
+async def _caught_up(context: Any, org_id: str) -> bool:
+    """This daemon pulled the organization's scope to the end at least once (one bounded pull first if not)."""
+    from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers the areas' consumers
+
+    inbox = inbox_for(context)
+    if inbox is None:
+        return False
+    if org_id not in inbox.drained:
+        with contextlib.suppress(Exception):  # a hub that does not answer leaves the scope not drained
+            await asyncio.wait_for(inbox.pull_all(), CATCH_UP_S)
+    return org_id in inbox.drained
 
 
 def _env(context: Any) -> Any:
@@ -92,12 +112,21 @@ async def _failed(
     raise StartFailed(REASON)
 
 
+async def _load(env: Any, session: LocalSession) -> Setting | Unreadable | None:
+    async with env.read_transaction() as conn:
+        return await settings.load(conn, env.storage_key, session.org_id, session.wg_id)
+
+
 async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
     env = _env(context)
-    async with env.read_transaction() as conn:
-        found = await settings.load(conn, env.storage_key, session.org_id, session.wg_id)
+    found = await _load(env, session)
     if found is None:
-        return
+        if not await _caught_up(context, session.org_id):
+            # the setting may not have come yet: never "no source" before the org scope was pulled to the end
+            await _failed(env, session, Unreadable("org", None), "settings_unreadable", None)
+        found = await _load(env, session)  # what the pull brought
+        if found is None:
+            return
     if isinstance(found, Unreadable):
         await _failed(env, session, found, "settings_unreadable", None)
     if not await current_guest(context.pool, session.vm_id, SKILLS_GUEST):

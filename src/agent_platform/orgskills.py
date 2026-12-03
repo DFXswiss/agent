@@ -35,18 +35,14 @@ RECENT = 20
 REPO_RE = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 REF_RE = re.compile(r"(?!/)(?!.*//)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/-]{1,255}(?<![./])")
 SEGMENT_BAD = re.compile(r"[\x00-\x1f\x7f\\]")
-PROTECTED = frozenset(
-    {".claude", ".claude.json", ".mcp.json", "claude.md", "claude.local.md", "agents.md", ".gitconfig"}
-)
-"""The protected names of a session (`agent_runner.github.tarsafe.PROTECTED_SEGMENTS`)."""
 
 
 def manifest_ok(path: str) -> bool:
-    """A repository-relative path of plain segments (`contracts/skills/manifest.json`, ADR-433 section 3)."""
-    if not path or len(path) > 255 or SEGMENT_BAD.search(path):
+    """A repository-relative path of plain segments and printable ASCII, none in a dot directory
+    (`contracts/events/objects.json` `skill_manifest_path`, ADR-433 section 1; `skills.manifest.manifest_path_ok`)."""
+    if not path or len(path) > 255 or SEGMENT_BAD.search(path) or not all(" " <= char <= "~" for char in path):
         return False
-    segments = path.split("/")
-    return all(seg and not seg.startswith(".") and seg.casefold() not in PROTECTED for seg in segments)
+    return all(seg and not seg.startswith(".") for seg in path.split("/"))
 
 
 def source_of(body: object) -> dict[str, str] | bool | None:

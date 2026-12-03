@@ -8,12 +8,48 @@ its code. The kept form of a set reads back exactly, and anything else reads bac
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_guest.schema import SchemaSet
+from agent_platform import orgskills
 from agent_runner.skills import manifest
 from agent_runner.skills.manifest import Planned, Skill, SkillError, SkillFile, SkillSet, Source
+
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
+REFS = ["main", "release/1.2", "a" * 40, "-x", "v1+2", "a..b", "a/", "a//b", "/a", "a.", "x" * 255, "x" * 256, "ü"]
+MANIFESTS = [
+    "skills.json",
+    "team/a b/skills.json",
+    ".github/skills.json",
+    "CLAUDE.md",
+    "docs/Claude.Local.md",
+    "AGENTS.md/x.json",
+    "agents.mdx",
+    "a//b",
+    "/a",
+    "a/",
+    "a\\b",
+    "ä.json",
+    "x" * 255,
+    "x" * 256,
+]
+
+
+@pytest.mark.parametrize(("ref", "path"), [*((ref, "skills.json") for ref in REFS), *(("main", p) for p in MANIFESTS)])
+def test_the_contract_the_runner_and_the_tool_agree_on_a_source(ref: str, path: str) -> None:
+    """Review 1 round 9 of #433: a body the contract allows is one the runner reads and the agent tool writes, and the
+    other way round (`contracts/events/objects.json` `skill_ref`, `skill_manifest_path`)."""
+    body = {"source": {"repo": "example-org/team-skills", "ref": ref, "manifest": path}}
+    allowed = SchemaSet(CONTRACTS).errors("events/objects.json#/$defs/body_settings_skills", body) == []
+    try:
+        read = manifest.source_of(body) is not None
+    except SkillError:
+        read = False
+    assert (allowed, read, orgskills.source_of(body) is not False) == (allowed, allowed, allowed), (ref, path)
+
 
 SHA = "a" * 40
 BLOB = "b" * 40
@@ -75,7 +111,10 @@ GOOD_TREE = tree(
 )
 def test_paths(path: str, ok: bool) -> None:
     assert manifest.path_ok(path) is ok
-    assert manifest.manifest_path_ok(path) is ok
+    # the manifest is only read, never installed: a protected name of a session is fine for it, a non-ASCII one not
+    protected = path in ("a/CLAUDE.md", "a/agents.md")
+    assert manifest.manifest_path_ok(path) is (ok or protected)
+    assert manifest.manifest_path_ok("ä.json") is False
 
 
 def test_source_of_a_body() -> None:

@@ -23,7 +23,10 @@ organization the team's skills, the same for everybody, pinned and visible.
    organization's scope (`contracts/events/settings.skills.json`): header `ref` the organization ID names the
    organization's source, a workgroup ID that workgroup's override; body `{source: {repo, ref, manifest} | null}`.
    - `repo` is `owner/name` (03-api.md section 9), `ref` a branch name or a full commit SHA (40 hex digits), `manifest`
-     the repository-relative path of the manifest (plain segments, no leading dot, no protected name).
+     the repository-relative path of the manifest (printable ASCII, plain segments, no leading dot; it is only read by
+     the runner, never installed, so the protected names of a session do not apply to it);
+     the contract spells both rules out (`skill_ref`, `skill_manifest_path`), and the runner, the agent tool and the web
+     check exactly them.
    - The newest verified event of a `ref` wins (`scope_seq`); `source: null` removes it. A session of a workgroup uses
      the workgroup's override when it names a source, else the organization's source, else none.
    - There is **no default**: the platform names no repository, and nothing happens without an admin's setting.
@@ -36,7 +39,10 @@ organization the team's skills, the same for everybody, pinned and visible.
      that does not open on this device or a body outside the contract fails (`settings_unreadable`): it may have
      named a source; a body that opens to no object at all reaches the consumer through `unopened` as well, instead
      of being refused by the inbox. Runner migration `0066_skill_settings` pulls the organization scopes once more
-     from their start, so a runner that comes after the hub keeps the settings an older runner skipped. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
+     from their start, so a runner that comes after the hub keeps the settings an older runner skipped. A start
+     counts "no stored setting" as "no source" only once its daemon pulled the organization's scope to the end
+     (`Inbox.drained`; else one pull bounded by 20 s first): a device newly assigned, or one replaying its org scopes,
+     fails `settings_unreadable` until then instead of starting without the skills. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
      `settings_invalid`), so an older setting never stays in force behind it - the web and the agent tool show that
      event as the invalid newest setting, and a newest event whose key the reader lacks as unreadable, never an older
      setting instead; only an event without a valid target (`ref`, the organization or one of its workgroups in the
