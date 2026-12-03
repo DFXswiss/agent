@@ -36,7 +36,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
@@ -164,13 +164,6 @@ async def listed(conn: AsyncConnection[Any], *, vm_id: str | None = None) -> lis
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(query + " ORDER BY created_at, id", params)
     return [LocalSession(**row) for row in await cursor.fetchall()]
-
-
-async def last_prompt_at(conn: AsyncConnection[Any], session_id: str) -> datetime | None:
-    """When a prompt was last handed to the session's guest (`prompts.deliver`); None before the first one."""
-    cur = await conn.execute("SELECT last_prompt_at FROM runner.session WHERE id = %s", (session_id,))
-    row = await cur.fetchone()
-    return None if row is None else cast(datetime | None, row[0])
 
 
 async def update(conn: AsyncConnection[Any], session_id: str, **fields: object) -> None:

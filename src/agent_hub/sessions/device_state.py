@@ -27,8 +27,8 @@
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
   consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
-- per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current run of
-  the session's agent, while that run lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
+- per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
+  a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping`).

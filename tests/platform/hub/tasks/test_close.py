@@ -199,20 +199,21 @@ def test_an_interrupt_stays_in_the_device_state_until_it_took_effect(
     assert shown(desk, session) is None
 
 
-def test_an_interrupt_of_a_starting_session_waits_for_the_end_of_its_turn(desk: Desk, fleet: Fleet) -> None:
-    """An interrupt while the agent still starts is carried over its first `working`: only an end of a turn takes
-    it away (before, the next transition did, and a lost hint went unnoticed)."""
+def test_an_interrupt_without_a_turn_is_nothing_to_carry_out(desk: Desk, fleet: Fleet) -> None:
+    """An interrupt while the agent still starts ends nothing (the guest's `Escape` comes before the first prompt is
+    typed): it is not kept for the turn that follows, and `session show` names nothing."""
     Outbox(desk, fleet)
     _, session = desk.started()
     desk.walk(session, "prompt_delivering")
     client = desk.scene.writer.browser
     assert client.post(f"/v1/sessions/{session}/control", json={"action": "interrupt"}).status_code == 200
-    asked = desk.rows("SELECT max(at) FROM hub.audit WHERE action = 'session.control'")[0][0]
+    assert "interrupt_at" not in listed(fleet, desk.scene.device, session)
     desk.hub.clock.advance(1)
     desk.walk(session, "working")
-    assert listed(fleet, desk.scene.device, session)["interrupt_at"] == format_time(asked)
-    desk.walk(session, "idle")
     assert "interrupt_at" not in listed(fleet, desk.scene.device, session)
+    desk.hub.clock.advance(after(desk).total_seconds())
+    desk.online(desk.scene.device)
+    assert shown(desk, session) is None
 
 
 def test_undelivered_control_of_a_session_without_one() -> None:

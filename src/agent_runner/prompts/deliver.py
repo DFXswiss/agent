@@ -123,9 +123,6 @@ tells the agent in its tool answers that an instruction waits (module docstring)
 RESUMABLE = frozenset({"suspended", "resuming"})
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
-INTERRUPTIBLE = frozenset({"agent_starting", "prompt_delivering", WORKING})
-"""States whose agent runs a turn an interrupt of the device state ends (`interrupts`, the hub's
-`agent_hub.sessions.controls.INTERRUPTIBLE`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
@@ -345,11 +342,12 @@ class Deliverer:
         """The interrupts of the device state (`interrupt_at` of a desired session: one the hub accepted that has not
         taken effect, `agent_hub.sessions.controls`), carried out also when their hint `session.control` never
         arrived. Each is carried out once and never against a later turn: not when this daemon interrupted the session
-        at or after that time already (by the hint), not when a prompt was handed to the session since (a new turn -
-        after a restart of the daemon, too: `runner.session.last_prompt_at`), both within the clock skew the runner
-        accepts (`sync.hints.MAX_SKEW_S`), and only while the session's agent runs here (`INTERRUPTIBLE`) - one that is
-        idle here already ended its turn, and its report is on its way to the hub. One that failed is tried again with
-        the next reconcile."""
+        at or after that time already (by the hint), not when the guest accepted a prompt since (a new turn - after a
+        restart of the daemon, too: `queue.last_accepted`; a prompt only handed over and held for the running turn
+        does not count), both within the clock skew the runner accepts (`sync.hints.MAX_SKEW_S`: a turn a person
+        interrupts within that time of its start is not interrupted again here, and `session show` names it), and only
+        while the session works here - one that is idle here already ended its turn, and its report is on its way to
+        the hub. One that failed is tried again with the next reconcile."""
         for session_id in [known for known in self.interrupted if known not in wanted]:
             del self.interrupted[session_id]  # nothing to carry out any more: forgotten
         for session_id, asked in sorted(wanted.items()):
@@ -358,10 +356,10 @@ class Deliverer:
                 continue
             async with self.env.transaction() as conn:
                 session = await records.get(conn, session_id)
-                prompted = await records.last_prompt_at(conn, session_id)
-            if session is None or session.state not in INTERRUPTIBLE:
+                accepted = await queue.last_accepted(conn, session_id)
+            if session is None or session.state != WORKING:
                 continue
-            if prompted is not None and prompted.timestamp() >= since:
+            if accepted is not None and accepted.timestamp() >= since:
                 continue
             if await self.control(session_id, "interrupt"):
                 self.line(f"interrupt_taken session_id={session_id} at={records.time_text(asked)}")

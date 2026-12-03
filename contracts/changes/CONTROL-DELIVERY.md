@@ -9,8 +9,8 @@ No schema change: `stop` of a session with a device moves it to `stopping` at on
 
 ## API `GET /v1/device/state`
 - New optional `interrupt_at` of a desired session: the hub time of the newest interrupt the hub accepted during the
-  current run of the session's agent (`agent_starting`, `prompt_delivering`, `working`), while that run lasts (an
-  interrupt ends it). The runner carries it out once. Older runners read past it.
+  current turn of a `working` session, while that turn lasts (an interrupt ends it). The runner carries it out once.
+  Older runners read past it.
 - Fixtures: `valid/interrupt-at.json`, `invalid/interrupt-at-not-a-time.json`.
 
 ## API `GET /v1/sessions/{session}`

@@ -20,7 +20,6 @@ from agent_runner.inbox.dispatch import consumers as inbox_consumers
 from agent_runner.prompts import consumers, deliver, hints, reconcile, tasks
 from agent_runner.prompts.deliver import Deliverer, deliverer_for, parse_delivered, parse_pending
 from agent_runner.reconcile.wire import ResponseInvalid
-from agent_runner.sessions import records
 from agent_runner.sessions.extensions import (
     RequestAmender,
     first_prompt_provider,
@@ -148,22 +147,32 @@ def calls(pk: Any, sid: str) -> int:
 
 
 def test_an_interrupt_never_ends_a_later_turn(rig: Rig) -> None:
-    """A prompt handed to the session since the interrupt started a new turn - also when this daemon restarted and
-    knows nothing of the interrupt it carried out (`last_prompt_at`): that turn is never interrupted. A session still
-    starting is interrupted like a working one."""
+    """A prompt the guest accepted since the interrupt started a new turn - also when this daemon restarted and knows
+    nothing of the interrupt it carried out (`queue.last_accepted`): that turn is never interrupted. A prompt only
+    handed over and held for the running turn starts nothing; a session still starting has no turn to end."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
-        sid = await pk.add_session(state="working")
-        starting = await pk.add_session(2, state="prompt_delivering")
+        new_turn = await pk.add_session(state="working")
+        held = await pk.add_session(2, state="working")
+        starting = await pk.add_session(3, state="prompt_delivering")
         asked = datetime(2026, 11, 21, 12, 0, 2, tzinfo=UTC)
-        async with env.pool.connection() as conn:
-            await records.update(conn, sid, last_prompt_at=asked + timedelta(seconds=1))
-            await records.update(conn, starting, last_prompt_at=asked - timedelta(seconds=MAX_SKEW_S + 1))
-        await pk.deliverer.apply_desired(
-            {"sessions": [{"session_id": sid, "interrupt_at": AT}, {"session_id": starting, "interrupt_at": AT}]}
-        )
-        assert (calls(pk, sid), calls(pk, starting)) == (0, 1)
+        for n, (sid, state, at) in enumerate(
+            [
+                (new_turn, "accepted", asked + timedelta(seconds=1)),
+                (held, "typed", asked + timedelta(seconds=1)),
+                (held, "accepted", asked - timedelta(seconds=MAX_SKEW_S + 1)),
+            ]
+        ):
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state, updated_at)"
+                    " VALUES (%s, %s, %s, %s)",
+                    (session_id(20 + n), sid, state, at),
+                )
+        sessions = [{"session_id": sid, "interrupt_at": AT} for sid in (new_turn, held, starting)]
+        await pk.deliverer.apply_desired({"sessions": sessions})
+        assert (calls(pk, new_turn), calls(pk, held), calls(pk, starting)) == (0, 1, 0)
 
     run(rig, body)
 

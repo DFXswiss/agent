@@ -9,11 +9,11 @@ reached the runner. A control the hub accepted therefore never depends on that h
   stop of a closing task. The device state lists the session `stopping`, and every reconcile of the device stops it
   (`agent_runner.sessions.service`); the hint only makes that immediate. A stop that does not end is ended by the
   watchdog (`agent_hub.failover.watchdog`, `stalled`).
-- **Interrupt**: the device state names the newest interrupt the hub accepted during the current run of a session's
-  agent (`INTERRUPTIBLE`: `agent_starting`, `prompt_delivering`, `working`) while that run lasts (`pending_interrupts`,
-  the field `interrupt_at` of the session in `GET /v1/device/state`). An interrupt ends the run - the guest reports
-  `idle` -, so a run that goes on has not taken it yet; an interrupt sent before the run began (while the session
-  waited for input) is nothing to carry out. The runner carries out each such interrupt once
+- **Interrupt**: the device state names the newest interrupt the hub accepted during the current turn of a `working`
+  session while that turn lasts (`pending_interrupts`, the field `interrupt_at` of the session in
+  `GET /v1/device/state`). An interrupt ends the turn - the guest reports `idle` -, so a turn that goes on has not
+  taken it yet; an interrupt sent while there was no turn (the session waited for input or still started: the guest's
+  `Escape` ends nothing then) is nothing to carry out. The runner carries out each such interrupt once
   (`agent_runner.prompts.deliver.Deliverer.interrupts`).
 
 `undelivered(connection, session, now, window)` tells `GET /v1/sessions/{session}` (`session show`) about a control
@@ -39,8 +39,9 @@ from agent_hub.sessions.derive import STOPPING, WORKING
 from agent_hub.stream import presence
 
 Connection = psycopg.Connection[Any]
-INTERRUPTIBLE = ("agent_starting", "prompt_delivering", WORKING)
-"""States whose agent runs a turn that an interrupt ends (the guest takes it in these states)."""
+INTERRUPTIBLE = (WORKING,)
+"""The state in which an interrupt ends something: a turn. In a start state the guest's `Escape` ends nothing (the
+first prompt is typed after it), and a session that waits for input has no turn to end."""
 _RUN_START = (
     "(SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq > COALESCE(("
     "SELECT max(o.seq) FROM hub.session_transition o WHERE o.session_id = s.id AND o.state <> ALL(%s)), 0)"
