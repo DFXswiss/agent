@@ -5,12 +5,12 @@ only; the upgrade response and the frames are not response-signed, so nothing re
 through a signed HTTP fetch by the hint handlers.
 
 - After every (re)connect: the `reconcile` connect hooks, then an outbox push (`Pusher.drain`), then the `pull`
-  connect hooks (`sync.extensions`), then hints are dispatched in arrival order (`sync.hints`), each in a task of its
-  own: the socket is read on while a handler waits (2026-12-03: handlers that waited for a busy store held the reading
+  connect hooks (`sync.extensions`), then hints are dispatched one after the other in arrival order (`sync.hints`) by
+  a task of their own, while the socket is read on (2026-12-03: handlers that waited for a busy store held the reading
   for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
-  was replaced by one `reconcile`). When the hub ends the socket the hints it brought are still handled; when the
-  daemon stops or a heartbeat fails, the handlers still running are cancelled - what they would have done comes with
-  the reconcile of the next connect.
+  was replaced by one `reconcile`). At most `HINT_BUFFER` hints wait; beyond, they are replaced by one `reconcile`
+  (`OVERFLOW_HINT`, `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are
+  dropped: the reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
@@ -134,6 +134,11 @@ EMPTY_CAPACITY = {
 }
 
 
+HINT_BUFFER = 256
+"""Hints that may wait for their handler, as many as the hub's buffer for the socket (`agent_hub.stream.ws`)."""
+OVERFLOW_HINT = '{"type":"reconcile"}'
+"""What stands for the hints that waited beyond `HINT_BUFFER`: the device pulls its whole state, as after the hub's
+own overflow."""
 MAX_LIST_ITEMS = 1000
 """Items per list of one heartbeat frame (`contracts/ws/device/heartbeat.json`, the hub's `stream.ws`)."""
 SPLIT_LISTS = ("sessions", "vms")
@@ -301,19 +306,25 @@ class WsClient:
 
     async def _receive(self, socket: Socket) -> None:
         await self.on_connect()
-        running: set[asyncio.Task[bool]] = set()
+        pending: asyncio.Queue[str | bytes] = asyncio.Queue()
+        worker = asyncio.ensure_future(self._dispatch_all(pending))
         try:
             async for message in socket:
-                # each hint in a task of its own: a slow handler (a store that waits) never stops the reading, so the
-                # hub's buffer for this socket never overflows (it then drops every hint for one `reconcile`)
-                task = asyncio.ensure_future(dispatch(self.handlers, self.context, message, self.log))
-                running.add(task)
-                task.add_done_callback(running.discard)
-            await asyncio.gather(*running)  # the socket ended: the hints it brought are still handled
+                # the socket is read on while a handler waits; what waits beyond `HINT_BUFFER` becomes one `reconcile`
+                if pending.qsize() >= HINT_BUFFER:
+                    while not pending.empty():
+                        pending.get_nowait()
+                    pending.put_nowait(OVERFLOW_HINT)
+                    self.line(f"hints_overflow buffer={HINT_BUFFER}")
+                pending.put_nowait(message)
         finally:
-            for task in list(running):
-                task.cancel()
-            await asyncio.gather(*running, return_exceptions=True)
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def _dispatch_all(self, pending: asyncio.Queue[str | bytes]) -> None:
+        """The hints of the socket one after the other, in arrival order (`_receive`)."""
+        while True:
+            await dispatch(self.handlers, self.context, await pending.get(), self.log)
 
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True

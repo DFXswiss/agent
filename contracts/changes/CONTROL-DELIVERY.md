@@ -8,11 +8,15 @@ No schema change: `stop` of a session with a device moves it to `stopping` at on
 `stopping`). The device state lists it `stopping`, and every reconcile of the runner stops it.
 
 ## API `GET /v1/device/state`
-- New optional `interrupt_at` of a desired session: the hub time of the newest interrupt of a `working` session that
-  has not taken effect yet (no transition of the session reached the hub since). The runner carries it out once. Older
-  runners read past it.
+- New optional `interrupt_at` of a desired session: the hub time of the newest interrupt the hub accepted during the
+  current run of the session's agent (`agent_starting`, `prompt_delivering`, `working`), while that run lasts (an
+  interrupt ends it). The runner carries it out once. Older runners read past it.
+- Fixtures: `valid/interrupt-at.json`, `invalid/interrupt-at-not-a-time.json`.
 
 ## API `GET /v1/sessions/{session}`
 - New optional `undelivered_control {action, at, since, reason}` (null without one): a stop or interrupt that has not
-  taken effect 60 s after the hub accepted it; `reason` is `device_offline` or `not_carried_out`. Older clients ignore
-  it; `agent-platform session show` passes it on.
+  taken effect two online windows of a device (`AGENT_HUB_DEVICE_ONLINE_SECONDS`, 60 s by default) after the hub
+  accepted it; `reason` is `device_offline` or `not_carried_out`. Older clients ignore it; `agent-platform session
+  show` passes it on.
+- Fixtures: `valid/undelivered-control.json`, `valid/undelivered-control-none.json`,
+  `invalid/undelivered-control-reason.json`.

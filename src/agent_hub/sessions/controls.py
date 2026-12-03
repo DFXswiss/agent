@@ -9,16 +9,20 @@ reached the runner. A control the hub accepted therefore never depends on that h
   stop of a closing task. The device state lists the session `stopping`, and every reconcile of the device stops it
   (`agent_runner.sessions.service`); the hint only makes that immediate. A stop that does not end is ended by the
   watchdog (`agent_hub.failover.watchdog`, `stalled`).
-- **Interrupt**: the device state names the newest interrupt of a `working` session that has not taken effect yet
-  (`pending_interrupts`, the field `interrupt_at` of the session in `GET /v1/device/state`): no transition of the
-  session reached the hub at or after the interrupt (an interrupt ends the turn: the guest reports `idle`). The
-  runner carries out each such interrupt once (`agent_runner.prompts.deliver.Deliverer.interrupts`).
+- **Interrupt**: the device state names the newest interrupt the hub accepted during the current run of a session's
+  agent (`INTERRUPTIBLE`: `agent_starting`, `prompt_delivering`, `working`) while that run lasts (`pending_interrupts`,
+  the field `interrupt_at` of the session in `GET /v1/device/state`). An interrupt ends the run - the guest reports
+  `idle` -, so a run that goes on has not taken it yet; an interrupt sent before the run began (while the session
+  waited for input) is nothing to carry out. The runner carries out each such interrupt once
+  (`agent_runner.prompts.deliver.Deliverer.interrupts`).
 
 `undelivered(connection, session, now, window)` tells `GET /v1/sessions/{session}` (`session show`) about a control
-that has not taken effect `UNDELIVERED_AFTER` after the hub accepted it: `{action, at, since, reason}` with the reason
-`device_offline` (the session's device is not online, or it has none) or `not_carried_out` (the device is online and
-has not carried it out). A stop counts from the session's transition into `stopping`, an interrupt from its audit row
-`session.control`.
+that has not taken effect two online windows of a device after the hub accepted it (`window`, the hub's
+`device_online_seconds`: within one the device reconciles and carries out what it reads, the second is its margin):
+`{action, at, since, reason}` with the reason `device_offline` (the session's device is not online, or it has none) or
+`not_carried_out` (the device is online and has not carried it out). A stop counts from the `stopping` the hub made
+itself - a stop of a person or of a closing task; a `stopping` the device reported is its own stop, which it carries
+out -, an interrupt from its audit row `session.control`.
 """
 
 from __future__ import annotations
@@ -35,57 +39,65 @@ from agent_hub.sessions.derive import STOPPING, WORKING
 from agent_hub.stream import presence
 
 Connection = psycopg.Connection[Any]
-UNDELIVERED_AFTER = timedelta(seconds=60)
-"""How long a control may take before `session show` names it as not arrived: two reconcile periods of the runner
-(every 30 s) and the time a guest needs to carry it out."""
+INTERRUPTIBLE = ("agent_starting", "prompt_delivering", WORKING)
+"""States whose agent runs a turn that an interrupt ends (the guest takes it in these states)."""
+_RUN_START = (
+    "(SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq > COALESCE(("
+    "SELECT max(o.seq) FROM hub.session_transition o WHERE o.session_id = s.id AND o.state <> ALL(%s)), 0)"
+    " ORDER BY t.seq LIMIT 1)"
+)
+"""SQL over `hub.session s`: when its current run began - its first transition after the last one into a state that is
+not `INTERRUPTIBLE` (by order, so transitions of one moment keep theirs)."""
 _INTERRUPTS = (
     "SELECT s.id, max(a.at) FROM hub.session s JOIN hub.audit a ON a.session_id = s.id"
     " AND a.action = 'session.control' AND a.detail->>'action' = 'interrupt'"
-    " WHERE s.id = ANY(%s::uuid[]) AND s.state = %s"
-    " AND a.at >= COALESCE((SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id),"
-    " '-infinity'::timestamptz)"
+    f" WHERE s.id = ANY(%s::uuid[]) AND s.state = ANY(%s) AND a.at >= {_RUN_START}"
     " GROUP BY s.id"
 )
 
 
 def pending_interrupts(connection: Connection, session_ids: Sequence[str]) -> dict[str, datetime]:
-    """The newest interrupt of each `working` session among `session_ids` that has not taken effect yet (module
+    """The newest interrupt of the current run of each session among `session_ids` whose agent runs (module
     docstring), by session ID."""
     if not session_ids:
         return {}
-    rows = connection.execute(_INTERRUPTS, (sorted(set(session_ids)), WORKING)).fetchall()
+    interruptible = list(INTERRUPTIBLE)
+    rows = connection.execute(_INTERRUPTS, (sorted(set(session_ids)), interruptible, interruptible)).fetchall()
     return {str(row[0]): row[1] for row in rows}
 
 
-def _stopping_since(connection: Connection, session_id: UUID | str) -> datetime | None:
+def _stopped_by_hub(connection: Connection, session_id: UUID | str) -> datetime | None:
+    """When the hub itself made the session `stopping` (a stop of a person or of a closing task); None otherwise."""
     found = connection.execute(
-        "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = %s ORDER BY seq DESC LIMIT 1",
+        "SELECT received_at, reported_by IS NULL FROM hub.session_transition WHERE session_id = %s AND state = %s"
+        " ORDER BY seq DESC LIMIT 1",
         (session_id, STOPPING),
     ).fetchone()
-    return None if found is None else found[0]
+    return None if found is None or not found[1] else found[0]
 
 
 def undelivered(
     connection: Connection, session: Mapping[str, Any], now: datetime, window: int
 ) -> dict[str, str] | None:
-    """The control of `session` (its API row) that has not taken effect `UNDELIVERED_AFTER` after the hub accepted
+    """The control of `session` (its API row) that has not taken effect two online windows after the hub accepted
     it, with its reason (module docstring); None when there is none."""
     session_id, state = session.get("session_id"), session.get("state")
     if session_id is None or session.get("local_session"):
         return None
     if state == STOPPING:
-        action, at = "stop", _stopping_since(connection, session_id)
-    elif state == WORKING:
+        action, at = "stop", _stopped_by_hub(connection, session_id)
+    elif state in INTERRUPTIBLE:
         action, at = "interrupt", pending_interrupts(connection, [str(session_id)]).get(str(session_id))
     else:
         return None
-    if at is None or now - at < UNDELIVERED_AFTER:
+    after = timedelta(seconds=2 * window)
+    if at is None or now - at < after:
         return None
     device = session.get("device_id")
     online = device is not None and presence.is_online(connection, device, now, window)
     return {
         "action": action,
         "at": format_time(at),
-        "since": format_time(at + UNDELIVERED_AFTER),
+        "since": format_time(at + after),
         "reason": "not_carried_out" if online else "device_offline",
     }

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,6 +20,7 @@ from agent_runner.inbox.dispatch import consumers as inbox_consumers
 from agent_runner.prompts import consumers, deliver, hints, reconcile, tasks
 from agent_runner.prompts.deliver import Deliverer, deliverer_for, parse_delivered, parse_pending
 from agent_runner.reconcile.wire import ResponseInvalid
+from agent_runner.sessions import records
 from agent_runner.sessions.extensions import (
     RequestAmender,
     first_prompt_provider,
@@ -29,6 +30,7 @@ from agent_runner.sessions.extensions import (
 from agent_runner.sessions.records import time_text
 from agent_runner.sessions.service import service_for
 from agent_runner.sessions.start import Starter
+from agent_runner.sync.hints import MAX_SKEW_S
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import KEY, TASK, WG, desired, session_id
@@ -127,17 +129,41 @@ def test_an_interrupt_of_the_device_state_is_carried_out_once(rig: Rig) -> None:
         # an interrupt the hint carried out already counts as the one of the device state
         third = await pk.add_session(3, state="working")
         await hints.control(env.context, {"type": "session.control", "session_id": third, "action": "interrupt"})
-        at = time_text(pk.deliverer.interrupted[third] + deliver.INTERRUPT_SKEW_S - 1)
+        at = time_text(pk.deliverer.interrupted[third] + MAX_SKEW_S - 1)
         await pk.deliverer.apply_desired({"sessions": [{"session_id": third, "interrupt_at": at}]})
-        assert [call for call in pk.guest.calls if call == ("control", (third, "interrupt"))] == [
-            ("control", (third, "interrupt"))
-        ]
+        assert calls(pk, third) == 1
         # a later interrupt of the same session is a new one
-        later = time_text(pk.deliverer.interrupted[third] + deliver.INTERRUPT_SKEW_S + 1)
+        later = time_text(pk.deliverer.interrupted[third] + MAX_SKEW_S + 1)
         await pk.deliverer.apply_desired({"sessions": [{"session_id": third, "interrupt_at": later}]})
-        assert [call for call in pk.guest.calls if call == ("control", (third, "interrupt"))] == [
-            ("control", (third, "interrupt"))
-        ] * 2
+        assert calls(pk, third) == 2
+        # a session the device state no longer names is forgotten
+        await pk.deliverer.apply_desired({"sessions": []})
+        assert pk.deliverer.interrupted == {}
+
+    run(rig, body)
+
+
+def calls(pk: Any, sid: str) -> int:
+    return len([call for call in pk.guest.calls if call == ("control", (sid, "interrupt"))])
+
+
+def test_an_interrupt_never_ends_a_later_turn(rig: Rig) -> None:
+    """A prompt handed to the session since the interrupt started a new turn - also when this daemon restarted and
+    knows nothing of the interrupt it carried out (`last_prompt_at`): that turn is never interrupted. A session still
+    starting is interrupted like a working one."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        starting = await pk.add_session(2, state="prompt_delivering")
+        asked = datetime(2026, 11, 21, 12, 0, 2, tzinfo=UTC)
+        async with env.pool.connection() as conn:
+            await records.update(conn, sid, last_prompt_at=asked + timedelta(seconds=1))
+            await records.update(conn, starting, last_prompt_at=asked - timedelta(seconds=MAX_SKEW_S + 1))
+        await pk.deliverer.apply_desired(
+            {"sessions": [{"session_id": sid, "interrupt_at": AT}, {"session_id": starting, "interrupt_at": AT}]}
+        )
+        assert (calls(pk, sid), calls(pk, starting)) == (0, 1)
 
     run(rig, body)
 

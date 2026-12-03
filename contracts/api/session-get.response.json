@@ -45,7 +45,7 @@
       "maxItems": 1000
     },
     "undelivered_control": {
-      "description": "a stop or interrupt the hub accepted that has not taken effect 60 s later (agent_hub.sessions.controls); null without one, absent from an older hub",
+      "description": "a stop or interrupt the hub accepted that has not taken effect two online windows of a device later (60 s by default; agent_hub.sessions.controls); null without one, absent from an older hub",
       "anyOf": [
         {
           "type": "object",

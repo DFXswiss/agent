@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -130,17 +130,37 @@ def test_a_lost_stop_hint_still_stops_the_session(desk: Desk, fleet: Fleet, publ
     stopped_at = desk.rows(
         "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = 'stopping'", session
     )[0][0]
-    desk.hub.clock.advance(controls.UNDELIVERED_AFTER.total_seconds())
+    desk.hub.clock.advance(after(desk).total_seconds())
     desk.online(desk.scene.device)
     assert shown(desk, session) == {
         "action": "stop",
         "at": format_time(stopped_at),
-        "since": format_time(stopped_at + controls.UNDELIVERED_AFTER),
+        "since": format_time(stopped_at + after(desk)),
         "reason": "not_carried_out",
     }
     desk.offline(desk.scene.device)
     assert shown(desk, session)["reason"] == "device_offline"
+    row = desk.session(session)
+    with desk.hub.pool.connection() as connection:  # no device at all
+        found = controls.undelivered(connection, {**row, "device_id": None}, desk.hub.clock(), 30)
+    assert found is not None
+    assert found["reason"] == "device_offline"
     desk.transition(session, "stopped")  # the device carried it out
+    assert shown(desk, session) is None
+
+
+def after(desk: Desk) -> timedelta:
+    """Two online windows of a device: a control that has not taken effect by then is named."""
+    return timedelta(seconds=2 * desk.hub.config.device_online_seconds)
+
+
+def test_a_stop_the_device_reported_itself_is_no_control(desk: Desk) -> None:
+    """A `stopping` the device reported (a subagent that finished, an unassigned workgroup) is its own stop, which it
+    carries out: `session show` names no control for it."""
+    _, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working", "stopping")
+    desk.hub.clock.advance(after(desk).total_seconds())
+    desk.online(desk.scene.device)
     assert shown(desk, session) is None
 
 
@@ -158,25 +178,41 @@ def test_an_interrupt_stays_in_the_device_state_until_it_took_effect(
     assert client.post(f"/v1/sessions/{session}/control", json={"action": "interrupt"}).status_code == 200
     newest = desk.rows("SELECT max(at) FROM hub.audit WHERE action = 'session.control'")[0][0]
     assert listed(fleet, desk.scene.device, session)["interrupt_at"] == format_time(newest)  # the newest one
-    desk.hub.clock.advance(controls.UNDELIVERED_AFTER.total_seconds())
+    desk.hub.clock.advance(after(desk).total_seconds())
     desk.online(desk.scene.device)
     assert shown(desk, session) == {
         "action": "interrupt",
         "at": format_time(newest),
-        "since": format_time(newest + controls.UNDELIVERED_AFTER),
+        "since": format_time(newest + after(desk)),
         "reason": "not_carried_out",
     }
     desk.transition(session, "idle")  # the turn ended: the interrupt took effect
     assert "interrupt_at" not in listed(fleet, desk.scene.device, session)
     assert shown(desk, session) is None
-    # an interrupt of a session that is not working is nothing to carry out
+    # an interrupt of a session that waits for input is nothing to carry out
     assert client.post(f"/v1/sessions/{session}/control", json={"action": "interrupt"}).status_code == 200
     assert "interrupt_at" not in listed(fleet, desk.scene.device, session)
-    # an older interrupt does not hold a later turn: only one at or after the newest transition counts
+    # an older interrupt does not hold a later turn: only one at or after the newest end of a turn counts
     desk.hub.clock.advance(1)
     desk.walk(session, "working")
     assert "interrupt_at" not in listed(fleet, desk.scene.device, session)
     assert shown(desk, session) is None
+
+
+def test_an_interrupt_of_a_starting_session_waits_for_the_end_of_its_turn(desk: Desk, fleet: Fleet) -> None:
+    """An interrupt while the agent still starts is carried over its first `working`: only an end of a turn takes
+    it away (before, the next transition did, and a lost hint went unnoticed)."""
+    Outbox(desk, fleet)
+    _, session = desk.started()
+    desk.walk(session, "prompt_delivering")
+    client = desk.scene.writer.browser
+    assert client.post(f"/v1/sessions/{session}/control", json={"action": "interrupt"}).status_code == 200
+    asked = desk.rows("SELECT max(at) FROM hub.audit WHERE action = 'session.control'")[0][0]
+    desk.hub.clock.advance(1)
+    desk.walk(session, "working")
+    assert listed(fleet, desk.scene.device, session)["interrupt_at"] == format_time(asked)
+    desk.walk(session, "idle")
+    assert "interrupt_at" not in listed(fleet, desk.scene.device, session)
 
 
 def test_undelivered_control_of_a_session_without_one() -> None:
@@ -189,6 +225,12 @@ def test_undelivered_control_of_a_session_without_one() -> None:
     ]
     for row in rows:
         assert controls.undelivered(cast(Any, None), row, now, 30) is None
+
+
+def test_a_stopping_session_without_its_transition_names_nothing(desk: Desk) -> None:
+    row = {"session_id": new_id(), "state": "stopping"}
+    with desk.hub.pool.connection() as connection:
+        assert controls.undelivered(connection, row, desk.hub.clock(), 30) is None
 
 
 def test_control_of_a_waiting_session(desk: Desk, published: MemoryPublisher) -> None:

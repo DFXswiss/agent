@@ -102,6 +102,7 @@ from agent_runner.sessions.failover import failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import guest_features
+from agent_runner.sync.hints import MAX_SKEW_S
 
 ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
@@ -122,9 +123,9 @@ tells the agent in its tool answers that an instruction waits (module docstring)
 RESUMABLE = frozenset({"suspended", "resuming"})
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
-INTERRUPT_SKEW_S = 5.0
-"""The clocks of hub and device may differ this much (`agent-runner doctor` reports a larger skew): an interrupt this
-daemon carried out up to this long before the hub's time of an interrupt counts as that one (`interrupts`)."""
+INTERRUPTIBLE = frozenset({"agent_starting", "prompt_delivering", WORKING})
+"""States whose agent runs a turn an interrupt of the device state ends (`interrupts`, the hub's
+`agent_hub.sessions.controls.INTERRUPTIBLE`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
@@ -343,16 +344,24 @@ class Deliverer:
     async def interrupts(self, wanted: Mapping[str, float]) -> None:
         """The interrupts of the device state (`interrupt_at` of a desired session: one the hub accepted that has not
         taken effect, `agent_hub.sessions.controls`), carried out also when their hint `session.control` never
-        arrived. Each is carried out once: not when this daemon interrupted the session at or after that time already
-        (by the hint; `INTERRUPT_SKEW_S` for the clocks of hub and device), and only while the session works here - one
-        that is idle here already ended its turn, and its report is on its way to the hub. One that failed is tried
-        again with the next reconcile."""
+        arrived. Each is carried out once and never against a later turn: not when this daemon interrupted the session
+        at or after that time already (by the hint), not when a prompt was handed to the session since (a new turn -
+        after a restart of the daemon, too: `runner.session.last_prompt_at`), both within the clock skew the runner
+        accepts (`sync.hints.MAX_SKEW_S`), and only while the session's agent runs here (`INTERRUPTIBLE`) - one that is
+        idle here already ended its turn, and its report is on its way to the hub. One that failed is tried again with
+        the next reconcile."""
+        for session_id in [known for known in self.interrupted if known not in wanted]:
+            del self.interrupted[session_id]  # nothing to carry out any more: forgotten
         for session_id, asked in sorted(wanted.items()):
-            if self.interrupted.get(session_id, float("-inf")) >= asked - INTERRUPT_SKEW_S:
+            since = asked - MAX_SKEW_S
+            if self.interrupted.get(session_id, float("-inf")) >= since:
                 continue
             async with self.env.transaction() as conn:
                 session = await records.get(conn, session_id)
-            if session is None or session.state != WORKING:
+                prompted = await records.last_prompt_at(conn, session_id)
+            if session is None or session.state not in INTERRUPTIBLE:
+                continue
+            if prompted is not None and prompted.timestamp() >= since:
                 continue
             if await self.control(session_id, "interrupt"):
                 self.line(f"interrupt_taken session_id={session_id} at={records.time_text(asked)}")
