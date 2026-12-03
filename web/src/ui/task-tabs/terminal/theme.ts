@@ -31,6 +31,13 @@ export const CLAUDE = {
  */
 export const BAR_INACTIVE = '#a6a6a6';
 
+/**
+ * The line number and sign of an added or removed diff row: lighter than Claude Code's `success` and `error`, whose
+ * contrast on `diffAdded` (3.2:1) and `diffRemoved` (3.5:1) is below WCAG AA (06-web.md section 12.3); 5.4:1 and 4.8:1.
+ */
+export const DIFF_ADDED_SIGN = '#9be6a8';
+export const DIFF_REMOVED_SIGN = '#ff9aa8';
+
 /** Background of the page (the terminal's; Claude Code draws none), its text and the colour of failures. */
 export const THEME = {
   background: '#1e1e1e',

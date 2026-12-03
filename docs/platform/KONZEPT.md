@@ -1263,8 +1263,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
   **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
-  Standardansicht das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld, und Prompts kommen nur über
-  dieses Eingabefeld. Das Fenster ist eine zweite Darstellung genau dieser Standardansicht ausserhalb des Browsers –
+  Ansicht „Claude Code“ das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld (seit 2026-12-02 nicht
+  mehr die Standardansicht, das ist der Tab „Details“), und Prompts kommen nur über dieses Eingabefeld. Das Fenster
+  ist eine zweite Darstellung genau dieser Ansicht ausserhalb des Browsers –
   Textprotokoll oben, eine Eingabezeile unten –, nicht die Terminalansicht der Session; ein Prompt aus der
   Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte,
   dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht. Damit gibt es eine zweite Stelle,

@@ -9,11 +9,12 @@
 // latest item" scrolls to and focuses the last row.
 //
 // The tab "Claude Code" renders the same rows in Claude Code's look (`look="claude"`, ADR-105 addendum of 2026-12-02):
-// its renderers (`ui/claude-items/<kind>.tsx`), an edit drawn once as its file change, runs of tool calls folded into one `tool-group` row and a `turn` row
+// its renderers (`ui/claude-items/<kind>.tsx`), a queued prompt after the turn it waited for, an edit drawn once as its
+// file change, runs of tool calls folded into one `tool-group` row and a `turn` row
 // after each finished turn (`core/chat/claude.ts`), one blank line between the items as Claude Code leaves it, a
 // subagent's items indented by two columns per level without a frame, an unverifiable item as a dim line.
 import type { TimelineItem } from '../../../core/chat/timeline';
-import { groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
+import { deliveredOrder, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';
 import { createContext, useContext, useMemo } from 'react';
@@ -95,6 +96,8 @@ function claudeAttributes(item: TimelineItem): RowAttributes {
   };
 }
 
+const NONE: ReadonlySet<string> = new Set();
+
 /** The indent of a subagent's items per depth (two columns a level, as Claude Code nests below `⎿`). */
 const CLAUDE_DEPTH = ['', 'pl-[2ch]', 'pl-[4ch]', 'pl-[6ch]', 'pl-[8ch]', 'pl-[10ch]'];
 
@@ -105,6 +108,7 @@ export function Timeline({
   paging,
   look = 'chat',
   working = false,
+  withdrawn = NONE,
 }: {
   readonly items: readonly TimelineItem[];
   readonly empty: string;
@@ -115,15 +119,19 @@ export function Timeline({
   readonly look?: Look;
   /** The main session works: its last turn is not over yet (Claude Code's look). */
   readonly working?: boolean;
+  /** Event IDs of withdrawn prompts: they start no turn (Claude Code's look). */
+  readonly withdrawn?: ReadonlySet<string>;
 }) {
   const claude = look === 'claude';
   const rows = useMemo(() => {
     const known = renderers(look);
     const rendered = items.filter((item) => item.kind === 'unverifiable' || known.has(item.kind));
-    // Claude Code draws an edit once, as its file change; its normal view folds runs of tool calls into one line and
-    // ends a finished turn with a line
-    return claude ? turns(groupTools(groupFiles(withoutFileCalls(rendered))), working) : groupFiles(rendered);
-  }, [items, look, claude, working]);
+    if (!claude) return groupFiles(rendered);
+    // Claude Code shows a queued prompt after the turn it waited for and draws an edit once, as its file change; its
+    // normal view folds runs of tool calls into one line and ends a finished turn with a line
+    const ordered = withoutFileCalls(deliveredOrder(rendered));
+    return turns(groupTools(groupFiles(ordered)), working, withdrawn);
+  }, [items, look, claude, working, withdrawn]);
   return (
     <LookContext.Provider value={look}>
       <WindowedList

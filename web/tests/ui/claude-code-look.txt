@@ -97,8 +97,8 @@
 {success|●} {b|Update}(app.py)
 {inactive|  ⎿  }Added {b|1} line, removed {b|1} line
      {inactive| 1  }def add(a, b):
-     {error,bg=diffRemoved| 2 -}{bg=diffRemoved|    return a - b}
-     {success,bg=diffAdded| 2 +}{bg=diffAdded|    return a + b}
+     {removedSign,bg=diffRemoved| 2 -}{bg=diffRemoved|    return a - b}
+     {addedSign,bg=diffAdded| 2 +}{bg=diffAdded|    return a + b}
 
 ## write
 {success|●} {b|Write}(notes.md)

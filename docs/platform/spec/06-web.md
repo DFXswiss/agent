@@ -587,7 +587,9 @@ with `task.set_title` (shown as "renamed by session").
    `device_assign` + wraps of `WK`, `OK`, own `CK` batch). Shown as the first countdown step "Assigning execution
    device". If not allowed or no candidate the task is still created and waits (step 2; §4.4 shows the follow-up).
 2. Encrypt `task.meta` and `prompt` (scope wg, `lh` = verified head), `POST /v1/tasks`.
-3. Navigate to `/o/:org/t/:task` immediately; the chat shows the prompt and the countdown panel.
+3. Navigate to `/o/:org/t/:task?tab=terminal` immediately: the person started an agent, so the tab "Claude Code"
+   (§5.2a) shows the prompt and the start (ADR-105 addendum "The plain link opens the task"; the plain link of the task
+   opens "Details").
 
 Files and images (ATT-01, ADR-109): the composer of the home screen, of the task list and of the chat takes files
 by the button "Attach file" (several at once), by dropping them onto the composer and by pasting an image into the
@@ -780,7 +782,9 @@ the look of Claude Code started locally.
     stays a `● Update(path)` without result lines;
   - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`), after the session's last
     own work in the turn (answers, tool calls, hook decisions, file changes) and measured from the prompt to its end;
-    platform events that come later do not count;
+    platform events that come later do not count. A prompt written while a turn ran – it stands between two answers
+    of the same turn of Claude Code (`session.output` `turn`) – is drawn after that turn once delivered
+    (`deliveredOrder`) and its turn counts from the end of the one it waited for; a withdrawn prompt starts no turn;
   - a subagent's items indented by two columns per level of the session tree;
   - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
     session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
@@ -800,7 +804,9 @@ the look of Claude Code started locally.
   turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
   Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on",
   not for a local session) and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
-  everyone. The spinner's time counts from the last delivered prompt (a waiting one does not restart it).
+  everyone. The spinner's time counts from the start of the running turn (`turnSince`: a waiting or withdrawn prompt
+  does not restart it). The lines between the conversation and the input (start, spinner, model access, queued
+  messages) take at most 40 % of the height and scroll on their own (`claude.above-input`).
 - **Start and work:** above the input, where Claude Code has its spinner: until the main session works, and after its
   start failed, the start as lines (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason
   with its action, the steps; the catalog error and "Retry" for writers); while it works `✻ Working… (12s)`
@@ -828,7 +834,8 @@ session ended the tabs are as for every task (a prompt starts a platform session
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
 sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
-link without `tab` or with an unknown one, from the app, a notification, a mail, a commit status or pasted from outside;
+link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
+the plain link, a commit status the link its CI configuration names, and a link pasted from outside resolves the same;
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 

@@ -149,9 +149,16 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   once, as its file change (`withoutFileCalls`: the guest journals it as a tool call and as a file change). A click
   opens a run, Ctrl+O switches the detailed transcript as in Claude Code. Each finished turn ends with "✻ Worked for
   12s · done 21:22", measured from its prompt to the end of the session's own last work in it (platform events that
-  come later, such as a work VM stopped for idleness, do not count); while the session works the spinner line stands
-  above the input; below the input the status line names the permission mode the platform runs Claude Code in ("⏵⏵
-  don't ask on", `agent_guest/driver.py`), "esc to interrupt" and "ctrl+o to expand".
+  come later, such as a work VM stopped for idleness, do not count). A prompt written while a turn ran stands, once
+  delivered, after that turn as in Claude Code (`deliveredOrder`: it stood between two answers of the same turn of
+  Claude Code, `session.output` `turn`) and its turn counts from the end of the one it waited for; a withdrawn prompt
+  starts no turn. While the session works the spinner line, counted from the start of the running turn, stands above
+  the input; the lines above the input take at most 40 % of the height and scroll on their own, so a long queued
+  prompt never pushes the input out of view. Below the input the status line names the permission mode the platform
+  runs Claude Code in ("⏵⏵ don't ask on", `agent_guest/driver.py`), "esc to interrupt" and "ctrl+o to expand".
+- **Languages:** Claude Code's own words stay English in both languages, as the program shows them everywhere; the
+  platform's own words follow the reader's language (`claude.de.json`: a run of file changes, a hook decision; the
+  sender, state and "Withdraw" of a queued message), so a German line may mix both, as next to Claude Code itself.
 - **Where the platform's own information went** (none is lost):
 
   | Information | Where now |
@@ -182,7 +189,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   diff or an answer is not syntax-coloured; the
   spinner's verb is "Working" and its tokens are not known; the status line leaves out "(shift+tab to cycle)", which
   does nothing in the browser, and adds "ctrl+o to expand" as a line button, because a touch screen has no Ctrl+O and the
-  detailed transcript holds the hook decisions; the secondary colour
+  detailed transcript holds the hook decisions; the line number and sign of an added or removed diff row are lighter
+  than Claude Code's green and red (`DIFF_ADDED_SIGN`, `DIFF_REMOVED_SIGN`) to reach WCAG AA on its diff backgrounds;
+  the Markdown of an answer is styled by `index.css`, which the reference test does not read (it compares the text and
+  the inline styles of each item); the secondary colour
   on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; Claude Code's header line "◐ medium ·
   /effort" and its tips are left out.
 - **Operation stays as it was:** one input, Enter sends a signed prompt, Esc interrupts, the same permissions; Ctrl+O
@@ -201,9 +211,12 @@ Decision (changes decision 1 as far as it sets the default, and [KONZEPT E-43](.
   section 5.2b), and the task lists already link it; no other view of the code or the KONZEPT is the task. It is the
   first tab and opens for `/o/:org/t/:task` without `tab` or with an unknown one; "Claude Code" follows it, then
   "Chat".
-- **Every link follows it.** The web app's own links to a task, the links of notifications and mails, the
-  `task_url` of a commit status and every link pasted from outside are the plain link, so they open the task; a link
-  with `tab` opens that tab as before (`?tab=terminal` "Claude Code").
+- **Every link follows it.** The client resolves every task link, so the default holds wherever a link comes from.
+  The places that produce one give the plain link: the web app's own links and the push notification
+  (`agent_hub/push/sender.py`); a link pasted from outside is resolved the same way. The `task_url` of a commit status
+  is the template a repository's CI configuration names (`agent_runner/ci/repos.py`): a plain task link there opens the
+  task as well. The agent tool, the session tools and mails produce no task link today. A link with `tab` opens that
+  tab as before (`?tab=terminal` "Claude Code").
 - **Starting an agent opens "Claude Code".** After the home composer, an analysis or the hosted orchestrator started
   an agent, the client goes to `?tab=terminal`: the person chose to work with the agent and sees its start there
   (06-web.md WEB-04). This is no link handed out; the plain link of the same task opens "Details".

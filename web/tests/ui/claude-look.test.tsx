@@ -261,6 +261,10 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     // other chords leave it alone
     for (const chord of [{ key: 'o' }, { key: 'o', ctrlKey: true, shiftKey: true }, { key: 'p', ctrlKey: true }])
       fireEvent.keyDown(window, chord);
+    // a keydown without a key (an autofill) is ignored, not an error
+    act(() => {
+      window.dispatchEvent(new Event('keydown'));
+    });
     expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'true');
   });
 
@@ -271,6 +275,8 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     expect(shown(screen.getByTestId('claude.status'), events)).toBe(expected('status working'));
     // the first turn is over (a later prompt came), the last one still runs
     expect(items('turn')).toHaveLength(1);
+    // the lines above the input scroll on their own and never take more than 40 % of the height
+    expect(screen.getByTestId('claude.above-input')).toHaveClass('max-h-[40vh]', 'overflow-y-auto', 'min-h-0');
   });
 
   it('draws a failed session as Claude Code draws a failure', async () => {

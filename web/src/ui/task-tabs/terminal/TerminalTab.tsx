@@ -25,7 +25,7 @@
 // `session.input`, as the chat does) and sees the command that reopens the session locally; every other reader gets
 // no input and a line saying who may write.
 import { useEffect, useMemo, useState } from 'react';
-import { duration } from '../../../core/chat/claude';
+import { duration, turnSince } from '../../../core/chat/claude';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline, type TimelineItem } from '../../../core/chat/timeline';
@@ -134,12 +134,6 @@ function promptTexts(items: readonly TimelineItem[]): Map<string, string> {
   return texts;
 }
 
-/** The time of the last delivered prompt (a waiting one does not restart the spinner), else null. */
-function lastPrompt(items: readonly TimelineItem[]): number | null {
-  const prompts = items.filter((item) => PROMPTS.has(item.kind));
-  return prompts.length === 0 ? null : prompts[prompts.length - 1]!.at;
-}
-
 function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -159,7 +153,9 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   // Ctrl+O switches the detailed transcript, as in Claude Code
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'o' || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      // an autofill dispatches keydown without a key
+      if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'o') return;
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       setDetailed((shown) => !shown);
     };
@@ -174,7 +170,12 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
     [items, waiting],
   );
   const texts = useMemo(() => promptTexts(items), [items]);
-  const last = useMemo(() => lastPrompt(shown), [shown]);
+  // a withdrawn prompt starts no turn; the spinner counts from the start of the running turn
+  const withdrawn = useMemo(
+    () => new Set(queue?.withdrawals.filter((item) => item.state === 'withdrawn').map((item) => item.eventId) ?? []),
+    [queue],
+  );
+  const since = useMemo(() => turnSince(shown, withdrawn), [shown, withdrawn]);
   // the start of the main session stays visible until it works or failed
   const failed = main === null ? task.state === 'failed' : main.row.state === 'failed';
   const starting = !settled(task, main) || failed;
@@ -211,12 +212,17 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
             listId="task.chat"
             look="claude"
             working={working}
+            withdrawn={withdrawn}
             items={shown}
             paging={paging}
             empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
           />
         </div>
-        <div className="flex flex-col gap-5 px-2 pt-5 text-sm empty:hidden">
+        {/* at most 40 % of the height, scrolled on its own: long queued prompts never push the input out of view */}
+        <div
+          className="flex max-h-[40vh] min-h-0 flex-col gap-5 overflow-y-auto px-2 pt-5 text-sm empty:hidden"
+          data-testid="claude.above-input"
+        >
           {starting &&
             (writer ? (
               <TerminalStart
@@ -228,7 +234,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
             ) : (
               <TerminalStart task={task} />
             ))}
-          {working && !starting && <Spinner since={last} />}
+          {working && !starting && <Spinner since={since} />}
           <ModelAccessCard task={task} main={main} userId={userId} look="claude" />
           <PromptQueue task={task} writer={writer} prompts={promptCount(items)} look="claude" texts={texts} />
         </div>

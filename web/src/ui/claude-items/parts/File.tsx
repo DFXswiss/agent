@@ -11,7 +11,7 @@ import { isRecord } from '../../../core/registry';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { useI18n } from '../../i18n';
 import { Branch, Bullet, Counted, LINE_BUTTON, useDetailed } from '../../task-tabs/terminal/look';
-import { CLAUDE } from '../../task-tabs/terminal/theme';
+import { CLAUDE, DIFF_ADDED_SIGN, DIFF_REMOVED_SIGN } from '../../task-tabs/terminal/theme';
 import { plural } from './common';
 
 const OPS = new Set(['write', 'edit', 'delete']);
@@ -23,8 +23,8 @@ export const WRITE_ROWS = 10;
 const ROW_STYLE: Readonly<
   Record<DiffRow['kind'], { readonly background?: string; readonly color: string; readonly sign: string }>
 > = {
-  add: { background: CLAUDE.diffAdded, color: CLAUDE.success, sign: '+' },
-  remove: { background: CLAUDE.diffRemoved, color: CLAUDE.error, sign: '-' },
+  add: { background: CLAUDE.diffAdded, color: DIFF_ADDED_SIGN, sign: '+' },
+  remove: { background: CLAUDE.diffRemoved, color: DIFF_REMOVED_SIGN, sign: '-' },
   context: { color: CLAUDE.inactive, sign: ' ' },
   gap: { color: CLAUDE.inactive, sign: ' ' },
 };

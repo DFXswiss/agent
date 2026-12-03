@@ -1,6 +1,6 @@
 // Claude Code item `turn` (client kind, `core/chat/claude.ts` `turns`; reference Claude Code 2.1.330): the dim line
-// after a finished turn, "✻ Worked for 12s · done 21:22" – from the prompt to the turn's last item, and the local time
-// of that item in the reader's short time format (Claude Code: "9:22 PM").
+// after a finished turn, "✻ Worked for 12s · done 21:22" – from the turn's start to the end of the session's own last
+// work in it, and the local time of that end in the reader's short time format (Claude Code: "9:22 PM").
 import { duration, type TurnBody } from '../../core/chat/claude';
 import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';

@@ -40,7 +40,7 @@ export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'term
   return task;
 }
 
-/** Opens the Chat tab of the task page (the second tab since KONZEPT E-43). */
+/** Opens the Chat tab of the task page (the third tab, after "Details" and "Claude Code"; ADR-105). */
 export async function openChat(page: Page): Promise<void> {
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat')).toBeVisible();

@@ -4,11 +4,20 @@
 // Code's dark theme (`src/ui/task-tabs/terminal/theme.ts`). A row of `●`, `⎿` or `❯` (a marker of `N` columns, `w-[Nch]`)
 // puts its content's further lines below the content; `pl-[Nch]` indents its lines; a right-aligned line starts with
 // `[right] `. Screen-reader-only text and the input's text area are left out.
-import { BAR_INACTIVE, CLAUDE, RULE_COLOR, THEME } from '../../src/ui/task-tabs/terminal/theme';
+import {
+  BAR_INACTIVE,
+  CLAUDE,
+  DIFF_ADDED_SIGN,
+  DIFF_REMOVED_SIGN,
+  RULE_COLOR,
+  THEME,
+} from '../../src/ui/task-tabs/terminal/theme';
 
 const NAMES: ReadonlyMap<string, string> = new Map([
   ...Object.entries(CLAUDE).map(([name, hex]) => [hex, name] as [string, string]),
   [BAR_INACTIVE, 'bar'],
+  [DIFF_ADDED_SIGN, 'addedSign'],
+  [DIFF_REMOVED_SIGN, 'removedSign'],
   [RULE_COLOR, 'rule'],
   ['#000000', 'black'],
 ]);

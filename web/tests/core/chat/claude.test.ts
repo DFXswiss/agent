@@ -3,6 +3,7 @@
 // folds into one line with their summary, the end of a turn, model names and durations.
 import { describe, expect, it } from 'vitest';
 import {
+  deliveredOrder,
   diffRows,
   duration,
   groupTools,
@@ -20,6 +21,7 @@ import {
   toolSummary,
   TURN,
   turns,
+  turnSince,
   withoutFileCalls,
 } from '../../../src/core/chat/claude';
 import { FILE_GROUP } from '../../../src/core/chat/files';
@@ -342,6 +344,60 @@ describe('turns', () => {
     expect(turns([first, answer], true).map((row) => row.kind)).toEqual(['prompt', 'session.output']);
     // a clock that went back counts as no time
     expect(turns([first, { ...answer, at: 0 }], false)[2]!.body).toEqual({ ms: 0 });
+  });
+
+  it('draws a prompt written during a turn after it, counts its turn from there and lets a withdrawn one start none', () => {
+    const answer = (turn: number, overrides: Partial<TimelineItem> = {}) =>
+      item('session.output', { body: { text: 'a', turn }, ...overrides });
+    const first = item('prompt', { eventId: 'p1' });
+    const a1 = answer(1);
+    // written while turn 1 ran: delivered after it (queued), and another one withdrawn
+    const queued = item('prompt', { eventId: 'p2' });
+    const withdrawn = item('prompt', { eventId: 'p3' });
+    const read = call('Read');
+    const a2 = answer(1);
+    const b1 = answer(2);
+    const items = [first, a1, queued, withdrawn, read, a2, b1];
+    expect(deliveredOrder(items)).toEqual([first, a1, read, a2, queued, withdrawn, b1]);
+    const out = turns(items, false, new Set(['p3']));
+    expect(out.map((row) => row.kind)).toEqual([
+      'prompt',
+      'session.output',
+      'session.tool',
+      'session.output',
+      TURN,
+      'prompt',
+      'prompt',
+      'session.output',
+      TURN,
+    ]);
+    // turn 1 lasts to its last answer, turn 2 from the end of turn 1, when the queued prompt was delivered
+    expect(out[4]).toMatchObject({ key: `w${first.key}`, body: { ms: a2.at - first.at } });
+    expect(out[8]).toMatchObject({ key: `w${queued.key}`, body: { ms: b1.at - a2.at } });
+    // the running turn of the spinner began there too; without a prompt there is none
+    expect(turnSince(items, new Set(['p3']))).toBe(a2.at);
+    expect(turnSince([first, a1])).toBe(first.at);
+    expect(turnSince([a1])).toBeNull();
+    // without turn numbers, after a turn's last answer, and for a subagent's answers nothing moves
+    const plain = [first, item('session.output'), queued, item('session.output')];
+    expect(deliveredOrder(plain)).toEqual(plain);
+    expect(deliveredOrder([first, a1, queued, b1])).toEqual([first, a1, queued, b1]);
+    const subagent = { path: [1] } as unknown as TimelineItem['subagent'];
+    const nested = [first, answer(1, { subagent }), queued, answer(1, { subagent })];
+    expect(deliveredOrder(nested)).toEqual(nested);
+    const derived = [first, answer(1, { source: 'transition' }), queued, answer(1, { source: 'transition' })];
+    expect(deliveredOrder(derived)).toEqual(derived);
+    const odd = [first, item('session.output', { body: null }), queued, item('session.output', { body: null })];
+    expect(deliveredOrder(odd)).toEqual(odd);
+    // answers without a session move a prompt between them as well
+    const loose = [answer(1, { sessionId: null }), answer(1, { sessionId: null })];
+    expect(deliveredOrder([first, loose[0]!, queued, loose[1]!])).toEqual([first, loose[0], loose[1], queued]);
+    // a prompt before any answer and an answer of another session start no move either
+    expect(deliveredOrder([queued, a1, answer(1, { sessionId: 'other' })])).toEqual([
+      queued,
+      a1,
+      expect.objectContaining({ sessionId: 'other' }),
+    ]);
   });
 });
 

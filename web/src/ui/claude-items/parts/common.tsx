@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import type { TimelineItem } from '../../../core/chat/timeline';
+import { formatNumber } from '../../../core/i18n';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useClipped } from '../../lists/Clipped';
@@ -70,7 +71,7 @@ export function FoldedLines({
             onClick={() => setOpen(true)}
             data-testid={`${testId}.more`}
           >
-            {t(`claude.more.${plural(locale, hidden)}`, { count: hidden })}
+            {t(`claude.more.${plural(locale, hidden)}`, { count: formatNumber(hidden, locale) })}
           </button>
         </Branch>
       )}
