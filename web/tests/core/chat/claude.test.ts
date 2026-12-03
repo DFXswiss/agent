@@ -343,7 +343,7 @@ describe('edits drawn once', () => {
   it('takes the file item the scanner reported just before the call, and leaves a call without one', () => {
     const scanned = file({ path: 's.py', op: 'edit' });
     const write = edit('Write', { file_path: 's.py' });
-    // a second edit of the same path whose change was not journaled: only the item directly before a call counts
+    // a second edit of the same path whose change was not journaled: the look back ends at the first call
     const again = edit('Edit', { file_path: 's.py' });
     const prompt = item('prompt');
     const late = edit('Edit', { file_path: 'q.py' });
@@ -363,14 +363,42 @@ describe('edits drawn once', () => {
 
   it("leaves a checkout's file to its run while the edit's own file item has not arrived", () => {
     const checkout = [file({ path: 'x.py' }), file({ path: 'app.py' }), file({ path: 'y.py' })];
+    const read = edit('Read', { file_path: 'app.py' });
     const update = edit('Edit', { file_path: 'app.py' });
-    const items = [item('prompt'), ...checkout, update];
+    const items = [item('prompt'), ...checkout, read, update];
     expect(editedFiles(items)).toEqual(new Set());
     const shown = groupFiles(withoutFileCalls(items), (entry) => editedFiles(items).has(entry.key));
-    expect(shown.map((entry) => entry.kind)).toEqual(['prompt', FILE_GROUP, 'session.tool']);
-    // an edit at the very start without its file item stays a call
+    expect(shown.map((entry) => entry.kind)).toEqual(['prompt', FILE_GROUP, 'session.tool', 'session.tool']);
+    // an edit at the very start without its file item stays a call, and so does one after another path's batch
     const lone = edit('Edit', { file_path: 'l.py' });
     expect(withoutFileCalls([lone])).toEqual([lone]);
+    const other = [file({ path: 'e.py' }), edit('Edit', { file_path: 'f.py' })];
+    expect(withoutFileCalls(other)).toEqual(other);
+  });
+
+  it("takes the edit's file item from the scanner's batch before the call, past other files and hook summaries", () => {
+    const own = file({ path: 'app.py', op: 'edit' });
+    const built = file({ path: 'dist/app.js', op: 'write' });
+    const summary = item('session.hook', { body: { event: 'PostToolUse', decision: 'summary' } });
+    const update = edit('Edit', { file_path: 'app.py' });
+    const items = [item('prompt'), own, built, summary, update, item('session.output')];
+    const edits = editedFiles(items);
+    expect([...edits]).toEqual([own.key]);
+    const shown = groupFiles(withoutFileCalls(items), (entry) => edits.has(entry.key));
+    expect(shown.map((entry) => entry.kind)).toEqual([
+      'prompt',
+      'session.file',
+      'session.file',
+      'session.hook',
+      'session.output',
+    ]);
+    // another session's item ends the batch
+    const child = [
+      file({ path: 'c.py' }),
+      file({ path: 'z.py' }, { sessionId: 'child' }),
+      edit('Edit', { file_path: 'c.py' }),
+    ];
+    expect(withoutFileCalls(child)).toEqual(child);
   });
 
   it('gives one file item to one edit only', () => {

@@ -222,6 +222,8 @@ function filePaths(item: TimelineItem): string[] {
 
 /** A prompt or an answer: the search for an edit's file item after the call never passes one. */
 const STRETCH_ENDS: ReadonlySet<string> = new Set([...PROMPTS, 'session.output']);
+/** What a scanner batch before an edit call holds: file items and the hook summary written between them. */
+const SCANNER_BATCH: ReadonlySet<string> = new Set([FILE, HOOK]);
 
 interface EditPairs {
   /** Keys of the edit tool calls that have their file item. */
@@ -235,8 +237,9 @@ interface EditPairs {
  * `session.tool` (the PostToolUse hook, `agent_guest/hooks.py` `_written`) and right after it as `session.file`
  * (`hook_addons/file_changes.py`), unless its scanner reported the change just before. So the call takes the first
  * unpaired file item of the same session naming its path after it, without passing a prompt or an answer, else the
- * item directly before it when that one names its path; a checkout's file item from earlier in the conversation is
- * never taken, also while the call's own file item has not arrived yet.
+ * nearest one in the scanner's batch directly before it (the unbroken run of file items and hook records of its
+ * session); a checkout's file item, which a tool call or an operation separates from the edit, is never taken, also
+ * while the call's own file item has not arrived yet.
  */
 function editPairs(items: readonly TimelineItem[]): EditPairs {
   const calls = new Set<string>();
@@ -252,11 +255,19 @@ function editPairs(items: readonly TimelineItem[]): EditPairs {
     }
     return null;
   };
+  const before = (from: number, session: string, path: string): number | null => {
+    for (let index = from; index >= 0; index -= 1) {
+      const item = items[index]!;
+      if (!SCANNER_BATCH.has(item.kind) || (item.sessionId ?? '') !== session) return null;
+      if (names(index, session, path)) return index;
+    }
+    return null;
+  };
   items.forEach((item, index) => {
     const path = editedPath(item);
     if (path === null) return;
     const session = item.sessionId ?? '';
-    const file = after(index + 1, session, path) ?? (index > 0 && names(index - 1, session, path) ? index - 1 : null);
+    const file = after(index + 1, session, path) ?? before(index - 1, session, path);
     if (file === null) return;
     taken.add(file);
     calls.add(item.key);
