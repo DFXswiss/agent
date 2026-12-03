@@ -365,6 +365,14 @@ when the platform names a duplicate ID or a requirement. In every other series t
     keeper's notice repeats that sentence; the pull request then
     names the release commits it compared with, and the review decides. A rename of a migration without a duplicate
     stays `changed` with the undo notice, as today.
+  - **Target numbers.** The target numbers of a repair can be numbers the base already uses (in #514, 0059 and 0060
+    belonged to #510's files, which moved too). The check therefore judges the numbers of a repair against the base
+    without the files the repair moves, and reports no `taken`, `duplicate` or `gap` for them as long as the result
+    is gapless and unique. The branch keeper does not renumber the files of a repair branch when the base moves; it
+    names a new collision instead, and the session extends the repair.
+  - **Closing sentence of the keeper notice.** Every keeper notice with findings ends today with "never change a
+    migration or a reference to a migration or an ADR that is on develop" (`keeper_migrations.note`). For a repair
+    this sentence is replaced by the repair sentence above, so the notice no longer contradicts the repair.
   - **Pull request text**: the duplicate, that no release shipped the renamed files, and the dependencies between
     them, as #495 and #514 did.
   So a repair of develop no longer needs a decision of the owner against a rule of the platform.
@@ -407,8 +415,8 @@ when the platform names a duplicate ID or a requirement. In every other series t
   test of IDs across series (section 6).
 - `agent_runner.github.migration_numbers` (`.agent/migration-ids.json`, findings of section 6, blob reads),
   `agent_runner.ci.migrations`, `agent_runner.github.keeper_migrations` (conversion and restamp by the tie-break).
-- Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, the finding kinds
-  `requires` and a field `late` are added. `free` (an integer or null, "the number the file has to take") holds in an
+- Contract `contracts/requests/objects.json` `migration_check`: `version` loses its `maximum: 9999`, the finding kind
+  `requires` and the field `late` are added. `free` (an integer or null, "the number the file has to take") holds in an
   ID series a suggested ID for `name` and `duplicate` (greater than every ID of the base, of the pull request and of
   the other pull requests that share the ID, as the tie-break of section 1 needs) and null for `changed` and
   `requires`. A strict older client would refuse a 14-digit version or a new kind, so this is not
