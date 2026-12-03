@@ -4,7 +4,8 @@ Status: Proposed (2026-12-02). Once accepted and switched on for a series (secti
 series ADR-027 §5 (a later migration takes the next free number) and ADR-386 sections 3 and 4 and the numbering rule of
 section 1; the required check of ADR-386 §1 (without making "up to date before merging" a precondition) and the
 check of ADR-386 §2 stay, the check with changed findings (section 6 below). Series that are not switched on keep
-ADR-027 §5 and ADR-386 unchanged.
+ADR-027 §5 and ADR-386, with one amendment that applies at once to every series: a migration on develop that no
+release shipped may be renamed to repair a duplicate number (section 7).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -26,7 +27,13 @@ number. ADR-386 tried to catch this before the merge (status `agent/migrations`)
   migrate a database failed on develop.
 - 2026-12-03 night: runner `0058` three times (`0058_golden_guest_changes` #491, `0058_vm_cordon` #487,
   `0058_moved_target` #497) next to `0059_keeper_findings` and `0060_moved_target_turn_start`; no runner of develop
-  started (`migration_invalid`) until #514 renamed four files.
+  started (`migration_invalid`). #507 first renamed only `0058_vm_cordon` and was overtaken by `0058_moved_target`
+  within minutes. Its session was then stopped by the platform's own rule: the harness rule "never edit, rename or
+  remove a migration that is on the base branch ... restore its exact name and bytes and put the change into a new
+  migration" (`images/harness/RULES.md`, ADR-386 §4) told it to undo the rename. A new migration cannot remove a
+  duplicate file, so the rule left no way to repair develop; only an explicit decision of the owner ("rename despite
+  the platform rule, none of the files is applied anywhere") allowed it. #514 then renamed four files and was merged.
+  The rule protects databases that applied a file; it does not tell an applied file from one that no release shipped.
 - 2026-12-03 morning, right after #514: #470, #385 and #454 merged within 44 seconds; develop had hub `0070` twice
   (`0070_task_consumption`, `0070_context_start_failures` #454) and `0071` twice (`0071_platform_key` #470,
   `0071_sample_vm_values` #385), fixed by #517.
@@ -310,7 +317,22 @@ when the platform names a duplicate ID or a requirement. In every other series t
      since and #482 carries none) are converted by the keeper on the next base move, or by their session with
      `scripts/new-migration --convert`. References to the old number in the branch's own lines are rewritten by
      the keeper as today. A converted file keeps its bytes, also a header comment that names its old number.
-- Until step 2, numbered migrations keep the rules of ADR-386; collisions of that time are fixed as today.
+- Until step 2, numbered migrations keep the rules of ADR-386, with one change that applies at once, independent of
+  release A and the switch, because the night of #507 showed the gap: the repair of section 6 also holds for numbered
+  series. A migration on develop that no release shipped - it is not in the commit of the last hub or runner release
+  (release 47 was `f7bb5fd`; with this decision `released.txt`) - may be renamed byte-identically in a repair pull
+  request when develop holds two files of one series with the same number; the one merged later moves to the next
+  free number, with the later migrations of the same pull request in their order and the references to them. A
+  migration that a release shipped is never renamed; that part of the rule stays. Concretely:
+  - `images/harness/RULES.md`, "Migrations and references in parallel branches": the rule "never edit, rename or
+    remove a migration that is on the base branch" gets this exception, and "restore its exact name and bytes" no
+    longer applies to such a repair;
+  - the check of ADR-386 §2 does not report `changed` for exactly such a rename (a duplicate number on the base, the
+    file in no release), and the branch keeper's notice no longer tells the session to restore it; until the check
+    knows the release commits, the pull request names the release commit it compared with and the review checks it;
+  - the pull request text names the duplicate, states that no release shipped the file, and lists the dependencies
+    between the migrations concerned, as #495 and #514 did.
+  So a repair of develop no longer needs a decision of the owner against a rule of the platform.
 
 ### 8. Rollout and the way back
 
@@ -370,7 +392,9 @@ when the platform names a duplicate ID or a requirement. In every other series t
   copies, `CONTRIBUTING.md`, `images/harness/RULES.md`, runbooks `hub-operation.md`, `export-restore.md` (export before
   each migrate) and `local-development-and-tests.md`; ADR-027 §5 and ADR-386 get "Superseded for ID series by ADR-504".
 
-Built in this order, one pull request each: (1) loaders, widening, restore by column names, tests; (2) tool,
+Built in this order, one pull request each: (0) first and on its own, the repair exception for numbered series of
+section 7 (harness rule, `changed` finding, keeper notice, with tests), because develop can break the same way again
+any night before the switch; (1) loaders, widening, restore by column names, tests; (2) tool,
 `released.txt`, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
 (1) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch) follows its
 deployment.
@@ -386,6 +410,8 @@ deployment.
   and all together, the schema dry run checks production itself, and a real dependency is declared with
   `-- requires:`; inversions that interact only in a partial combination of boundaries remain a named residual risk.
 - Other repositories and series keep their numbers until they name a series in `.agent/migration-ids.json`.
+- A duplicate number or ID on develop that no release shipped is repaired by a rename that the platform's rules allow;
+  no session has to choose between a broken develop and a rule of the platform, as #507 had to.
 - The merge protection depends on `agent/migrations` being posted and required - a precondition of the switch, not
   yet in force. Without "up to date before merging", two merges within one poll with the same second can still break
   develop; the fix is then one repair pull request (section 6).
