@@ -27,7 +27,8 @@ from agent_runner.crypto.encoding import P, is_printable_ascii
 
 LABEL_STORAGE = kdf.RUNNER_STORAGE + b"\0"
 PURPOSES = frozenset({"outbox", "scope_key", "credential"})
-SCOPES = frozenset({"org", "wg", "cred"})
+SCOPES = frozenset({"org", "wg", "cred", "platform"})
+"""`platform`: the platform key of a platform device (ADR-470)."""
 MAX_CONTEXT = 1024
 MAX_BIGINT = 2**63 - 1
 

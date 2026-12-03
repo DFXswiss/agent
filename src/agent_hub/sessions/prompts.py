@@ -28,7 +28,10 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   05-runner.md section 6.1 step 7 and 6.2 step 4), and prompts of one session are delivered strictly in event order. A
   prompt the guest refused (outbox audit item `session.prompt_refused`, 05-runner.md section 6.2 step 3) is consumed as
   well (it must never be delivered again, and the next one must not be taken for it). The first n prompts of a session
-  are therefore done when it has n transitions into `working` plus refusals.
+  are therefore done when it has n transitions into `working` plus refusals. A transition into `working` with the
+  reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
+  the device reports it so) and is not counted: before, such a notice made the hub take the next instruction of a
+  person as delivered, and the device dropped it.
 - **Withdrawal (KOR-46, ADR-083 section 3).** A prompt whose withdrawal is confirmed (`hub.prompt_withdrawal`
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
   leaves the routing by its event ID: it never counts as delivered and the rest keep their order. The device reports
@@ -71,6 +74,10 @@ MODEL_RETRY_REASON = "model_access_unavailable"
 RECOVERY_REASON = "platform_recovery"
 """The reason of the first transition of the hub's attempt after a failure the platform is responsible for
 (`agent_hub.sessions.recovery`, HOT-51)."""
+PLATFORM_TURN = "platform_prompt"
+"""The reason of a `working` transition a prompt of the platform started (a branch keeper notice or a continuation,
+`agent_runner.sessions.journal`): no prompt of a person was delivered with it, so it is not counted (module docstring,
+"Delivery")."""
 RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts and the successor after a device failure (ADR-087 section 3)."""
@@ -133,12 +140,13 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
     found: dict[str, list[Main]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
         "SELECT s.task_id, s.id, s.created_at, (SELECT count(*) FROM hub.session_transition t"
-        " WHERE t.session_id = s.id AND t.state = 'working') + (SELECT count(*) FROM hub.audit a"
-        " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused'), s.state,"
+        " WHERE t.session_id = s.id AND t.state = 'working' AND t.reason IS DISTINCT FROM %s)"
+        " + (SELECT count(*) FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'session.prompt_refused'),"
+        " s.state,"
         " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
         " false), s.redeliver_event_id"
         " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id",
-        (list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
+        (PLATFORM_TURN, list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
     ):
         again = None if row[6] is None else str(row[6])
         found[str(row[0])].append(Main(str(row[1]), row[2], int(row[3]), row[4], bool(row[5]), again))

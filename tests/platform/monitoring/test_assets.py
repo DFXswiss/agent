@@ -26,7 +26,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
-    "account", "resource", "type", "endpoint", "outcome",
+    "kind", "level", "account", "resource", "type", "endpoint", "outcome",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -166,12 +166,15 @@ SPEC_RULES = {
     "agent-runner-vm-broken": "0m",  # HOT-34
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
+    "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
+    "agent-runner-self-check-failed": "0m",  # the runner restarts itself after one minute of refused probes
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
+    "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
@@ -326,6 +329,15 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-steps-failing") == (
+        "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
+    )
+    assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [100]}
+    assert expr("agent-runner-self-check-failed") == (
+        "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
+        " + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))"
+    )
+    assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
@@ -340,6 +352,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    assert expr("agent-runner-vm-memory") == "max by (server, vm, kind) (agent_runner_vm_memory_alarm)"
+    assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
     assert expr("agent-runner-github-quota-low") == (
@@ -405,6 +419,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-vm-broken",
         "agent-runner-store-pool-timeouts",
         "agent-runner-vm-start-failed",
+        "agent-runner-workvm-steps-failing",
+        "agent-runner-self-check-failed",
         "agent-runner-agent-start-timeout",
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",

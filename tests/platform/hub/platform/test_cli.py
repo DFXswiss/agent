@@ -160,8 +160,12 @@ def test_operator_flow_end_to_end(cli_hub: tuple[HubHarness, Path]) -> None:
     assert out.splitlines()[1].endswith("expires 2026-11-21T14:00:00.123Z (seq 2)")
     plat = Platform(hub, root=cli.load_key_file(path))
     device = plat.enroll(device_code)
-    assert call("certify-pending") == (0, f"certified {device.device_id} (seq 3)\n", "")
-    assert call("certify-pending") == (0, "no pending enrollments\n", "")
+    # every change of the certified devices ends with the platform key (ADR-470)
+    key = "platform key epoch 1 created; wraps stored 1 ignored 0\n"
+    assert call("certify-pending") == (0, f"certified {device.device_id} (seq 3)\n{key}", "")
+    held = "platform key epoch 1: every certified device holds it\n"
+    assert call("certify-pending") == (0, f"no pending enrollments\n{held}", "")
+    assert call("key") == (0, held, "")
     with hub.pool.connection() as connection:
         assert connection.execute("SELECT state, certified_seq FROM hub.device").fetchall() == [("active", 3)]
     user, org = str(new_user(hub)), new_org(hub)
@@ -169,7 +173,8 @@ def test_operator_flow_end_to_end(cli_hub: tuple[HubHarness, Path]) -> None:
     assert call("revoke-role", "inviter", "--user", user) == (0, "appended role_revoke (seq 5)\n", "")
     assert call("grant-org-access", "--org", org) == (0, "appended org_platform_access (seq 6)\n", "")
     assert call("grant-org-access", "--org", org, "--revoke")[0] == 0
-    assert call("decertify", "--device", device.device_id) == (0, "appended device_decertify (seq 8)\n", "")
+    renewed = "platform key epoch 2 created; wraps stored 0 ignored 0\n"
+    assert call("decertify", "--device", device.device_id) == (0, f"appended device_decertify (seq 8)\n{renewed}", "")
     with hub.pool.connection() as connection:
         assert connection.execute("SELECT state FROM hub.device").fetchall() == [("decertified",)]
         rows = connection.execute("SELECT type FROM hub.platform_entry ORDER BY seq").fetchall()
@@ -196,9 +201,29 @@ def test_the_first_command_writes_the_root_entry(run: Callable[..., tuple[int, s
 def test_certify_pending_selects_devices(run: Callable[..., tuple[int, str, str]], plat: Platform) -> None:
     first, second = plat.enroll(), plat.enroll()
     assert run("certify-pending", "--device", uuid_v7())[0:3:2] == (1, "agent-hub platform: refused: not_found\n")
-    assert run("certify-pending", "--device", second.device_id)[1] == f"certified {second.device_id} (seq 3)\n"
+    key = "platform key epoch 1 created; wraps stored 1 ignored 0\n"
+    assert run("certify-pending", "--device", second.device_id)[1] == f"certified {second.device_id} (seq 3)\n{key}"
     code, out, _ = run("certify-pending", "--device", first.device_id, "--device", first.device_id)
-    assert (code, out) == (0, f"certified {first.device_id} (seq 4)\n")
+    assert (code, out) == (
+        0,
+        f"certified {first.device_id} (seq 4)\nplatform key epoch 1 kept; wraps stored 1 ignored 0\n",
+    )
+
+
+def test_the_platform_key_needs_a_log_and_a_valid_certificate(
+    run: Callable[..., tuple[int, str, str]], plat: Platform
+) -> None:
+    """ADR-470: `key` refuses an empty log and a certificate the operator's root did not sign."""
+    with plat.hub.pool.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.platform_entry").fetchone() == (0,)
+    assert run("key") == (1, "", "agent-hub platform: refused: log_empty\n")
+    plat.init()
+    with plat.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.platform_key (epoch, kem, seq, sig, created_at) VALUES (1, %s, 0, %s, now())",
+            (bytes(32), bytes(64)),
+        )
+    assert run("key") == (1, "", "agent-hub platform: refused: signature_invalid\n")
 
 
 def test_local_checks_refuse_before_sending(run: Callable[..., tuple[int, str, str]], plat: Platform) -> None:

@@ -59,6 +59,7 @@ def test_task_queue(tool: Tool, hub: HubFake, account: User) -> None:
         "event_id": first,
         "author_id": account.id,
         "session_id": session,
+        "undelivered": None,
     }
     assert shown["withdrawals"] == [{"event_id": gone, "state": "too_late", "requested_at": "2026-11-24T09:00:00.000Z"}]
     # an answer without withdrawals has none; one without a prompt list is refused
@@ -69,6 +70,41 @@ def test_task_queue(tool: Tool, hub: HubFake, account: User) -> None:
     del hub.hooks[path]
     assert tool.run("task", "queue", "--task", task)[1]["hub_error"] == "not_found"
     assert tool.run("task", "queue", "--task", "x")[1]["error"] == "invalid_argument"
+
+
+def test_an_undelivered_prompt_names_its_reason(tool: Tool, hub: HubFake, account: User) -> None:
+    """A prompt the hub marks as still not delivered after its period shows since when and why; a mark of a shape the
+    tool does not know counts as absent."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    since = "2026-11-24T10:10:00.000Z"
+    marks: list[Any] = [
+        {"since": since, "reason": "session_paused"},
+        {"since": since, "reason": "lost"},
+        {"since": 5, "reason": "not_taken"},
+        "late",
+    ]
+    answer = {
+        "task_id": task,
+        "prompts": [
+            {**QUEUED, "event_id": uuid7(), "author_id": account.id, "session_id": session, "undelivered": mark}
+            for mark in marks
+        ],
+        "withdrawals": [],
+    }
+    hub.hooks[("GET", f"/v1/tasks/{task}/queue")] = lambda body, request: (200, answer)
+    code, shown = tool.run("task", "queue", "--task", task)
+    assert code == 0, shown
+    assert [row["undelivered"] for row in shown["prompts"]] == [
+        {
+            "since": since,
+            "reason": "session_paused",
+            "text": f"Not delivered since {since}: the session is paused and has not been resumed.",
+        },
+        None,
+        None,
+        None,
+    ]
 
 
 def test_withdraw_a_waiting_prompt(tool: Tool, hub: HubFake, account: User) -> None:

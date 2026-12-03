@@ -1,0 +1,6 @@
+{
+  "summary": "GET /v1/metrics reports the memory inside the VM: MemFree, SwapTotal, the memory pressure (PSI) and the OOM kills, each optional.",
+  "parts": [
+    "contracts/guest/objects.json"
+  ]
+}
