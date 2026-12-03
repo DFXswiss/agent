@@ -64,7 +64,7 @@ main session without a complete checkpoint would lose the work since its last ch
 
 ## 3. A VM of a current guest that stays short
 
-Only live or unsaved data is left. Let the VM drain: it takes no new session, its sessions end or move with their next
+Only live data or data the host can still save is left. Let the VM drain: it takes no new session, its sessions end or move with their next
 prompt (a resume leaves a VM without room when its checkpoint is complete, 05-runner.md §3.3.1), and once a final
 checkpoint is written the guest frees that session's directory. If a single session fills the disk (a large build in
 its workspace), that session's work is the cause - tell its owner. `agent-runner vm replace <vm_id>` replaces the VM

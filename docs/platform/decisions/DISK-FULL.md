@@ -34,7 +34,8 @@ Decisions (details and reasons in [ADR-539](../adr/539-runner-vms-never-run-out-
    (critical, 5 min).
 3. **Guest retention** by what the host holds: an ended session leaves an hour after its final export (a subagent at
    its end), under disk pressure 15 minutes after it (the runner's whole checkpoint retry window), oldest first; never
-   live or unsaved data; 7 days stay as the backstop.
+   live data or data the host can still save (a workspace a complete export left out goes with its session); 7 days
+   stay as the backstop.
 4. **Recovery** needs no step: the room is measured before every placement.
 5. **Size**: `VM_DISK_GIB` stays 20 - the retention filled the disk, not its size.
 

@@ -4,7 +4,7 @@ Status: Accepted (2026-12-03)
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40)
 - Deviates from DESIGN.md: no
-- Summary: The placement measures the free disk of a running workgroup VM next to its RAM and load and passes a VM below `VM_DISK_FREE_MIN_MIB` (5 GiB) over as `disk`, with an alert; the guest removes an ended session's directories an hour after the host got its final state and sooner under disk pressure, oldest first and never live or unsaved data, so a full VM frees itself and takes sessions again; 20 GiB per VM stays right
+- Summary: The placement measures the free disk of a running workgroup VM next to its RAM and load and passes a VM below `VM_DISK_FREE_MIN_MIB` (5 GiB) over as `disk`, with an alert; the guest removes an ended session's directories an hour after the host got its final state and sooner under disk pressure, oldest first and never live data or data the host can still save, so a full VM frees itself and takes sessions again; 20 GiB per VM stays right
 
 ## Context
 
@@ -59,7 +59,7 @@ placement, `vmdisk.judge`): `runner.alert vm_disk_low vm_id= wg_id= disk_free_mi
 falls below the minimum, `runner.metrics vm_disk_ok` when it is above again; the gauges
 `agent_runner_vm_guest_disk_free_bytes`, `agent_runner_vm_guest_disk_min_free_bytes` and `agent_runner_vm_disk_low`
 (`vm`, `wg`), and the Grafana rule `agent-runner-vm-disk-low` (critical, 5 minutes: the guest frees space itself
-first, so a VM that stays low holds only live or unsaved data and needs a person, runbook
+first, so a VM that stays low holds live data or data the host can still save and needs a person, runbook
 [vm-disk-full.md](../runbooks/vm-disk-full.md)).
 
 ### 3. What leaves the guest, and when (guest)
@@ -71,6 +71,15 @@ An ended session (`stopped`, `failed`) is **released** once the host holds its f
   session's meta file (`saved_at`; a meta file the full disk refuses is kept in memory and written by a later export);
 - a subagent at its end: a child has no checkpoint (ADR-072), nothing reads its sandbox after its end, and its results
   reached the host through the journal while it ran.
+
+"Final state" is what the host can hold of the session. A complete export whose workspace was left out
+(`omitted_too_large`: above `CONTEXT_WORKSPACE_MIB`, or entries left out, ADR-072 §2) releases the session as well:
+the host holds its conversation, and it can never hold that workspace - every later export of the ended session leaves
+it out the same way, and a later session of the task restores the conversation and takes its files from the task's
+branch (`workspace_omitted`, 05-runner.md §6.6). Such a workspace goes with the session, an hour after the export
+instead of seven days after the end; nothing read it in those seven days, and keeping it would keep exactly the
+largest workspaces, the ones that fill a disk. The manual step of the runbook for VMs of an older guest is stricter
+and leaves these to their seven days.
 
 The cleanup of the control process (every 60 s instead of hourly) removes the directories, harness file and user of
 a released session `SAVED_GRACE_SECONDS` (1 h) after its release. While less than `DISK_PRESSURE_FREE_FRACTION` (30 %)
@@ -93,9 +102,17 @@ crosses.
 ### 4. A full VM recovers by itself
 
 The room is measured anew before every placement, so a VM that the guest brought back above the minimum takes
-sessions again - no operator step, no cordon to lift. A VM whose disk stays short (only live or unsaved data) keeps
-its sessions, takes no new one and drains like a closed VM; once its last session ended it stops (`VM_IDLE_SECONDS`)
-and, when its golden is outdated, moves to the newest golden by the existing path (ADR-093).
+sessions again - no operator step, no cordon to lift. A running VM whose disk stays short (only live data or data the
+host can still save) keeps its sessions, takes no new one and drains like a closed VM; once its last session ended it
+stops (`VM_IDLE_SECONDS`) and, when its golden is outdated, moves to the newest golden by the existing path (ADR-093).
+
+Limit: the disk is measured only on a running VM. A stopped VM is restarted for a session without a disk check (step
+3 and a preferred stopped VM, 05-runner.md §3.3), as for RAM and load, which a restart renews; its disk does not
+renew. The case is narrow: a VM stops only after `VM_IDLE_SECONDS` without an active session, by then its guest has
+released the ended sessions whose final state the host holds (one hour after their export), and after the restart its
+cleanup runs within a minute; what stays are suspended sessions and ended ones not saved yet. A session placed on such
+a VM before that can still fail at once, and the next placement measures the running VM and passes it over. A
+measurement after the restart, before the session is placed, would close this gap and is left to a follow-up.
 
 ### 5. The size stays 20 GiB
 
