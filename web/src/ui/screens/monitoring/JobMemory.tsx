@@ -25,6 +25,7 @@ import { useAppEnv } from '../../shell/context';
 import { Toggle } from './parts';
 import { useUnits } from './units';
 import '../../../core/i18n/lazy/testrun';
+import '../../../core/i18n/lazy/vm-memory';
 
 function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
   const { t } = useI18n();
@@ -48,7 +49,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         id="job-memory"
         title={t('testrun.memory.title')}
         data={jobChartData(timeline)}
-        labels={[t('testrun.memory.job'), t('testrun.memory.available')]}
+        labels={[t('testrun.memory.job'), t('vm-memory.available')]}
         format={units.bytes}
         formatTime={(seconds) => units.time(seconds * 1000)}
         formatTick={units.tick}

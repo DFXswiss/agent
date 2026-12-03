@@ -37,7 +37,6 @@
   "peak": "Peak {value}",
   "memory.oom": "Killed by the OOM killer",
   "memory.job": "Run",
-  "memory.available": "Available in the VM",
   "pressure.peak": "Highest pressure {value}",
   "pressure.title": "Memory pressure in the VM",
   "pressure.some": "Some stalled",
