@@ -32,7 +32,8 @@ set from `confirmed` on), `claim_misses integer`, `source text null` (the anonym
 row, IPv6 by /64; cleared at the confirmation), `created_at`, `expires_at` (created + 600 s; the claim deadline),
 `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`, `replaces uuid null` (the agent this one revoked at its
 confirmation; written only before ADR-432). Revocation clears `bundle_ct`. Any number of rows per user may be
-`confirmed` or `active`: migration `0074_agents_alongside.sql` drops the unique index `agent_one_per_user` (ADR-432).
+`confirmed` or `active`: migration `0074_agents_alongside.sql` drops the unique index `agent_one_per_user` and makes the
+index `agent_user_gen` on `(user_id, gen)` unique (ADR-432).
 `hub.ceremony.pairing_id uuid null` and `hub.browser_session.pairing_id uuid null` (the login ceremony that confirms
 a pairing, §5). `hub.audit.agent_id uuid null` (§7). Unclaimed rows (`open`, `confirmed`) are deleted one hour after
 `expires_at` (job `agents.unclaimed_purge`); a user deleted as an orphan registration loses its agent rows. Limits:
@@ -681,19 +682,21 @@ working (the rows are ordinary active agents), only the move and the self-replac
 hub verifies the audit chain with rows of the new action `agent.register` unchanged (verification recomputes hashes and
 checks no action list); only its audit filter does not offer the action.
 
-Migration `0074_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user`; nothing else changes and
-no row is rewritten, so existing agents, logs and records stay valid. Rollout: hub and web of one release, then the
-runners (they announce `log.agents_alongside`). Until every active device of an organization announces it, the hub
-refuses a batch that adds an agent `alongside` there (`409 peer_outdated` with the devices; the pairing then fails with
-that reason and nothing is replaced), and the new hub refuses every agent entry without `alongside`
-(`409 client_outdated`) - so during the rollout a new pairing in such an organization waits for its devices, while
-every existing agent keeps working. Rollback behind it: the old hub needs the index again, so first revoke all but the
-newest `confirmed`/`active` agent of each user (`UPDATE hub.agent a SET state = 'revoked', revoked_reason = 'revoked',
-revoked_at = now(), bundle_ct = NULL WHERE state IN ('confirmed', 'active') AND EXISTS (SELECT 1 FROM hub.agent b WHERE
-b.user_id = a.user_id AND b.state IN ('confirmed', 'active') AND (coalesce(b.gen, 0), b.id) > (coalesce(a.gen, 0),
-a.id)))`), then recreate it;
-a log that holds an `alongside` entry is unreadable for an older runner or web client, so a rollback behind ADR-432 is
-only safe for organizations without such an entry.
+Migration `0074_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user` and makes the index
+`agent_user_gen` on `(user_id, gen)` unique (the log rules and the certificates name an agent by its generation); no row
+is rewritten, so existing agents, logs and records stay valid. Rollout: hub and web of one release, then the runners
+(they announce `log.agents_alongside`) and the agent tools: an agent tool of an earlier release refuses a log that holds
+an `alongside` entry (`header_invalid`) and its own agent entries are refused (`409 client_outdated`) until it is
+updated. Until every active device of an organization announces `log.agents_alongside`, the hub refuses a batch that
+adds an agent `alongside` there (`409 peer_outdated` with the devices; the pairing then fails with that reason and
+nothing is replaced), and the new hub refuses every agent entry without `alongside` (`409 client_outdated`) - so during
+the rollout a new pairing in such an organization waits for its devices, while every existing agent keeps working.
+Rollback behind it: the old hub needs the index again, so first revoke all but the newest `confirmed`/`active` agent of
+each user (`UPDATE hub.agent a SET state = 'revoked', revoked_reason = 'revoked', revoked_at = now(), bundle_ct = NULL
+WHERE state IN ('confirmed', 'active') AND EXISTS (SELECT 1 FROM hub.agent b WHERE b.user_id = a.user_id AND b.state IN
+('confirmed', 'active') AND (coalesce(b.gen, 0), b.id) > (coalesce(a.gen, 0), a.id)))`), then recreate it (the unique
+index on `(user_id, gen)` may stay); a log that holds an `alongside` entry is unreadable for an older runner or web
+client, so a rollback behind ADR-432 is only safe for organizations without such an entry.
 
 The web client is delivered by the hub itself (`agent_hub/static_routes.py`, `06-web.md` §10.1: the build is part of
 the hub release; `index.html` is revalidated on every load, assets are content-hashed and integrity-checked), so a new

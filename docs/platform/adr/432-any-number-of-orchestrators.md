@@ -53,8 +53,8 @@ until the person paired again and connected each account anew. The next pairing 
 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
-  the unique index `agent_one_per_user` is dropped (migration `0074_agents_alongside`). `replaces` is no longer
-  written.
+  the unique index `agent_one_per_user` is dropped and the index `agent_user_gen` on `(user_id, gen)` becomes unique
+  (migration `0074_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
   log while the hub keeps them active is refused.
@@ -154,6 +154,9 @@ carry both forms and the negatives (`alongside_current_cert_*`, `alongside_self_
 - Existing agents, logs and records stay as they are; nothing is migrated in the logs. The first `alongside` entry of
   an organization needs every active device of it on a runner that announces `log.agents_alongside`
   (`409 peer_outdated` names the others).
+- An agent tool of an earlier release refuses a log that holds an `alongside` entry (`header_invalid`), and the hub
+  refuses its agent entries without `alongside` (`409 client_outdated`), until it is updated to this release, as with
+  the entries of ADR-079 and ADR-471.
 - The open draft "Records of a replaced agent stay usable after re-pairing" loses its cause: its re-sign of the
   records of a *replaced* agent and its refusal of a silent re-pairing (`already_paired`) are no longer needed; its
   stricter readers and "unverifiable is never usable" remain useful on their own.
