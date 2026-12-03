@@ -102,7 +102,10 @@ Model access with fallback (KOR-50, migration `0025_model_fallback`,
 default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
 timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
 `model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
-record continues by itself).
+record continues by itself). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
+`session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
+the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
+`working/github_wait` with that time.
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);
@@ -293,7 +296,7 @@ wipe never changes the identity (legacy rule).
 
 | Table | Columns | Notes |
 |---|---|---|
-| `scope_key` | (`scope`,`scope_id`,`epoch`) PK, `key_ct` bytea (AES-GCM under the storage key), `source` CHECK in (`package`,`wrap`), `created_at` | |
+| `scope_key` | (`scope`,`scope_id`,`epoch`) PK, `scope` CHECK in (`org`,`wg`,`cred`,`platform`), `key_ct` bytea (AES-GCM under the storage key), `source` CHECK in (`package`,`wrap`,`former_agent`,`platform`), `created_at`, `wrapped_by` uuid NULL, `wrapper_seq` bigint NULL (both set or both NULL) | `wrapped_by`, `wrapper_seq`: the platform device that sealed a user's `CK` for the platform key and the platform-log `seq` of its certification (scope `cred`, source `platform` only; the device drops the key once that certification is no longer valid, also after a new certification of the same device, ADR-470, runner migration `0065_scope_key_wrapper`, which deletes such keys stored before it so that they are taken again with their wrapper) |
 | `log_entry` | (`org_id`,`seq`) PK, `entry_text`, `entry_hash` | verified copy; `log_head` (`org_id` PK, `seq`, `hash`) |
 | `platform_log_entry` | `seq` PK, `entry_text`, `entry_hash` | |
 | `outbox` | `origin_seq` bigint PK (gapless, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`), `body_ct` bytea (item body as plaintext JSON encrypted with the storage key), `sealed` jsonb NULL (for `event`: the sealed event, stored at the first push attempt and reused for every retry; replaced only after `status:"reseal"`), `created_at`, `pushed_at` NULL | operation registrations, credentials and device responses use their own endpoints (`03-api.md` §6.1), never the outbox; after a store wipe numbering continues at `last_origin_seq + 1` from `GET /v1/device/state`; acknowledged items older than 1 h are deleted (a prefix only, the newest item stays; KOR-03, `05-runner.md` §2.3); events that cannot be sealed yet wait in `outbox_held` (ADR-047) |
@@ -375,10 +378,10 @@ keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{r
 
 | Item | Hub | Runner | Guest |
 |---|---|---|---|
-| Location | `src/agent_hub/db/migrations/NNNN_<name>.sql` | `src/agent_runner/store/migrations/NNNN_<name>.sql` | `src/agent_guest/schema.sql` (+ `PRAGMA user_version`) |
+| Location | `src/agent_hub/db/migrations/<version>_<name>.sql`: `NNNN` numbered until the switch of ADR-504, then a 14-digit ID (`scripts/new_migration.py`); rules in `agent_hub.db.migration_files` | `src/agent_runner/store/migrations/<version>_<name>.sql` (same rules, `agent_runner.store.migration_files`, a byte copy) | `src/agent_guest/schema.sql` (+ `PRAGMA user_version`) |
 | Tool | `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout) | applied by `agent-runner` at start under advisory lock `742180200` | applied by `agent-guest` at start |
-| Version table | `hub.schema_version(version int PK, name, checksum text, applied_at)` | `runner.schema_version` (same) | `user_version` |
-| Rules | forward-only; checksum of applied files must match (`migration_checksum_mismatch`); a migration never edits an applied file; every migration has a test that applies it on the previous schema with fixtures | same | the golden image version pins the schema; a new schema needs a new golden image |
+| Version table | `hub.schema_version(version bigint PK, name, checksum text, applied_at)`; `agent-hub migrate` widens an `integer` column itself (ADR-504 §3) | `runner.schema_version` (same; created as `bigint`, an older `integer` column widened) | `user_version` |
+| Rules | forward-only; the applied versions are a set: every applied row needs a file with the same version, name and checksum (`migration_checksum_mismatch`), pending migrations run in version order, a pending number must be newer than every applied version, a pending ID may be older (a late migration); `-- requires: <stem>` headers name an older migration of the same series; a migration never edits an applied file; every migration has a test that applies it on the previous schema with fixtures | same, with version and checksum compared and `migration_unknown` for an applied version without a file | the golden image version pins the schema; a new schema needs a new golden image |
 | Output | one line: `applied <n>`, `unchanged <n>` or `failed <step>`; never database error text (legacy rule) | same | log line |
 
 Test databases: `AGENT_HUB_TEST_POSTGRES` (fixture creates `t_hub_<hex>` with owner/writer roles, pattern of

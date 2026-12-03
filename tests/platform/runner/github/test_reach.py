@@ -471,8 +471,10 @@ def test_github_answers_other_than_access_are_not_held(store_dsn: str, places: G
     async def body(kit: OKit, _connect: Connect) -> None:
         sid = await kit.session()
         places.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 502, "times": 1})
-        failed = await kit.run(sid, "github.list_issues", {"repo": OWN})
-        assert failed.held_until is None
+        held = await kit.run(sid, "github.list_issues", {"repo": OWN})
+        assert held.held_reason == "github_unavailable"  # not an access hold: nobody is asked (HOT-52)
+        assert held.held_next is None
+        failed = await kit.gave_up(held)
         assert failed.answer is not None
         assert (failed.answer["status"], failed.answer["error"]["code"]) == ("rejected", "upstream_error")
 

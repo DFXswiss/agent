@@ -79,6 +79,9 @@ class FilesGuest(OpGuest):
     import_answer: dict[str, Any] | None = None
     # Sizes of the pieces of every streamed import (a list per import; bytes bodies are not streamed).
     import_chunks: list[list[int]] = field(default_factory=list)
+    changes: list[tuple[str, str]] = field(default_factory=list)
+    """The imports of changes (HOT-52 stage 4)."""
+    takes_changes: bool = True
 
     def session(self, sid: str) -> Session:
         work = self.root / sid / "work"
@@ -96,8 +99,11 @@ class FilesGuest(OpGuest):
         *,
         replace: bool = False,
         size: int | None = None,
+        changes: bool = False,
     ) -> dict[str, Any]:
         self._call("import_files", (sid, directory, replace))
+        if changes:
+            self.changes.append((sid, directory))
         self.imports.append((sid, directory, replace))
         if self.import_answer is not None:
             return self.import_answer
@@ -114,6 +120,10 @@ class FilesGuest(OpGuest):
             assert size == body.tell(), (size, body.tell())
         body.seek(0)
         try:
+            if changes:
+                if not self.takes_changes:
+                    raise GuestRefused("files_import", 400, "request_invalid")  # a guest without HOT-52-import-changes
+                return files.import_changes(self.session(sid), directory, body)
             return files.import_tar(self.session(sid), directory, body, replace=replace)
         except files.FilesError as error:
             raise GuestRefused("files_import", STATUS[error.code], error.code) from None

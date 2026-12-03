@@ -37,12 +37,12 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def _operator_token(context: Any) -> str | None:
+async def _operator_token(context: Any) -> str | None:
     path = context.config.operator_github_token_file
     if path is None:
         return None
     try:
-        return operator.read_token(path, operator.state_for(context), lambda text: _line(context, text))
+        return await operator.token(path, operator.state_for(context), lambda text: _line(context, text))
     except operator.Unusable:
         return None
 
@@ -80,7 +80,7 @@ async def revoke(context: Any, owner: str, kind: str, body: dict[str, Any]) -> s
     if not cache.eligible(context, owner):
         _line(context, f"github_revoke outcome=skipped reason=not_eligible owner={owner}")
         return "skipped"
-    if token == _operator_token(context):
+    if token == await _operator_token(context):
         _line(context, f"github_revoke outcome=skipped reason=operator owner={owner}")
         return "skipped"
     try:

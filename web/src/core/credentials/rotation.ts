@@ -22,7 +22,7 @@ import { buildWraps } from '../log/catchup';
 import { excludedFor, type VerifiedPlatformLog } from '../log/platform';
 import { AGENT, changedPrincipals, DEVICE, type OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
-import { compareSlots, CRED, credDevice, credReaders, revokedAgents } from '../log/wraps';
+import { anchored, compareSlots, CRED, credDevice, credReaders, revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { deviceKeys, type RequestsContext } from '../requests/client';
@@ -43,13 +43,14 @@ export interface Loss {
 
 /**
  * Whether the devices of `state` count for the owner's `CK` in `credReaders([state], owner)`: always for an
- * organization; for a user while it is a member that joined by its own entry not signed by a revoked agent.
+ * organization; for a user while it is a member that joined by its own entry not signed by a revoked agent, or
+ * confirmed since (`anchored`, ADR-082 section 9.1 as amended).
  */
 function devicesCount(state: OrgState, owner: string): boolean {
   if (state.org === owner) return true;
   const user = state.member(owner);
   if (user === null || !user.consented) return false;
-  return user.joinAgent === null || !revokedAgents([state]).has(user.joinAgent);
+  return anchored(user, revokedAgents([state]));
 }
 
 /**
