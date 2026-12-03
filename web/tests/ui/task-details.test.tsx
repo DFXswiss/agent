@@ -454,7 +454,7 @@ describe('the tab Details', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('task.details.consumption.reload'));
     expect(await screen.findByTestId('task.details.consumption.link')).toHaveTextContent(
-      'CPU not measured core time · memory peak not measured',
+      'CPU not measured · memory peak not measured',
     );
   });
 

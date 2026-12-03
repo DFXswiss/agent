@@ -8,8 +8,8 @@
 //   `lost`) and the size it reserved. A run still waiting for its VM has no event yet: it appears once it is ready.
 // - Jobs, the newest state of each: a work VM waits from its request (`requested_at` of its state, before any wait in
 //   the capacity queue; from an older runner the earliest `started_at`) to its `created` event; the first job of that
-//   VM waited for it (requested at = its start minus the wait), later jobs found it ready.
-//   `lost`: the VM was released while the job ran. A job of a dedicated Mac has no work VM size.
+//   VM waited for it (requested at = its start minus the wait), later jobs found it ready. Run time `duration_ms`;
+//   while it runs, the time since its start. `lost`: the VM was released while the job ran. A job of a dedicated Mac has no work VM size.
 // - Summary: counts per result, summed waiting and run times, and the capacity reserved over time - cores and GiB of
 //   memory times the time each VM was up after it was ready (a test VM while its run ran, a work VM from each
 //   `created` event to its stop or end, or now) in core-hours and GiB-hours. A reservation is never use.
@@ -164,7 +164,9 @@ export function vmTimes(states: readonly Timed<WorkvmState>[], now: number): Map
   return found;
 }
 
-export function jobRows(items: readonly Timed<WorkvmRun>[], vms: ReadonlyMap<string, VmTimes>): JobRow[] {
+/** The jobs (module comment), newest request first; while a job runs its run time grows to `now` (the runner writes
+ * its state only at its start and its end). */
+export function jobRows(items: readonly Timed<WorkvmRun>[], vms: ReadonlyMap<string, VmTimes>, now: number): JobRow[] {
   const all = [...latest(items, (job) => job.job_id).values()];
   const first = new Map<string, string>();
   const started = (job: WorkvmRun) => parseTime(job.started_at);
@@ -178,7 +180,7 @@ export function jobRows(items: readonly Timed<WorkvmRun>[], vms: ReadonlyMap<str
       workvmId: job.workvm_id,
       requestedAt: started(job) - waited,
       waitingMs: waited,
-      runMs: job.duration_ms,
+      runMs: job.state === 'running' ? Math.max(0, now - started(job)) : job.duration_ms,
       result: job.state,
       size: vm?.size ?? null,
       cpus: vm?.cpus ?? null,
@@ -202,7 +204,7 @@ export function machines(
 ): Machines {
   const testRuns = testRunRows(runs, now);
   const vms = vmTimes(states, now);
-  const found = jobRows(jobs, vms);
+  const found = jobRows(jobs, vms, now);
   let core = 0;
   let gib = 0;
   for (const [cpus, memory, ms] of [

@@ -181,10 +181,10 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
             equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
             tokens: formatNumber(read.found.total.tokens, locale),
             value: formatUsd(read.found.total.valueMicroUsd, locale),
-            core:
+            cpu:
               read.found.total.cpu === null
                 ? t('consumption.not-measured')
-                : formatDuration(read.found.total.cpu.coreSeconds),
+                : t('consumption.glance.core', { core: formatDuration(read.found.total.cpu.coreSeconds) }),
             memory:
               read.found.total.memory === null
                 ? t('consumption.not-measured')

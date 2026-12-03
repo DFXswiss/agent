@@ -3,7 +3,8 @@ section 6; twin of `web/src/core/consumption/machines.ts`).
 
 The hub never sees these: they live in the task's sealed events - `test.run` (`ready_ms`: the wait for the test VM,
 `duration_ms`: the run), `workvm.run` (a job of a work VM or a dedicated Mac) and `workvm.state` (a work VM from its
-request, `started_at`, to its end). `machines(...)` takes the verified bodies (with the time of their event) and gives:
+request, `requested_at`, or its row's `started_at` from an older runner, to its end). `machines(...)` takes the
+verified bodies (with the time of their event) and gives:
 
 - **test runs**, the newest state of each run: requested at (its start once the VM was ready, `started_at`, minus the
   wait), waiting until its VM was ready (`ready_ms`), run time (`duration_ms`; while it runs, the time since its start),
@@ -12,8 +13,8 @@ request, `started_at`, to its end). `machines(...)` takes the verified bodies (w
 - **jobs**, the newest state of each job: a work VM's waiting time is the time from its request (`requested_at` of its
   state, before any wait in the capacity queue; from an older runner the earliest `started_at`) to its `created` state
   event; the first job of that VM waited for it (requested at = its start minus the wait), every later job found the
-  VM ready (waiting 0). Run time `duration_ms`, result `state` (`lost`: its VM was released while it ran), the size of
-  its VM (none for a dedicated Mac: its size is no work VM size);
+  VM ready (waiting 0). Run time `duration_ms` (while it runs, the time since its start), result `state` (`lost`:
+  its VM was released while it ran), the size of its VM (none for a dedicated Mac: its size is no work VM size);
 - **summary**: counts per result, the summed waiting and run times, and the capacity reserved over time - cores and
   GiB of memory times the time each VM was up after it was ready (test VMs while their run ran, work VMs from ready to
   their end or now) as core-hours and GiB-hours. A reservation is never use: the measured use is the hub's
@@ -112,8 +113,11 @@ def vm_waits(states: Iterable[tuple[str, Mapping[str, Any]]], now: int) -> dict[
     return found
 
 
-def jobs(items: Iterable[tuple[str, Mapping[str, Any]]], vms: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The jobs of `(ts, workvm.run body)` pairs (module docstring), newest request first."""
+def jobs(
+    items: Iterable[tuple[str, Mapping[str, Any]]], vms: Mapping[str, Mapping[str, Any]], now: int
+) -> list[dict[str, Any]]:
+    """The jobs of `(ts, workvm.run body)` pairs (module docstring), newest request first; while a job runs its run
+    time grows to `now` (the runner writes its state only at its start and its end)."""
     latest = _latest(items, "job_id")
     first: dict[str, str] = {}
     for job in sorted(latest.values(), key=lambda job: (_ms(job["started_at"]), job["job_id"])):
@@ -122,13 +126,14 @@ def jobs(items: Iterable[tuple[str, Mapping[str, Any]]], vms: Mapping[str, Mappi
     for job in latest.values():
         vm = vms.get(str(job["workvm_id"]))
         waited = vm["waiting_ms"] if vm is not None and first[str(job["workvm_id"])] == job["job_id"] else 0
+        started = _ms(job["started_at"])
         rows.append(
             {
                 "job_id": job["job_id"],
                 "workvm_id": job["workvm_id"],
-                "requested_at_ms": _ms(job["started_at"]) - waited,
+                "requested_at_ms": started - waited,
                 "waiting_ms": waited,
-                "run_ms": int(job["duration_ms"]),
+                "run_ms": max(0, now - started) if job["state"] == "running" else int(job["duration_ms"]),
                 "result": job["state"],
                 "size": None if vm is None else vm["size"],
                 "cpus": None if vm is None else vm["cpus"],
@@ -149,7 +154,7 @@ def machines(
     memory of - the use inside every other VM that was up, and inside every test VM, is not measured (`unmeasured`)."""
     tests = test_runs(runs, now)
     vms = vm_waits(states, now)
-    found = jobs(job_items, vms)
+    found = jobs(job_items, vms, now)
     known = set(measured)
     unmeasured = {
         "test_runs": len(tests),

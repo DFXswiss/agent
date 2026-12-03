@@ -242,7 +242,7 @@
     },
     "task_consumption_figures": {
       "type": "object",
-      "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds), memory_peak (bytes), runtime (milliseconds of the sessions), equivalent (the USD equivalent at market prices in micro-USD, ADR-477 section 7: a comparison value, never money spent)",
+      "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds, null when never measured), memory_peak (bytes, null when never measured), runtime (milliseconds of the sessions), equivalent (the USD equivalent at market prices in micro-USD, ADR-477 section 7: a comparison value, never money spent); a null figure orders after every measured one",
       "properties": {
         "tokens": {
           "$ref": "../common.json#/$defs/count"
@@ -251,10 +251,24 @@
           "$ref": "../common.json#/$defs/count"
         },
         "core_time": {
-          "$ref": "../common.json#/$defs/count"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "memory_peak": {
-          "$ref": "../common.json#/$defs/count"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "runtime": {
           "$ref": "../common.json#/$defs/count"

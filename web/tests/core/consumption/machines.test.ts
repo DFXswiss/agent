@@ -144,13 +144,20 @@ describe('work VM jobs', () => {
     });
     expect(rows.get('j-000000000002')!.waitingMs).toBe(0);
     expect(rows.get('j-000000000003')!.waitingMs).toBe(0);
-    expect(rows.get('j-000000000004')).toMatchObject({ size: null, cpus: null, memoryMib: null, waitingMs: 0 });
+    // a running job's run time grows to now (its state names only the duration of its first write)
+    expect(rows.get('j-000000000004')).toMatchObject({
+      size: null,
+      cpus: null,
+      memoryMib: null,
+      waitingMs: 0,
+      runMs: 3 * MIN,
+    });
     const summary = found.summary;
     expect(summary.jobResults).toEqual({ exited: 2, killed: 1, lost: 1, running: 1 });
     expect([summary.jobs, summary.jobWaitingMs, summary.jobRunMs, summary.lost]).toEqual([
       5,
       2 * MIN,
-      30_000 + 3 * MIN + 1000,
+      30_000 + 3 * MIN + 3 * MIN,
       1,
     ]);
     // reserved: 8 cores for 28 min, 4 cores for 15 min; a VM that never got ready reserves nothing

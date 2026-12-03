@@ -118,7 +118,18 @@ describe('the figures of a task list', () => {
 
   it('reads the six figures of a row or none', () => {
     expect(rowFigures(figures)).toEqual(figures);
-    for (const value of [null, 'x', { ...figures, runtime: -1 }, { ...figures, tokens: 1.5 }, { tokens: 1 }])
+    // a CPU or memory never measured is null (never 0); no other figure may be
+    const unmeasured = { ...figures, core_time: null, memory_peak: null };
+    expect(rowFigures(unmeasured)).toEqual(unmeasured);
+    expect(figureOf({ consumption: unmeasured } as unknown as TaskRow, 'core_time')).toBe(-1);
+    for (const value of [
+      null,
+      'x',
+      { ...figures, runtime: -1 },
+      { ...figures, tokens: 1.5 },
+      { tokens: 1 },
+      { ...figures, tokens: null },
+    ])
       expect(rowFigures(value)).toBeNull();
   });
 

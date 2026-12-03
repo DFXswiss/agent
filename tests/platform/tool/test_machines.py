@@ -131,12 +131,14 @@ def test_jobs_wait_for_their_vm_only_once() -> None:
     assert rows["j-000000000003"]["waiting_ms"] == 0  # its VM was ready at once
     mac_job = rows["j-000000000004"]
     assert (mac_job["size"], mac_job["cpus"], mac_job["memory_mib"], mac_job["waiting_ms"]) == (None, None, None, 0)
+    # a running job's run time grows to now (its state names only the duration of its first write)
+    assert mac_job["run_ms"] == 3 * 60_000
     summary = found["summary"]
     assert summary["job_results"] == {"exited": 1, "killed": 1, "lost": 1, "running": 1}
     assert (summary["jobs"], summary["job_waiting_ms"], summary["job_run_ms"], summary["lost"]) == (
         4,
         120_000,
-        30_000 + 60_000 * 2 + 1000,
+        30_000 + 60_000 * 2 + 3 * 60_000,
         1,
     )
     vms = machines.vm_waits(states, NOW_MS)

@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-21](../KONZEPT.md#e-21), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Every task shows in one place what it has consumed - AI requests and tokens (per model), the real charges beside the comparison value of the usage counters, the runtime of its sessions, work VMs and dedicated Macs, the CPU core time and the memory - as the sum over all its sessions and work VMs with the breakdown per session and work VM; the CPU and memory are folded into durable totals per session and work VM as the rollups become final, so a closed task keeps them after the monitoring retention; the hub serves `GET /v1/tasks/{task}/consumption`, the task lists order by five figures, the web shows the figures at one glance on the tab "Details" and in the tab "Consumption", the agent tool in `task usage` and `task overview --order`; test runs and work VM jobs show their waiting time apart from their run time, their result (lost named as lost) and the capacity they reserved, never as use; every task shows a USD equivalent at market prices with their source - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time, split among the sessions that shared a VM, each at the price of its time, a resource without a price named and left out
+- Summary: Every task shows in one place what it has consumed - AI requests and tokens (per model), the real charges beside the comparison value of the usage counters, the runtime of its sessions, work VMs and dedicated Macs, the CPU core time and the memory - as the sum over all its sessions and work VMs with the breakdown per session and work VM; the CPU and memory are folded into durable totals per session and work VM as the rollups become final, so a closed task keeps them after the monitoring retention; the hub serves `GET /v1/tasks/{task}/consumption`, the task lists order by six figures (with the USD equivalent), the web shows the figures at one glance on the tab "Details" and in the tab "Consumption", the agent tool in `task usage` and `task overview --order`; test runs and work VM jobs show their waiting time apart from their run time, their result (lost named as lost) and the capacity they reserved, never as use; every task shows a USD equivalent at market prices with their source - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time, split among the sessions that shared a VM, each at the price of its time, a resource without a price named and left out
 
 The owner's request (2026-12-02, verbatim): "ich will zu jedem task der auf dfx agent bearbeitet wird wissen wieviel
 Kosten er verursacht hat. wieviel ki token, cpu, ram, ..."
@@ -80,8 +80,9 @@ Two figures, never added and named as what they are:
 - **Task lists:** `GET /v1/workgroups/{wg}/tasks?order=tokens|value|core_time|memory_peak|runtime|equivalent` - the
   largest first, then the task ID; every row then carries `consumption` (the six integer figures: tokens, comparison
   value in micro-USD, CPU core milliseconds, memory peak in bytes, session runtime in ms, the USD equivalent of
-  section 7 in micro-USD), the cursor the figure. The ordering figures are the sums of the hub; the runtime of work VMs
-  and Macs (sealed) is not among them.
+  section 7 in micro-USD; the CPU and the memory null when never measured, never 0, ordered after every measured one),
+  the cursor the figure. The ordering figures are the sums of the hub; the runtime of work VMs and Macs (sealed) is
+  not among them.
 - **Web:** the tab "Details" shows the six figures at one glance as a link to the new tab "Consumption" (summary, per
   model, breakdown per session, work VM, test run and job (section 6) as a windowed list, newest first; the work VM
   and Mac runtime from their sealed events as

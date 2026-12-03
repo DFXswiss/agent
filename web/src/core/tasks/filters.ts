@@ -57,7 +57,8 @@ export const orderOf = (key: string | null): Order => {
   return (ORDERS as readonly string[]).includes(order ?? '') ? (order as Order) : 'activity';
 };
 
-/** A consumption figure of a row (-1 when it carries none, so it comes last). */
+/** A consumption figure of a row (-1 when it carries none or it was never measured, so it comes last, as the hub
+ * orders it). */
 export function figureOf(row: TaskRow, figure: string): number {
   const figures = row.consumption;
   const value = typeof figures === 'object' && figures !== null ? (figures as Record<string, unknown>)[figure] : null;

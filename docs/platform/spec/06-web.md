@@ -698,7 +698,8 @@ after a reconnect; a list filtered by group loads again then too (a row frame do
 the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
 highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
-keeps it); in those orders every row shows the six figures (`tasks.row.consumption`). Home links the
+keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
+memory never measured, never 0, which comes last). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
 route's organization.
 
@@ -834,7 +835,7 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   ones remain, a line says that these figures miss them.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
-- **Per session and work VM** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a
+- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a
   session by its creation, a work VM by its newest measurement, a test run and a job by its request, the key breaking a
   tie): role (main
   session or subagent and its level), model, state, runtime, USD equivalent, tokens, comparison value, charges, CPU and memory per

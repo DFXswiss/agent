@@ -66,8 +66,8 @@ def test_task_usage_and_the_orders_by_consumption(real: RealHub) -> None:
     assert row["consumption"] == {
         "tokens": 1500,
         "value": 15_000,
-        "core_time": 0,
-        "memory_peak": 0,
+        "core_time": None,  # never measured: null, never 0
+        "memory_peak": None,
         "runtime": 2_400_000,
         "equivalent": 15_000,
     }

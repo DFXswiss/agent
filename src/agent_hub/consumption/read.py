@@ -50,7 +50,6 @@ AI = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_w
 TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 _SUMMED = ("samples", "measured_seconds", "cpu_seconds", "mem_seconds")
 _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
-_PEAKS = ("cpu_peak", "mem_peak_bytes")
 
 _SESSIONS = (
     "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
@@ -99,7 +98,9 @@ NOT_RECORDED = ("egress",)
 ORDERS = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent")
 """The figures a task list can be ordered by (ADR-477 sections 4 and 7; `agent_hub.tasks.read.list_tasks`), each an
 integer: tokens, the comparison value in micro-USD, the CPU core time in core milliseconds, the memory peak in bytes,
-the runtime of the sessions in milliseconds and the USD equivalent in micro-USD."""
+the runtime of the sessions in milliseconds and the USD equivalent in micro-USD; the CPU and the memory are null when
+never measured (`MEASURED`: never 0, ordered last)."""
+MEASURED = ("core_time", "memory_peak")
 _LIVE_ROLLUPS = (
     "FROM hub.metric_rollup r WHERE r.ts >= coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor),"
     " '-infinity') AND ((r.entity_kind = 'session' AND r.entity_id IN (SELECT s.id::text FROM hub.session s"
@@ -118,13 +119,14 @@ def order_figures(now: datetime) -> dict[str, str]:
     return {
         "tokens": f"(SELECT coalesce(sum({' + '.join(f'u.{name}' for name in TOKENS)}), 0) {usage})::bigint",
         "value": f"(SELECT coalesce(sum(u.cost_micro_usd), 0) {usage})::bigint",
+        # null when never measured (the sum and the maximum of nothing), never 0
         "core_time": (
-            f"round(1000 * (coalesce((SELECT sum(k.cpu_core_seconds) {stored}), 0)"
-            f" + coalesce((SELECT sum(r.cpu_ratio_avg::float8 * {covered}) {_LIVE_ROLLUPS}), 0)))::bigint"
+            f"round(1000 * (SELECT sum(part) FROM (SELECT k.cpu_core_seconds AS part {stored}"
+            f" UNION ALL SELECT r.cpu_ratio_avg::float8 * {covered} {_LIVE_ROLLUPS}) parts))::bigint"
         ),
         "memory_peak": (
-            f"greatest(coalesce((SELECT max(k.mem_peak_bytes) {stored}), 0),"
-            f" coalesce((SELECT max(r.mem_used_bytes_max) {_LIVE_ROLLUPS}), 0))::bigint"
+            f"(SELECT max(part) FROM (SELECT k.mem_peak_bytes AS part {stored}"
+            f" UNION ALL SELECT r.mem_used_bytes_max::bigint {_LIVE_ROLLUPS}) parts)"
         ),
         "runtime": (
             "(SELECT coalesce(sum(floor(greatest(extract(epoch FROM coalesce(s.ended_at,"

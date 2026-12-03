@@ -298,13 +298,15 @@ describe('the tab Consumption', () => {
       exit_code: null,
       started_at: '2026-11-21T11:59:00.000Z',
       ended_at: null,
-      duration_ms: 60_000,
+      duration_ms: 1_000, // the runner's first write; the run time grows from the start
       output: '',
       output_bytes: 0,
     };
     act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.run', job, { seq: 1 })]));
     await waitFor(() =>
-      expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('1 (1 running) · waited 0 s for a VM'),
+      expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
+        '1 (1 running) · waited 0 s for a VM · ran 1 min',
+      ),
     );
     expect(screen.getByTestId('consumption.job')).toHaveTextContent('running · dedicated Mac');
   });
@@ -479,6 +481,18 @@ describe('a task list row ordered by consumption', () => {
       expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
         'USD equivalent $2.56 · 6,500 tokens · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
           ' KiB · runtime 1 h 20 min',
+      ),
+    );
+    cleanup();
+    // a CPU and memory never measured say so, never 0
+    mount(
+      t,
+      [{ path: '/', element: <TaskItem item={item({ ...figures, core_time: null, memory_peak: null })} /> }],
+      '/',
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
+        'CPU not measured · memory peak not measured · runtime 1 h 20 min',
       ),
     );
     cleanup();

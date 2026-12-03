@@ -88,7 +88,7 @@ const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center 
 /**
  * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
  * market prices, tokens, the comparison value (never money charged), CPU core time, memory peak and runtime of the
- * sessions; nothing for a row without them.
+ * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them.
  */
 function RowFigures({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
@@ -100,8 +100,11 @@ function RowFigures({ row }: { readonly row: TaskRow }) {
         equivalent: formatMoney(figures.equivalent / 1_000_000, locale),
         tokens: formatNumber(figures.tokens, locale),
         value: formatMoney(figures.value / 1_000_000, locale),
-        core: formatDuration(figures.core_time / 1000),
-        memory: formatBytes(figures.memory_peak, locale),
+        cpu:
+          figures.core_time === null
+            ? t('tasks.row.not-measured')
+            : t('tasks.row.core', { core: formatDuration(figures.core_time / 1000) }),
+        memory: figures.memory_peak === null ? t('tasks.row.not-measured') : formatBytes(figures.memory_peak, locale),
         runtime: formatDuration(figures.runtime / 1000),
       })}
     </span>

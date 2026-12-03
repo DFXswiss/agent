@@ -498,6 +498,10 @@ def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
         "runtime": totals["runtime_ms"],
         "equivalent": totals["equivalent"]["total_micro_usd"],
     }
+    # a task never measured has no CPU and no memory (null, never 0) and comes after every measured one (above)
+    unmeasured = next(row for row in _list(scene.watch, order).json()["tasks"] if row["task_id"] == empty)
+    assert (unmeasured["consumption"]["core_time"], unmeasured["consumption"]["memory_peak"]) == (None, None)
+    assert unmeasured["consumption"]["tokens"] == 0
     # without reserved VMs the equivalent is the tokens' comparison value, and the sessions add up to it
     assert totals["equivalent"]["total_micro_usd"] == totals["value_micro_usd"]
     assert totals["equivalent"]["total_micro_usd"] == sum(
@@ -506,7 +510,8 @@ def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
 
 
 def test_the_figure_order_refuses_a_foreign_cursor(scene: Scene) -> None:
-    for before in ("abc", read_cursor({"id": scene.task, "value": -1}), read_cursor({"id": scene.task, "value": 1.5})):
+    # -1 names a figure never measured; below it nothing exists
+    for before in ("abc", read_cursor({"id": scene.task, "value": -2}), read_cursor({"id": scene.task, "value": 1.5})):
         response = _list(scene.watch, "tokens", contract=False, before=before)
         assert (response.status_code, response.json()["detail"]["pointers"]) == (400, ["/before"]), before
     assert _list(scene.watch, "dearest", contract=False).status_code == 400
