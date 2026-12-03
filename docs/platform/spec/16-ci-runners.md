@@ -1391,7 +1391,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    adds an ID for that poll. A pull request that renames migrations next to a duplicate on the base is a repair
    (ADR-504 §7): `released.txt` of that series is read once per poll and base, and each rename of the series is judged
    in this order - while the series would not end unique and gapless, `changed` with "the series is not unique and
-   gapless after it"; a file `released.txt` lists or one before the duplicate, `changed` with the undo text; while the
+   gapless after it"; a file `released.txt` lists or one before the duplicate, `changed` with "changes <file>, already
+   on <base>" (the keeper's notice adds the undo text); while the
    file lists no release above its seed, `changed` with "the review decides which files are unreleased"; then a rename
    passes when its bytes stay (an ID file may change only its `-- requires:` lines), an edited one stays `changed`.
 
