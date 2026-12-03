@@ -85,6 +85,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
                 for result in counters.ROOM_RESULTS
             },
         },
+        threads=180 + step,
     )
     running = VmEntry(
         vm_id=RUNNING_VM,

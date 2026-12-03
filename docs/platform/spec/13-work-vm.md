@@ -590,8 +590,10 @@ machine-id at first boot (cloud-init new instance-id).
   characters), output_bytes}`; written when the job starts and when the runner sees it final (a call, the idle pass
   or the teardown).
 - Event `workvm.state` (same scope, author and right): `{workvm_id, state: "starting"|"created"|"stopped"|"deleted",
-  scope, size, cpus, memory_mib, disk_gib, implicit, reason (deleted and stopped), started_at, ended_at, runtime_ms}`;
-  `starting` announces an implicit start, `stopped` a paused session's VM (KOR-43). Run VMs write none (§12).
+  scope, size, cpus, memory_mib, disk_gib, implicit, reason (deleted and stopped), started_at, ended_at, runtime_ms,
+  requested_at?}`; `starting` announces an implicit start, `stopped` a paused session's VM (KOR-43). Run VMs write none
+  (§12). `requested_at` (ADR-477 section 6): when the request that obtained the VM came, before any wait in the
+  capacity queue; absent from an older runner and for a VM no request of this run of the runner obtained.
   `started_at` and `ended_at` (as the times of `workvm_status`) are UTC with `Z`: a time read back from the store
   comes in PostgreSQL's session time zone (the device's local zone) and is converted to UTC before it is written,
   never formatted as it is (a device in CET wrote `started_at` one hour late until KOR-29-implicit-start).

@@ -40,11 +40,14 @@ def test_format_time_and_settings_from_config() -> None:
     class Config:
         vm_cpus, vm_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
         pool_size = POOL_SIZE  # `Config.pool_size`: fixed, no setting (ADR-009 addendum)
+        guest_operator_root = True  # ADR-465 addendum
 
     settings = VmSettings.from_config(Config())  # type: ignore[arg-type]
     assert settings == VmSettings(
-        cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60,
+        cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60, operator_root=True,
     )  # fmt: skip
+    # without the device saying on, the guests get the restricted rule
+    assert SETTINGS.operator_root is False
     assert settings.pool_size == POOL_SIZE == 1
 
     # a VM of another size than a new one (HOT-32: it keeps its sessions and takes no new one)

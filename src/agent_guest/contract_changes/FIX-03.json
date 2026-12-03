@@ -1,0 +1,11 @@
+{
+  "summary": "github.push names GitHub's verification of every commit it brought (commits), github.rebase of every commit it wrote (written), and the new github.list_commits lists it for a pull request.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/commit_verification",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_github_list_commits",
+    "contracts/ops/objects.json#/$defs/result_github_list_identities",
+    "contracts/ops/objects.json#/$defs/result_github_push",
+    "contracts/ops/objects.json#/$defs/result_github_rebase"
+  ]
+}

@@ -7,11 +7,14 @@
 2. `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <name>`: 32 random bytes (b64u) handed to
    the guest before boot; `agent-guest-harden.service` installs it as `/etc/agent-guest/control-token`. Lima writes
    the parameter into the instance's `lima.yaml`; the runner blanks it there right after the start, so the token is
-   kept only in memory, in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600) and as hash in `runner.vm`.
+   kept only in memory, in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600) and as hash in `runner.vm`. A golden whose
+   template declares `AGENT_GUEST_OPERATOR_ROOT` also gets `--set '.param.AGENT_GUEST_OPERATOR_ROOT="on|off"'`
+   (`VmSettings.operator_root`, `operator_root_params`; ADR-465 addendum), here and at every restart
+   (`lifecycle`); it is no secret and stays in `lima.yaml`, so every boot of the instance applies the last value.
 3. `GET /v1/health` through the forwarded socket every 100 ms until `state:"unassigned"` (30 s).
 4. Pool VMs only: the sandbox self-test (section 4.5). It comes in as a one-time Lima system provisioning step of
-   the pool clone (designed when the Lima default user had no root in a hardened clone; since ADR-465 section 6 it
-   has, and the step stays: it runs before anything is assigned and needs no shell call)
+   the pool clone (the Lima default user of a hardened clone has no root unless the device switches the operator's
+   root on, ADR-465 addendum; the step needs none and runs before anything is assigned)
    (`SELFTEST_SET`): at first boot it starts a transient unit after `agent-guest-api.service` that runs
    `agent_guest.sandbox.selftest` and leaves the JSON result in `/run/agent-pool-selftest/result.json`. The runner
    reads it with `limactl shell`; a failed or missing result deletes the VM, so a broken VM is never assigned. A
@@ -84,6 +87,21 @@ SELFTEST_RESULT = "/run/agent-pool-selftest/result.json"
 MAX_PARALLEL_FILLS = 2
 CLONE_ATTEMPTS = 2
 _PARAM_LINE_RE = re.compile(r"^(\s+" + TOKEN_PARAM + r":)[^\n]*$", re.MULTILINE)
+OPERATOR_ROOT_PARAM = "AGENT_GUEST_OPERATOR_ROOT"
+"""The operator's root in the guest (`VmSettings.operator_root`, ADR-465 addendum): `on` or `off` at every start;
+`agent-guest-harden.service` writes the root rule only for `on`."""
+_OPERATOR_ROOT_DECLARED_RE = re.compile(r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":", re.MULTILINE)
+# The value as Lima writes it into `lima.yaml`: quoted (`"on"`) or plain (`on`), empty when none was set, a comment
+# after it allowed.
+_OPERATOR_ROOT_VALUE_RE = re.compile(
+    r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":[ \t]*(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s#\"']*))[ \t]*(?:#[^\n]*)?$",
+    re.MULTILINE,
+)
+CONFIG_MISSING = "vm_config_missing"
+"""`operator_root_params` of a directory without `lima.yaml` (`VmEnv.guest_params`)."""
+UNREADABLE = "?"
+"""`operator_root_booted` of a `lima.yaml` or a declared value that cannot be read: never the device's value, so the VM
+counts as stale (fail closed)."""
 
 # Runs as root at the first boot of a pool clone (Lima system provisioning; see the module docstring). The inner
 # program waits for the guest API (the self-test checks that port 7700 is reachable), runs the self-test and moves
@@ -171,6 +189,9 @@ class VmSettings:
     pool_size: int = POOL_SIZE
     """`Config.pool_size`: the fixed `POOL_SIZE` (1, ADR-009 addendum), 0 only while an E2E test holds the pool empty
     (`TEST_POOL_EMPTY`, test mode). Unit tests also build settings with other values to isolate a scenario."""
+    operator_root: bool = False
+    """`Config.guest_operator_root`: the value of `OPERATOR_ROOT_PARAM` at every start (`guest_params`); off unless
+    the device says on (ADR-465 addendum)."""
 
     @classmethod
     def from_config(cls, config: Config) -> VmSettings:
@@ -181,6 +202,7 @@ class VmSettings:
             pool_size=config.pool_size,
             memory_reserve_mib=config.memory_reserve_mib,
             vm_idle_seconds=config.vm_idle_seconds,
+            operator_root=config.guest_operator_root,
         )
 
     def current_size(self, row: VmRow) -> bool:
@@ -289,6 +311,45 @@ class VmEnv:
             raise RunnerError("vm_instance_missing")
         self.dirs[name] = instance.dir
         return instance.dir
+
+    async def guest_params(self, name: str) -> dict[str, str]:
+        """The Lima parameters of every start of instance `name` besides the control token: `operator_root_params` of
+        its `lima.yaml`. Nothing (an empty mapping) for an instance that no longer exists, so the start itself reports
+        it (`LimaNotFound`, HOT-38) - also when only the cached directory (`dirs`) still named it: a `lima.yaml` that is
+        missing there is looked up once more. A failed lookup (`LimaError`, which the restart retries like a failed
+        start) and a `lima.yaml` that exists but cannot be read (`vm_config_unreadable`) fail the start: it never goes
+        ahead without the parameter (fail closed)."""
+        cached = name in self.dirs
+        try:
+            directory = await self.instance_dir(name)
+        except LimaError:
+            raise
+        except RunnerError:  # vm_instance_missing
+            return {}
+        try:
+            params: dict[str, str] = await self.blocking(operator_root_params, directory, self.settings.operator_root)
+        except RunnerError as exc:
+            if exc.code != CONFIG_MISSING:
+                raise
+            if not cached:
+                raise RunnerError("vm_config_unreadable") from None
+            self.dirs.pop(name, None)  # the cached directory of an instance deleted meanwhile: look it up again
+            return await self.guest_params(name)
+        return params
+
+    async def operator_root_stale(self, name: str) -> bool:
+        """True when the guest of instance `name` booted with another operator-root value than the device's now, or its
+        value cannot be read (`operator_root_booted`), or the lookup failed (`LimaError`: fail closed); False for a
+        golden without the parameter or an instance that no longer exists (its client cannot be reached either, so
+        `take` deletes it all the same)."""
+        try:
+            directory = await self.instance_dir(name)
+        except LimaError:
+            return True
+        except RunnerError:  # vm_instance_missing
+            return False
+        booted = await self.blocking(operator_root_booted, directory)
+        return booted is not None and booted != ("on" if self.settings.operator_root else "off")
 
     async def socket_path(self, name: str) -> str:
         return os.path.join(await self.instance_dir(name), "sock", "agent-guest.sock")
@@ -404,6 +465,39 @@ def scrub_param(instance_dir: str) -> bool:
     return True
 
 
+def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
+    """`{OPERATOR_ROOT_PARAM: "on"|"off"}` when the instance's `lima.yaml` declares that parameter (a golden of the
+    ADR-465 addendum), otherwise nothing: Lima refuses to start an instance with a parameter its template does not use,
+    and the guest of an older golden would not read it (it keeps the root rule it was built with). A `lima.yaml` that
+    cannot be read is a `RunnerError` - `CONFIG_MISSING` when there is none (`VmEnv.guest_params` then checks whether
+    the instance still exists), `vm_config_unreadable` otherwise: the start must not go ahead without the parameter,
+    or the guest would boot with the value of an earlier start (fail closed)."""
+    path = Path(instance_dir) / "lima.yaml"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise RunnerError(CONFIG_MISSING) from None
+    except (OSError, UnicodeDecodeError):
+        raise RunnerError("vm_config_unreadable") from None
+    if _OPERATOR_ROOT_DECLARED_RE.search(text) is None:
+        return {}
+    return {OPERATOR_ROOT_PARAM: "on" if on else "off"}
+
+
+def operator_root_booted(instance_dir: str) -> str | None:
+    """The `OPERATOR_ROOT_PARAM` value in the instance's `lima.yaml` - what its guest booted with at its last start
+    (`""` when none was set) - or None when the template does not declare it. `UNREADABLE` when the file or the
+    declared value cannot be read: never the device's value, so the VM counts as stale (fail closed)."""
+    try:
+        text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return UNREADABLE
+    match = _OPERATOR_ROOT_VALUE_RE.search(text)
+    if match is None:
+        return UNREADABLE if _OPERATOR_ROOT_DECLARED_RE.search(text) else None
+    return next(value for value in match.groups() if value is not None)
+
+
 def _unassigned(health: Health) -> bool:
     return health.state == "unassigned"
 
@@ -472,7 +566,8 @@ class Provisioner:
         if pool:
             sets.append(SELFTEST_SET)
         await env.blocking(locked(env.lima.clone), golden.lima_name, name, sets=sets)
-        await env.blocking(locked(env.lima.start), name, params={TOKEN_PARAM: token})
+        params = {TOKEN_PARAM: token, **await env.guest_params(name)}
+        await env.blocking(locked(env.lima.start), name, params=params)
         directory = await env.instance_dir(name)
         if not await env.blocking(scrub_param, directory):
             raise RunnerError("vm_param_scrub")
@@ -538,16 +633,21 @@ class Pool:
         return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
 
     async def purge(self, golden: GoldenRef | None) -> int:
-        """Delete pool VMs of another golden or of another size than a new VM (all when there is no golden or the pool
-        is disabled); a pool VM is free by definition, the claim (`expect`) never takes one a session just took."""
+        """Delete pool VMs of another golden, of another size than a new VM or booted with another operator-root value
+        than the device's now (ADR-465 addendum: a device switched off never hands out a VM that still gives the runner
+        account root); all when there is no golden or the pool is disabled. A pool VM is free by definition, the claim
+        (`expect`) never takes one a session just took."""
         removed = 0
         settings = self.env.settings
         for row in await records.live(self.env.db, "pool"):
             outdated = golden is None or row.golden_version != golden.version or settings.pool_size == 0
             resized = not settings.current_size(row)
-            if (outdated or resized) and await self.env.delete(row, expect=("pool",)) is not None:
+            switched = not (outdated or resized) and await self.env.operator_root_stale(row.lima_name)
+            if (outdated or resized or switched) and await self.env.delete(row, expect=("pool",)) is not None:
                 if resized:
                     self.env.log("vm.pool_resized", {"vm_id": row.id, "cpus": row.cpus, "memory_mib": row.memory_mib})
+                if switched:
+                    self.env.log("vm.pool_operator_root", {"vm_id": row.id, "lima_name": row.lima_name})
                 removed += 1
         return removed
 
@@ -619,7 +719,8 @@ class Pool:
         """Hot path: assign the oldest pool VM of `golden` and of the current size to the workgroup; None when the pool
         has none.
 
-        A pool VM that refuses the assignment or does not answer is deleted and the next one is tried.
+        A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
+        that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
         """
         env = self.env
         while True:
@@ -628,6 +729,11 @@ class Pool:
             if row is None:
                 return None
             try:
+                if await env.operator_root_stale(row.lima_name):
+                    # booted with the other operator-root value (ADR-465 addendum; the setting changed with the
+                    # daemon's restart and no refill purged it yet): never handed out, deleted below like a VM that
+                    # refuses the assignment, and the refill replaces it
+                    raise RunnerError("vm_operator_root_stale")
                 await env.emit(row)
                 async with await env.client(row) as client:
                     await client.assign(row.id, org_id, wg_id, timeout=ASSIGN_TIMEOUT_S)

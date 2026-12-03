@@ -290,6 +290,8 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
                     **tickets.row_fields(row, topics),
                     "created_at": row.get("created_at"),
                     "last_activity_at": row.get("last_activity_at"),
+                    # the consumption figures of a list ordered by one of them (ADR-477 section 4)
+                    **({"consumption": row["consumption"]} if isinstance(row.get("consumption"), dict) else {}),
                 }
             )
     return rows
@@ -467,7 +469,13 @@ def register(tree: Tree) -> None:
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
-    sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
+    sub.add_argument(
+        "--order",
+        choices=tickets.ORDERS,
+        help="activity (default), created, urgency, or the largest consumption first: tokens, value (comparison"
+        " value), core_time (CPU), memory_peak, runtime, equivalent (USD at market prices); the rows then carry"
+        " consumption",
+    )
     group = tree.group("session", "sessions of tasks")
     sub = tree.command(
         group,

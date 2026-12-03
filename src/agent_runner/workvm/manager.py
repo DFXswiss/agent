@@ -89,7 +89,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -615,6 +615,12 @@ class WorkVms:
 
     # -- request / release -------------------------------------------------------------------------------------
 
+    @cached_property
+    def requested(self) -> dict[str, datetime]:
+        """Per VM a request obtained: when that request came, before any wait in the capacity queue - its
+        `workvm.state` events name it (`requested_at`, ADR-477 section 6), until the VM is gone."""
+        return {}
+
     async def request(
         self,
         session: LocalSession,
@@ -808,9 +814,18 @@ class WorkVms:
         triggered_by: str | None = None,
         kind: str = WORK,
     ) -> WorkVm:
+        requested = self.deps.now()
+
         async def from_pool() -> WorkVm | None:
             return await self._from_pool(
-                session, scope, size, image, implicit=implicit, workvm_id=workvm_id, triggered_by=triggered_by
+                session,
+                scope,
+                size,
+                image,
+                implicit=implicit,
+                workvm_id=workvm_id,
+                triggered_by=triggered_by,
+                requested=requested,
             )
 
         if not self.queue:
@@ -860,6 +875,8 @@ class WorkVms:
                         waiter.workvm_id = row.id
                         inserted = await self._insert(row)
                         await self.deps.admission.started(kind)  # it boots: the next one sees its cores taken
+                        # only a VM whose row exists; an implicit start names the earlier time of its call
+                        self.requested.setdefault(inserted.id, requested)
                         return inserted
                 if await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
                     continue
@@ -1210,6 +1227,7 @@ class WorkVms:
             self.start_times.failures += 1
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
+            self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         running = await records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now())
         assert running is not None
@@ -1231,10 +1249,11 @@ class WorkVms:
         *,
         implicit: bool,
         workvm_id: str | None = None,
+        requested: datetime,
         triggered_by: str | None = None,
     ) -> WorkVm | None:
         """Assign a ready pool entry (a row update) when the size is the pool's; None: none fits or it is unhealthy
-        (then the request continues on the cold path)."""
+        (then the request continues on the cold path). `requested`: when the request came (`self.requested`)."""
         if self.deps.settings.pool_size == 0 or size != POOL_SIZE:
             return None
 
@@ -1258,6 +1277,7 @@ class WorkVms:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
         if vm is None:
             return None
+        self.requested.setdefault(vm.id, requested)  # only once the row is assigned
         self.pool_wanted.set()
         result = await self.deps.shell_for(vm)(
             jobs.list_argv(), stdin=None, timeout=POOL_HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT
@@ -1265,6 +1285,7 @@ class WorkVms:
         if result.returncode != 0:
             self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
             await self._remove(vm, reason="failed")
+            self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
             return None
         self.deps.log(
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} size={vm.size} scope={vm.scope} pooled=1"
@@ -1515,6 +1536,8 @@ class WorkVms:
         self.last_call.pop(vm.id, None)
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
+        if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
+            self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
@@ -1540,8 +1563,12 @@ class WorkVms:
             "ended_at": None if ended is None else _iso(ended),
             "runtime_ms": runtime,
         }
+        if vm.id in self.requested:  # when the request came, before its wait in the queue (ADR-477 section 6)
+            body["requested_at"] = _iso(self.requested[vm.id])
         identity = Identity(vm.org_id, vm.wg_id, vm.task_id, vm.session_id or vm.requested_by)
         await self._emit(identity, "workvm.state", body)
+        if state == "deleted":
+            self.requested.pop(vm.id, None)
 
     async def _emit(self, identity: Identity, kind: str, body: Mapping[str, Any]) -> None:
         try:
@@ -2598,6 +2625,7 @@ class WorkVms:
         async with self.deps.db.connection() as conn:
             stamp = await acting.stamp(conn, session)
         await self.check_new(session, size=size)
+        self.requested.setdefault(start.vm.id, start.vm.created_at)  # the call that asked for the VM
         await self._emit_state(start.vm, "starting")
         try:
             return await self.obtain(

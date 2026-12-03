@@ -32,8 +32,9 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the five series of GitHub's quota (HOT-52) + the memory and the threads of both guest services (HOT-55)
     # + whether the boundary of the work VMs holds (HOT-57) + the memory inside each VM (six, ADR-364 addendum 1)
     # + the admission's longest wait and idle cores (Release 44) + the closed VMs (ADR-075 addendum 10) + the devices
-    # idle for a moved target branch (#497)
-    assert len(names) == 90
+    # idle for a moved target branch (#497) + the threads of the runner daemon (2026-12-02)
+    assert len(names) == 91
+    assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
     assert values(text, "agent_runner_admission_wait_seconds") == [0, 0, 0]

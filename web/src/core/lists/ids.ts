@@ -23,6 +23,8 @@ export const LIST_IDS = [
   'monitoring.tree',
   'session.workvm.runs',
   'task.charges',
+  // the breakdown of the consumption of a task per session and work VM (ADR-477)
+  'task.consumption',
   'task.queue',
   'community.messages',
   'pulls',
