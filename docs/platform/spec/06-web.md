@@ -782,7 +782,7 @@ the look of Claude Code started locally.
     stays a `● Update(path)` without result lines;
   - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`), after the session's last
     own work in the turn (answers, tool calls, hook decisions, file changes) and measured from the prompt to its end;
-    platform events that come later do not count. A prompt written while a turn ran – it stands between two answers
+    platform events that come later and a platform subagent's work, which runs on as a session of its own, do not count. A prompt written while a turn ran – it stands between two answers
     of the same turn of Claude Code (`session.output` `turn`) – is drawn after that turn once delivered
     (`deliveredOrder`) and its turn counts from the end of the one it waited for; a withdrawn prompt starts no turn;
   - a subagent's items indented by two columns per level of the session tree;

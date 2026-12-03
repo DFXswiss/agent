@@ -4,7 +4,7 @@
 // and, for a call that ended without a result, "Interrupted · What should Claude do instead?". The line opens the calls
 // (each `● Name(args)` with its result, `parts/Tool.tsx`) and closes them again; the detailed transcript (Ctrl+O) shows
 // every call and every hook decision of the run without the line, as Claude Code does.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { INTERRUPTED, type ToolGroupBody, toolSummary } from '../../core/chat/claude';
 import { formatNumber } from '../../core/i18n';
 import { isRecord } from '../../core/registry';
@@ -56,6 +56,7 @@ function ToolGroup({ item }: ChatItemProps) {
   const { t } = useI18n();
   const detailed = useDetailed();
   const [open, setOpen] = useState(false);
+  const calls = useId();
   if (detailed)
     return (
       <div className="flex flex-col gap-5" data-testid="claude.tools" data-open="true">
@@ -77,6 +78,7 @@ function ToolGroup({ item }: ChatItemProps) {
           className={`${LINE_BUTTON} min-w-0 flex-1`}
           style={{ color: CLAUDE.inactive }}
           aria-expanded={open}
+          aria-controls={calls}
           onClick={() => setOpen(!open)}
           data-testid="claude.tools.summary"
         >
@@ -84,7 +86,7 @@ function ToolGroup({ item }: ChatItemProps) {
         </button>
       </div>
       {open ? (
-        <div className="mt-5 flex flex-col gap-5">
+        <div id={calls} className="mt-5 flex flex-col gap-5">
           {items
             .filter((member) => member.kind === 'session.tool')
             .map((member) => (

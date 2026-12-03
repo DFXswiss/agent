@@ -4,7 +4,7 @@ Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the termi
 
 - [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: no
-- Summary: The task page opens on "Claude Code", indistinguishable from the local terminal: the main session's real TUI over the whole page, the TUI's own input box replaced in place by the web input in its exact look (one input only), the TUI's status line below it; Enter sends a signed prompt, Esc interrupts; no keystroke reaches the pane; the chat is the second tab; view type `task.terminal`
+- Summary: (As decided on 2026-11-27; since 2026-12-02 the task page opens on "Details" and "Claude Code" is the second tab, the chat the third – addendum "The plain link opens the task".) The task page opens on "Claude Code", indistinguishable from the local terminal: the main session's real TUI over the whole page, the TUI's own input box replaced in place by the web input in its exact look (one input only), the TUI's status line below it; Enter sends a signed prompt, Esc interrupts; no keystroke reaches the pane; the chat is the second tab; view type `task.terminal`
 
 > **Superseded as far as it rests on the terminal recording (E-46, 2026-12-01).** The tab "Claude Code" no longer
 > shows the recorded TUI (`TerminalView`, xterm.js, the input laid over the TUI's box): there is no recording any
@@ -148,8 +148,9 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   every other tool (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is a `● Name(args)` of its own, and an edit is drawn
   once, as its file change (`withoutFileCalls`: the guest journals it as a tool call and as a file change). A click
   opens a run, Ctrl+O switches the detailed transcript as in Claude Code. Each finished turn ends with "✻ Worked for
-  12s · done 21:22", measured from its prompt to the end of the session's own last work in it (platform events that
-  come later, such as a work VM stopped for idleness, do not count). A prompt written while a turn ran stands, once
+  12s · done 21:22", measured from its prompt to the end of the main session's own last work in it (platform events
+  that come later, such as a work VM stopped for idleness, and a platform subagent's work, which runs on as a session of
+  its own, do not count). A prompt written while a turn ran stands, once
   delivered, after that turn as in Claude Code (`deliveredOrder`: it stood between two answers of the same turn of
   Claude Code, `session.output` `turn`) and its turn counts from the end of the one it waited for; a withdrawn prompt
   starts no turn. While the session works the spinner line, counted from the start of the running turn, stands above

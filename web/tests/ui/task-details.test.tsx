@@ -1,6 +1,6 @@
-// The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration right after
-// "Claude Code" (still the default), `?tab=details` on the task page with every field of the summary, the fields panel
-// shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
+// The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration as the first
+// tab and the default (ADR-105 addendum of 2026-12-02), `?tab=details` on the task page with every field of the
+// summary, the fields panel shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
 // refuses it, a failure), the state of the agent from the task's attention record and its live frames, writers with
 // "Edit" against readers without, the link of the task list, German, and the guards (no row yet, unknown names). The
 // Playwright specs (`e2e/devices/tickets.spec.ts`, `e2e/volume/task-tabs.spec.ts`) run it against the hub.

@@ -338,6 +338,16 @@ describe('turns', () => {
       body: { ms: answer.at - first.at },
     });
     expect(out[11]).toMatchObject({ key: `w${third.key}`, at: calls[1]!.at + 5000 });
+    // a platform subagent runs on as a session of its own: its work neither lengthens the turn nor moves its line
+    const subagent = { path: [1] } as unknown as TimelineItem['subagent'];
+    const late = item('session.output', { sessionId: 'child', subagent, at: answer.at + 600_000 });
+    const withChild = turns([first, answer, late], false);
+    expect(withChild.map((row) => row.kind)).toEqual(['prompt', 'session.output', TURN, 'session.output']);
+    expect(withChild[2]).toMatchObject({
+      at: answer.at,
+      sessionId: answer.sessionId,
+      body: { ms: answer.at - first.at },
+    });
     // a group ends with its last member, not with its first
     expect(turns([third, tool], false)[2]).toMatchObject({ at: calls[1]!.at, body: { ms: calls[1]!.at - third.at } });
     // the last turn still runs while the main session works

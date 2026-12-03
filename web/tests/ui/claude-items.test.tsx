@@ -806,6 +806,9 @@ describe('file changes, tool calls and hooks', () => {
     expect(run).toHaveTextContent('Read 1 file, searched for 1 pattern, ran 1 shell command');
     fireEvent.click(within(run).getByTestId('claude.tools.summary'));
     expect(within(run).getByTestId('claude.tools.summary')).toHaveAttribute('aria-expanded', 'true');
+    // the toggle names the list of calls it opened
+    const controls = within(run).getByTestId('claude.tools.summary').getAttribute('aria-controls')!;
+    expect(document.getElementById(controls)).toContainElement(within(run).getAllByTestId('claude.tool')[0]!);
     expect(run).toHaveTextContent('Read 0 lines');
     expect(run).toHaveTextContent('(No content)');
     expect(within(run).getByTestId('claude.tool.result.more')).toBeInTheDocument();

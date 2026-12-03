@@ -306,9 +306,12 @@ export function toolSummary(items: readonly TimelineItem[]): ToolSummary {
 /** The items of a session's own work in a turn: what Claude Code itself writes (answers, tool calls, file changes). */
 const WORK: ReadonlySet<string> = new Set(['session.output', TOOL, HOOK, FILE, TOOL_GROUP, FILE_GROUP]);
 
-/** When `item` of the session's own work ended (a group: its last member), else null (a platform event). */
+/**
+ * When `item` of the main session's own work ended (a group: its last member), else null: a platform event, or the
+ * work of a platform subagent, which runs on as a session of its own after the main session's turn.
+ */
 function workEnd(item: TimelineItem): number | null {
-  if (item.source !== 'event' || !WORK.has(item.kind)) return null;
+  if (item.source !== 'event' || item.subagent !== null || !WORK.has(item.kind)) return null;
   if (item.kind === TOOL_GROUP) return Math.max(...(item.body as ToolGroupBody).items.map((member) => member.at));
   if (item.kind === FILE_GROUP) return (item.body as FileGroupBody).last;
   return item.at;
@@ -364,7 +367,18 @@ function walkTurns(items: readonly TimelineItem[], working: boolean, withdrawn: 
   const close = () => {
     if (prompt === null || last === null) return;
     const body: TurnBody = { ms: Math.max(0, end - start) };
-    const line = { ...last, at: end, key: `w${prompt.key}`, kind: TURN, source: 'turn' as const, body, subagent: null };
+    const line: TimelineItem = {
+      key: `w${prompt.key}`,
+      kind: TURN,
+      source: 'turn',
+      at: end,
+      seq: last.seq,
+      sessionId: last.sessionId,
+      author: null,
+      body,
+      code: null,
+      subagent: null,
+    };
     out.splice(index + 1, 0, line);
   };
   for (const item of deliveredOrder(items)) {
