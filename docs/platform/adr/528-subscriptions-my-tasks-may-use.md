@@ -35,7 +35,10 @@ The user decided (2026-12-03):
    `claude_subscription` record of another owner is listed when its use mirror (`hub.subscription_use`) names an
    organization the caller is an active member of, or puts it into the operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
-   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror; a mirror that
+   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
+   (`Pool.allowed` / `Pool.allows` of `agent_runner.model.operator`) has another job: on one device it decides whether
+   one session may bind one opened record, by the sealed use and the device's own fallback list of organizations,
+   neither of which the hub has; so the hub cannot call it. A mirror that
    claims more than the sealed use lists a subscription the runner then refuses. Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
