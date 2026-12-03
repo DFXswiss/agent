@@ -66,7 +66,13 @@ def test_capturing_starts_no_agent(desk: Desk, published: MemoryPublisher) -> No
     assert desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s", task["task_id"]) == [("idle",)]
     assert hints(published) == []
     assert frames(published, "task")[-1]["status"] == "todo"
-    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "captured": True}
+    assert audit_rows(desk, "task.create")[-1][3] == {
+        "origin": "browser",
+        "captured": True,
+        "urgency": "high",
+        "assignee_id": desk.scene.reader.id,
+        "topic_id": topic,
+    }
     # its attention record says that no agent works on it and it waits for the person it is assigned to (ADR-351;
     # without another person "No agent" of the start page, ADR-108); the main agents know no agent of it
     record = "SELECT category, reason, ref_kind, ref_id::text FROM hub.task_attention WHERE task_id = %s"

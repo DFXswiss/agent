@@ -182,7 +182,7 @@ class Estate:
         scene, now = self.scene, self.hub.clock()
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
-        attachment_object = new_id()
+        attachment_object, captured = new_id(), new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -237,6 +237,18 @@ class Estate:
                 "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
                 " VALUES (%s, 'test', 1, 'on', %s, 'web', %s, %s)",
                 (self.task, writer.id, now, writer.id),
+            ),
+            (
+                # a captured task of the workgroup and its link to the task (ADR-455 section 4)
+                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+                " SELECT %s, org_id, wg_id, owner_id, 'idle', created_at, state_at, last_activity_at FROM hub.task"
+                " WHERE id = %s",
+                (captured, self.task),
+            ),
+            (
+                "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
+                " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
+                (new_id(), org, captured, self.task, writer.id, now),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"

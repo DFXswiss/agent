@@ -161,6 +161,8 @@ class Given:
     """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
     local_session: bool = False
     """A local session on the caller's own Mac (ADR-308): a repetition names it as well."""
+    imported: bool = False
+    """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
 
 
 def _first_local(connection: Connection, task_id: UUID) -> bool:
@@ -169,6 +171,15 @@ def _first_local(connection: Connection, task_id: UUID) -> bool:
         "SELECT 1 FROM hub.session WHERE task_id = %s AND depth = 0 AND local_session LIMIT 1", (task_id,)
     ).fetchone()
     return row is not None
+
+
+def _was_imported(connection: Connection, task_id: UUID) -> bool:
+    """The task was created by a bulk import: its audit row `task.create` says `imported` (ADR-455 section 7)."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return found is not None
 
 
 def _replayed_create(
@@ -201,6 +212,8 @@ def _replayed_create(
     if not local and given.requested is not None and (found[3], found[4]) != given.requested:
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
+    if _was_imported(connection, task_id) != given.imported:
         raise HubError("id_conflict")
     results = []
     for event in events:
@@ -290,17 +303,24 @@ def _check_local(
 
 
 def _create_detail(
-    checked: analysis_request.Analysis | None, *, captured: bool, local: bool, orchestrator: bool
+    checked: analysis_request.Analysis | None,
+    ticket: Ticket,
+    *,
+    captured: bool,
+    local: bool,
+    orchestrator: bool,
+    imported: bool,
 ) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
-    scope, a captured (ADR-107) or local task (ADR-308)."""
+    scope, a captured (ADR-107), imported (ADR-455) or local task (ADR-308), and the initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
     if captured:
         detail["captured"] = True
+    detail.update({"imported": True} if imported else {})
     detail.update({"local": True} if local else {})
-    return detail
+    return {**detail, **fields.initial(*ticket.stored())}
 
 
 def _placed(
@@ -341,6 +361,7 @@ def create_task(
     ticket: Ticket | None = None,
     orchestrator: bool = False,
     local: bool = False,
+    imported: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
@@ -350,7 +371,9 @@ def create_task(
     `orchestrator`; never captured, an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308,
     second revision): only the `task.meta` and no placement; the main session is local, on no device, and waits for
-    its starter's agent to report it (`POST /v1/sessions/{session}/local`, `agent_hub.sessions.localinput`)."""
+    its starter's agent to report it (`POST /v1/sessions/{session}/local`, `agent_hub.sessions.localinput`).
+    `imported` (ADR-455 section 7): a captured task from a bulk import, recorded in its audit row
+    (`400 request_invalid` with the pointer `/imported` for any other task)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -360,12 +383,15 @@ def create_task(
         ticket=fields_given,
         orchestrator=orchestrator,
         local_session=local,
+        imported=imported,
     )
     actor = Actor("user", user)
     _check_local(local, events, requested, analysis, orchestrator=orchestrator)
     captured = len(events) == 1 and not local
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
+    if imported and not captured:
+        raise HubError("request_invalid", detail={"pointers": ["/imported"]})
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -428,7 +454,9 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail = _create_detail(checked, captured=captured, local=local, orchestrator=orchestrator)
+        detail = _create_detail(
+            checked, fields_given, captured=captured, local=local, orchestrator=orchestrator, imported=imported
+        )
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
@@ -551,8 +579,12 @@ def add_prompt(
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
         if main is None or main.state in ENDING or task.state == "closed":
-            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress
-            fields.start_progress(connection, task.id)
+            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress, and
+            # a closed task reopens (completed becomes inProgress through the trigger `task_status`); either change is
+            # a row `task.fields` of the task's history (ADR-455 section 1)
+            reopen = task.state == "closed"
+            if fields.start_progress(connection, task.id) or reopen:
+                audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
             decision = load.decide(
                 connection,
                 task.wg_id,
@@ -570,7 +602,7 @@ def add_prompt(
                 now,
                 actor=actor,
                 effects=outcome.effects,
-                reopen=task.state == "closed",
+                reopen=reopen,
                 triggered_by=user,
             )
             session_id = str(new_id)

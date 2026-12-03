@@ -75,7 +75,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, tickets
+from agent_platform import attachments, customfields, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
@@ -86,7 +86,7 @@ from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
-from agent_platform.sessions import runtime_seconds
+from agent_platform.sessions import runtime_seconds, search_text
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.encoding import parse_time
@@ -494,9 +494,11 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     agents = task_names(account, org, wg, task)
     sealed = tickets.newest_meta(metas).get(task, {})
     names = tickets.topics(account, org) if row.get("topic_id") else {}
+    topic = row.get("topic_id")
     ticket = {
         **tickets.row_fields(row, names),
         **{name: sealed.get(name) or None for name in ("description", "github_org", "github_repo")},
+        **tickets.custom_view(account, org, wg, task, str(topic) if topic else None),
     }
     return {
         "task": {**{key: row.get(key) for key in keys}, **agent_fields(agents, row), **ticket},
@@ -532,17 +534,22 @@ def _rows(account: Account, wg: str, query: dict[str, Any], extra: str = "") -> 
     return rows, answer.get("next_before")
 
 
+Refine = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+
+
 def _scanned_rows(
-    account: Account, wg: str, keep: Callable[[dict[str, Any]], bool], extra: str
+    account: Account, wg: str, keep: Callable[[dict[str, Any]], bool], extra: str, refine: Refine | None = None
 ) -> tuple[list[Any], bool]:
-    """The newest tasks `keep` accepts, paged here (at most `LIST_LIMIT` tasks from at most `OPEN_PAGES` pages). The
-    flag is true when tasks were cut off or pages were left unread."""
+    """The newest tasks `keep` (one row) and `refine` (the kept rows of one page) accept, paged here (at most
+    `LIST_LIMIT` tasks from at most `OPEN_PAGES` pages). The flag is true when tasks were cut off or pages were left
+    unread."""
     found: list[Any] = []
     query: dict[str, Any] = {}
     before: Any = None
     for _page in range(OPEN_PAGES):
         rows, before = _rows(account, wg, query, extra)
-        found += [row for row in rows if isinstance(row, dict) and keep(row)]
+        kept = [row for row in rows if isinstance(row, dict) and keep(row)]
+        found += kept if refine is None else refine(kept)
         if len(found) >= LIST_LIMIT or not isinstance(before, str):
             break
         query = {"before": before}
@@ -574,18 +581,24 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
     wanted = query.filters or tickets.Filters()
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
+    custom = tickets.row_filter(account, org, query.filters, strict=True)
+    values = customfields.Values(account, org, wg, bulk=True) if custom is not None else None
     named = read_names(account, org, wg)
-    needle = query.search.strip().casefold()
+    # the one rule of a title search (ADR-455 section 2, as `task overview` and the web): NFKC, lower case, trimmed
+    needle = search_text(query.search)
 
     def keep(row: dict[str, Any]) -> bool:
         task = str(row.get("task_id"))
         is_open = query.state != "open" or row.get("state") != "closed"
         sealed = meta is None or wanted.matches(meta.get(task, {}))
-        return is_open and sealed and needle in named.titles.get(task, "").casefold()
+        return is_open and sealed and needle in search_text(named.titles.get(task, ""))
 
-    if query.state == "open" or meta is not None or needle:
+    def refine(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return cast(tickets.RowFilter, custom).keep(account, org, rows, cast(customfields.Values, values))
+
+    if query.state == "open" or meta is not None or custom is not None or needle:
         scan = extra + ("&state=closed" if query.state == "closed" else "")
-        rows, truncated = _scanned_rows(account, wg, keep, scan)
+        rows, truncated = _scanned_rows(account, wg, keep, scan, None if custom is None else refine)
     else:
         rows, before = _rows(account, wg, {"state": query.state} if query.state else {}, extra)
         truncated = isinstance(before, str)

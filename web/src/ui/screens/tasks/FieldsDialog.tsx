@@ -1,0 +1,396 @@
+// "Fields of this topic" (ADR-455 section 2): the custom fields of a topic, edited as a working copy and written as
+// one full set (a newer sealed `topic.fields`; any member of the organization). Add a field (name and type), rename it,
+// set the range of an integer, mark a text unique, add, rename and archive options, archive or restore a field. Nothing
+// is removed: an archived field or option keeps the values tasks hold.
+import { useId, useState } from 'react';
+import {
+  FIELD_TYPES,
+  type FieldDef,
+  type FieldOption,
+  type FieldType,
+  newField,
+  newOption,
+  TOPIC_FIELDS_KIND,
+  writeFieldDefs,
+} from '../../../core/tasks/fields';
+import { sendErrorCode } from '../../../core/tasks/send';
+import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
+import { Dialog } from '../members/Dialog';
+import { readError, useFieldDefs, useNewest, valueError } from './fieldkit';
+import '../../../core/i18n/lazy/ticketing';
+
+const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
+
+/** An integer bound of the form ("" = none). */
+const bound = (text: string): number | undefined => (text.trim() === '' ? undefined : Number(text));
+
+function OptionRow({
+  option,
+  onChange,
+  disabled,
+}: {
+  readonly option: FieldOption;
+  readonly onChange: (option: FieldOption) => void;
+  readonly disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  return (
+    <li className="flex flex-wrap items-center gap-2" data-testid="fields.option" data-option={option.id}>
+      <label htmlFor={id} className="sr-only">
+        {t('ticketing.fields.option.label')}
+      </label>
+      <input
+        id={id}
+        className={`${INPUT} min-w-40 flex-1`}
+        value={option.label}
+        maxLength={60}
+        disabled={disabled}
+        onChange={(event) => onChange({ ...option, label: event.target.value })}
+        data-testid="fields.option.label"
+      />
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={disabled}
+        onClick={() =>
+          onChange({ id: option.id, label: option.label, ...(option.archived !== true && { archived: true }) })
+        }
+        data-testid="fields.option.archive"
+      >
+        {t(option.archived === true ? 'ticketing.fields.restore' : 'ticketing.fields.archive')}
+      </button>
+    </li>
+  );
+}
+
+function FieldEditor({
+  field,
+  saved,
+  onChange,
+  disabled,
+}: {
+  readonly field: FieldDef;
+  /** The field is in the stored definitions: its type is fixed (a change would drop its options, range or unique). */
+  readonly saved: boolean;
+  readonly onChange: (field: FieldDef) => void;
+  readonly disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const { app } = useAppEnv();
+  const [label, setLabel] = useState('');
+  const choice = field.type === 'single' || field.type === 'multi';
+  const setType = (type: FieldType) => {
+    const { min: _min, max: _max, unique: _unique, options, ...rest } = field;
+    const choiceType = type === 'single' || type === 'multi';
+    onChange({ ...rest, type, ...(choiceType && { options: options ?? [] }) });
+  };
+  return (
+    <li
+      className="flex flex-col gap-2 rounded border border-gray-200 p-2"
+      data-testid="fields.field"
+      data-field={field.id}
+      data-archived={field.archived === true}
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex min-w-40 flex-1 flex-col gap-1">
+          <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
+            {t('ticketing.fields.name')}
+          </label>
+          <input
+            id={`${id}-name`}
+            className={INPUT}
+            value={field.name}
+            maxLength={60}
+            disabled={disabled}
+            onChange={(event) => onChange({ ...field, name: event.target.value })}
+            data-testid="fields.field.name"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          {/* a stored field's type is text, not a control: its caption is no <label> (labels name controls only) */}
+          {saved ? (
+            <span className="text-xs text-gray-700">{t('ticketing.fields.type')}</span>
+          ) : (
+            <label htmlFor={`${id}-type`} className="text-xs text-gray-700">
+              {t('ticketing.fields.type')}
+            </label>
+          )}
+          {saved ? (
+            <span className="flex min-h-11 items-center" data-testid="fields.field.type-fixed">
+              {t(`ticketing.type.${field.type}`)}
+            </span>
+          ) : (
+            <select
+              id={`${id}-type`}
+              className={INPUT}
+              value={field.type}
+              disabled={disabled}
+              onChange={(event) => setType(event.target.value as FieldType)}
+              data-testid="fields.field.type"
+            >
+              {FIELD_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {t(`ticketing.type.${type}`)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={disabled}
+          onClick={() => {
+            const { archived: _archived, ...rest } = field;
+            onChange(field.archived === true ? rest : { ...rest, archived: true });
+          }}
+          data-testid="fields.field.archive"
+        >
+          {t(field.archived === true ? 'ticketing.fields.restore' : 'ticketing.fields.archive')}
+        </button>
+      </div>
+      {field.type === 'integer' && (
+        <div className="flex flex-wrap gap-2">
+          {(['min', 'max'] as const).map((side) => (
+            <div key={side} className="flex flex-col gap-1">
+              <label htmlFor={`${id}-${side}`} className="text-xs text-gray-700">
+                {t(`ticketing.fields.${side}`)}
+              </label>
+              <input
+                id={`${id}-${side}`}
+                className={`${INPUT} w-28`}
+                type="number"
+                step={1}
+                value={field[side] ?? ''}
+                disabled={disabled}
+                onChange={(event) => {
+                  const { [side]: _old, ...rest } = field;
+                  const value = bound(event.target.value);
+                  onChange(value === undefined ? rest : { ...rest, [side]: value });
+                }}
+                data-testid={`fields.field.${side}`}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {field.type === 'text' && (
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="h-5 w-5"
+            checked={field.unique === true}
+            disabled={disabled}
+            onChange={(event) => {
+              const { unique: _unique, ...rest } = field;
+              onChange(event.target.checked ? { ...rest, unique: true } : rest);
+            }}
+            data-testid="fields.field.unique"
+          />
+          {t('ticketing.fields.unique')}
+        </label>
+      )}
+      {choice && (
+        <div className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-2">
+            {field.options!.map((option) => (
+              <OptionRow
+                key={option.id}
+                option={option}
+                disabled={disabled}
+                onChange={(next) =>
+                  onChange({ ...field, options: field.options!.map((item) => (item.id === next.id ? next : item)) })
+                }
+              />
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-end gap-2">
+            <label htmlFor={`${id}-option`} className="sr-only">
+              {t('ticketing.fields.option.new')}
+            </label>
+            <input
+              id={`${id}-option`}
+              className={`${INPUT} min-w-40 flex-1`}
+              value={label}
+              maxLength={60}
+              placeholder={t('ticketing.fields.option.new')}
+              disabled={disabled}
+              onChange={(event) => setLabel(event.target.value)}
+              data-testid="fields.option.new"
+            />
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={disabled || label.trim() === ''}
+              onClick={() => {
+                onChange({ ...field, options: [...field.options!, newOption(app.tasks.now(), label.trim())] });
+                setLabel('');
+              }}
+              data-testid="fields.option.add"
+            >
+              {t('ticketing.fields.option.add')}
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The dialog (module comment) for `topic` of `org`; `onClose` ends it. */
+export function FieldsDialog({
+  org,
+  topic,
+  topicName,
+  onClose,
+}: {
+  readonly org: string;
+  readonly topic: string;
+  readonly topicName: string;
+  readonly onClose: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  const id = useId();
+  const stored = useFieldDefs(org, topic);
+  // the topic's newest definitions are read from the hub first: nothing is edited over the bounded pull
+  const newest = useNewest(org, TOPIC_FIELDS_KIND, [topic]);
+  // the working copy and the definitions it started from: only the user's change is written over the newest ones
+  const [draft, setDraft] = useState<{
+    readonly base: readonly FieldDef[];
+    readonly fields: readonly FieldDef[];
+  } | null>(null);
+  const [name, setName] = useState('');
+  const [type, setType] = useState<FieldType>('text');
+  const [working, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const busy = working || newest.status !== 'ready';
+  const fields = draft?.fields ?? stored;
+  const change = (next: readonly FieldDef[]) => {
+    setDraft({ base: draft?.base ?? stored, fields: next });
+    setCode(null);
+  };
+  const save = async () => {
+    setBusy(true);
+    setCode(null);
+    try {
+      await writeFieldDefs(app.tasks, org, topic, draft!.base, draft!.fields);
+      onClose();
+    } catch (failure) {
+      setCode(sendErrorCode(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    // the modal dialog of the screens (06-web.md): focus trapped inside, Escape closes it unless it is saving
+    <Dialog
+      title={t('ticketing.fields.heading', { topic: topicName })}
+      testId="fields.dialog"
+      busy={working}
+      onClose={onClose}
+    >
+      <p className="text-sm text-gray-700">{t('ticketing.fields.intro')}</p>
+      {fields.length === 0 && (
+        <p className="text-sm text-gray-700" data-testid="fields.empty">
+          {t('ticketing.fields.empty')}
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {fields.map((field) => (
+          <FieldEditor
+            key={field.id}
+            field={field}
+            saved={stored.some((item) => item.id === field.id)}
+            disabled={busy}
+            onChange={(next) => change(fields.map((item) => (item.id === next.id ? next : item)))}
+          />
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-end gap-2" data-testid="fields.new">
+        <div className="flex min-w-40 flex-1 flex-col gap-1">
+          <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
+            {t('ticketing.fields.new.name')}
+          </label>
+          <input
+            id={`${id}-name`}
+            className={INPUT}
+            value={name}
+            maxLength={60}
+            disabled={busy}
+            onChange={(event) => setName(event.target.value)}
+            data-testid="fields.new.name"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${id}-type`} className="text-xs text-gray-700">
+            {t('ticketing.fields.type')}
+          </label>
+          <select
+            id={`${id}-type`}
+            className={INPUT}
+            value={type}
+            disabled={busy}
+            onChange={(event) => setType(event.target.value as FieldType)}
+            data-testid="fields.new.type"
+          >
+            {FIELD_TYPES.map((item) => (
+              <option key={item} value={item}>
+                {t(`ticketing.type.${item}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy || name.trim() === ''}
+          onClick={() => {
+            change([...fields, newField(app.tasks.now(), name.trim(), type)]);
+            setName('');
+          }}
+          data-testid="fields.new.add"
+        >
+          {t('ticketing.fields.add')}
+        </button>
+      </div>
+      {newest.status === 'loading' && (
+        <p className="text-sm text-gray-600" data-testid="fields.loading">
+          {t('ticketing.newest.loading')}
+        </p>
+      )}
+      {newest.status === 'error' && (
+        <p className="text-sm text-red-800" role="alert" data-testid="fields.load-error" data-code={newest.code}>
+          {readError(t, (item) => error(item).title, newest.code)}
+        </p>
+      )}
+      {code !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="fields.error" data-code={code}>
+          {valueError(t, (item) => error(item).title, code, {
+            invalid: 'ticketing.fields.invalid',
+            failed: 'ticketing.fields.failed',
+          })}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={busy || draft === null}
+          onClick={() => void save()}
+          data-testid="fields.save"
+        >
+          {t('ticketing.fields.save')}
+        </button>
+        <button type="button" className={BUTTON} disabled={working} onClick={onClose} data-testid="fields.close">
+          {t('ticketing.fields.close')}
+        </button>
+      </div>
+    </Dialog>
+  );
+}

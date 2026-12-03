@@ -54,8 +54,14 @@ export const OTHER_KINDS: readonly string[] = [
   // the names a support person needs (ADR-096): one per release or change, never in masses
   'support.info',
   'task.meta',
+  // the custom values and labels of a task (ADR-455 section 2): one per change, like `task.meta`
+  'task.fields',
+  // the fields of a topic, labels and saved views (ADR-455): one per change, never in masses
+  'label.profile',
+  'topic.fields',
   // a topic of captured tasks (ADR-107 section 3): one per creation or renaming, never in masses
   'topic.profile',
+  'view.profile',
   'wg.profile',
   'whiteboard.delete',
   'whiteboard.edit',

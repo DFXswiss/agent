@@ -66,7 +66,13 @@ def test_a_local_task_has_no_device(desk: Desk, published: MemoryPublisher) -> N
     # no device is asked, no device state lists it
     assert hints(published, desk.scene.device, "session.start") == []
     assert hints(published, desk.scene.other_device, "session.start") == []
-    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "local": True}
+    assert audit_rows(desk, "task.create")[-1][3] == {
+        "origin": "browser",
+        "local": True,
+        "urgency": "normal",
+        "assignee_id": None,
+        "topic_id": None,
+    }
     task = body["task"]["task_id"]
     assert desk.rows("SELECT placement_device_id FROM hub.task WHERE id = %s", task) == [(None,)]
     # the same request again answers the task; without `local` it is a conflict

@@ -141,11 +141,17 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("task", "overview", "--org", org, "--state", "closed")[1]["tasks"] == []
     # paging of a workgroup's list; rows of another workgroup are left out
     path = f"/v1/workgroups/{second}/tasks"
+    # a new cursor on every page (the same request twice is answered from the command's read cache)
     hub.hooks[("GET", path)] = lambda body, request: (
         200,
-        {"tasks": [hub.tasks[first_task]["task"]], "next_before": "c"},
+        {"tasks": [hub.tasks[first_task]["task"]], "next_before": f"c{len(hub.requests)}"},
     )
-    paged = tool.run("task", "overview", "--org", org)[1]["tasks"]
+    assert (overview["complete"], overview["read"]) == (True, 4)
+    cut = tool.run("task", "overview", "--org", org)[1]
+    paged = cut["tasks"]
+    # the second workgroup's list was cut after its pages (the hub named a further one); its rows of another
+    # workgroup are not counted as read
+    assert (cut["complete"], cut["read"]) == (False, 3)
     assert other_task not in [row["task_id"] for row in paged]
     assert len([request for request in hub.requests if request.path == path]) == 3 + sessions.OVERVIEW_PAGES
     assert tool.run("task", "overview", "--org", "x")[1]["error"] == "invalid_argument"
