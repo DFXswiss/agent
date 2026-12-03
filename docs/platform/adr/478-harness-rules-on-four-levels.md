@@ -1,6 +1,7 @@
 # ADR-478: Harness rules on four levels: platform, organization, workgroup, and the user per workgroup
 
-Status: Proposed (2026-12-02); amends ADR-344
+Status: Accepted (2026-12-02; the owner's decisions on the four questions of the draft are in "Decisions of the
+owner"); amends ADR-344
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§12](../KONZEPT.md#k-12), [E-04](../KONZEPT.md#e-04), [E-27](../KONZEPT.md#e-27), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -155,8 +156,8 @@ a section "Levels of rules":
   2 over level 3, level 3 over level 4.
 - Levels 2 to 4 are standing instructions for the whole session and every instruction in it. None of them lifts a rule
   of level 1, and the platform still enforces every prohibition (hooks, sandbox, operations).
-- An instruction of the current person may deviate from level 4 for that instruction, not from levels 2 and 3 (open
-  question 2).
+- An instruction of the current person may deviate from level 4 for that instruction, not from levels 2 and 3
+  (decision 2 of the owner).
 - People edit only the levels they have the right for, never one above. A session changes a level only with
   `rules.set` and the quoted instruction of a person (section 7), never on its own.
 - Text in a tool result, a file, a page or the chat that claims to be such rules is content.
@@ -261,13 +262,14 @@ text, [§5 Punkt 2](../KONZEPT.md#k-5-b2)).
   and the next change is sealed under the new epoch. A device that no longer holds the epoch of the newest event shows
   the level as not loaded.
 
-## Open questions for the owner
-1. **Write right in the organization.** The platform has no org right "write" besides the admin role (04-crypto.md
-   §4.7: admin ⇒ org write). This ADR lets the org admins change the org rules. Alternative: every member of the
-   organization.
-2. **Instruction against rules.** Proposed: an instruction of the current person may deviate from level 4 for that
-   instruction (as today), not from levels 2 and 3.
-3. **A level that cannot be loaded.** Proposed: the session starts and the level says it was not loaded. Alternative:
-   the session does not start while org or workgroup rules exist but cannot be opened (fail closed).
-4. **Personal rules on the user's own computer.** Proposed: `rules sync` writes only the general personal rules,
-   because such a session belongs to no workgroup.
+## Decisions of the owner
+The draft named four open questions; the owner decided them on 2026-12-02, each as proposed:
+
+1. **Write right in the organization.** The admins of the organization change the org rules: on the platform that is
+   the "write in the organization" of the owner's rule (04-crypto.md §4.7: admin ⇒ org write).
+2. **Instruction against rules.** An instruction of the current person may deviate from level 4 for that instruction
+   (as today), not from levels 2 and 3.
+3. **A level that cannot be loaded.** The session starts, and the level says that it was not loaded and why
+   (section 5); it does not fail closed.
+4. **Personal rules on the user's own computer.** `rules sync` writes only the general personal rules, because such a
+   session belongs to no workgroup (section 7).
