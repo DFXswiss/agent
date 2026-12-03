@@ -113,7 +113,7 @@ export interface WorkvmRow extends Measured {
   readonly workvmId: string;
   readonly sessionId: string;
   readonly measuredMs: number;
-  /** The start of its newest measured bucket (Unix ms): its place in the newest-first breakdown. */
+  /** The end of its newest measured bucket (Unix ms): its place in the newest-first breakdown. */
   readonly lastAt: number;
 }
 
