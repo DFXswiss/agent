@@ -44,7 +44,7 @@ Status: Accepted (2026-12-03)
    for a `none` with its one-line reason; like the summary, the detail belongs into `<details>`. The bound is fixed,
    not taken from the repository's `Visible summary:` line: the sections have the same shape in every repository,
    and a repository whose rule allows one English sentence still needs room for five bullets.
-5. **Refusals.** Three new codes in ADR-382's table, after `summary_too_long`, with their fix in the message:
+5. **Refusals.** Three new codes, added to ADR-382's table after `summary_too_long`, with their fix in the message:
 
    | Code | Rule | Fix the message names |
    | --- | --- | --- |

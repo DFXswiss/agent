@@ -115,6 +115,9 @@ sentence names the rule, where it is written, and the fix. Printable ASCII, at m
 | `summary_missing` | something outside `<details>` summarises the text; a `DE:` label has text | a one-sentence English summary |
 | `summary_labels` | `EN:` first, `DE:` optional, each alone on its own line and once, nothing before `EN:` | place the labels |
 | `summary_too_long` | at most the rule's number of English (and German) sentences or lines visible | keep the summary, move the rest into `<details>` |
+| `section_unknown` | (ADR-529) after a section of a pull request text no other heading is visible | move the heading and its text into `<details>` |
+| `section_repeated` | (ADR-529) each section of a pull request text once | merge them into one |
+| `section_too_long` | (ADR-529) at most six sentences or lines per section | keep it short, move the rest into `<details>` |
 | `review_mixed` | the guard: `local CI report and review record must be separate comments` | post them apart |
 | `review_unmarked` | the guard: `review markers missing or duplicated` (and `review runs must be separate comments` for both runs) | post each run as its own comment as docs/a38.md defines it, with `a38_review: true` |
 | `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`) | post the generated report unchanged |
