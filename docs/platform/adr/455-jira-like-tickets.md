@@ -304,7 +304,7 @@ repository today.
 ## Specification and evidence
 
 - 02-data-model.md §2.4 (`hub.task_link`), 03-api.md §4.6 (link routes, `imported`), 04-crypto.md §4.3 (four kinds),
-  06-web.md §5.1a and §5.2b (table, views, history, fields), `agent-parity.md`; contracts as in §9.
+  06-web.md §5.1a, §5.2b and §5.2d (table, views, fields, history), `agent-parity.md`; contracts as in §9.
 - Evidence: hub tests (links: create, repeat, conflict, both directions, readability of the other task, delete, audit on
   both tasks; the four kinds and their rights; `imported` and the initial values in the audit row); contract tests;
   web unit tests (history join, definitions and values, uniqueness, labels, links, table sort, filter and edit, views)
