@@ -833,7 +833,9 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   events are known, never 0.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
-- **Per session and work VM** (`consumption.breakdown`, windowed list `task.consumption`, newest first): role (main
+- **Per session and work VM** (`consumption.breakdown`, windowed list `task.consumption`, in four groups, each newest
+  first: the sessions by their creation, the work VMs by their newest measurement, then the test runs and the jobs by
+  their request; the session and work VM rows of the hub carry no time to sort the groups into one order): role (main
   session or subagent and its level), model, state, runtime, USD equivalent, tokens, comparison value, charges, CPU and memory per
   session; measured runtime, CPU and memory per work VM; per test run and per job requested at, waiting, run time,
   result and reserved size (cores, memory; "dedicated Mac" for a job of a Mac). When the hub cut the list (1000 rows) a line says so; the

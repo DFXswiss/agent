@@ -471,6 +471,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null);
+  // four groups, each newest first (06-web.md section 5.2c): the hub's session and work VM rows carry no time
   const items = useMemo<readonly Item[]>(
     () =>
       read.status === 'ready'

@@ -215,6 +215,20 @@ describe('the tab Consumption', () => {
     expect(jobs[0]).toHaveTextContent('Job j-000000000002 on mac-0a1b2c3d');
     expect(jobs[0]).toHaveTextContent('waited 0 s · ran 1 min · exited · dedicated Mac');
     expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
+    // four groups, each newest first: the test run (requested 11:17) stays above the jobs requested later
+    const kinds = [
+      ...screen
+        .getByTestId('consumption.breakdown')
+        .querySelectorAll<HTMLElement>(
+          '[data-testid="consumption.session"], [data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
+        ),
+    ].map((node) => node.dataset.testid);
+    expect(kinds.indexOf('consumption.session')).toBeLessThan(kinds.indexOf('consumption.test-run'));
+    expect(kinds.slice(kinds.indexOf('consumption.test-run'))).toEqual([
+      'consumption.test-run',
+      'consumption.job',
+      'consumption.job',
+    ]);
   });
 
   it('lets a running test run grow', async () => {

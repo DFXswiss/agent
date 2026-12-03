@@ -83,7 +83,8 @@ Two figures, never added and named as what they are:
   section 7 in micro-USD), the cursor the figure. The ordering figures are the sums of the hub; the runtime of work VMs
   and Macs (sealed) is not among them.
 - **Web:** the tab "Details" shows the six figures at one glance as a link to the new tab "Consumption" (summary, per
-  model, breakdown per session and work VM as a windowed list; the work VM and Mac runtime from their sealed events as
+  model, breakdown as a windowed list in four groups, each newest first: sessions, work VMs, test runs, jobs of work
+  VMs and Macs (section 6); the work VM and Mac runtime from their sealed events as
   in the session header); the task overview and the task list sort by each figure and then show them in the row.
   The tab "Costs" stays the charges' own page (per session the token and runtime charges, per person).
 - **Agent:** `agent-platform task usage --task` (the same answer plus the work VM and Mac runtime and the test runs
