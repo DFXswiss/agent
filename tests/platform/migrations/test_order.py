@@ -15,7 +15,6 @@ from pathlib import Path
 import psycopg
 
 from agent_cli.pg import create_database, drop_database
-from agent_hub.backup.tables import RULES
 from agent_hub.db.migrate import run_migrate
 from agent_runner.github.migration_numbers import RELEASED_NAME, Released, parse_released
 from agent_runner.store import migrate as runner_migrate
@@ -37,16 +36,14 @@ def _write(directory: Path, files: dict[str, str]) -> Path:
     return directory
 
 
-def _runner_snapshot(
-    admin: str, history: order.History, source: Path, scratch: Path, seeded: tuple[str, ...] = ()
-) -> order.Snapshot:
-    """A fresh database after `history` with the runner's loader, as a snapshot (`seeded`: tables whose rows count)."""
+def _runner_snapshot(admin: str, history: order.History, source: Path, scratch: Path) -> order.Snapshot:
+    """A fresh database after `history` with the runner's loader, as a snapshot (with the rows of every table)."""
     name = "t_ord_" + uuid.uuid4().hex[:12]
     dsn = create_database(admin, name)
     try:
         order.apply(history, source, scratch, lambda directory: _runner_migrate(dsn, directory))
         with psycopg.connect(dsn) as connection:
-            return order.snapshot(connection, "runner", seeded=seeded)
+            return order.snapshot(connection, "runner")
     finally:
         drop_database(admin, name)
 
@@ -122,26 +119,32 @@ def test_the_snapshot_ignores_column_positions_and_finds_a_real_difference(
     released = Released({"0001_t": 49, f"{B}_y": 50, f"{A}_x": 51}, 48)
     files = _files(source)
     every = sorted(path.name for path in source.glob("*.sql"))
-    reference = _runner_snapshot(admin, [every], source, tmp_path / "ref", seeded=("t",))
+    reference = _runner_snapshot(admin, [every], source, tmp_path / "ref")
     assert reference["rows:t"] == [('{"x": 1, "y": 2, "id": 1}',)]
     for index, history in enumerate(order.histories(files, released)):
-        snapshot = _runner_snapshot(admin, history, source, tmp_path / f"h{index}", seeded=("t",))
+        snapshot = _runner_snapshot(admin, history, source, tmp_path / f"h{index}")
         assert order.differences(reference, snapshot) == []
     clash = _write(
         tmp_path / "c",
         {
             "0001_t.sql": base,
-            f"{A}_one.sql": "CREATE TABLE IF NOT EXISTS runner.d (v int DEFAULT 1);\n",
-            f"{B}_two.sql": "CREATE TABLE IF NOT EXISTS runner.d (v int DEFAULT 2);\n",
+            "0002_e.sql": "CREATE TYPE runner.e AS ENUM ('base');\n",
+            f"{A}_one.sql": "CREATE TABLE IF NOT EXISTS runner.d (v int DEFAULT 1);\n"
+            "ALTER TYPE runner.e ADD VALUE 'one';\n",
+            f"{B}_two.sql": "CREATE TABLE IF NOT EXISTS runner.d (v int DEFAULT 2);\n"
+            "ALTER TYPE runner.e ADD VALUE 'two';\n",
         },
     )
-    swapped = Released({"0001_t": 49, f"{B}_two": 50, f"{A}_one": 51}, 48)
+    swapped = Released({"0001_t": 49, "0002_e": 49, f"{B}_two": 50, f"{A}_one": 51}, 48)
     names = sorted(path.name for path in clash.glob("*.sql"))
     fresh = _runner_snapshot(admin, [names], clash, tmp_path / "cref")
     [_a, history] = order.histories(_files(clash), swapped)
     found = order.differences(fresh, _runner_snapshot(admin, history, clash, tmp_path / "ch"))
     assert any("'d', 'v', 'integer', False, '1'" in line for line in found)
     assert any("'d', 'v', 'integer', False, '2'" in line for line in found)
+    # the labels of an enum keep the order their values were added in
+    assert any(line.startswith("enum_labels:") and "('base', 'one', 'two')" in line for line in found)
+    assert any(line.startswith("enum_labels:") and "('base', 'two', 'one')" in line for line in found)
 
 
 # -- this repository's series --------------------------------------------------------------------------------------
@@ -162,7 +165,6 @@ def test_every_history_of_the_runner_series_ends_with_the_fresh_schema(runner_pg
 
 def test_every_history_of_the_hub_series_ends_with_the_fresh_schema(tmp_path: Path) -> None:
     files = load(HUB)
-    seeded = [rule.table for rule in RULES if rule.seeded]
 
     def hub_snapshot(history: order.History, scratch: Path) -> order.Snapshot:
         with fresh_database() as database:
@@ -174,7 +176,7 @@ def test_every_history_of_the_hub_series_ends_with_the_fresh_schema(tmp_path: Pa
             order.apply(history, HUB, scratch, migrate)
             roles = {database.owner_role: "<owner>", database.writer_role: "<writer>"}
             with database.admin() as connection:
-                return order.snapshot(connection, "hub", seeded=seeded, roles=roles)
+                return order.snapshot(connection, "hub", roles=roles)
 
     every = sorted(f"{item.stem}.sql" for item in files)
     reference = hub_snapshot([every], tmp_path / "ref")

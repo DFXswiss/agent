@@ -358,6 +358,34 @@ def test_the_lock_timeout_fails_step_lock(hub_db: HubDatabase) -> None:
     assert run_migrate(hub_db.migrate_env(), lock_timeout_ms=200) == (f"applied {COUNT}", 0)
 
 
+def test_the_plan_takes_no_lock_widens_nothing_and_reads_read_only(
+    hub_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-504 section 9: `--plan` answers while `migrate` holds its lock, leaves an `integer` version column as it is
+    and reads the applied migrations in a read-only transaction."""
+    env = hub_db.migrate_env()
+    assert run_migrate(env) == (f"applied {COUNT}", 0)
+    read_only: list[str] = []
+    applied = migrate._applied
+
+    def spy(connection: Any) -> Any:
+        row = connection.execute("SHOW transaction_read_only").fetchone()
+        read_only.append(row[0])
+        return applied(connection)
+
+    monkeypatch.setattr(migrate, "_applied", spy)
+    with psycopg.connect(**{**hub_db.admin_params, "dbname": hub_db.name}, autocommit=True) as holder:
+        holder.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE integer")
+        holder.execute("SELECT pg_advisory_lock(%s)", (MIGRATE_LOCK,))
+        assert run_plan(env) == ([f"plan {COUNT} 0"], 0)
+        column = holder.execute(
+            "SELECT data_type FROM information_schema.columns"
+            " WHERE table_schema = 'hub' AND table_name = 'schema_version' AND column_name = 'version'"
+        ).fetchone()
+    assert read_only == ["on"]
+    assert column == ("integer",)
+
+
 def test_the_default_lock_timeout_is_sixty_seconds() -> None:
     assert migrate.LOCK_TIMEOUT_MS == 60000
     assert MIGRATE_LOCK == 742180100
