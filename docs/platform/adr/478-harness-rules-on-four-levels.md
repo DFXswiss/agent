@@ -41,7 +41,8 @@ harness file (`agent_guest.harness`), and only a pull request changes it.
 Each person changes exactly the levels their right covers and never a level above it, always with the right of the
 person (section 7): levels 2 to 4 in the web and with the agent tool, and levels 3 and 4 also through a platform
 session that the person instructs explicitly. A support person with a `write` release (ADR-096) changes no level: the
-two event kinds are not in `SUPPORT_KINDS`.
+two event kinds are not in `SUPPORT_KINDS`, and `rules.set` takes only the member right of the prompt's person (section 2),
+never a support release.
 
 Existing personal rules go on applying in every workgroup of their user until the user sets rules for a workgroup
 (the general record of section 3).
@@ -260,7 +261,7 @@ web. That holds for every level a person may edit:
     the device that runs `rules.set`. An event that fails one of them is a level that is not loaded (section 4). No
     reader depends on the retention of `runner.prompt_event` (`prompts/retention.py`), which drops a delivered prompt
     after a day.
-  - `personal`: the device writes the prompt author's record for the task's workgroup under that person's `CK`,
+  - `personal`: the device writes the record of the prompt's person for the task's workgroup under that person's `CK`,
     through the device write of section 3, with `quote` and the prompt event in the body. The runner that loads it is a
     device assigned to that workgroup and checks the same from the record alone as for `workgroup`, and also that the
     prompt's person is the record's owner and the prompt's workgroup is the record's `wg`. A workgroup record whose
@@ -335,7 +336,7 @@ Added (no existing element does the job; files named where they are created):
 | Guest fields `harness.org_rules`, `harness.workgroup_rules` and the four level headings | `src/agent_guest/harness.py` | the guest knows one level of rules |
 | Hub check of the device row of `rules.workgroup`: header rule with `session` and `ref` set, and the member right of the person of the `prompt` named by `ref` | `src/agent_hub/log/events.py` (`KIND_RULES`) | the device row of `task.meta` checks only the device's assignment (`DEVICE_ASSIGNED_WG`) and requires `session` and `ref` empty; `has_right` of `prompt` admits a support release |
 | Hub check of the device write of a workgroup record on a `prompt` (device assigned to `wg`, the prompt's person is the owner with wg write as a member) | `src/agent_hub/credentials/routes.py` | `authorizes_write` accepts only an active device request of the owner, and only for the primary record |
-| Readers' check of an embedded prompt (signature, author's right, workgroup and task, quote) | `src/agent_runner/rules/` | `instructed` reads the prompt from the deliveries of the device's local session and cannot check a prompt of another device or turn |
+| Readers' check of an embedded prompt (signature, the member right of its person, workgroup and task, quote) | `src/agent_runner/rules/` | `instructed` reads the prompt from the deliveries of the device's local session and cannot check a prompt of another device or turn |
 | Operation `rules.set` | `src/agent_runner/rules/` | `task.mode` switches a mode, it writes no text |
 | Codes `rules_not_instructed`, `rules_key_missing`, `rules_level_unsupported` | `contracts/enums/error-codes.json` | `mode_not_instructed` and its sentence ask for a working mode; no code says that a device lacks a person's `CK` or that a level has no operation (a refused right stays `forbidden`, a size `size_exceeded`) |
 | Code `level_fixed` of the agent tool | `src/agent_platform/rules.py` | no level was read-only before |
