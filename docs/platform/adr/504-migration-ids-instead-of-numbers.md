@@ -98,7 +98,8 @@ parent.
   session or author with `--restamp`. Two restamps at the same moment on different devices can meet again; each round
   the lowest number keeps its ID, so the set shrinks and ends. A restamp is a rename of an unmerged file.
 - A merged migration is never renamed, so a reference to it never needs a rewrite - with one exception, the repair of
-  section 6: two migrations of one series with the same ID that both reached develop before any release shipped them.
+  section 6: two migrations with the same ID, in one series or in two, that both reached develop before any release
+  shipped them.
 
 ### 2. The tool to create a migration
 
@@ -250,20 +251,22 @@ requests blocks the higher-numbered one from the start (`duplicate`). What remai
 other pull request existed or was read, followed by two merges within one poll: two migrations with the same ID on
 develop - the old failure, but now needing the same second instead of the same next number.
 
-The repair of that case is the one exception to "a merged migration is never renamed": in one series, of two files on
-develop with the same ID that is not in `released.txt` (no release shipped it, so no long-lived database applied it),
-the one merged later is restamped in a repair pull request, as #495, #514 and #517 did with numbers. The check lets
+The repair of that case is the one exception to "a merged migration is never renamed": of two files on develop with
+the same ID - in one series or in two - that is not in `released.txt` (no release shipped it, so no long-lived database
+applied it), the one merged later is restamped in a repair pull request, as #495, #514 and #517 did with numbers. The check lets
 exactly this rename through instead of `changed`, and `scripts/new-migration --restamp --repair` makes it. A test or
 staging database that already applied the old ID is recreated. The repair pull request also rewrites the references to
 the restamped stem, which can only be lines of the pull request that brought it, merged moments before.
 
 Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
 the new files of a pull request. So the test suite gets a uniqueness test over all ID series of the repository: it
-fails on develop right after such a pair, and the pair is repaired the same way. If a release ships the pair anyway,
-the IDs stay as they are; both loaders work, and references to them name the series (section 1).
+fails on develop right after such a pair, and the pair is repaired the same way, before the next release is cut (the
+release dry run runs the test suite). A pair that a release shipped all the same - its ID in `released.txt` - is
+exempt from the test: the IDs stay as they are, both loaders work, and references to them name the series
+(section 1).
 
-The harness rules (below) and the tool allow the repair only when the check or the uniqueness test names such a pair
-on develop.
+The harness rules (below) and the tool allow the repair only for such an unreleased pair on develop, named by the
+loader refusing to start, the check or the uniqueness test.
 
 The branch keeper's renumbering (ADR-386 §3) becomes a conversion in an ID series: every new numbered migration of the
 branch that the base does not have - above the base's highest number or on a number the base already uses (a branch
