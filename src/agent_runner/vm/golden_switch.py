@@ -13,11 +13,13 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
   time, never for a session with an open prompt or the main orchestrator's session) and judges again - the paused
   session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the VM
-  as `session_active`; a working session is never touched. A `suspended` child whose parent rests (`suspended`, or
-  idle on this VM and paused first) can only run again when its parent resumes and instructs it (addendum PR-540):
-  once nothing else keeps the VM, the switch ends it the way its parent's end does (`Retire.release`, the subagents
-  area: the child's last result stays readable, `get_subagent_result` answers `stopped` with it) and judges again. A
-  working or idle child, one with an instruction that waits, and a child of a parent that works hold the VM;
+  as `session_active`; a working session is never touched. A `suspended` child whose parent rests (`suspended`,
+  ending or ended, or idle on this VM and paused first) can only run again when its parent resumes and instructs it
+  (addendum PR-540): it keeps the VM only until the last step - once the VM is stopped and nothing else keeps it, the
+  switch ends it the way its parent's end does (`Retire.release`, the subagents area, which leaves a child alone whose
+  parent has a prompt waiting, whose instruction waits or whose lock is held; the child's last result stays readable,
+  `get_subagent_result` answers `stopped` with it), judges again and only then makes the new VM. A working or idle
+  child and a child of a parent that works hold the VM;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).
@@ -97,6 +99,9 @@ FORCEABLE = frozenset({"checkpoint_impossible"})
 STAYING = frozenset({"workspace_incomplete"}) | FORCEABLE
 """Holds of a paused session that no start or stop of the VM can end."""
 SWITCH_STATES = ("running", "stopped")
+RESTING_PARENT = frozenset({"suspended", "stopping", "stopped", "failed"})
+"""Parent states with which a `suspended` child rests (addendum PR-540): its parent cannot instruct it before it
+resumes, and an ending parent ends it anyway."""
 MAX_HOLDS = 16
 """Holds reported to a hub before HOT-24 (its contract allowed 16)."""
 MAX_HOLDS_SHOWN = 64
@@ -149,18 +154,22 @@ class Verdict:
     idle: tuple[str, ...] = ()
     """The `idle` main sessions: they hold the VM (`session_active`) until the switch pauses them (HOT-38)."""
     resting: tuple[str, ...] = ()
-    """The `suspended` children whose parent rests - `suspended`, or one of `idle`, which the switch pauses first: they
-    hold the VM (`subagent`) until the switch ends them (`Retire.release`, addendum PR-540)."""
+    """The `suspended` children whose parent rests - `suspended`, ending or ended, or one of `idle`, which the switch
+    pauses first: they hold the VM (`subagent`) until the switch ends them, its last step before the new VM
+    (`Retire.release`, addendum PR-540)."""
 
-    def blocking(self, forced: frozenset[str] = frozenset(), *, pausing: bool = False) -> tuple[Hold, ...]:
-        """The holds that keep the VM: all of them but the `FORCEABLE` ones of the sessions a request covers, and -
-        `pausing`, when the switch is about to pause or end them - those of the idle sessions and resting children."""
+    def blocking(
+        self, forced: frozenset[str] = frozenset(), *, pausing: bool = False, releasing: bool = False
+    ) -> tuple[Hold, ...]:
+        """The holds that keep the VM: all of them but the `FORCEABLE` ones of the sessions a request covers, those
+        of the idle sessions when the switch is about to pause them (`pausing`), and those of the resting children
+        when it is to end them before the new VM (`releasing`)."""
         return tuple(
             hold
             for hold in self.holds
             if not (hold.reason in FORCEABLE and hold.session_id in forced)
             and not (pausing and hold.reason == "session_active" and hold.session_id in self.idle)
-            and not (pausing and hold.reason == "subagent" and hold.session_id in self.resting)
+            and not (releasing and hold.reason == "subagent" and hold.session_id in self.resting)
         )
 
 
@@ -186,7 +195,7 @@ async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
     resting = tuple(
         child.id
         for child in children
-        if child.state == "suspended" and (child.parent_state == "suspended" or child.parent_id in idle)
+        if child.state == "suspended" and (child.parent_state in RESTING_PARENT or child.parent_id in idle)
     )
     return Verdict(tuple(holds), tuple(paused), tuple(idle), resting)
 
@@ -315,23 +324,18 @@ class GoldenSwitch:
             await records.forget_attempt(env.db, row.id, "refresh")  # it ran for its sessions: fresh chances
         verdict = await judge(env, manager.retire, row)
         forced = await self.covered(row, verdict)
-        held = await self._held(row, verdict.blocking(forced, pausing=True))
+        # resting children do not keep the VM until its last step: they are ended right before the new VM
+        held = await self._held(row, verdict.blocking(forced, pausing=True, releasing=True))
         if held is None and verdict.idle:
             # nothing else keeps the VM: its idle sessions are paused (checkpointed like after their idle time)
             await self._pause(row, verdict)
             verdict = await judge(env, manager.retire, row)
             forced = await self.covered(row, verdict)
-            held = () if verdict.idle else await self._held(row, verdict.blocking(forced, pausing=True))
-        if held is None and verdict.resting:
-            # nothing else keeps the VM: the children that rest with their parent are ended (addendum PR-540)
-            await self._release(row, verdict)
-            verdict = await judge(env, manager.retire, row)
-            forced = await self.covered(row, verdict)
-            held = () if verdict.resting else await self._held(row, verdict.blocking(forced))
+            held = () if verdict.idle else await self._held(row, verdict.blocking(forced, releasing=True))
         if held is not None:
             await self._report(row, golden, "waiting", verdict, *held)
             return False
-        if row.state == "stopped" and verdict.blocking(forced):
+        if row.state == "stopped" and verdict.blocking(forced, releasing=True):
             # only due or missing checkpoints: start the VM to take them (with a backoff between attempts)
             started = await self._refresh(row, golden, verdict)
             if started is None:
@@ -340,6 +344,13 @@ class GoldenSwitch:
         if row.state == "running":
             await self._report(row, golden, "switching", verdict)
             row = await manager.stop_for_switch(row)
+            verdict = await judge(env, manager.retire, row)
+            if verdict.blocking(await self.covered(row, verdict), releasing=True):
+                await self._report(row, golden, "waiting", verdict)
+                return False
+        if verdict.resting:
+            # the VM is stopped and nothing else keeps it: the children that rest with their parent end (PR-540)
+            await self._release(row, verdict)
             verdict = await judge(env, manager.retire, row)
             if verdict.blocking(await self.covered(row, verdict)):
                 await self._report(row, golden, "waiting", verdict)

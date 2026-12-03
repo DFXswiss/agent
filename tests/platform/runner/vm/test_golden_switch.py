@@ -1264,6 +1264,56 @@ def test_a_child_that_works_or_whose_parent_works_still_holds_and_nothing_is_end
     assert "start" not in harness.fake.ops()[calls:]
 
 
+def test_resting_children_are_not_ended_while_a_later_step_keeps_the_vm(harness: Harness) -> None:
+    # a running VM whose final checkpoints leave a hold: stopped as it is, its children untouched
+    row = outdated_running(harness)
+    parent = harness.session(row.id, WG_A, "suspended")
+    child = child_of(harness, row.id, parent)
+    hook = Checkpoints(harness)
+    hook.reasons[parent] = "checkpoint_due"
+    hook.after_flush[parent] = "workspace_incomplete"
+
+    assert run_pass(harness, hook) == []
+    assert hook.flushed == [(row.id, "running")]
+    assert hook.released == []
+    assert state_of(harness, child) == "suspended"
+    assert [(item["id"], item["state"]) for item in harness.live()] == [(row.id, "stopped")]
+
+
+def test_resting_children_are_not_ended_while_a_refresh_finds_no_slot(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    parent = harness.session(old.id, WG_A, "suspended")
+    child = child_of(harness, old.id, parent)
+    harness.physical_mib = 32768 + 8400  # one slot
+
+    async def other(manager: VmManager) -> None:
+        await manager.ensure_vm(ORG, WG_B)  # takes the only slot
+
+    harness.run(other)
+    hook = Checkpoints(harness)
+    hook.reasons[parent] = "checkpoint_due"  # the stopped VM must run to take it
+
+    assert hot24_pass(harness, hook) == []
+    assert hook.released == []
+    assert state_of(harness, child) == "suspended"
+    assert {hold["reason"] for hold in upgrades(harness, old.id)[-1]["holds"]} == {
+        "capacity",
+        "checkpoint_due",
+        "subagent",
+    }
+
+
+@pytest.mark.parametrize("parent_state", ["stopping", "stopped", "failed"])
+def test_a_child_whose_parent_ended_rests_and_ends_with_the_switch(harness: Harness, parent_state: str) -> None:
+    old = outdated_stopped(harness)
+    parent = harness.session("vm-0000beef", WG_A, parent_state)
+    child = child_of(harness, old.id, parent)
+    hook = Checkpoints(harness)
+
+    assert run_pass(harness, hook) == [old.id]
+    assert hook.released == [[child]]
+
+
 def test_a_child_whose_end_fails_keeps_holding_the_vm(harness: Harness) -> None:
     old = outdated_stopped(harness)
     parent = harness.session(old.id, WG_A, "suspended")

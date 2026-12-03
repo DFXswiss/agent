@@ -1,7 +1,8 @@
 """Retire hook of the subagents area (`vm.extensions`, ADR-093 addendum PR-540): before a workgroup VM moves to the
-newest golden or is replaced by hand (`vm.golden_switch`), its `suspended` children whose parent is `suspended` too are
-ended the way their parent's end ends them (`turns.Turns.release`: `stopping`, the guest's `stop`, `stopped`; on a
-stopped VM `stopped` at once, the VM is not started for it). Such a child has no context checkpoint and never moves; it
+newest golden or is replaced by hand (`vm.golden_switch`, its last step on the stopped VM), its `suspended` children
+whose parent rests too (`suspended` without a waiting prompt, or ending or ended) are ended the way their parent's end
+ends them (`turns.Turns.release`: `stopped` at once, the VM is not started for it). Such a child has no context
+checkpoint and never moves; it
 could only run again once its parent resumed and instructed it, so without this a resting task kept its VM on the
 old golden for an unbounded time. Its last turn ended, was handled and pinged before it was suspended: the parent reads
 that result with `get_subagent_result` (`stopped`, the last `final_text`). Without an enrolled device nothing is

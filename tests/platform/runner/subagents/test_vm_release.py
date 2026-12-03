@@ -5,9 +5,12 @@ new ID."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestUnreachable
@@ -133,6 +136,71 @@ def test_every_other_child_is_left_alone(rig: Rig) -> None:
         # a main session is no child
         assert await release(vm_id, [parent]) == {parent: False}
         assert (await found.stored(parent)).state == "suspended"
+
+    run(rig, body)
+
+
+async def grandchild(found: SKit, child: str) -> str:
+    """A `suspended` child of `child` on the same VM (depth 2)."""
+    row = await found.stored(child)
+    grand = uuid7()
+    async with found.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 2, 'suspended', now())",
+            (grand, row.task_id, row.org_id, row.wg_id, row.vm_id, child),
+        )
+    return grand
+
+
+def test_nested_resting_children_end_together_in_either_order(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        grand = await grandchild(found, child)
+        # the child first: its own child's parent is then ended, which ends that one as well
+        assert await found.controller.turns.release(vm_id, [child, grand]) == {child: True, grand: True}
+        _parent2, child2, _ = await resting(found, await found.parent(2))
+        grand2 = await grandchild(found, child2)
+        # the grandchild first: its parent is still suspended
+        assert await found.controller.turns.release(vm_id, [grand2, child2]) == {grand2: True, child2: True}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("parent_state", ["stopping", "stopped", "failed"])
+def test_a_child_whose_parent_ended_is_ended(rig: Rig, parent_state: str) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        await set_state(found, parent, parent_state)
+        assert await found.controller.turns.release(str((await found.stored(child)).vm_id), [child]) == {child: True}
+
+    run(rig, body)
+
+
+def test_a_child_whose_parent_has_a_waiting_prompt_or_whose_lock_is_held_is_left_alone(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        release = found.controller.turns.release
+        # a prompt waits to resume the parent (the exception of the idle suspend)
+        event = uuid7()
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
+                (event, parent),
+            )
+        assert await release(vm_id, [child]) == {child: False}
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", (event,))
+        # an instruction is being handed over (it may wait for the workgroup's lock the switch holds): never waited for
+        async with found.controller.turns.lock(child):
+            assert await asyncio.wait_for(release(vm_id, [child]), 5) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+        assert await release(vm_id, [child]) == {child: True}
 
     run(rig, body)
 

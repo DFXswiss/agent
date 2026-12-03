@@ -774,8 +774,8 @@ Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
 `subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
-VM drains. A *resting* child - `suspended`, its parent `suspended` or `idle` on this VM - holds only until the switch
-ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
+VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
+until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
 `workspace_incomplete` (above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
@@ -785,21 +785,24 @@ makes the session due again until it worked again; with `checkpoint_at`, the sav
 Task `vm-pool` runs the switch after every refill (60 s and after every assignment), requested VMs first, each under
 its workgroup's lock (a session start waits meanwhile and then chooses the new VM):
 
-0. *Resting children end* (ADR-093 addendum PR-540): when nothing but idle main sessions and resting children keeps
-   the VM, the switch pauses the idle ones first (above), judges again and then ends each resting child whose parent
-   is now `suspended` (retire hook `release` of the subagents area, `Turns.release`: under the child's own lock, only
-   a child that is still `suspended` on this VM, whose parent is `suspended` and whose newest instruction's turn
-   ended - the end of `subagent.stop` and of a parent's end: `stopping`, the guest's `stop`, `stopped`; on a stopped
-   VM `stopped` at once, the VM is not started for it; `vm.golden_released`) and judges again. Nothing is ended while
-   another hold remains. The parent sees, at its next prompt: no new `subagent.finished` notice (the end's ping carries
-   the ID of the last turn, which it was pinged with before the child was suspended), `get_subagent_result` answers
-   `stopped` with that turn's `final_text` and `instruction_id`, `subagent.instruct` and a further `subagent.stop`
-   answer as for any ended child (`not_found`, `{state: stopped}`). Lost is what only the child's own workspace held
-   and its conversation - as at a parent's end; its result and everything it pushed stay. A child that works or is
-   `idle`, one with an instruction that waits, and a child whose parent works (or is idle on another VM) still hold.
-   **Bound:** a VM whose sessions rest moves within one pass (≤ 60 s) after the last of them rests; a child rests
+0. *Resting children* (ADR-093 addendum PR-540): a `suspended` child whose parent is `suspended`, ending or ended, or
+   idle on this VM (paused first, above), does not keep the VM through steps 1 to 3. As the last step, once the VM is
+   stopped and nothing else keeps it, the switch ends these children (retire hook `release` of the subagents area,
+   `Turns.release`: the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is not
+   started for it; `vm.golden_released`), judges again and then makes the new VM (step 4). `Turns.release` checks
+   each child again and leaves it alone - it then holds - when it is no longer `suspended` on this VM, its newest
+   instruction's turn has not ended, its lock is held (an instruction is being handed over; never waited for under the
+   workgroup's lock), or its parent is `suspended` with a prompt that waits to resume it (the exception of the idle
+   suspend). The parent sees, at its next prompt: no new `subagent.finished` notice (the end's ping carries the ID of
+   the last turn, which it was pinged with before the child was suspended), `get_subagent_result` answers `stopped`
+   with that turn's `final_text` and `instruction_id`, `subagent.instruct` and a further `subagent.stop` answer as
+   for any ended child (`not_found`, `{state: stopped}`). Lost is what only the child's own workspace held and its
+   conversation - as at a parent's end; its result and everything it pushed stay. A child that works or is `idle`
+   and a child whose parent works (or is idle on another VM) still hold. **Bound:** a VM whose sessions rest moves
+   in the pass (≤ 60 s) after the last of them rests, nested children included; a child rests
    `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its last turn and its parent the same time after its own (or at once
-   when the parent is idle on this VM);
+   when the parent is idle on this VM). When making the new VM fails after the end (`capacity`, `switch_failed`), the
+   children stay ended and the VM moves at the next attempt (backoff below);
 1. a hold by a session, an incomplete workspace or `checkpoint_impossible`: nothing happens – the VM is neither started
    nor stopped for the switch. On a VM whose guest is below the minimum (§3.9) the switch covers
    `checkpoint_impossible` by itself when no session there works (all paused, idle ones paused first, resting children
@@ -2452,7 +2455,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
   (stopped by the runner), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
   creation (`failed` `runtime_exceeded`), and when its VM moves to the newest golden or is replaced by hand while the
-  child is `suspended` and its parent `suspended` (§3.6 step 0, ADR-093 addendum PR-540). The end pings the parent
+  child is `suspended` and its parent rests (§3.6 step 0, ADR-093 addendum PR-540). The end pings the parent
   with the ID of the newest instruction.
 - **Result.** `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
