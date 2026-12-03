@@ -1,10 +1,12 @@
 """Inbox consumer of the skills area (ADR-433 section 1): verified `settings.skills` events.
 
 The inbox checked E1-E5 (the author is an admin of the organization at `lh`) and decrypted the event. The consumer
-checks the body (`manifest.source_of`) and the target in `ref` (the organization or one of its workgroups is all the
-hub lets through; anything that is not a UUID is refused) - a failure is refused and audited like every failed inbound
-check (`runner.inbound_rejected`, source `setting`, code `settings_invalid`) - and keeps the event as received
-(`skills.settings.keep`).
+checks the target in `ref` (the organization or one of its workgroups is all the hub lets through; anything that is
+not a UUID is refused) and the body (`manifest.source_of`); a failure of either is audited like every failed inbound
+check (`runner.inbound_rejected`, source `setting`, code `settings_invalid`). An event with a valid target is kept as
+received (`skills.settings.keep`) also when its body is outside the contract: it is the newest setting of its target,
+the one the web and the agent tool show as invalid, and it may have named a source, so the older setting must not stay
+in force - the next start of that target fails `settings_unreadable` (`skills.settings`).
 """
 
 from __future__ import annotations
@@ -25,13 +27,13 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 async def keep_skills(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -> None:
     target = event.header.get("ref")
-    try:
-        source_of(event.body)
-    except SkillError:
-        target = None
     if not isinstance(target, str) or not _UUID_RE.fullmatch(target):
         await _reject(context, conn, event, "setting", INVALID)
         return
+    try:
+        source_of(event.body)
+    except SkillError:
+        await _reject(context, conn, event, "setting", INVALID)
     await settings.keep(
         conn,
         org_id=event.org_id,

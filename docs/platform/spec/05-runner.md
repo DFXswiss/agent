@@ -1577,8 +1577,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
   of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
 - Organization skills (ADR-433, rule E-52): the inbox consumer `skills.settings` keeps the newest verified
-  `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0065_skill_settings`; a body
-  outside the contract is refused like every inbound check). The request amender `skills.org` (`on_resume`) runs at
+  `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0065_skill_settings`; an event
+  without a valid `ref` is refused like every inbound check, one whose body is outside the contract is audited the same
+  way and kept, so the start fails `settings_unreadable` instead of using an older setting). The request amender `skills.org` (`on_resume`) runs at
   every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
   nothing is added); the guest must have the change `ADR-433-skills`; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
   with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories

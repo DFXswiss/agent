@@ -14,6 +14,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions import records
+from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.service import ATTRIBUTE, SessionService
 from agent_runner.sessions.start import Starter
 from agent_runner.startguard import counts, reconcile
@@ -214,6 +215,28 @@ def test_a_start_set_up_again_is_left_alone_when_the_journal_moved_it_on(rig: Ri
             await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
         await reconcile._start_again(env.context, service, session)  # gone: nothing either
         assert not [name for name, _ in found.guest.calls if name in ("create_session", "control")]
+
+    run(rig, body)
+
+
+def test_the_amenders_of_a_start_set_up_again_see_the_new_vm(rig: Rig) -> None:
+    """The record names the old VM until the journal moves the session on; the request amenders of the start set up
+    again must see the VM the request goes to - the skills' guest gate asks that VM's guest (ADR-433 section 4)."""
+
+    async def body(env: Any) -> None:
+        found, _service, _now = await started(env)
+        sid = session_id()
+        session = await found.stored(sid)
+        seen: list[str | None] = []
+
+        async def amend(_context: Any, amended: records.LocalSession, _request: dict[str, Any]) -> None:
+            seen.append(amended.vm_id)
+
+        found.session_env.amenders.append(RequestAmender("test.vm", amend))
+        assert await Starter(found.session_env).restart(session, desired())
+        assert len(seen) == 1
+        assert seen[0] != session.vm_id
+        assert f"runner.session start_restarted session_id={sid} from_vm={session.vm_id} vm_id={seen[0]}" in found.lines
 
     run(rig, body)
 

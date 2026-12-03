@@ -9,7 +9,8 @@ What a scope returns:
 
 - workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: the browser record is read only
   by browsers, ADR-085) and `support.info` (ADR-096);
-- org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile` and the org-level whiteboard kinds.
+- org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile`, the org-level whiteboard kinds and
+  `settings.skills` (the skill sources the runner keeps for every session start, ADR-433 section 1).
 
 `kinds` narrows this further (an unknown kind is `400 request_invalid`; a watched kind is never returned). The
 answer holds at most `limit` events (default 200, max 1000) and, like a page of the events endpoint, at most
@@ -80,6 +81,7 @@ ORG_KINDS = frozenset(
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
+        "settings.skills",
     }
 )
 KNOWN_KINDS = frozenset(rule.kind for rule in KIND_RULES)

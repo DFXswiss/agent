@@ -56,7 +56,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -341,7 +341,7 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
-                await self._create(guest, await self._request(desired, choice), row.id)
+                await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
                 await self._provision(guest, sid, credential)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
@@ -459,11 +459,15 @@ class Starter:
             owner_id=desired.owner_id,
         )
 
-    async def _request(self, desired: Desired, choice: selection.Choice) -> dict[str, Any]:
+    async def _request(self, desired: Desired, choice: selection.Choice, *, vm_id: str | None = None) -> dict[str, Any]:
+        """The guest request of the start; `vm_id` names the VM it goes to when the record still names another one (a
+        start set up again, `restart`), so the request amenders see the target VM, as on a resume that moved."""
         env = self.env
         async with env.transaction() as conn:
             session = await records.get(conn, desired.session_id)
         assert session is not None
+        if vm_id is not None:
+            session = replace(session, vm_id=vm_id)
         prompt: InitialPrompt | None = await env.first_prompt(env.context, session)
         request: dict[str, Any] = {
             "session_id": desired.session_id,

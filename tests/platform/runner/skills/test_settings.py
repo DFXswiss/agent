@@ -3,8 +3,9 @@
 
 The newest verified `settings.skills` event per organization and target is kept as received; a session uses the
 workgroup's override when it names a source, else the organization's source, else none; a stored event that no longer
-opens or parses is `Unreadable`, never "no source". The inbox consumer keeps a valid event and refuses one whose body
-or target is outside the contract.
+opens or parses is `Unreadable`, never "no source". The inbox consumer refuses an event whose target is outside the
+contract and keeps every other one, also one whose body is outside the contract (audited: it is unreadable at the
+start, the older setting does not stay in force).
 """
 
 from __future__ import annotations
@@ -91,19 +92,23 @@ def verified(body: object, ref: object = ORG) -> Any:
     )
 
 
+REJECTED = ("reject", ("setting", "settings_invalid"))
+
+
 @pytest.mark.parametrize(
-    ("body", "ref", "kept"),
+    ("body", "ref", "expected"),
     [
-        ({"source": SOURCE}, ORG, True),
-        ({"source": None}, WG, True),
-        ({"source": "x"}, ORG, False),
-        ({"source": SOURCE}, "", False),
-        ({"source": SOURCE}, None, False),
-        ({"source": SOURCE}, "not-a-uuid", False),
+        ({"source": SOURCE}, ORG, [("keep", ORG)]),
+        ({"source": None}, WG, [("keep", WG)]),
+        # the newest setting of its target, outside the contract: audited and kept, so it is unreadable at the start
+        ({"source": "x"}, ORG, [REJECTED, ("keep", ORG)]),
+        ({"source": SOURCE}, "", [REJECTED]),
+        ({"source": SOURCE}, None, [REJECTED]),
+        ({"source": "x"}, "not-a-uuid", [REJECTED]),
     ],
 )
-def test_the_consumer_keeps_valid_events_and_refuses_the_rest(
-    monkeypatch: pytest.MonkeyPatch, body: object, ref: object, kept: bool
+def test_the_consumer_keeps_every_event_of_a_valid_target_and_audits_a_body_outside_the_contract(
+    monkeypatch: pytest.MonkeyPatch, body: object, ref: object, expected: list[tuple[str, object]]
 ) -> None:
     calls: list[tuple[str, object]] = []
 
@@ -118,5 +123,5 @@ def test_the_consumer_keeps_valid_events_and_refuses_the_rest(
     monkeypatch.setattr(consumers, "_reject", reject)
     monkeypatch.setattr(consumers, "_author_sig", lambda _context, _event: "sig")
     asyncio.run(consumers.keep_skills(object(), object(), verified(body, ref)))  # type: ignore[arg-type]
-    assert calls == ([("keep", ref)] if kept else [("reject", ("setting", "settings_invalid"))])
+    assert calls == expected
     assert consumers.CONSUMERS[0].kinds == frozenset({"settings.skills"})

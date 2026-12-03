@@ -27,10 +27,14 @@ organization the team's skills, the same for everybody, pinned and visible.
    - The newest verified event of a `ref` wins (`scope_seq`); `source: null` removes it. A session of a workgroup uses
      the workgroup's override when it names a source, else the organization's source, else none.
    - There is **no default**: the platform names no repository, and nothing happens without an admin's setting.
-   - The runner keeps the newest verified event per target as received with the author's verified signing key
+   - The hub's device pull returns `settings.skills` of the org scope (`agent_hub/device/pull.py` `ORG_KINDS`). The
+     runner keeps the newest verified event per target as received with the author's verified signing key
      (`runner.skill_settings`, filled by the inbox consumer `skills.settings`; migration `0065_skill_settings`) and
      opens it only into memory. A stored event that no longer opens or a body outside the contract fails
-     (`settings_unreadable`): it may have named a source.
+     (`settings_unreadable`): it may have named a source. The consumer therefore keeps an event whose body is outside
+     the contract as well (and audits it, `settings_invalid`), so an older setting never stays in force behind it -
+     the web and the agent tool show that event as the invalid newest setting; only an event without a valid target
+     (`ref`) is refused.
 2. **Zero knowledge.** The source is sealed under the organization's scope key like every setting; the skills are
    repository content of the device, read like `github.checkout` reads a repository, and never reach the hub. The hub
    sees the kind, the `ref`, the commit SHA, the number of skills and error codes - never the repository, the paths or
@@ -116,7 +120,8 @@ organization the team's skills, the same for everybody, pinned and visible.
    again within the start, section 3, and every other cause needs an admin or the owner); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
    `skills:<setting>:<error>`, once while unread; hub migration `0074_skill_sets`). A session never starts silently
-   without the skills, and an older kept set is never used instead of the pinned commit.
+   without the skills of a setting its device received, and an older kept set is never used instead of the pinned
+   commit (the one setting a device does not receive, after a key rotation, is a consequence below).
 6. **Settings and tool.** The web settings section "Organization skills" (admins write, members read) shows the
    organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
    commit or error (`web/src/ui/settings/sections/org-skills/`); `agent-platform org skills show|set|clear --org
@@ -174,6 +179,11 @@ commands and MCP servers.
 - A task owner without a GitHub connection that reaches the source cannot start sessions in such an organization; the
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
 - Roll-out: hub first (failure reason, audit action, notification kind), then runners, then the goldens.
+- **A device assigned after a rotation of the organization's key** does not receive a setting sealed under an older
+  epoch: the hub returns a device only the events of the epochs it holds (05-runner.md section 2.4), as for every
+  setting of a scope, and such a device starts the organization's sessions without that setting. The remedy is to
+  save the setting again (web or `org skills set`): it is then sealed under the current epoch and reaches every
+  device. Follow-up 8 (below) closes the gap.
 
 ## Follow-up: team rules that should become hub gates
 The team's skills carry rules that the platform could enforce instead of trusting every session to follow them. Each
@@ -192,7 +202,11 @@ is a separate change (no issue is opened by this ADR):
 
 Not a hub gate, but open: 7. **Claude Code's own skill loading** - allowing the `Skill` tool (with
 `disableSkillShellExecution` kept) and reads of the installed set only, with ATK-07 changed to match; then the harness
-block can shrink to the names and descriptions.
+block can shrink to the names and descriptions. 8. **Settings across a key rotation** - the client that rotates the
+organization's key seals the newest `settings.skills` of every target again under the new epoch (or the hub returns
+a device the newest one of an older epoch, which the runner keeps as unreadable), so a device assigned later never
+starts without them; this changes the key-delivery rule of every setting (05-runner.md section 2.4) and needs its own
+decision.
 
 ## Alternatives considered
 - **Only the skills directory, without the harness text.** Rejected: the sandbox denies the `Skill` tool and reads
