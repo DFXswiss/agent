@@ -90,59 +90,53 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "net_tx_bytes": 1048576 + 1024,
         "uptime_seconds": 1234,
         "load1": 0.42,
-        # the memory health of ADR-364 addendum 1: PSI, OOM kills since boot, swap (none set up in the fixture)
-        "mem_pressure_some_avg10": 0.4,
-        "mem_pressure_some_avg60": 0.13,
-        "mem_pressure_full_avg10": 0.0,
-        "mem_pressure_full_avg60": 0.0,
-        "oom_kills": 1,
+        "mem_free_bytes": 6842120 * 1024,
         "swap_total_bytes": 0,
         "swap_used_bytes": 0,
+        "mem_psi_some_avg10": 0.42,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": 0.0,
+        "mem_psi_full_avg60": 0.0,
+        "oom_kills": 2,
     }
 
 
-@pytest.mark.parametrize(
-    "content",
-    [
-        "",  # empty
-        "\nother avg10=1\nsome avg10=0.40 avg60=0.13 avg300=0.05 total=1\n",  # no `full` line (an older kernel)
-        "some avg10=x avg60=0.13\nfull avg10=0.00 avg60=0.00\n",  # not a number
-        "some avg10=101 avg60=0.13\nfull avg10=0.00 avg60=0.00\n",  # out of range
-        "some avg10=nan avg60=0.13\nfull avg10=0.00 avg60=0.00\n",
-    ],
-)
-def test_a_missing_or_malformed_pressure_file_leaves_the_pressure_out(tmp_path: Path, content: str) -> None:
-    """The memory health is optional: a source the guest cannot read never fails the call (the room check then
-    judges by the memory alone), it only leaves its fields out."""
+def test_the_memory_pressure_parts_are_optional(tmp_path: Path) -> None:
+    """A kernel without PSI or without the OOM counter (08-monitoring.md section 1.1): the fields are left out; a PSI
+    value above 100 is clamped; malformed lines count as missing."""
     proc = copy_proc(tmp_path)
-    (proc / "pressure" / "memory").write_text(content, encoding="ascii")
+    (proc / "pressure" / "memory").unlink()
+    (proc / "vmstat").write_text("nr_free_pages 1\noom_kill x\n", encoding="ascii")
     found = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
-    assert not any(name.startswith("mem_pressure_") for name in found)
-    assert found["oom_kills"] == 1
-
-
-def test_a_kernel_without_psi_vmstat_or_swap_lines_leaves_them_out(tmp_path: Path) -> None:
-    proc = copy_proc(tmp_path)
-    shutil.rmtree(proc / "pressure")
-    (proc / "vmstat").write_text("nr_free_pages 1\noom_kill many\n", encoding="ascii")
-    (proc / "meminfo").write_text("MemTotal: 10 kB\nMemAvailable: 5 kB\nSwapTotal: 4 kB\n", encoding="ascii")
-    found = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
-    assert set(found) == set(metrics.vm_values(sources(tmp_path))) - {
-        "mem_pressure_some_avg10",
-        "mem_pressure_some_avg60",
-        "mem_pressure_full_avg10",
-        "mem_pressure_full_avg60",
-        "oom_kills",
-        "swap_total_bytes",
-        "swap_used_bytes",
+    assert not {"mem_psi_some_avg60", "mem_psi_full_avg10", "oom_kills"} & set(found)
+    assert found["swap_total_bytes"] == 0
+    assert metrics.parse_pressure("some avg10=250.0 avg60=0.5 avg300=0 total=1\nnoise\n") == {
+        "mem_psi_some_avg10": 100.0,
+        "mem_psi_some_avg60": 0.5,
     }
+    assert metrics.parse_vmstat_oom(None) == {}
+    assert metrics.parse_memory_extra("MemFree: x kB\nSwapTotal: 4 kB\n") == {"swap_total_bytes": 4096}
+    # digits `int()` refuses (`²`, other scripts) and numbers no kernel counter has are no reading, never an error
+    huge = "9" * 5000
+    assert metrics.parse_memory_extra(f"MemFree: ²² kB\nSwapTotal: {huge} kB\n") == {}
+    assert metrics.parse_vmstat_oom(f"oom_kill ²\noom_kill {huge}\n") == {}
+    assert metrics.parse_pressure("some avg10=٣ avg60=1 avg300=0 total=1\n") == {}
+    assert metrics.parse_vmstat_oom("oom_kill 3\n") == {"oom_kills": 3}
 
 
-def test_swap_in_use_is_total_less_free() -> None:
-    text = "MemTotal: 8 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n"
-    assert metrics.parse_swap(text) == {"swap_total_bytes": 2 * 1024**3, "swap_used_bytes": 1024**3}
-    assert metrics.parse_swap("SwapTotal: 1 kB\nSwapFree: 2 kB\n") == {"swap_total_bytes": 1024, "swap_used_bytes": 0}
-    assert metrics.parse_swap(None) == {}
+def test_the_swap_in_use_is_reported_when_both_swap_lines_are_there() -> None:
+    """ADR-364 addendum 1: `swap_used_bytes` (`SwapTotal - SwapFree`) is the swap limit of the placement; without
+    `SwapFree` it is left out, and more free than total (a torn read) is never negative."""
+    both = "MemFree: 4 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n"
+    assert metrics.parse_memory_extra(both) == {
+        "mem_free_bytes": 4096,
+        "swap_total_bytes": 2 * 1024**3,
+        "swap_used_bytes": 1024**3,
+    }
+    assert "swap_used_bytes" not in metrics.parse_memory_extra("SwapTotal: 4 kB\n")
+    assert "swap_used_bytes" not in metrics.parse_memory_extra("SwapFree: 4 kB\n")
+    assert metrics.parse_memory_extra("SwapTotal: 1 kB\nSwapFree: 2 kB\n")["swap_used_bytes"] == 0
+    assert "swap_used_bytes" not in metrics.parse_memory_extra("SwapTotal: 1 kB\nSwapFree: ² kB\n")
 
 
 @pytest.mark.parametrize(

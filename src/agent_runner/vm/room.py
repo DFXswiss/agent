@@ -41,9 +41,11 @@ holds for a new subagent: it gets its parent's VM only while that VM keeps its r
 workgroup (`lifecycle`). A resume tied to its VM (its task is there) needs room for itself only - `PENDING_MIB`
 above the reserve and no pressure (`Room.takes_resume`) -, else it waits for room (`vm_full`).
 
-`memory_state` names the state of a VM's memory for monitoring and alerts with the same thresholds (`ok`: the
-reserve is free and no pressure; `low`: below the reserve or under pressure - the VM takes no new session;
-`critical`: below `CRITICAL_FRACTION` or stalled completely (`full`) - sessions there may be ended by the kernel).
+The values come from the memory inside the VM that the guest reports (`GuestMetrics.memory`,
+`agent_runner.metrics.memory.VmMemory`: `MemAvailable`, PSI, swap). The light of the monitoring (`metrics.memory`,
+its reserve `reserve_mib`, 10 % of the RAM) is a separate, lower line: it shows when a VM ran short after its tasks
+grew, while the placement keeps the larger reserve above so that no new task takes a VM there (open question to the
+owner whether both use one reserve).
 
 A VM whose guest does not answer within `GUEST_TIMEOUT_S` is **not measured** (`Room.measured` False): for a new task
 that is no room (HOT-32: "first look whether there is room") - a guest that cannot answer its own metrics in 2 s is
@@ -79,9 +81,6 @@ the VM at the limit of 2026-12-01 showed 0.13."""
 SWAP_USED_MIB = 256
 """Swap in use (zram) above which a VM takes no new session (`pressured`): a little stays from an earlier peak, more
 means part of the work of the VM sits in swap."""
-CRITICAL_FRACTION = 0.1
-"""Available memory below this share of the RAM is `critical` (`memory_state`): the kernel reclaims hard and may end
-processes (the alert threshold of 08-monitoring.md)."""
 PENDING_MIB = 512
 """RAM reserved at least for a session placed on the VM that its guest does not report yet (a session of the DFX
 workgroup VM used 350-510 MB, 2026-11-26)."""
@@ -162,35 +161,24 @@ def reserve_bytes(total: int) -> int:
 
 def stalls(metrics: GuestMetrics) -> bool:
     """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`); False without values."""
-    pressure = metrics.pressure
-    if not pressure:
+    memory = metrics.memory
+    if memory is None:
         return False
-    return pressure["mem_pressure_some_avg60"] > PRESSURE_SOME_THRESHOLD or pressure["mem_pressure_full_avg60"] > 0
+    some, full = memory.psi_some_avg60, memory.psi_full_avg60
+    return (some is not None and some > PRESSURE_SOME_THRESHOLD) or (full is not None and full > 0)
 
 
 def swapping(metrics: GuestMetrics) -> bool:
     """Whether the VM uses more than `SWAP_USED_MIB` of its swap; False without the value. Cold pages stay in zram
     until their process ends, so this can last hours after a peak: it bars new tasks only, not resumes and not the
-    state of the monitoring (review of ADR-364 addendum 1)."""
-    return (metrics.health.get("swap_used_bytes") or 0) > SWAP_USED_MIB * MIB
+    light of the monitoring (review of ADR-364 addendum 1)."""
+    used = None if metrics.memory is None else metrics.memory.swap_used_bytes
+    return (used or 0) > SWAP_USED_MIB * MIB
 
 
 def pressured(metrics: GuestMetrics) -> bool:
     """Whether a new task is barred whatever the numbers say: memory pressure (`stalls`) or swap in use (`swapping`)."""
     return stalls(metrics) or swapping(metrics)
-
-
-def memory_state(metrics: GuestMetrics) -> str:
-    """`ok`, `low` or `critical` (module docstring): the one state of a VM's memory for monitoring and alerts, with the
-    placement's thresholds of available memory and pressure."""
-    total, used = metrics.vm["mem_total_bytes"], metrics.vm["mem_used_bytes"]
-    available = max(total - used, 0)
-    full = metrics.pressure.get("mem_pressure_full_avg60", 0.0)
-    if available < total * CRITICAL_FRACTION or full > 0:
-        return "critical"
-    if available < reserve_bytes(total) or stalls(metrics):
-        return "low"
-    return "ok"
 
 
 def judge(
@@ -231,7 +219,7 @@ def judge(
     load, after = (metrics.load1 + held_load) / vcpus, (metrics.load1 + held_load + share) / vcpus
     reserve = reserve_bytes(total)
     fits = available - need >= reserve and after <= load_max and not pressured(metrics)
-    pressure = metrics.pressure.get("mem_pressure_some_avg60")
+    pressure = None if metrics.memory is None else metrics.memory.psi_some_avg60
     return Room(fits, available // MIB, need // MIB, load, after, pending, reserve // MIB, pressure, stalls(metrics))
 
 

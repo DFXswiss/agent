@@ -7,13 +7,11 @@ The control process (root) reads everything itself; nothing here runs inside a s
   part of user) in microseconds, ``MemTotal - MemAvailable`` of ``/proc/meminfo``, the root filesystem from
   ``statvfs("/")``, the byte counters of every interface except ``lo`` from ``/proc/net/dev``, ``/proc/uptime`` and the
   1-minute load of ``/proc/loadavg``. A missing or malformed source fails the call (``503 unavailable``): the runner
-  then reports the VM's probe as failed instead of a made-up value.
-* VM memory health (HOT-50 follow-up, ADR-364 addendum 1), each optional: the memory pressure of
-  ``/proc/pressure/memory`` (PSI, ``mem_pressure_some_avg10``/``_avg60`` and ``mem_pressure_full_avg10``/``_avg60``,
-  percent of the time tasks stalled on memory), ``oom_kills`` (``oom_kill`` of ``/proc/vmstat``, since boot) and the
-  swap of ``/proc/meminfo`` (``swap_total_bytes``, ``swap_used_bytes``). A source that is missing (a kernel without
-  PSI) or malformed leaves its fields out; it never fails the call, so the runner's room check falls back to the
-  memory alone.
+  then reports the VM's probe as failed instead of a made-up value. Memory pressure inside the VM (08-monitoring.md
+  section 1.1), each field only when its source has it: ``mem_free_bytes`` and ``swap_total_bytes`` of
+  ``/proc/meminfo``, ``swap_used_bytes`` (``SwapTotal - SwapFree``, the swap limit of the room check, ADR-364
+  addendum 1), ``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (PSI) and ``oom_kills`` (``oom_kill``
+  of ``/proc/vmstat``). A missing or malformed source leaves its fields out and never fails the call.
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -169,58 +167,61 @@ def parse_meminfo(text: str) -> tuple[int, int]:
     return _count(max(total - values["MemAvailable"], 0)), _count(total)
 
 
-def parse_swap(text: str | None) -> dict[str, int]:
-    """``swap_total_bytes`` and ``swap_used_bytes`` of ``/proc/meminfo``; empty when not both are readable."""
-    values: dict[str, int] = {}
-    for line in (text or "").splitlines():
+_DIGITS_MAX = 20
+"""More digits than any counter of the kernel has: a longer number is no reading (and `int()` refuses 4300 digits)."""
+
+
+def _digits(value: str) -> bool:
+    """ASCII digits of a sane length only: `str.isdigit()` alone admits digits such as `²` that `int()` refuses."""
+    return value.isascii() and value.isdigit() and len(value) <= _DIGITS_MAX
+
+
+def parse_memory_extra(text: str) -> dict[str, int]:
+    """``mem_free_bytes`` (``MemFree``) and ``swap_total_bytes`` (``SwapTotal``) of ``/proc/meminfo``, those present,
+    and ``swap_used_bytes`` (``SwapTotal - SwapFree``) when both swap lines are."""
+    names = {"MemFree": "mem_free_bytes", "SwapTotal": "swap_total_bytes"}
+    found: dict[str, int] = {}
+    swap_free: int | None = None
+    for line in text.splitlines():
         name, _, rest = line.partition(":")
         parts = rest.split()
-        if name in ("SwapTotal", "SwapFree") and len(parts) == 2 and parts[0].isdigit() and parts[1] == "kB":
-            values[name] = int(parts[0]) * 1024
-    if len(values) != 2:
-        return {}
-    total = values["SwapTotal"]
-    return {"swap_total_bytes": _count(total), "swap_used_bytes": _count(max(total - values["SwapFree"], 0))}
+        if len(parts) != 2 or not _digits(parts[0]) or parts[1] != "kB":
+            continue
+        if name in names:
+            found[names[name]] = _count(int(parts[0]) * 1024)
+        elif name == "SwapFree":
+            swap_free = _count(int(parts[0]) * 1024)
+    if "swap_total_bytes" in found and swap_free is not None:
+        found["swap_used_bytes"] = max(found["swap_total_bytes"] - swap_free, 0)
+    return found
+
+
+_PSI_RE = re.compile(
+    r"^(some|full) avg10=(\d{1,20}(?:\.\d{1,20})?) avg60=(\d{1,20}(?:\.\d{1,20})?) avg300=\d+(?:\.\d+)? total=\d+$",
+    re.ASCII,
+)
 
 
 def parse_pressure(text: str | None) -> dict[str, float]:
-    """``avg10`` and ``avg60`` of the ``some`` and ``full`` lines of ``/proc/pressure/memory`` (percent); empty when
-    the file is missing or not complete."""
+    """``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (percent of wall time); empty without PSI."""
     found: dict[str, float] = {}
     for line in (text or "").splitlines():
-        kind, *fields = line.split() or [""]
-        if kind not in ("some", "full"):
-            continue
-        for item in fields:
-            name, _, value = item.partition("=")
-            if name not in ("avg10", "avg60"):
-                continue
-            try:
-                number = float(value)
-            except ValueError:
-                return {}
-            if not 0 <= number <= 100:
-                return {}
-            found[f"mem_pressure_{kind}_{name}"] = number
-    return found if len(found) == 4 else {}
+        match = _PSI_RE.match(line.strip())
+        if match is not None:
+            kind = match.group(1)
+            found[f"mem_psi_{kind}_avg10"] = min(float(match.group(2)), 100.0)
+            found[f"mem_psi_{kind}_avg60"] = min(float(match.group(3)), 100.0)
+    return found
 
 
 def parse_vmstat_oom(text: str | None) -> dict[str, int]:
-    """``oom_kills`` from the ``oom_kill`` line of ``/proc/vmstat``; empty without it."""
+    """``oom_kills``: ``oom_kill`` of ``/proc/vmstat`` (processes ended for lack of memory since boot); empty when the
+    kernel does not count it."""
     for line in (text or "").splitlines():
         parts = line.split()
-        if len(parts) == 2 and parts[0] == "oom_kill" and parts[1].isdigit():
+        if len(parts) == 2 and parts[0] == "oom_kill" and _digits(parts[1]):
             return {"oom_kills": _count(int(parts[1]))}
     return {}
-
-
-def memory_health(proc: str, meminfo: str) -> dict[str, Any]:
-    """The optional memory health values of the VM (module docstring); a missing source leaves its fields out."""
-    return {
-        **parse_pressure(read_text(f"{proc}/pressure/memory")),
-        **parse_vmstat_oom(read_text(f"{proc}/vmstat")),
-        **parse_swap(meminfo),
-    }
 
 
 def parse_net_dev(text: str) -> tuple[int, int]:
@@ -282,6 +283,9 @@ def vm_values(sources: Sources) -> dict[str, Any]:
     except OSError:
         raise MetricsUnavailable("statvfs") from None
     return {
+        **parse_memory_extra(meminfo),
+        **parse_pressure(read_text(f"{proc}/pressure/memory")),
+        **parse_vmstat_oom(read_text(f"{proc}/vmstat")),
         "cpu_usage_usec": parse_proc_stat(_required(f"{proc}/stat"), sources.clock_ticks),
         "mem_used_bytes": used,
         "mem_total_bytes": total,
@@ -291,7 +295,6 @@ def vm_values(sources: Sources) -> dict[str, Any]:
         "net_tx_bytes": transmitted,
         "uptime_seconds": parse_uptime(_required(f"{proc}/uptime")),
         "load1": parse_loadavg(_required(f"{proc}/loadavg")),
-        **memory_health(proc, meminfo),
     }
 
 

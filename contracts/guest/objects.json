@@ -102,9 +102,15 @@
       ],
       "description": "content-free notice (05-runner.md section 9)"
     },
+    "psi_percent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "memory pressure of /proc/pressure/memory (PSI): percent of wall time in which some (or all) tasks waited for memory, averaged over 10 or 60 s; absent on a kernel without PSI (optional, 08-monitoring.md section 1.1)"
+    },
     "vm_metrics": {
       "type": "object",
-      "description": "VM-wide counters (cgroup root, /proc); the optional memory health values (ADR-364 addendum 1) are left out when their source is missing: mem_pressure_* the avg10/avg60 of the some and full lines of /proc/pressure/memory (percent), oom_kills the oom_kill of /proc/vmstat since boot, swap_* from SwapTotal/SwapFree of /proc/meminfo",
+      "description": "VM-wide counters (cgroup root, /proc); the optional memory values (08-monitoring.md section 1.1, ADR-364 addendum 1) are left out when their source is missing",
       "properties": {
         "cpu_usage_usec": {
           "$ref": "../common.json#/$defs/count"
@@ -134,34 +140,33 @@
           "type": "number",
           "minimum": 0
         },
-        "mem_pressure_some_avg10": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "mem_pressure_some_avg60": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "mem_pressure_full_avg10": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "mem_pressure_full_avg60": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "oom_kills": {
-          "$ref": "../common.json#/$defs/count"
+        "mem_free_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "MemFree of /proc/meminfo (optional, 08-monitoring.md section 1.1)"
         },
         "swap_total_bytes": {
-          "$ref": "../common.json#/$defs/count"
+          "$ref": "../common.json#/$defs/count",
+          "description": "SwapTotal of /proc/meminfo: 0 when no swap is set up (optional)"
+        },
+        "mem_psi_some_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_some_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "oom_kills": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "oom_kill of /proc/vmstat: processes ended for lack of memory since boot (optional)"
         },
         "swap_used_bytes": {
-          "$ref": "../common.json#/$defs/count"
+          "$ref": "../common.json#/$defs/count",
+          "description": "SwapTotal - SwapFree of /proc/meminfo (optional; the swap limit of the room check, ADR-364 addendum 1)"
         }
       },
       "required": [

@@ -1,0 +1,7 @@
+{
+  "devices": [],
+  "vms": [],
+  "orgs": [
+    { "org_id": "01930001-0000-7000-8000-000000000001", "private": false, "owner_id": null, "name": "DFX" }
+  ]
+}

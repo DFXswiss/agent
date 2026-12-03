@@ -212,22 +212,20 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    the device. Swap is a net, not capacity: a VM that uses more than 256 MiB of it takes no new task (point 1;
 >    background reclaim moves cold pages to zram without stalls, so PSI alone would not show it). Those pages stay until
 >    their process ends, hours after a peak, so swap bars new tasks only: not a resume of a task on the VM and not the
->    state `low` (`agent_runner_vm_swap_bytes` shows it). Each
+>    light of the monitoring (the guest reports it as `swap_used_bytes`). Each
 >    session keeps a hard bound: `MemoryMax=4G` plus `MemorySwapMax=512M` (`agent_guest.sandbox.unit.SWAP_MAX`), so a
 >    runaway session cannot take the whole zram from the others. Whether the image really brings zram up shows in
->    `agent_runner_vm_swap_bytes{state="total"}` per VM (0: no swap device); a check in the image build or the guest
+>    `agent_runner_vm_guest_swap_total_bytes` per VM (0: no swap device); a check in the image build or the guest
 >    health is a follow-up. Work VMs are whole machines of their task with 8-32 GiB and are left as they are.
-> 5. **Measurements, monitoring and alert.** The guest reports its memory pressure (PSI `some`/`full` `avg10`/`avg60`),
->    `oom_kills` (`/proc/vmstat`) and swap in `GET /v1/metrics` (contracts/changes/HOT-50-reserve.md, guest change
->    `HOT-50-reserve`). The runner exports per VM `agent_runner_vm_memory_available_bytes`,
->    `agent_runner_vm_memory_reserve_bytes`, `agent_runner_vm_memory_state{state}`, `agent_runner_vm_memory_pressure_ratio{kind,window}`,
->    `agent_runner_vm_oom_kills_total` and `agent_runner_vm_swap_bytes{state}` (08-monitoring.md §3), with the alerts
->    `agent-runner-vm-memory-short` (warning, 5 min) and `agent-runner-vm-oom-kill` (critical). The one state the
->    displays use (`vm.room.memory_state`, the traffic light of the admin dashboard and the monitoring): **`ok`** - the
->    reserve is available and no pressure; **`low`** ("knapp") - below the reserve or under pressure, no new session;
->    **`critical`** ("am Anschlag") - below 10 % available or `full` pressure, the kernel may end processes there. The
->    hub series of these values are the task "measure and record in-VM memory health of every VM"; it uses the same
->    names and thresholds.
+> 5. **Measurements, monitoring and alert.** The guest reports the memory inside the VM in `GET /v1/metrics`: PSI
+>    `some`/`full` `avg10`/`avg60`, `oom_kills` and the swap total came with the platform overview (#385,
+>    `contracts/changes/FLEET.md`), the swap in use with this addendum (`swap_used_bytes`,
+>    `contracts/changes/HOT-50-reserve.md`). The placement reads them (`vm.room`). Monitoring and alert are the ones of
+>    #385 (08-monitoring.md §1.1): the light of each VM (`ok`, `tight`, `full`, `agent_runner_vm_memory_state`), its
+>    series and the alert `agent-runner-vm-memory`, which fires on available memory below its reserve, `full`
+>    pressure or an OOM kill. That light keeps its own, lower reserve (10 % of the RAM): it shows a VM that ran short
+>    after its tasks grew, while the placement above keeps the larger reserve so that no new task takes a VM there.
+>    Whether both shall use one reserve is an open question to the owner (2026-12-03).
 > 6. **The incident of the same evening, as evidence.** The VM `vm-54eeaeb1` ran on: at 21:43 local its placement
 >    logged `session_room … fits=no available_mib=0`. At 21:40 six agents there ended at once; their tasks reported
 >    `session.error hook_handler_failed` twice and then nothing, the VM had no `agent-session-*` unit left for them (6
@@ -235,9 +233,9 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    throughout. The hub kept all six as working - no `agent_exited`, no `failed`, no alert - until a person looked
 >    into the VM; among them an npm release the owner waited for. The kernel counter `oom_kill` of the VM stayed 0: the
 >    processes were not ended by the kernel but quit or were ended when no memory was left. So `oom_kill` alone does
->    not show a VM at its limit: the alert `agent-runner-vm-memory-short` and the state `low`/`critical` hang on the
->    available memory and the pressure, which showed this VM short well before 21:40; `agent-runner-vm-oom-kill` is an
->    addition (another VM counted `oom_kill` 1 when a session there ended with `agent_exited` at 21:21). The reserve
+>    not show a VM at its limit: the alert `agent-runner-vm-memory` also hangs on the available memory and the
+>    pressure, which showed this VM short well before 21:40; the OOM alarm is an addition (another VM counted
+>    `oom_kill` 1 when a session there ended with `agent_exited` at 21:21). The reserve
 >    rule keeps a VM from getting there, and a session started again goes through the same placement, so it lands
 >    only on a VM that keeps its reserve after it (test
 >    `test_a_restart_after_an_agent_ended_on_a_full_vm_lands_in_a_vm_that_keeps_its_reserve`). Detecting a session

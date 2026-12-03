@@ -9,12 +9,12 @@
     "net_tx_bytes": 6,
     "uptime_seconds": 7,
     "load1": 0.25,
-    "mem_pressure_some_avg10": 0.4,
-    "mem_pressure_some_avg60": 0.13,
-    "mem_pressure_full_avg10": 0,
-    "mem_pressure_full_avg60": 0,
     "oom_kills": 1,
     "swap_total_bytes": 2147483648,
+    "mem_psi_some_avg10": 0.4,
+    "mem_psi_some_avg60": 0.13,
+    "mem_psi_full_avg10": 0,
+    "mem_psi_full_avg60": 0,
     "swap_used_bytes": 0
   },
   "sessions": []

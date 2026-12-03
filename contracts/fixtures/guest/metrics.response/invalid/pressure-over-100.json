@@ -9,7 +9,7 @@
     "net_tx_bytes": 6,
     "uptime_seconds": 7,
     "load1": 0.25,
-    "mem_pressure_some_avg10": 101
+    "mem_psi_full_avg60": 100.5
   },
   "sessions": []
 }

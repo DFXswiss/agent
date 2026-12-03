@@ -11,6 +11,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.metrics.memory import VmMemory
 from agent_runner.metrics.parsers import GuestMetrics, GuestSession
 from agent_runner.vm import room
 
@@ -29,25 +30,28 @@ def measured(
     *,
     total_gib: float = 8,
     pressure: tuple[float, float] | None = None,
+    swap_used_mib: int | None = None,
 ) -> GuestMetrics:
-    """A guest answer: `pressure` is `(some avg60, full avg60)` in percent (None: an older guest without PSI)."""
+    """A guest answer: `pressure` is `(some avg60, full avg60)` in percent (None: an older guest without PSI),
+    `swap_used_mib` the swap in use (None: not reported)."""
     found = sessions or {}
     pairs = list(found.items()) if isinstance(found, dict) else [("working", memory) for memory in found]
     listed = tuple(
         GuestSession(f"0193000a-0000-7000-8000-0000000000{index:02d}", state, {"mem_current_bytes": memory})
         for index, (state, memory) in enumerate(pairs)
     )
-    psi: dict[str, float] = {}
-    if pressure is not None:
-        some, full = pressure
-        psi = {
-            "mem_pressure_some_avg10": some,
-            "mem_pressure_some_avg60": some,
-            "mem_pressure_full_avg10": full,
-            "mem_pressure_full_avg60": full,
-        }
-    vm = {"mem_total_bytes": int(total_gib * GIB), "mem_used_bytes": int(used_gib * GIB)}
-    return GuestMetrics(vm, load1, listed, psi)
+    total, used = int(total_gib * GIB), int(used_gib * GIB)
+    some, full = pressure if pressure is not None else (None, None)
+    memory = VmMemory(
+        total_bytes=total,
+        available_bytes=max(total - used, 0),
+        psi_some_avg10=some,
+        psi_some_avg60=some,
+        psi_full_avg10=full,
+        psi_full_avg60=full,
+        swap_used_bytes=None if swap_used_mib is None else swap_used_mib * MIB,
+    )
+    return GuestMetrics({"mem_total_bytes": total, "mem_used_bytes": used}, load1, listed, memory)
 
 
 def test_one_more_session_fits_while_the_vms_ram_and_cpu_last() -> None:
@@ -302,22 +306,6 @@ def test_a_vm_under_memory_pressure_takes_no_new_session(pressure: tuple[float, 
 
 
 @pytest.mark.parametrize(
-    ("used_gib", "pressure", "state"),
-    [
-        (2, None, "ok"),
-        (6, (0.0, 0.0), "ok"),  # exactly the reserve available
-        (6.5, None, "low"),  # below the reserve: no new session
-        (2, (0.5, 0.0), "low"),  # pressure
-        (7.3, None, "critical"),  # below 10 %
-        (2, (5.0, 0.2), "critical"),  # every task stalled at times
-    ],
-)
-def test_the_memory_state_of_a_vm(used_gib: float, pressure: tuple[float, float] | None, state: str) -> None:
-    """One state with the thresholds of the placement, for monitoring and the alert (ADR-364 addendum 1)."""
-    assert room.memory_state(measured(used_gib, 0.0, pressure=pressure)) == state
-
-
-@pytest.mark.parametrize(
     ("swap_used_mib", "fits"),
     [
         (None, True),  # an older guest without swap values: the memory alone decides
@@ -329,14 +317,11 @@ def test_the_memory_state_of_a_vm(used_gib: float, pressure: tuple[float, float]
 def test_a_vm_using_its_swap_takes_no_new_task(swap_used_mib: int | None, fits: bool) -> None:
     """Review of ADR-364 addendum 1: background reclaim moves cold pages to zram without stalls, so PSI stays low and
     `MemAvailable` rises while part of the work sits in swap - swap is a net, not room (`SWAP_USED_MIB`). Those pages
-    stay until their process ends, so swap bars new tasks only: a resume of a task there and the state ignore it."""
-    base = measured(2, 1.0, pressure=(0.0, 0.0))
-    health = {} if swap_used_mib is None else {"swap_total_bytes": 2 * GIB, "swap_used_bytes": swap_used_mib * MIB}
-    found = GuestMetrics(base.vm, base.load1, base.sessions, base.pressure, health)
+    stay until their process ends, so swap bars new tasks only: a resume of a task there ignores it."""
+    found = measured(2, 1.0, pressure=(0.0, 0.0), swap_used_mib=swap_used_mib)
     judged = room.judge(found, cpus=4, load_max=0.85)
     assert judged.fits is fits
     assert judged.takes_resume() is True
-    assert room.memory_state(found) == "ok"
 
 
 def test_a_resume_tied_to_its_vm_needs_room_for_itself_only() -> None:

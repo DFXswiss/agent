@@ -10,6 +10,7 @@ from typing import Any
 
 from agent_runner.github.quota import Sample
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
@@ -45,7 +46,8 @@ class DeviceEntry:
     hub_connected: bool
     sync_fatal: bool
     backlog: int
-    counters: Mapping[str, float]
+    counters: Mapping[str, float | None]
+    """The device counters (`metrics.counters`); None for one whose value is not known yet (left out)."""
     held: int = 0
     """Items in the scope queues of the outbox (KOR-08), outside the backlog (KOR-10, AUD-02 NB-09)."""
     held_scopes: int = 0
@@ -71,30 +73,17 @@ class VmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     sessions: Mapping[str, int]
-    memory: VmMemory | None = None
-    """The memory inside the VM as its guest sees it (ADR-364 addendum 1); None: the guest did not answer."""
+    cpus: int | None = None
+    """The vCPUs configured for the VM."""
+    broken: bool = False
+    """The VM was set aside after a failed restart (`runner.vm_broken`, HOT-34); its samples carry state `broken`."""
+    memory: Judged | None = None
+    """Memory inside the VM and its light (`agent_runner.metrics.memory`); None while the guest did not answer."""
     guest_services: Mapping[str, GuestService] = field(default_factory=dict)
     """Resident memory and threads of the guest services, as the guest reported them (HOT-55); empty without."""
     cordoned: bool = False
     """Closed for new sessions by an operator (`agent-runner vm cordon`, a requested `vm replace`;
     `records.cordoned`)."""
-
-
-@dataclass(frozen=True)
-class VmMemory:
-    """The guest's view of its memory (`vm.room.memory_state` judges it with the placement's thresholds)."""
-
-    available_bytes: int
-    """`MemAvailable` of the guest."""
-    reserve_bytes: int
-    """What a placement leaves available at least (`vm.room.reserve_bytes`)."""
-    state: str
-    """`ok`, `low` (below the reserve or under pressure: no new session) or `critical`."""
-    pressure: Mapping[str, float] = field(default_factory=dict)
-    """PSI `mem_pressure_{some,full}_avg{10,60}` in percent; empty from a guest without them."""
-    oom_kills: int | None = None
-    swap_total_bytes: int | None = None
-    swap_used_bytes: int | None = None
 
 
 @dataclass(frozen=True)

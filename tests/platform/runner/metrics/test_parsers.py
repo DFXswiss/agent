@@ -111,6 +111,19 @@ def test_ps_failures(text: str) -> None:
         parsers.parse_ps(text)
 
 
+def test_top_mem_is_the_physical_footprint_per_pid() -> None:
+    assert parsers.parse_top_mem(fixture("top-mem.txt") + "\n") == {92989: 24 * 1024**2, 92995: 8397 * 1024**2}
+    units = "PID MEM\n1 512B\n2 12K+\n3 1.5G-\n4 2T\n5 77\n"
+    assert parsers.parse_top_mem(units) == {1: 512, 2: 12 * 1024, 3: 3 * 1024**3 // 2, 4: 2 * 1024**4, 5: 77}
+    assert parsers.parse_top_mem("PID MEM\n") == {}
+
+
+@pytest.mark.parametrize("text", ["", "PID CPU\n1 2M\n", "PID MEM\n1\n", "PID MEM\n1 2X\n", "PID MEM\nx 2M\n"])
+def test_top_mem_failures(text: str) -> None:
+    with pytest.raises(ProbeError):
+        parsers.parse_top_mem(text)
+
+
 def test_nettop() -> None:
     assert parsers.parse_nettop(fixture("nettop.txt") + "garbage line\n") == {
         1: (0, 0),
@@ -155,22 +168,22 @@ def test_guest_metrics_with_and_without_the_optional_counters() -> None:
     assert (parsed.sessions[0].values["mem_max_bytes"], parsed.load1) == (4096, 2.0)
 
 
-def test_guest_metrics_with_and_without_the_memory_health() -> None:
-    """ADR-364 addendum 1: PSI, OOM kills and swap of the VM are optional; an older guest sends none of them, and a
-    guest that sends only part of the PSI values gives no pressure (the room check then judges by the memory)."""
-    health = parsers.parse_guest_metrics(guest_answer("memory-health.json"))
-    assert health.pressure == {
-        "mem_pressure_some_avg10": 0.4,
-        "mem_pressure_some_avg60": 0.13,
-        "mem_pressure_full_avg10": 0.0,
-        "mem_pressure_full_avg60": 0.0,
-    }
-    assert health.health == {"oom_kills": 1, "swap_total_bytes": 2 * 1024**3, "swap_used_bytes": 0}
-    older = parsers.parse_guest_metrics(guest_answer("basic.json"))
-    assert (older.pressure, older.health) == ({}, {})
-    partial = guest_answer("memory-health.json")
-    del partial["vm"]["mem_pressure_full_avg60"]
-    assert parsers.parse_guest_metrics(partial).pressure == {}
+def test_guest_metrics_carry_the_memory_inside_the_vm() -> None:
+    """MemAvailable from `mem_total_bytes - mem_used_bytes`, the pressure fields when the guest sends them."""
+    pressured = parsers.parse_guest_metrics(guest_answer("memory-pressure.json")).memory
+    assert pressured is not None
+    assert (pressured.total_bytes, pressured.available_bytes) == (8321499136, 8321499136 - 7247757312)
+    assert (pressured.free_bytes, pressured.swap_total_bytes, pressured.oom_kills) == (107374182, 0, 0)
+    assert (pressured.psi_some_avg10, pressured.psi_some_avg60) == (0.42, 0.13)
+    assert (pressured.psi_full_avg10, pressured.psi_full_avg60) == (0.0, 0.0)
+    older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
+    assert older is not None
+    assert (older.total_bytes, older.available_bytes, older.psi_some_avg60, older.oom_kills) == (2, 1, None, None)
+    # the swap in use of the room check (ADR-364 addendum 1, contracts/changes/HOT-50-reserve.md); absent: None
+    health = parsers.parse_guest_metrics(guest_answer("memory-health.json")).memory
+    assert health is not None
+    assert (health.swap_total_bytes, health.swap_used_bytes, health.psi_some_avg60) == (2147483648, 0, 0.13)
+    assert older.swap_used_bytes is None
 
 
 def test_guest_metrics_of_200_sessions_are_read_whole() -> None:
@@ -211,9 +224,9 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "float": _set("sessions.0.tasks_current", 1.5),
     "optional": _set("sessions.0.oom_kills", "1"),
     "limit-too-big": _set("sessions.0.mem_max_bytes", 2**60),
-    "pressure-range": _set("vm.mem_pressure_some_avg60", 100.5),
-    "pressure-bool": _set("vm.mem_pressure_full_avg10", True),
-    "pressure-text": _set("vm.mem_pressure_some_avg10", "0.1"),
+    "psi-above-100": _set("vm.mem_psi_some_avg60", 100.5),
+    "psi-text": _set("vm.mem_psi_full_avg10", "0.1"),
+    "psi-bool": _set("vm.mem_psi_full_avg60", True),
     "oom-negative": _set("vm.oom_kills", -1),
 }
 

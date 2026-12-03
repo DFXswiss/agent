@@ -10,11 +10,11 @@
 2. builds one entry per entity (`Snapshot`);
 3. writes sink A (textfile, only with `AGENT_RUNNER_TEXTFILE_DIR`) and sink B (outbox, only when enrolled).
 
-VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
-`%cpu` from `ps`. VM memory inside the guest (`VmMemory`, ADR-364 addendum 1): `MemAvailable`, PSI, OOM kills and swap
-of the guest's answer and the state of `vm.room.memory_state` - the host's value (`memory_bytes`) only says what the VZ
-process holds, which is the whole VM after a while. Uptime: the VZ process' elapsed time, else the guest's uptime. A
-sink that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
+VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the guest's answer and from the work VMs'
+`/proc` (`agent_runner.metrics.memory`); one `memory.Watch` judges every VM's light and logs `runner.alert vm_memory`
+when a VM enters an alarm. VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers
+exist, else the VZ process' `%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink
+that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
 nothing here depends on the hub being reachable.
 """
 
@@ -30,11 +30,11 @@ from typing import Any
 from agent_runner import admission, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
+from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
-from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry, VmMemory
+from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary, pool_for
 from agent_runner.quota import need
 from agent_runner.quota.openrouter import spend_metrics
@@ -44,7 +44,6 @@ from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
-from agent_runner.vm import room
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.vm.records import VmRow
 from agent_runner.vm.tasks import manager_for
@@ -57,24 +56,6 @@ def github_sample(context: Any) -> Sample | None:
     """GitHub's quota of the daemon (HOT-52); None before its first GitHub request made the settings."""
     found = getattr(context, github_client.ATTRIBUTE, None)
     return found.sample() if isinstance(found, github_client.GitHubSettings) else None
-
-
-def guest_memory(guest: GuestMetrics | None) -> VmMemory | None:
-    """The memory inside a VM from its guest's answer, with the placement's state (module docstring); None without an
-    answer or without its memory values."""
-    total = None if guest is None else guest.vm.get("mem_total_bytes")
-    used = None if guest is None else guest.vm.get("mem_used_bytes")
-    if guest is None or not total or used is None:
-        return None
-    return VmMemory(
-        available_bytes=max(total - used, 0),
-        reserve_bytes=room.reserve_bytes(total),
-        state=room.memory_state(guest),
-        pressure=dict(guest.pressure),
-        oom_kills=guest.health.get("oom_kills"),
-        swap_total_bytes=guest.health.get("swap_total_bytes"),
-        swap_used_bytes=guest.health.get("swap_used_bytes"),
-    )
 
 
 def queue_report(context: Any, at: datetime) -> dict[str, Any] | None:
@@ -93,10 +74,19 @@ class Sampler:
         self.sink = outbox.OutboxSink()
         self.vm_cpu: dict[str, tuple[int, float]] = {}
         self.final_sent: set[str] = set()
+        self.memory = memory.Watch(self._clock, self.runner_line)
+
+    def _clock(self) -> float:
+        """The host's monotonic clock (read at each call: tests replace the context's clock)."""
+        clock: float = self.context.host.clock()
+        return clock
+
+    def runner_line(self, text: str) -> None:
+        self.context.log.write(f"runner.{text}\n")
+        self.context.log.flush()
 
     def line(self, text: str) -> None:
-        self.context.log.write(f"runner.metrics {text}\n")
-        self.context.log.flush()
+        self.runner_line(f"metrics {text}")
 
     async def _instances(self, manager: Any) -> dict[str, Instance]:
         try:
@@ -129,6 +119,7 @@ class Sampler:
         guest: GuestMetrics | None,
         clock: float,
         states: Mapping[str, int],
+        broken: bool,
         cordoned: bool = False,
     ) -> VmEntry:
         uptime = host.uptime_seconds if host is not None else None
@@ -148,7 +139,9 @@ class Sampler:
             net_rx_bytes=host.net_rx_bytes if host is not None else None,
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
-            memory=guest_memory(guest),
+            cpus=row.cpus,
+            broken=broken,
+            memory=self.memory.judge(row.id, guest.memory if guest is not None else None),
             guest_services=dict(guest.services) if guest is not None else {},
             cordoned=cordoned,
         )
@@ -180,6 +173,7 @@ class Sampler:
         by_vm: dict[str, Counter[str]] = {}
         for entry in entries:
             by_vm.setdefault(entry.vm_id, Counter())[entry.state] += 1
+        broken = {item.vm_id for item in await manager.broken()}
         closed = await vm_records.cordoned(reads)  # closed for new sessions (`vm cordon`, `vm replace`)
         vms = tuple(
             self._vm_entry(
@@ -189,6 +183,7 @@ class Sampler:
                 guest=guests.get(row.id),
                 clock=clock,
                 states=by_vm.get(row.id, Counter()),
+                broken=row.id in broken,
                 cordoned=row.id in closed,
             )
             for row in rows
@@ -210,10 +205,11 @@ class Sampler:
             counters=counters.device_values(context, self.sink.dropped),
             held=int(held[0]),
             held_scopes=int(held[1]),
-            vms_broken=len(await manager.broken()),
+            vms_broken=len(broken),
             threads=threads.count(),
         )
-        workvms = await workvm.entries(context, self.tools, at, self.line)
+        workvms = await workvm.entries(context, self.tools, at, self.line, self.memory)
+        self.memory.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
         return Snapshot(
             wall=wall,
             at=at,

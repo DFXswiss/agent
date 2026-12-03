@@ -53,6 +53,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (contexts.expire)",
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
+        "context_start_failure": (
+            "entity",
+            "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
+        ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
@@ -162,6 +166,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_member": ("entity", "one per community member"),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
+        "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
+        "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
+        "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),

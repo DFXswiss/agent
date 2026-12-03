@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-key-get.response.json",
+  "title": "GET /v1/platform/key response",
+  "description": "The root-signed certificates of the platform key, oldest epoch first, and which platform device holds a wrap of which epoch (03-api.md section 4.16, ADR-470). The operator CLI verifies every certificate under its own root key and takes the devices' keys from the platform log it verified itself.",
+  "type": "object",
+  "properties": {
+    "keys": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "objects.json#/$defs/platform_key_certificate"
+      }
+    },
+    "wraps": {
+      "type": "array",
+      "maxItems": 1000000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "epoch": {
+            "$ref": "objects.json#/$defs/platform_epoch"
+          },
+          "device_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "epoch",
+          "device_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "keys",
+    "wraps"
+  ],
+  "additionalProperties": false
+}

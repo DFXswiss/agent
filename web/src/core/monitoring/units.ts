@@ -56,8 +56,12 @@ export function formatDuration(seconds: number): string {
   return parts.length === 0 ? '0 s' : parts.join(' ');
 }
 
-/** `used / limit`, null without a positive limit. */
+/**
+ * `used / limit`, null without a positive limit and when `used` exceeds `limit`: a share is shown only between values
+ * that fit together (08-monitoring.md section 1). A VM's memory is its host footprint, which may lie a little above the
+ * configured RAM (the VM process' own overhead); a share above 100 % of such a pair would compare different things.
+ */
 export function share(used: number | null, limit: number | null): number | null {
-  if (used === null || limit === null || limit <= 0) return null;
+  if (used === null || limit === null || limit <= 0 || used > limit) return null;
   return used / limit;
 }
