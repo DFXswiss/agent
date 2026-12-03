@@ -8,8 +8,10 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
 
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
   `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
-  keeper notice or a continuation, `runner.platform_prompt` -: the hub counts only the other `working` transitions as
-  delivered prompts of a person, so a notice never takes the place of an instruction; a repeated state with a new
+  keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a main session's turn of text
+  typed into its pane, no prompt the runner delivered (KONZEPT E-52, E-54): the hub counts only the other `working`
+  transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an instruction;
+  a repeated state with a new
   `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
@@ -194,6 +196,13 @@ PLATFORM_TURN = "platform_prompt"
 the hub counts only the other `working` transitions as delivered prompts of a person (`agent_hub.sessions.prompts`)."""
 
 
+TYPED_TURN = "typed_prompt"
+"""The reason of a `working` transition of a main session that text typed straight into its pane started (KONZEPT
+E-52; the person's window of E-54): no prompt of the hub's queue was delivered with it, so the hub does not count it
+either - else the next prompt a person sends through the platform would count as delivered and never reach the
+session."""
+
+
 async def platform_prompt(conn: AsyncConnection[Any], session_id: str, prompt_id: object) -> bool:
     """Whether the accepted prompt is one the runner wrote itself for this session (`runner.platform_prompt`, every
     such prompt is stored there before it is handed to the guest: `credentials.acting.continuation`)."""
@@ -204,6 +213,24 @@ async def platform_prompt(conn: AsyncConnection[Any], session_id: str, prompt_id
         (prompt_id, session_id),
     )
     return await cur.fetchone() is not None
+
+
+async def turn_reason(conn: AsyncConnection[Any], session: LocalSession, prompt_id: object) -> str | None:
+    """The reason of the `working` transition of an accepted prompt: `PLATFORM_TURN` for a prompt the runner wrote,
+    `TYPED_TURN` for a main session's turn of no prompt the runner delivered (`runner.prompt_delivery` holds every
+    prompt of the hub's queue handed to the guest, the first one too), else None: a delivered prompt of a person."""
+    if await platform_prompt(conn, session.id, prompt_id):
+        return PLATFORM_TURN
+    if session.depth != 0:
+        return None  # a subagent's turns come from its main agent, never from the hub's queue
+    delivered = isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id) is not None
+    if delivered:
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.prompt_delivery WHERE event_id = %s::uuid AND session_id = %s::uuid",
+            (prompt_id, session.id),
+        )
+        delivered = await cur.fetchone() is not None
+    return None if delivered else TYPED_TURN
 
 
 UNREADABLE = "guest_unreachable"
@@ -225,8 +252,9 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             await records.update(conn, session.id, **fields)
     else:
         target = "working" if state == "prompt_accepted" else state
-        if state == "prompt_accepted" and await platform_prompt(conn, session.id, record.body.get("prompt_id")):
-            reason = PLATFORM_TURN  # the hub never counts this turn as a delivered prompt of a person
+        if state == "prompt_accepted":
+            # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
+            reason = await turn_reason(conn, session, record.body.get("prompt_id")) or reason
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None

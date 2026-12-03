@@ -200,7 +200,7 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
 def task_create(
     account: Account,
     wg: str,
-    text: str,
+    text: str | None,
     device: str | None = None,
     vm: str | None = None,
     *,
@@ -215,21 +215,29 @@ def task_create(
     `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
-    a second, newly sealed creation under a known ID (`id_conflict`)."""
+    a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
+    a first prompt (`start`, KONZEPT E-54: the window, where the person types into Claude Code); `title` names such a
+    task and it is no analysis (`invalid_argument` otherwise)."""
     org = find_org(account, _id(wg))
-    prompt = _prompt(text)
-    fixed = derive_title(prompt) if title is None else title
+    prompt = None if text is None else _prompt(text)
+    if prompt is not None:
+        fixed = derive_title(prompt) if title is None else title
+    elif title is None or analysis is not None:
+        raise PlatformError("invalid_argument")
+    else:
+        fixed = title
     placement = _placement(device, vm)
     chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
     if modes:
         chosen["modes"] = mode_names(modes)
     assigned = ensure_device(account, org, wg) if placement is None else None
     task = uuid7() if task is None else _id(task)
-    events = [
-        _seal(account, (org, wg, task), "task.meta", {"title": fixed}),
-        _seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}),
-    ]
+    events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
+    if prompt is not None:
+        events.append(_seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}))
     body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen}
+    if prompt is None:
+        body["start"] = True
     if placement is not None:
         body["placement"] = placement
     if analysis is not None:

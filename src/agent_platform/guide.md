@@ -402,12 +402,10 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: tmux and the "DFX Cloud Task" program on the desktop
-agent-platform window new --text "Fix the login bug."   # a normal task that runs on the platform, in a tmux window here
-agent-platform window open <task_id>             # the tmux window of any task you may read, again or on another Mac
-agent-platform window list                       # the task windows open on this computer
-agent-platform window log <task_id>              # the text log of a task, live (the upper pane of a window)
-agent-platform window input <task_id>            # write prompts line by line (the lower pane of a window)
+agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
+agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted

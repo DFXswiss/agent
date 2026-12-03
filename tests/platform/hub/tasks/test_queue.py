@@ -166,6 +166,25 @@ def test_a_turn_of_a_platform_prompt_never_takes_the_place_of_an_instruction(des
     assert states(desk, task) == []
 
 
+def test_a_typed_turn_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
+    """KONZEPT E-52 and the window of E-54: text the person typed into the pane starts a turn (`working` with the reason
+    `typed_prompt`); it does not consume the next instruction a person sends through the platform."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    desk.transition(session, "working", prompts.TYPED_TURN)
+    desk.walk(session, "idle")
+    second = follow(desk, task)
+    desk.transition(session, "working", prompts.TYPED_TURN)  # typed again while the instruction waits
+    desk.walk(session, "idle")
+    assert states(desk, task) == [(second, "waiting")]
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])[session]
+    assert [prompt.event_id for prompt in routed.delivered] == [first]
+    desk.walk(session, "working")  # the instruction's own turn
+    assert states(desk, task) == []
+
+
 def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
     """`undelivered {since, reason}` once a prompt has waited `UNDELIVERED_AFTER`, with the reason from the holding
     session and its device; never for a prompt being withdrawn."""

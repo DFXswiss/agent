@@ -591,7 +591,8 @@
         "github.pull_status",
         "vnc.open",
         "mac.restore",
-        "process.profile"
+        "process.profile",
+        "terminal.attach"
       ]
     },
     "request_state": {

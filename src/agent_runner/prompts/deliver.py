@@ -64,6 +64,10 @@
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
+  Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-54).
+- **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
+  (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
+  terminal attaches once its pane is there.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
   the session area's stop. Nothing else reaches a pane (ADR-016).
 """
@@ -100,6 +104,7 @@ from agent_runner.sessions.failover import failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import guest_features
+from agent_runner.terminal import attached
 
 ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
@@ -637,6 +642,7 @@ class Deliverer:
             busy = set(await queue.sessions_with_open_rows(conn))
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
+        busy |= attached.sessions()  # a person's terminal is on its pane (KONZEPT E-54): nobody suspends it
         idle = {session.id: session for session in local if session.state == "idle"}
         for session_id in list(self.idle_since):
             if session_id not in idle:
@@ -673,6 +679,21 @@ class Deliverer:
             self.idle_since.pop(session.id, None)
             self.line(f"suspended session_id={session.id}")
 
+    async def wake_session(self, session_id: str) -> str | None:
+        """Resume a suspended main session for a person's terminal without a prompt (module docstring, "Wake for a
+        terminal"), under the session's lock like a delivery; the resume's outcome, None when there is nothing to wake
+        (not a main session, not suspended, or the organization's credit is used up: it stays paused)."""
+        async with self.lock(session_id):
+            async with self.env.transaction() as conn:
+                session = await records.get(conn, session_id)
+            if session is None or session.depth != 0 or session.state not in RESUMABLE:
+                return None
+            if pause.deferred(self.env, session):
+                return None
+            outcome = await self.resumer.resume(session)
+            self.line(f"woken session_id={session_id} outcome={outcome}")
+            return outcome
+
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
         the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
@@ -680,6 +701,7 @@ class Deliverer:
         env = self.env
         async with env.transaction() as conn:
             busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)
+        busy |= attached.sessions()
         found: dict[str, bool] = {}
         for session_id in session_ids:
             async with env.transaction() as conn:

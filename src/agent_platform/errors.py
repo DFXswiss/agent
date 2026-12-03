@@ -131,13 +131,10 @@ NEXT: dict[str, str] = {
         "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
         "instruction without this check."
     ),
-    "tmux_missing": (
-        "This Mac has no tmux, which the window of a cloud task needs: run `agent-platform window install`, which "
-        "installs it with Homebrew; without Homebrew install Homebrew (https://brew.sh) first."
-    ),
-    "local_unavailable": (
-        "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
-        "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
+    "ssh_missing": (
+        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
+        "not affected."
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
@@ -234,14 +231,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
-    ),
-    ("tmux_missing", "window_no_homebrew"): (
-        "This Mac has neither tmux nor Homebrew: install Homebrew (https://brew.sh), then run "
-        "`agent-platform window install` again."
-    ),
-    ("tmux_missing", "window_brew_failed"): (
-        "`brew install tmux` did not finish: run it in a terminal to see why, then run `agent-platform window install` "
-        "again."
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."

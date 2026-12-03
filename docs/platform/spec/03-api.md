@@ -197,7 +197,12 @@ an agent: no session and no scheduler decision, state `idle`, answer `session: n
 `ref` of a `topic.profile` event of the organization), checked like `PUT /v1/tasks/{task}/fields`; a repetition must
 name the same values. Task rows carry `status` (`todo`, `inProgress`, `completed`; closed ⇔ completed), `urgency`,
 `assignee_id` and `topic_id`. The first prompt of a captured task (`POST /v1/tasks/{task}/prompts`) creates its main
-session, and every prompt that starts a new main session moves `todo` to `inProgress`. `GET /v1/workgroups/{wg}/tasks`
+session, and every prompt that starts a new main session moves `todo` to `inProgress`. **Started without a prompt
+(ADR-544, KONZEPT E-54):** `events:[task.meta]` with `start: true` creates the main session and its scheduler decision
+as for a prompt (state `scheduling`/`starting`, `inProgress`, no `captured` in the audit); Claude Code starts without a
+first prompt and waits in `prompt_delivering` for the person of the window, which the watchdog never takes for a
+stalled delivery while no prompt of the queue is routed to it; `start` with a prompt, an analysis or for the hosted
+orchestrator is `400 request_invalid` at `/start`. `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`). Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
 
@@ -385,7 +390,8 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 - **Delivered.** A main session has delivered its first n prompts when it has n transitions into `working` plus
   refusals; a transition into `working` with the reason `platform_prompt` (the device reports it for a turn a prompt
   of the platform started: a branch keeper notice, a continuation) is not counted, so a notice never takes the place
-  of an instruction of a person. The device never adopts a delivery it still holds `pending` from
+  of an instruction of a person; neither is one with the reason `typed_prompt` (a turn of text typed into the pane,
+  KONZEPT E-52, the window of E-54, ADR-544). The device never adopts a delivery it still holds `pending` from
   `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.** The session holding the prompt has no device → `withdrawn` at once (a main session that never
@@ -515,15 +521,24 @@ and status only and not retried; the notification stays in the app.
 | `POST /v1/device-requests` | user (device must be in `GET /v1/me/devices`) | `{envelope,org_id?,slot?}` (`04-crypto.md` §4.5) → `{request_id,state}`; `header.user` = the user or the user's own-identity agent (signed with its key; the request belongs to the user; follow-ups compare through the user; the device's response names the requester, ADR-082); `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind); `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side |
 | `GET /v1/device-requests/{id}` | user (owner) | → state + responses |
 | `GET /v1/vnc/{request}` (WebSocket) | user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's) | the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise |
+| `GET /v1/sessions/{session}/terminal/{request}` (WebSocket) | task:read on the session's task, the user of an active `terminal.attach` root (signed by the user or the user's agent, E-49) | the person's end of a terminal tunnel (ADR-544): `{"type":"paired","session","access"}` once the device joined - `access` `write` for `task:write` (a support `write` release included), else `read` -, then binary records relayed unchanged (one SSH connection inside the records of ADR-106); refused before anything is relayed for another user's request, a session that is unknown, ended or on another device, or a task the user may not read |
 
 A `vnc.open` (ADR-106) asks the device for a VNC connection to a screen that waits for a person; its tunnel joins the
 client's `GET /v1/vnc/{request}` and the device's `GET /v1/device/vnc/{request}` (§6.1) in the hub process's memory
 for at most the request's expiry, with the audit rows `vnc.connect` and `vnc.close {reason, seconds, bytes}`.
 
+A `terminal.attach {session, window, public_key}` (ADR-544, KONZEPT E-54; slot = the window) asks the session's
+device for the person's terminal on the session's tmux pane; its tunnel joins the person's
+`GET /v1/sessions/{session}/terminal/{request}` and the device's `GET /v1/device/terminal/{request}` (§6.1) the same
+way, with the audit rows `terminal.connect {session_id, access}` and `terminal.close {reason, seconds, bytes}`. It
+carries one SSH connection from the person's `ssh` to an `sshd` the device starts in the session's VM for it; the hub
+decides the access, the device attaches read-only for `read`. Such a request expires after 12 hours (a window
+connects again by itself).
+
 If `GET /v1/me/devices` is empty (fresh private org), the web client first runs the device auto-assign batch of
 §4.6.1 step 1 for the user's default workgroup, then sends the request. The hub sets the request `answered` when
 a response with header `final:true` arrives (success or error – the outcome is inside the ciphertext);
-`expired` after 15 min without a final response. Follow-up requests
+`expired` after 15 min without a final response (12 hours for `terminal.attach`). Follow-up requests
 (`follows` set) are accepted only while the original is `pending` or `delivered`.
 
 ### 4.11 Monitoring and audit
@@ -687,6 +702,7 @@ receive → browser frame: p95 < 300 ms on LAN.
 | `POST /v1/device/outbox` | device (+ item rights) | `{items:[{origin_seq,item_kind,body}]}` (≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`: the hub's session state of a refused `session_transition`, HOT-44) |
 | `GET /v1/device/pull` | device:wg / org | `?cursor=<scope_id>:<seq>` (repeatable) `&kinds=` `&limit=` → every event kind except the watched kinds `session.terminal` and `browser.action` in the wg scopes of assigned workgroups, plus `org.profile`, `wg.profile`, `member.profile`, `device.profile` and org-level `whiteboard.*` in the org scope (needed for `get_task_messages`, restarted sessions and duplicate results); at most `limit` events and at most 4 MiB of stored event bytes over all scopes (always at least one event; a scope that leaves events behind ends the page, `more` true; HOT-29); per scope only events sealed with an epoch at or above the first epoch the device held by the hub's verified log (the epochs whose holders include it, 05-runner.md §2.3), lowered to the epochs of the keys of an invitation package it accepted and to the oldest epoch of a wrap stored for it - the older ones are never returned, so the cursor moves past them with the first page; a pull with cursors and without `kinds` records the scopes it drained (`device_presence.inbox_drained`, §4.6.2) |
 | `GET /v1/device/vnc/{request}` (WebSocket) | device_addressed: the device of an active `vnc.open` root | the device's end of a VNC tunnel (ADR-106 §3, §4.10): `{"type":"paired"}` once the owner's client joined, then binary records relayed unchanged |
+| `GET /v1/device/terminal/{request}` (WebSocket) | device_addressed: the device of an active `terminal.attach` root | the device's end of a terminal tunnel (ADR-544, §4.10): `{"type":"paired","session","access"}` once the person's client joined (the session the client named and the access the hub granted; the device refuses another session than its request's), then binary records relayed unchanged |
 | `GET /v1/device/workgroups/{wg}/tasks` | device:wg | `?state=&before=&limit=` → task metadata as `GET /v1/workgroups/{wg}/tasks` |
 | `GET /v1/device/tasks/{task}` | device:wg | → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata |
 | `GET /v1/device/workgroups/{wg}/usage` **(KOR-53)** | device:wg | `?since&until&by=task|session&before&limit` → `{workgroup_id,since,until,by,total,rows,next_before}`: the sessions of the workgroup started in the period (or their tasks) with their whole usage counters, charged amount, runtime and operation counts; `total` on the first page only (ADR-097 §4) |

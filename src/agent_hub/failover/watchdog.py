@@ -18,6 +18,9 @@ every hub process) ends a session that stays longer:
   stops its processes in the VM - and, for a main session, lets `agent_hub.sessions.recovery` start the next attempt
   with the unanswered instruction (HOT-51 point 1, within its limit); only when that does not help either does the task
   count as stuck.
+- **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
+  a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-54) and its Claude Code waits in its terminal for the person
+  of the window, however long that takes (`at_terminal`).
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device.
 - **A prompt that is never delivered** (owner's addendum of 2026-12-01: three prompts to a waiting or suspended
@@ -67,6 +70,7 @@ MAX_SECONDS = {
 }
 """The maximum duration of each transitional state in seconds: well above a slow but working start (on 2026-12-01
 fourteen starts at once took 5 to 8 minutes, HOT-42), far below the hours a lost one stayed."""
+PROMPT_DELIVERING = "prompt_delivering"
 WAITING = ("idle", "suspended")
 """States of a main session that waits for its next prompt: a prompt routed to it is delivered at once (an idle one)
 or after a resume (a suspended one) - unless the session holds its prompts on purpose (`HOLDING_REASONS`, a wait)."""
@@ -84,7 +88,7 @@ SINCE_SQL = (
 _HOLDS = "(s.wait_until IS NOT NULL OR COALESCE(s.state_reason, '') = ANY(%s))"
 """SQL over `hub.session s`: the session holds its prompts on purpose."""
 _WATCHED = (
-    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL} FROM hub.session s WHERE (s.state = ANY(%s)"
+    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth FROM hub.session s WHERE (s.state = ANY(%s)"
     f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {_HOLDS} AND {SINCE_SQL} <= %s))"
     f" AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.last_heartbeat_at > %s)"
@@ -140,12 +144,24 @@ def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[Ta
     return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int, bool], found))
 
 
+def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
+    """A main session that started without a first prompt and waits in its terminal for the person (KONZEPT E-54,
+    `POST /v1/tasks` with `start`): `prompt_delivering` with no prompt of the queue to deliver. Its start is done;
+    nothing stalls, however long the person takes to type."""
+    return state == PROMPT_DELIVERING and depth == 0 and waited is None
+
+
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
     """The locked session is still to be ended now (module docstring)."""
     if found.state in WAITING:
         if found.holds:  # a quota or credit pause began since the candidates were read
             return False
         return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now)
+    if found.state == PROMPT_DELIVERING and found.depth == 0:
+        # read again under the lock: a prompt routed meanwhile makes the waiting start a delivery that must end
+        return not at_terminal(found.state, 0, undelivered_since(connection, task.id, found.id)) and overdue(
+            found.state, found.since, now
+        )
     return overdue(found.state, found.since, now)
 
 
@@ -191,12 +207,15 @@ def run(context: Any) -> int:
         ).fetchall()
         waits = {
             session_id: undelivered_since(connection, task_id, session_id)
-            for session_id, task_id, state, _since in found
-            if state in WAITING
+            for session_id, task_id, state, _since, depth in found
+            if state in WAITING or (state == PROMPT_DELIVERING and depth == 0)
         }
     ended = 0
-    for session_id, task_id, state, since in found:
-        due = lost_prompt(waits[session_id], since, now) if state in WAITING else overdue(state, since, now)
+    for session_id, task_id, state, since, depth in found:
+        if state in WAITING:
+            due = lost_prompt(waits[session_id], since, now)
+        else:
+            due = overdue(state, since, now) and not at_terminal(state, depth, waits.get(session_id))
         if not due:
             continue
         effects = Effects()

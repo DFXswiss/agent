@@ -302,6 +302,7 @@ def create_task(
     principal: Principal | None = None,
     ticket: Ticket | None = None,
     orchestrator: bool = False,
+    start: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
@@ -309,7 +310,10 @@ def create_task(
     (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
     hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
     `orchestrator`; never captured or an analysis). `events` holds the `task.meta` and the `prompt`, or only the
-    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`."""
+    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
+    E-54, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
+    without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
+    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -320,7 +324,9 @@ def create_task(
         orchestrator=orchestrator,
     )
     actor = Actor("user", user)
-    captured = len(events) == 1
+    if start and (len(events) != 1 or analysis is not None or orchestrator):
+        raise HubError("request_invalid", detail={"pointers": ["/start"]})
+    captured = len(events) == 1 and not start
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
     with context.pool.connection() as connection, connection.transaction():

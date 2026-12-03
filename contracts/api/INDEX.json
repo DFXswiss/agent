@@ -3879,6 +3879,45 @@
     },
     {
       "method": "GET",
+      "path": "/v1/sessions/{session}/terminal/{request}",
+      "name": "terminal-client",
+      "section": "4.10",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "session": "uuid",
+        "request": "uuid"
+      },
+      "request_kind": "stream",
+      "request": "ws/terminal/query.json",
+      "response": "ws/terminal/record.json",
+      "read_resource": null,
+      "streaming": true,
+      "owner": "ADR-544"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/terminal/{request}",
+      "name": "device-terminal",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "request": "uuid"
+      },
+      "request_kind": "stream",
+      "request": "ws/terminal/query.json",
+      "response": "ws/terminal/record.json",
+      "read_resource": null,
+      "streaming": true,
+      "owner": "ADR-544"
+    },
+    {
+      "method": "GET",
       "path": "/v1/push/key",
       "name": "push-key",
       "section": "4.9",

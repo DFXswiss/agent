@@ -6,8 +6,8 @@ the envelope form and the sender's signature (`agent_hub.crypto.request`), the a
 
 States (`device_request.state`): `pending` (stored) → `delivered` (the device fetched it) → `answered` (a response
 with `final:true` arrived; success or error is inside the ciphertext); `expired` 15 min after creation without a final
-response; `failed` when a newer request of the same kind replaced it or the device is no longer eligible. Every
-transition is audited as `device_request.<state>`.
+response (12 hours for `terminal.attach`, `TTL_BY_KIND`); `failed` when a newer request of the same kind replaced it
+or the device is no longer eligible. Every transition is audited as `device_request.<state>`.
 
 A **chain** is a request with `follows = ""` (its root) and the follow-up requests that name it in `follows` (e.g. the
 authorization code typed during `claude.login`). Rules:
@@ -62,6 +62,9 @@ Connection = psycopg.Connection[Any]
 PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answered", "failed", "expired"
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
+TTL_BY_KIND = {"terminal.attach": timedelta(hours=12)}
+"""A kind that lives longer than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-54, ADR-544;
+the runner keeps the same time, `agent_runner.requests.service.EXPIRY_BY_KIND`)."""
 FOLLOWS_POINTER = "/envelope/header/follows"
 REQUEST_KINDS = frozenset(
     {
@@ -73,6 +76,7 @@ REQUEST_KINDS = frozenset(
         "vnc.open",
         "mac.restore",
         "process.profile",
+        "terminal.attach",
     }
 )
 MAX_ENVELOPE_CT_CHARS = 349526
@@ -315,7 +319,7 @@ def create_request(
     if device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
     expire_due(connection, now, user_id=user_id)
-    expires_at = now + TTL
+    expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:
         expires_at = min(expires_at, _check_follows(connection, header, user_id, now).expires_at)
     replaced = False

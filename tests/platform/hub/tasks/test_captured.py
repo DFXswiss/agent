@@ -51,6 +51,31 @@ def _json_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Desk, "create", create)
 
 
+def test_start_creates_the_main_session_without_a_first_prompt(desk: Desk, published: MemoryPublisher) -> None:
+    """KONZEPT E-54 (`window new`): only the `task.meta` and `start`: the main session is created and placed as for a
+    prompt, and Claude Code starts without one; with a prompt, an analysis or for the hosted orchestrator it is
+    refused at `/start`."""
+    published.clear()
+    response = _capture(desk, start=True)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    task = body["task"]
+    assert body["session"] is not None
+    assert len(body["events"]) == 1
+    assert task["main_session_id"] == body["session"]["session_id"]
+    assert task["status"] == "inProgress"
+    assert desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task["task_id"]) == [(0,)]
+    assert [hint["type"] for hint in hints(published)] == ["session.start"]
+    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser"}
+    for refused in (
+        desk.create(desk.scene.writer, json_extra={"start": True}),  # with its prompt
+        _capture(desk, start=True, analysis={"scope": "wg"}),
+        _capture(desk, start=True, orchestrator=True),
+    ):
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"]["pointers"] == ["/start"]
+
+
 def test_capturing_starts_no_agent(desk: Desk, published: MemoryPublisher) -> None:
     topic = _topic(desk)
     published.clear()

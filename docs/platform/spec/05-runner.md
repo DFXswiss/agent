@@ -433,7 +433,8 @@ point 9).
   from its setting `GUEST_OPERATOR_ROOT` (§1.3; `on` by default only on platform devices); for exactly `on` the unit
   writes `sudoers-operator-root.in` (root), for anything else - `off`, an unknown value, no parameter - `sudoers.in`
   (only `systemctl restart` of `agent-guest-control` and `agent-guest-api`, plus Lima's two reads `cat
-  /mnt/lima-cidata/param.env` and `tail -n 20 /var/log/cloud-init-output.log`, HOT-34). Fail closed: on a boot that is
+  /mnt/lima-cidata/param.env` and `tail -n 20 /var/log/cloud-init-output.log`, HOT-34, and
+  `/usr/local/sbin/agent-guest-attach.sh`, the person's terminal on a session's pane of ADR-544, §11.3b). Fail closed: on a boot that is
   not `on` a full grant of an earlier boot is removed before anything can fail. Session users have no sudo rule in
   either case; nftables, the peer/UID checks, the turn check and TEST_MODE (its own grant, ADR-036) are unchanged.
 - Build: `agent-runner image build` → `limactl create --name=golden-build-<hex>` + `start` → provisioning →
@@ -2063,6 +2064,26 @@ like the device WebSocket), after `{"type":"paired"}` the records joined with `w
 given up, the login or the browser session ended), `idle` (120 s without a record of the viewer), `closed`,
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`. The password and the key are never logged.
+
+### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-54)
+
+Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), no
+follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`). Sent by the person or the person's
+agent alike (E-49). The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
+`working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended main session is woken first
+without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited (180 s); else `failed no_terminal`.
+The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed upstream_error` when it cannot be
+read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device joins
+`GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
+(`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
+`agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection, the forced command
+`tmux attach` to the session's pane, read-only for `read` (`agent_guest.attach`) - and joins its standard input and
+output with the tunnel (`vnc/tunnel.py`). It ends `closed` (the person detached or left, the pane ended, the tunnel
+went), `timeout`, `broken` or `unreachable`; the `sshd` ends with its input (killed after 5 s otherwise); final
+`{step:"done", reason}`. While a connection is joined the session is not suspended for idleness
+(`terminal.attached`). Nothing of the stream is logged, only `runner.terminal attached|closed|failed` lines. A turn
+of text typed into a main session's pane (an accepted prompt the runner never delivered) is reported `working` with
+the reason `typed_prompt` (`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
 ### 11.4 GitHub connect (ADR-015)
 

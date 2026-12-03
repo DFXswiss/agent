@@ -28,9 +28,7 @@ ROUTE = "GET /repos/{owner}/{repo}"
 
 async def guest_at(r: R10, version: str, changes: tuple[str, ...] = ()) -> None:
     async with r.ok.env.pool.connection() as conn:
-        await conn.execute(
-            "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, list(changes))
-        )
+        await conn.execute("UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, list(changes)))
 
 
 def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, github: GitHub, tmp_path: Any) -> None:

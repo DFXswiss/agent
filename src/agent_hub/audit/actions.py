@@ -245,6 +245,8 @@ AUDIT_ACTIONS = frozenset(
         "read.stream.browser",
         "vnc.connect",
         "vnc.close",
+        "terminal.connect",
+        "terminal.close",
         "read.stream.terminal",
         "read.task",
         "read.task.charges",

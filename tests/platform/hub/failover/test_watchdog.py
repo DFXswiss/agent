@@ -18,6 +18,7 @@ from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
 
 START_CHAIN = ("vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
@@ -118,6 +119,37 @@ def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(
     assert {desk.session(item)["state"] for item in (idle, quota, credit, young)} == {"idle", "suspended"}
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(quota_task), UUID(quota), desk.hub.clock(), Effects())
+
+
+def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
+    """KONZEPT E-54: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
+    for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
+    a stalled delivery like any other."""
+    writer = desk.scene.writer
+    task = new_id()
+    meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    session = response.json()["session"]["session_id"]
+    placed = desk.session(session)["device_id"]
+    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    desk.walk(
+        session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
+    )
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(session), desk.hub.clock(), Effects())
+    assert desk.session(session)["state"] == "prompt_delivering"
+    assert desk.prompt(writer, task).json()["session_id"] == session  # now something waits to be delivered
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+    assert watchdog.at_terminal("prompt_delivering", 0, None)
+    assert not watchdog.at_terminal("prompt_delivering", 1, None)
+    assert not watchdog.at_terminal("agent_starting", 0, None)
 
 
 def test_lost_prompt() -> None:
