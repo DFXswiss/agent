@@ -117,8 +117,8 @@ for availability; whether they stay is that task's decision.
 ### 4. Placement: the device with the most free room
 
 The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) keeps its first two keys - a device that
-would take the session only as a last resort (level 4) after all others, and a device still catching up on keys
-(`catching_up`) after one that is not - and then puts the free room of the device first: a device without the capacity
+would take the session only as a last resort (level 4) after all others, and a device whose inbox is still working through the
+workgroup's events (`catching_up`) after one that is not - and then puts the free room of the device first: a device without the capacity
 warning (`capacity_low`) before one with it, then the free RAM of the real host beyond
 its reserve (`memory_free_mib`, ADR-364) measured from the usable device with the most of it (also one that would
 only take the session as a last resort, level 4, which still ranks after all others), in whole session VMs (8 GiB; a
