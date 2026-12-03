@@ -22,7 +22,8 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
 name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
 `MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` or whose `SKILL.md` holds a backtick run longer
-than `harness.MAX_BACKTICK_RUN`, and a set whose harness block (`harness.skills_block`
+than `harness.MAX_BACKTICK_RUN` or a copy of a line only the platform writes (`imitates`, `PLATFORM_LINES`: the sender
+line, a session notice), and a set whose harness block (`harness.skills_block`
 of the `SKILL.md` texts) is over `MAX_BLOCK_CHARS`; the contract already bounds the counts and the path characters. The
 runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so a set the guest
 would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
@@ -40,8 +41,10 @@ import base64
 import binascii
 import contextlib
 import os
+import re
 import shutil
 import stat
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -59,6 +62,32 @@ DIR_MODE = 0o755
 FILE_MODE = 0o444
 _PROTECTED = policy.PROTECTED_DIRS | policy.PROTECTED_FILES
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+PLATFORM_LINES = (
+    "agent dfx swiss instruction from",
+    "agent dfx swiss session notice",
+    "an instruction waits for this session",
+    "hook additional context",
+    "system reminder",
+)
+"""Lines only the platform writes, in the form of `fold`: the sender line and the look-alikes the runner marks in a
+prompt (`agent_runner.prompts.speaker.IMITATIONS`), the session notices (`harness.NOTICE_PREFIX`, `waiting`). A skill's
+text reaches the harness and, on a resumed conversation, the hook context right after the real sender line, so a
+`SKILL.md` holding one of them is refused (review 1 of #433)."""
+_SEPARATORS_RE = re.compile(r"[\W_]+")
+
+
+def fold(text: str) -> str:
+    """NFKC, case-folded, format characters removed, every run of white space and punctuation one space (the form of
+    `agent_runner.prompts.speaker.fold`)."""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    folded = "".join(char for char in folded if unicodedata.category(char) != "Cf")
+    return _SEPARATORS_RE.sub(" ", folded)
+
+
+def imitates(text: str) -> bool:
+    """`text` holds a copy of a platform line (`PLATFORM_LINES`), also with other case, spacing or punctuation."""
+    folded = fold(text)
+    return any(line in folded for line in PLATFORM_LINES)
 
 
 def decode(text: str) -> bytes:
@@ -103,6 +132,8 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
             raise ValueError("skill") from None
         if harness.longest_backtick_run(decoded) > harness.MAX_BACKTICK_RUN:
             raise ValueError("skill")  # its fence, and the fence of a notice piece, stay within known bounds
+        if imitates(decoded):
+            raise ValueError("skill")  # never a sender line or a notice of the platform in the hook context
         found.append((name, files))
     if len(block(found)) > MAX_BLOCK_CHARS:
         raise ValueError("size")

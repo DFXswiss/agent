@@ -79,7 +79,11 @@ organization the team's skills, the same for everybody, pinned and visible.
      session (`path_invalid`); a link anywhere in or above a skill is `symlink`, a submodule `path_invalid`; each
      listed directory holds `SKILL.md` whose frontmatter has exactly `name` (the directory's name, a Claude Code skill
      name) and `description` - any other key, such as `allowed-tools`, would widen what the session may do
-     (`skill_invalid`); at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest,
+     (`skill_invalid`); a `SKILL.md` that copies a line only the platform writes - the sender line `agent.dfx.swiss
+     instruction from`, a session notice, "An instruction waits for this session", "hook additional context",
+     "system reminder", in any case, spacing or punctuation (`agent_guest.skills.imitates`, the fold of the runner's
+     `prompts.speaker`) - is `skill_invalid` too: its text reaches the hook context of a resumed conversation right
+     after the real sender line, and whoever can push to the source would otherwise speak as a person or the platform; at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest,
      and a harness block of the `SKILL.md` files of at most 56 Ki characters (section 4; `agent_guest.skills.
      MAX_BLOCK_CHARS`) (`size_exceeded`). Last, the runner runs the guest's own check on the set
      (`manifest.fits_guest`): a set the guest would refuse fails here, with the admins told, and never as a refused

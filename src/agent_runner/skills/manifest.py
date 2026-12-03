@@ -18,7 +18,9 @@ directories are read - never hooks, settings, commands, agents, MCP servers or a
 
 `check_skill(planned, contents)` then checks the read files: `SKILL.md` is UTF-8 and starts with a frontmatter of
 exactly `name` (the skill's name) and `description` (1 to `MAX_DESCRIPTION` characters) - any other key (such as
-`allowed-tools`, which would widen what the session may do) is `skill_invalid`.
+`allowed-tools`, which would widen what the session may do) is `skill_invalid`, and so is a `SKILL.md` that copies a
+line only the platform writes (`agent_guest.skills.imitates`: the sender line, a session notice), since its text
+reaches the hook context next to the real sender line.
 
 `fits_guest(skill_set)` finally runs the guest's own check (`agent_guest.skills.check`, also the size of the harness
 block the guest renders from the `SKILL.md` files, `MAX_BLOCK_CHARS`): a set the guest would refuse fails here as
@@ -306,6 +308,8 @@ def check_skill(planned: Planned, contents: Mapping[str, bytes]) -> Skill:
         raise SkillError("skill_invalid")
     if not description.strip() or len(description) > MAX_DESCRIPTION:
         raise SkillError("skill_invalid")
+    if guest_skills.imitates(text):
+        raise SkillError("skill_invalid")  # a sender line or notice of the platform, the guest's own rule
     return Skill(planned.name, tuple(SkillFile(path, contents[path]) for path, _, _ in planned.files))
 
 
