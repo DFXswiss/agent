@@ -210,18 +210,17 @@ def test_every_failure_is_recorded_and_fails_the_start(  # noqa: PLR0917 - the p
     assert "skills" not in request["harness"]
     detail = {"outcome": "failed", "origin": found.origin, "sha": sha, "setting": SETTING, "skills": 0, "error": error}
     assert [(kind, body["result"], body["detail"]) for kind, body in env.outbox.items] == [("audit", "failed", detail)]
-    if isinstance(found, Unreadable):
-        assert events == []  # nothing of a source to name; the audit row says what failed
-    else:
-        assert events[0]["body"] == {
-            "state": "skills",
-            "outcome": "failed",
-            "origin": "org",
-            **SOURCE.body(),
-            "sha": sha,
-            "skills": [],
-            "error": error,
-        }
+    # an unreadable setting names no source: the chat still gets the status, with null source fields
+    source = {"repo": None, "ref": None, "manifest": None} if isinstance(found, Unreadable) else SOURCE.body()
+    assert events[0]["body"] == {
+        "state": "skills",
+        "outcome": "failed",
+        "origin": "org",
+        **source,
+        "sha": sha,
+        "skills": [],
+        "error": error,
+    }
 
 
 def test_the_environment_of_the_daemon(monkeypatch: pytest.MonkeyPatch) -> None:

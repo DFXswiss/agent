@@ -872,13 +872,37 @@
               "description": "org: the organization's source; wg: the workgroup's override"
             },
             "repo": {
-              "$ref": "../ops/objects.json#/$defs/repo"
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/repo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the source's repository; null when the setting could not be read on this device (error settings_unreadable)"
             },
             "ref": {
-              "$ref": "../ops/objects.json#/$defs/ref"
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/ref"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "null together with repo"
             },
             "manifest": {
-              "$ref": "../ops/objects.json#/$defs/rel_path"
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/rel_path"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "null together with repo"
             },
             "sha": {
               "anyOf": [

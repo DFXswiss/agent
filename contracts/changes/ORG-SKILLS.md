@@ -1,7 +1,7 @@
 # ORG-SKILLS – contract changes
 
 ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-433 (organization skill sets,
-rule E-52). This record replaces the placeholder that #422 left on `develop`.
+rule E-54). This record replaces the placeholder that #422 left on `develop`.
 
 ## Common (`common.json`)
 - `event_kind` and the header kinds add `settings.skills`.
@@ -15,7 +15,8 @@ rule E-52). This record replaces the placeholder that #422 left on `develop`.
   `{source: {repo, ref, manifest} | null}` (`objects.json#/$defs/body_settings_skills`, `skill_source`). `ref` = the
   organization (its source) or a workgroup (its override); the newest event of a `ref` wins.
 - `body_session_status` adds the variant `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
-  the skill set of one start of a session, sealed like every session event.
+  the skill set of one start of a session, sealed like every session event; `repo`, `ref` and `manifest` are null when
+  the device could not read the setting (`settings_unreadable`).
 
 ## Skills (`skills/manifest.json`, new)
 - The manifest of a skill source `{version: 1, skills: [<dir>]}` and the definitions `skill_dir`, `skill_name`,

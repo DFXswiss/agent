@@ -1,4 +1,4 @@
-"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-52): every session of an
+"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-54): every session of an
 organization with a skill source starts with the organization's skills, pinned to one commit.
 
 `amend` runs for every start - a main session, a subagent, a session started again or moved - and, being `on_resume`,
@@ -12,7 +12,8 @@ also for a session resumed on its own VM, so no start ever goes without the set:
 4. `harness.skills` of the request: the guest installs the set root-owned and read-only.
 
 Every start records its outcome twice, in one transaction: a sealed `session.status` event `{state: "skills", outcome,
-origin, repo, ref, manifest, sha, skills, error}` (the task's readers see source and commit in the chat), and the
+origin, repo, ref, manifest, sha, skills, error}` (the task's readers see source and commit in the chat; a setting
+that cannot be read names no source, so `repo`, `ref` and `manifest` are null with `settings_unreadable`), and the
 outbox audit row `session.skills` with metadata only (outcome, origin, SHA, the setting's event ID, the number of
 skills, the error), from which the hub notifies the organization's admins of a failure. A failure then fails the
 start with `skills_unavailable` (`StartFailed`): a session never starts silently without the skills, and an older
@@ -57,7 +58,10 @@ async def _record(
     error: str | None,
 ) -> None:
     outcome = "failed" if error is not None else "loaded"
-    source = found.source.body() if isinstance(found, Setting) else None
+    # an unreadable setting names no source: the status says so with null fields, so the chat shows every start
+    source: dict[str, str | None] = {"repo": None, "ref": None, "manifest": None}
+    if isinstance(found, Setting):
+        source = {**found.source.body()}
     detail = {
         "outcome": outcome,
         "origin": found.origin,
@@ -73,11 +77,10 @@ async def _record(
         session_id=session.id,
         detail=detail,
     )
+    status: dict[str, object] = {"state": "skills", "outcome": outcome, "origin": found.origin, **source}
+    status |= {"sha": sha, "skills": names, "error": error}
     async with env.transaction() as conn:
-        if source is not None:
-            status: dict[str, object] = {"state": "skills", "outcome": outcome, "origin": found.origin, **source}
-            status |= {"sha": sha, "skills": names, "error": error}
-            await session_event(conn, env.outbox, session, kind="session.status", body=status, ts=env.at())
+        await session_event(conn, env.outbox, session, kind="session.status", body=status, ts=env.at())
         await env.outbox.enqueue(conn, "audit", audit)
     env.line(f"skills {outcome} session_id={session.id} origin={found.origin} sha={sha} error={error}")
 

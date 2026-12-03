@@ -1583,7 +1583,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
   `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
   of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
-- Organization skills (ADR-433, rule E-52): the inbox consumer `skills.settings` keeps the newest verified
+- Organization skills (ADR-433, rule E-54): the inbox consumer `skills.settings` keeps the newest verified
   `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0066_skill_settings`; an event
   without a valid `ref` is refused like every inbound check, one whose body is outside the contract is audited the same
   way and kept, so the start fails `settings_unreadable` instead of using an older setting). The request amender `skills.org` (`on_resume`) runs at

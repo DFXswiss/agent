@@ -1277,9 +1277,23 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
   wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
 
-<a id="e-52"></a>
+<a id="e-53"></a>
 
-### E-52 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+### E-53 – Die Landing-Page entsteht zuerst mit Opus 5.5, Fable 5.2 verbessert sie danach
+
+- **Datum:** 2026-12-03
+- **Regel:** Die Landing-Page von [E-42](#e-42) wird mit dem Modell Opus 5.5 fertiggestellt; danach überarbeitet sie
+  ein Agent mit Fable 5.2 in einer eigenen Aufgabe.
+- **Wortlaut:** „mach es mit opus fertig, danach soll wenn der pr merged ist fable es nochmals verbessern“
+- **Bezug:** ändert [E-42](#e-42) („Bauen muss sie ein Agent mit dem Modell Fable 5.2“): Fable 5.2 baut nicht die
+  erste Fassung, sondern verbessert die fertige Seite; dass dieser Agent sich ansieht, was agent kann, und selbst
+  entscheidet, wie man es vermarktet und präsentiert, gilt für die Überarbeitung weiter.
+- **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
+  Überarbeitung mit Fable 5.2 ist offen.
+
+<a id="e-54"></a>
+
+### E-54 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
 
 - **Datum:** 2026-12-02
 - **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
@@ -1296,20 +1310,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und versiegelt wie alle Einstellungen ([E-50](#e-50)); die Vertraulichkeit folgt [§5 Punkt 2](#k-5-b2) und
   [§5 Punkt 4](#k-5-b4).
 - **Umsetzung:** gebaut – [ADR-433](adr/433-organization-skill-sets.md).
-
-<a id="e-53"></a>
-
-### E-53 – Die Landing-Page entsteht zuerst mit Opus 5.5, Fable 5.2 verbessert sie danach
-
-- **Datum:** 2026-12-03
-- **Regel:** Die Landing-Page von [E-42](#e-42) wird mit dem Modell Opus 5.5 fertiggestellt; danach überarbeitet sie
-  ein Agent mit Fable 5.2 in einer eigenen Aufgabe.
-- **Wortlaut:** „mach es mit opus fertig, danach soll wenn der pr merged ist fable es nochmals verbessern“
-- **Bezug:** ändert [E-42](#e-42) („Bauen muss sie ein Agent mit dem Modell Fable 5.2“): Fable 5.2 baut nicht die
-  erste Fassung, sondern verbessert die fertige Seite; dass dieser Agent sich ansieht, was agent kann, und selbst
-  entscheidet, wie man es vermarktet und präsentiert, gilt für die Überarbeitung weiter.
-- **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
-  Überarbeitung mit Fable 5.2 ist offen.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

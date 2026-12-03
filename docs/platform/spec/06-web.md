@@ -1490,7 +1490,7 @@ the record. A record that does not open or holds a body outside the contract is 
 saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
 stored credentials (§8.2) shows the record with its length.
 
-### 8.2b Organization skills (ADR-433, rule E-52)
+### 8.2b Organization skills (ADR-433, rule E-54)
 
 Settings section "Organization skills" (`settings/org-skills`, after the personal rules) of the active organization
 (`ActiveOrg`): the organization's source of the team's Claude Code skills (repository, branch or commit, manifest
@@ -1500,7 +1500,8 @@ choose the organization or a workgroup, enter repository, branch or commit and m
 `settings.skills` event of the org scope, sealed in the browser, `core/org-skills/skills.ts`) or "Remove source"; a
 field outside the rules is named before anything is sent. Members read the section; there is no default source. A
 start that could not use the source is a notification `skills.failed` to the admins that opens this section, and the
-task's chat names the source and the commit of every start (`session.status` `skills`).
+task's chat names the source and the commit of every start (`session.status` `skills`; a setting the device could not
+read names no source and says so).
 
 ### 8.3 Connected agents (KOR-24, `11-agent-access.md`)
 

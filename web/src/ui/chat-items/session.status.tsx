@@ -28,6 +28,8 @@ export function skillsText(body: Record<string, unknown>, t: Translate): string 
     const count = Array.isArray(body.skills) ? body.skills.length : 0;
     return t('task.chat.status.skills.loaded', { ...source, sha: value('sha').slice(0, 12), count });
   }
+  // a setting this device cannot read names no source (`repo` null, `settings_unreadable`)
+  if (!source.repo) return t('task.chat.status.skills.unreadable', { error: value('error') });
   return t('task.chat.status.skills.failed', { ...source, error: value('error') });
 }
 

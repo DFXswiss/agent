@@ -195,5 +195,10 @@ describe('the chat line of a start', () => {
       `task.chat.status.skills.failed ${JSON.stringify({ repo: 'a/b', ref: 'main', error: 'symlink' })}`,
     );
     expect(skillsText({ outcome: 'loaded', skills: 'x' }, t)).toContain('"count":0');
+    // a setting this device cannot read names no source
+    const unreadable = { state: 'skills', outcome: 'failed', repo: null, ref: null, error: 'settings_unreadable' };
+    expect(skillsText(unreadable, t)).toBe(
+      `task.chat.status.skills.unreadable ${JSON.stringify({ error: 'settings_unreadable' })}`,
+    );
   });
 });
