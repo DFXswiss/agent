@@ -129,7 +129,7 @@ export function Timeline({
     if (!claude) return groupFiles(rendered);
     // Claude Code shows a queued prompt after the turn it waited for and draws an edit once, as its file change; its
     // normal view folds runs of tool calls into one line and ends a finished turn with a line
-    const ordered = withoutFileCalls(deliveredOrder(rendered));
+    const ordered = withoutFileCalls(deliveredOrder(rendered, withdrawn));
     return turns(groupTools(groupFiles(ordered)), working, withdrawn);
   }, [items, look, claude, working, withdrawn]);
   return (

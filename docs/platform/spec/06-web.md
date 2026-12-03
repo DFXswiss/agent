@@ -782,11 +782,12 @@ the look of Claude Code started locally.
     stays a `● Update(path)` without result lines;
   - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`), after the session's last
     own work in the turn (answers, tool calls, hook decisions, file changes) and measured from the prompt to its end;
-    platform events that come later and a platform subagent's work, which runs on as a session of its own, do not count. A prompt written while a turn ran – by the turn numbers of the
-    answers (`session.output` `turn`): its next answer belongs to the turn an earlier prompt started, or it stands
-    between two answers of one turn – is drawn after that turn once delivered (`deliveredOrder`) and its turn counts
-    from the end of the one it waited for; a withdrawn prompt starts no turn; a tool call after a turn's last answer
-    counts to the next turn;
+    platform events that come later and a platform subagent's work, which runs on as a session of its own, do not count. A prompt written while a turn ran is drawn, once delivered, right
+    after the last answer of the turn before its own (`deliveredOrder`: Claude Code numbers its turns by the prompts it
+    received, in order, `session.output` `turn`, and the platform delivers waiting prompts in order, so the prompts
+    between two answers take the next turns no prompt took yet); its turn counts from the end of the one it waited
+    for; a withdrawn prompt takes no turn and stays where it was written; a tool call after a turn's last answer counts
+    to the next turn;
   - a subagent's items indented by two columns per level of the session tree;
   - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
     session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
@@ -837,7 +838,9 @@ The task itself as a ticket: everything the platform knows about the task as an 
 sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
 link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
-the plain link, a commit status the link its CI configuration names, and a link pasted from outside resolves the same;
+the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
+names (it opens "Details" when that template is the plain task link; the documented example `/tasks/{task_id}` is no
+route of the client, ADR-105 addendum);
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 

@@ -3,7 +3,8 @@
 # addendum compares them item by item) in the notation of `claude-text.ts` – one terminal line per line, a run with a
 # colour, a background or bold in braces, the colours named after Claude Code's dark theme (`theme.ts`). Items only the
 # platform has take the form the addendum records. `{time}` stands for an event time in the reader's time zone, `{done}`
-# for the short time of a turn's end, `{elapsed}` for the spinner's running time. A blank line between items is
+# for the time of day of a turn's end, `{elapsed}` for the spinner's running time and `{seconds}` for the start's;
+# `SESSION_FAILED` stands for the catalog's title of the failure reason, which the test puts in. A blank line between items is
 # asserted by the test (`gap-5`, one line of 20 px). Three colour names are the tab's own, lighter than Claude Code's
 # for WCAG AA (`theme.ts`, ADR-105 addendum "Still different"): `bar` (the grey on the prompt bar) and `addedSign`,
 # `removedSign` (the number and sign of a diff row).

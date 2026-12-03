@@ -54,7 +54,8 @@ Decision for [E-43](../KONZEPT.md#e-43). Changes the default view of [§6 Punkt 
    the terminal as a keystroke (ADR-016).
 4. **Start.** Until the main session works, and after its start failed, the start is shown as terminal lines above
    the screen (countdown, current step, waiting reason with its action, steps; "Retry" for writers).
-5. The chat stays complete as the second tab; the session detail keeps its Terminal tab with history and replay. The UI
+5. The chat stays complete as the second tab (the third since 2026-12-02, after "Details" and "Claude Code";
+   addendum "The plain link opens the task"); the session detail keeps its Terminal tab with history and replay. The UI
    health report names the tab `task.terminal` (`contracts/enums/ui-views.json`, change note `contracts/changes/E-43.md`).
 
 ## What stays different from Claude Code locally
@@ -151,9 +152,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   12s · done 21:22", measured from its prompt to the end of the main session's own last work in it (platform events
   that come later, such as a work VM stopped for idleness, and a platform subagent's work, which runs on as a session of
   its own, do not count). A prompt written while a turn ran stands, once
-  delivered, after that turn as in Claude Code (`deliveredOrder`, by the turn numbers of the answers, `session.output`
-  `turn`: its next answer belongs to the turn an earlier prompt started, or it stands between two answers of one turn)
-  and its turn counts from the end of the one it waited for; a withdrawn prompt starts no turn. A tool call after a
+  delivered, where Claude Code shows it: right after the last answer of the turn before its own (`deliveredOrder`).
+  Claude Code numbers its turns by the prompts it received, in order (`session.output` `turn`), and the platform
+  delivers waiting prompts in order, so the prompts between two answers take the next turns no prompt took yet; its
+  turn counts from the end of the one it waited for. A withdrawn prompt takes no turn and stays where it was written. A tool call after a
   turn's last answer and before the next prompt's first answer counts to the next turn: the timeline cannot tell it
   from that turn's start, and Claude Code ends a turn with an answer. While the session works the spinner line, counted from the start of the running turn, stands above
   the input; the lines above the input take at most 40 % of the height and scroll on their own, so a long queued
@@ -191,8 +193,11 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   thing the guest journals of the call (`session.tool`), as the fixture's section `agent` records. Further: code in a
   diff or an answer is not syntax-coloured; the
   spinner's verb is "Working" and its tokens are not known; the status line leaves out "(shift+tab to cycle)", which
-  does nothing in the browser, and adds "ctrl+o to expand" as a line button, because a touch screen has no Ctrl+O and the
-  detailed transcript holds the hook decisions; the line number and sign of an added or removed diff row are lighter
+  does nothing in the browser, and adds "ctrl+o to expand" as a line button, because a touch screen has no Ctrl+O and
+  the detailed transcript holds the hook decisions; the end of a turn always says "Worked for" (Claude Code varies the
+  verb, "Baked for"), and its time is the reader's time of day (with the date when not today); the meta line of the
+  detailed transcript names the model as Claude Code names it in its header ("Opus 5.5", not the ID
+  "claude-opus-5-5") and gives the time with milliseconds, the platform's exact time; the line number and sign of an added or removed diff row are lighter
   than Claude Code's green and red (`DIFF_ADDED_SIGN`, `DIFF_REMOVED_SIGN`) to reach WCAG AA on its diff backgrounds;
   the Markdown of an answer is styled by `index.css`, which the reference test does not read (it compares the text and
   the inline styles of each item); the secondary colour
@@ -217,8 +222,11 @@ Decision (changes decision 1 as far as it sets the default, and [KONZEPT E-43](.
 - **Every link follows it.** The client resolves every task link, so the default holds wherever a link comes from.
   The places that produce one give the plain link: the web app's own links and the push notification
   (`agent_hub/push/sender.py`); a link pasted from outside is resolved the same way. The `task_url` of a commit status
-  is the template a repository's CI configuration names (`agent_runner/ci/repos.py`): a plain task link there opens the
-  task as well. The agent tool, the session tools and mails produce no task link today. A link with `tab` opens that
+  is the template a repository's CI configuration names (`agent_runner/ci/repos.py`, which fills in only `{task_id}`):
+  its documented example `https://agent.dfx.swiss/tasks/{task_id}` is no route of the web client and opened no task
+  before this change either; only a template that names the plain task link (`/o/<org>/t/{task_id}`, the organization
+  written into the configuration) opens "Details" – an open point for the owner. The agent tool, the session tools and
+  mails produce no task link today. A link with `tab` opens that
   tab as before (`?tab=terminal` "Claude Code").
 - **Starting an agent opens "Claude Code".** After the home composer, an analysis or the hosted orchestrator started
   an agent, the client goes to `?tab=terminal`: the person chose to work with the agent and sees its start there

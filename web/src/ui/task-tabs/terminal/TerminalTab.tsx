@@ -52,7 +52,7 @@ import { ACCENT, CLAUDE, FONT_FAMILY, RULE_COLOR, THEME } from './theme';
 
 const PROMPTS: ReadonlySet<string> = new Set(['prompt', 'session.input']);
 
-/** The spinner line while the main session works: "✻ Working… (12s)", the time since the last prompt in grey. */
+/** The spinner line while the main session works: "✻ Working… (12s)", the time since the running turn began in grey. */
 function Spinner({ since }: { readonly since: number | null }) {
   const { t } = useI18n();
   const now = useNow(true);

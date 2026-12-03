@@ -356,7 +356,7 @@ describe('turns', () => {
     expect(turns([first, { ...answer, at: 0 }], false)[2]!.body).toEqual({ ms: 0 });
   });
 
-  it('draws a prompt written during a turn after it, counts its turn from there and lets a withdrawn one start none', () => {
+  it('draws a prompt written during a turn before its own turn, counts from there and lets a withdrawn one take none', () => {
     const answer = (turn: number, overrides: Partial<TimelineItem> = {}) =>
       item('session.output', { body: { text: 'a', turn }, ...overrides });
     const first = item('prompt', { eventId: 'p1' });
@@ -368,24 +368,29 @@ describe('turns', () => {
     const a2 = answer(1);
     const b1 = answer(2);
     const items = [first, a1, queued, withdrawn, read, a2, b1];
-    expect(deliveredOrder(items)).toEqual([first, a1, read, a2, queued, withdrawn, b1]);
-    const out = turns(items, false, new Set(['p3']));
+    const gone = new Set(['p3']);
+    // the withdrawn prompt takes no turn and stays where it was written
+    const ordered = deliveredOrder(items, gone);
+    expect(ordered).toEqual([first, a1, withdrawn, read, a2, queued, b1]);
+    // ordering is done once: a second pass changes nothing
+    expect(deliveredOrder(ordered, gone)).toEqual(ordered);
+    const out = turns(ordered, false, gone);
     expect(out.map((row) => row.kind)).toEqual([
       'prompt',
       'session.output',
+      'prompt',
       'session.tool',
       'session.output',
       TURN,
-      'prompt',
       'prompt',
       'session.output',
       TURN,
     ]);
     // turn 1 lasts to its last answer, turn 2 from the end of turn 1, when the queued prompt was delivered
-    expect(out[4]).toMatchObject({ key: `w${first.key}`, body: { ms: a2.at - first.at } });
+    expect(out[5]).toMatchObject({ key: `w${first.key}`, body: { ms: a2.at - first.at } });
     expect(out[8]).toMatchObject({ key: `w${queued.key}`, body: { ms: b1.at - a2.at } });
     // the running turn of the spinner began there too; without a prompt there is none
-    expect(turnSince(items, new Set(['p3']))).toBe(a2.at);
+    expect(turnSince(items, gone)).toBe(a2.at);
     expect(turnSince([first, a1])).toBe(first.at);
     expect(turnSince([a1])).toBeNull();
     // a turn that begins with tool calls: a prompt written before its first answer waits for it as well
@@ -393,6 +398,17 @@ describe('turns', () => {
     expect(deliveredOrder(startsWithTools)).toEqual([first, read, startsWithTools[3], a1, queued, b1]);
     // the turn's own prompt on an earlier page: a prompt between two answers of the turn still waited for it
     expect(deliveredOrder([a1, queued, a2, b1])).toEqual([a1, a2, queued, b1]);
+    // two prompts written during turn 1: each stands before its own turn, in order
+    const third = item('prompt', { eventId: 'p4' });
+    const c1 = answer(3);
+    expect(deliveredOrder([first, a1, queued, third, a2, b1, c1])).toEqual([first, a1, a2, queued, b1, third, c1]);
+    // a turn without an answer (interrupted with Esc): the next prompt started the next turn and stays
+    const interrupted = call('Bash', true);
+    expect(deliveredOrder([first, interrupted, queued, b1])).toEqual([first, interrupted, queued, b1]);
+    // a withdrawn prompt after a turn's last answer claims no turn: the next prompt starts it
+    expect(deliveredOrder([first, a1, withdrawn, queued, b1], gone)).toEqual([first, a1, withdrawn, queued, b1]);
+    // a prompt that already stands after the last answer of the turn before its own stays where it is
+    expect(deliveredOrder([first, b1, queued, c1])).toEqual([first, b1, queued, c1]);
     // without turn numbers, after a turn's last answer, and for a subagent's answers nothing moves
     const plain = [first, item('session.output'), queued, item('session.output')];
     expect(deliveredOrder(plain)).toEqual(plain);

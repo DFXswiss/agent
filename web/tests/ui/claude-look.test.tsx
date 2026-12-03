@@ -11,7 +11,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
-import { createI18n, formatEventTime, localTimeZone } from '../../src/core/i18n';
+import { createI18n, formatClock, formatEventTime, localTimeZone } from '../../src/core/i18n';
 import { putEvents } from '../../src/core/store/slices/events';
 import type { EventEntry } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
@@ -195,7 +195,7 @@ function shown(element: HTMLElement, events: readonly EventEntry[]): string {
     });
     text = text.split(time).join('{time}');
   }
-  const done = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(Date.parse(at('12:00:20')));
+  const done = formatClock(Date.parse(at('12:00:20')), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
   return text.split(done).join('{done}');
 }
 
