@@ -356,12 +356,15 @@ ADR-071 §3; the recovering agent then holds the identity again.
       person has confirmed it and the hub has replaced the stored agent, so refusing would leave only a revoked agent
       here: it is stored, and the line names that it replaced one stored meanwhile (`state.PARALLEL_REASON`). A
       command that meets `key_revoked` (the hub revokes the stored agent when the person confirms a new pairing,
-      before that pairing stores its state) journals the deletion of the revoked state first (`Home.revoked_state`):
-      with the new agent and the reason `pending.json` keeps when a remote pairing is pending, else with a fixed
-      reason; a loopback pairing asked for with a reason that then finds nothing to replace journals its reason when
-      it stores its state, once, naming the revoked agent of that line - a first pairing (also of a session), with no
-      such line before it, journals nothing, since it replaces nobody. So neither the line nor the reason is lost, and the keys this computer deleted name
-      the agent for the automatic re-sign - which still needs the hub's `replaced`, so a Disconnect re-signs nothing.
+      before that pairing stores its state, and on a Disconnect) journals the deletion of the revoked state first
+      (`Home.revoked_state`), with no new agent and a fixed reason: a pending pairing may never be confirmed. The
+      pairing that then stores its state here with a reason (`pair --remote --replace --reason` at `--wait`, or a
+      loopback pairing) journals itself and that reason, once, naming the revoked agent of that line; a first pairing
+      (also of a session), with no such line before it, journals nothing, since it replaces nobody. So neither the
+      line nor the reason is lost, no successor is journaled that never completed, and the keys this computer deleted
+      name the agent for the automatic re-sign - which still needs the hub's `replaced`, so a Disconnect re-signs
+      nothing. `replacements.jsonl` is checked like every file of the state directory (`0600`, owned by the user, no
+      symlink: `state_damaged` otherwise).
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.

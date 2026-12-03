@@ -189,7 +189,7 @@ class Account:
             raise PlatformError("state_damaged") from None
 
         def revoked() -> None:
-            home.revoked_state(state)  # journals a replacement by a pending remote pairing first (ADR-082 9.14)
+            home.revoked_state(state)  # journals the deletion of the revoked state first (ADR-082 9.14)
 
         client = AgentClient(origin, agent_id, agent, hub_key, on_revoked=revoked)
         root = platform_root or cast(str | None, state.get("platform_root_key"))

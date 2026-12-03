@@ -307,10 +307,13 @@ key, claim or the secret of an invitation, except the one field `invite_link` of
 `"secret_fields":["invite_link"]` and meant only for the invitee (and of `register --remote`, meant only for the
 user). Inputs that are secrets (an invitation link) are read from stdin or the environment, never from the command
 line. A remote pairing (§5.4) that is not finished yet is kept as `pending.json` (`0600`: hub, pinned hub key,
-platform root key of `/v1/config`, pairing ID, nonce, mode, kind `pair`/`register`, deadline, label) with its private
-keys in the keychain item `agent-platform` / `<pairing id>` where available, else a `0600` key file; an existing
-paired state stays until the new pairing completes. Every terminal case of `pair --wait` (success, timeout, failure)
-deletes both.
+platform root key of `/v1/config`, pairing ID, nonce, mode, kind `pair`/`register`, deadline, label, and the
+`reason` of `--replace`) with its private keys in the keychain item `agent-platform` / `<pairing id>` where
+available, else a `0600` key file; an existing paired state stays until the new pairing completes. Every terminal
+case of `pair --wait` (success, timeout, failure) deletes both. `replacements.jsonl` (`0600`, ADR-082 §9.14) keeps
+one line `{at, replaced, agent_id, reason}` per pairing that replaced the state of this computer and per state
+deleted on `key_revoked` (`agent_id` null); no pairing and no deletion removes it, and it is checked like the other
+files.
 
 ### 8.2 Loopback listener
 Binds `127.0.0.1` on a random port only; accepts only `POST /agent-pairing` (form-encoded) with `Host: 127.0.0.1:<port>`, the own

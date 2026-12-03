@@ -287,42 +287,56 @@ def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go
     ]
 
 
-def test_a_revoked_state_is_journaled_when_a_remote_pairing_replaced_it(tmp_path: Path) -> None:
+def test_a_revoked_state_is_journaled_and_only_the_pairing_that_stores_its_state_names_itself(tmp_path: Path) -> None:
     """`Home.revoked_state` (ADR-082 section 9.14): the hub revokes the stored agent once the person confirms a new
-    pairing, and a command may meet `key_revoked` before that pairing stores its state. Every deletion of a revoked
-    state is journaled before it goes - with the new agent and reason of a pending remote pairing, else with
-    `REVOKED_REASON` - and a loopback pairing asked for with a reason journals that reason when it stores its state,
-    once: neither the line nor the reason is ever lost."""
+    pairing - and on a Disconnect - and a command may meet `key_revoked` before a pairing stores its state. Every
+    deletion of a revoked state is journaled before it goes, without a new agent: a pending pairing may never be
+    confirmed. The pairing that then stores its state with a reason names itself and that reason, once."""
     home = Home(tmp_path / "state", "security", False)
     home.save({"agent_id": "a1", "key_store": "file"})
     home.save_pending({"pairing_id": "a2", "kind": "pair", "reason": "new key"})
     home.revoked_state({"agent_id": "a1", "key_store": "file"})
     assert not home.state_file.exists()
-    home.replace_state("a2", "new key")  # `pair --wait` stores it later: already journaled, no second line
+    home.replace_state("a2", "new key")  # `pair --wait` stores it: it names itself and its reason
+    home.replace_state("a2", "new key")  # once
     home.save({"agent_id": "a2", "key_store": "file"})
-    home.save_pending({"pairing_id": "a3", "kind": "pair", "reason": None})  # started before a2 was stored here
-    home.revoked_state({"agent_id": "a2", "key_store": "file"})
-    home.save({"agent_id": "a3", "key_store": "file"})
-    home.pending_file.write_text("{damaged")
-    home.revoked_state({"agent_id": "a3", "key_store": "file"})  # an unsound pending pairing: as without one
-    home.pending_file.unlink()
-    home.replace_state("a4", "new laptop")  # a loopback pairing whose old state went meanwhile journals its reason
+    home.save_pending({"pairing_id": "a3", "kind": "pair", "reason": "new laptop"})  # never confirmed
+    home.revoked_state({"agent_id": "a2", "key_store": "file"})  # a Disconnect: a3 is named nowhere
+    home.replace_state("a4", None)  # nothing paired and no reason: nothing to journal
+    home.replace_state("a4", "again")  # a loopback pairing whose old state went meanwhile journals its reason
     home.save({"agent_id": "a4", "key_store": "file"})
-    home.revoked_state({"agent_id": "a4", "key_store": "file"})  # no pending pairing (e.g. a Disconnect)
-    assert not home.state_file.exists()
-    home.replace_state("a5", None)  # nothing paired and no reason: nothing to journal
-    home.replace_state("a5", "again")
-    home.replace_state("a5", "again")  # once
+    home.revoked_state({"agent_id": "a4", "key_store": "file"})
     lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
     assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        ("a1", None, REVOKED_REASON),
         ("a1", "a2", "new key"),
-        ("a2", "a3", PARALLEL_REASON),
-        ("a3", None, REVOKED_REASON),
-        ("a3", "a4", "new laptop"),
+        ("a2", None, REVOKED_REASON),
+        ("a2", "a4", "again"),
         ("a4", None, REVOKED_REASON),
-        ("a4", "a5", "again"),
     ]
-    assert home.replaced_here() == frozenset({"a1", "a2", "a3", "a4"})
+    assert home.replaced_here() == frozenset({"a1", "a2", "a4"})
+
+
+def test_the_journal_is_checked_like_every_file_of_the_state_directory(tmp_path: Path) -> None:
+    """`replacements.jsonl` (11-agent-access.md section 8.1): another mode or a symlink is `state_damaged`, for the
+    reads and before a line is appended; a symlink is never followed."""
+    home = Home(tmp_path / "state", "security", False)
+    assert home.replaced_here() == frozenset()  # no directory yet
+    home.note_replacement({"agent_id": "a1"}, "a2", "first")
+    home.replacements_file.chmod(0o644)
+    for call in (home.replaced_here, lambda: home.note_replacement({"agent_id": "a2"}, "a3", "second")):
+        with pytest.raises(PlatformError) as caught:
+            call()
+        assert caught.value.code == "state_damaged"
+    home.replacements_file.unlink()
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    home.replacements_file.symlink_to(target)
+    for call in (home.replaced_here, lambda: home.note_replacement({"agent_id": "a2"}, "a3", "second")):
+        with pytest.raises(PlatformError) as caught:
+            call()
+        assert caught.value.code == "state_damaged"
+    assert target.read_text() == ""
 
 
 @pytest.mark.parametrize(
@@ -343,6 +357,7 @@ def test_a_pairing_without_a_revoked_state_before_it_journals_nothing(tmp_path: 
     if journal is not None:
         home.ensure_dir()
         home.replacements_file.write_text(journal)
+        home.replacements_file.chmod(0o600)
     home.replace_state("s1", "a session pairing")
     after = home.replacements_file.read_text() if home.replacements_file.exists() else None
     assert after == journal
