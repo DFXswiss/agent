@@ -333,7 +333,8 @@ class VmManager:
             "vms_running": vms,
             "sessions_active": sessions,
             "work_vms_running": capacity.other_vms,
-            "memory_free_mib": capacity.memory_free_mib,
+            # the work VMs waiting here will take their RAM: a device with a queue ranks after one without (E-50)
+            "memory_free_mib": max(0, capacity.memory_free_mib - admission.queued_mib()),
             **cpu_percents(load, admission.cpu_load_max),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):

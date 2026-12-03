@@ -25,7 +25,10 @@
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
   `runner.workvm_wait`) is FIFO: a request goes when every request before it is a stopped VM whose own slot another VM
-  holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll.
+  holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The accounts
+  only isolate: when every slot is held while the host has room, a ready pool entry or the least recently used idle VM
+  gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a slot an idle VM
+  holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`.
 - **calls** of the five tools (`journal.py`): the VM is always resolved from the session of the journal that carried
   the call (its own session VM, else the task VM), never from arguments; a stopped VM is started on the way.
@@ -40,7 +43,9 @@
   forgotten when the scope gets a VM through `request`, its session ends or its task closes. A session end or task
   close first cancels a start of its scopes still in flight (it tears down what it left and keeps no failure).
 - **start phases**: every start of a VM is measured (queue wait, clone, boot, ready check): log line
-  `runner.workvm start_phases` and the counters of `start_times` (`agent_runner.metrics.workvm`).
+  `runner.workvm start_phases` with what held it back last (`held_back`) and the counters of `start_times`
+  (`agent_runner.metrics.workvm`). A start that waited longer than `SLOW_QUEUE_SECONDS` raises the alarm
+  `runner.alert workvm_start_wait` (log line and audit row, `Deps.slow_start`).
 - **idle pass**: a VM without a running job, without a call in progress and without a call for
   `WORKVM_IDLE_SECONDS` (default 600) is stopped (`workvm.state` `stopped`, reason `idle`): it gives its slot and RAM
   back and starts again with its disk on the next call or request. A stopped VM is deleted once it stood
@@ -93,7 +98,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio
-from agent_runner.admission import CI, DISK, TURN, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import CI, DISK, MEMORY, TURN, WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -184,6 +189,11 @@ HEALTH_TIMEOUT = 20.0
 """How long the health pass waits for one VM's answer."""
 START_PHASES = ("queue", "clone", "boot", "ready")
 """Measured phases of a VM start: waiting in the capacity queue, clone (with the slot's base), boot, ready check."""
+SLOW_QUEUE_SECONDS = 60.0
+"""A start that waited longer than this in the queue raises the alarm `workvm_start_wait` (owner, 2026-12-03: no
+session waits minutes for a work VM; the release's operational check reads it)."""
+SLOT = "slot"
+"""What held a request back: every slot account is held and no idle VM could give one back."""
 RUN_COMMAND_LIMIT = 4096
 RUN_OUTPUT_LIMIT = 8192
 """Characters of a job's output its `workvm.run` event keeps (HOT-37: head and tail; a longer output is captured as a
@@ -282,6 +292,16 @@ class Waiter:
     """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
     cpus: int | None = None
     """The vCPUs of the size it asked for."""
+    reason: str | None = None
+    """What held it back at its last look (`_held_back`, or `turn`); None while nothing did."""
+
+
+def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:
+    """What held a request back at a look that found no room: the admission's reason (`cpu`, `memory`, `turn`), else
+    the disk quota, else no free slot account (the only one left)."""
+    if not fits:
+        return (admit.reason if admit is not None else None) or MEMORY
+    return DISK if not disk else SLOT
 
 
 @dataclass(frozen=True)
@@ -346,6 +366,8 @@ class Deps:
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
+    slow_start: Callable[[WorkVm, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
+    """Raises the alarm of a start that waited longer than `SLOW_QUEUE_SECONDS` (VM, seconds, what held it back)."""
 
 
 RUN_HEAD = 2048
@@ -447,6 +469,8 @@ class StartTimes:
     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(START_PHASES, 0.0))
     failures: int = 0
     """Starts that failed in Lima or in the ready check (new VM, stopped VM, pool entry; HOT-42)."""
+    slow: int = 0
+    """Starts that waited longer than `SLOW_QUEUE_SECONDS` in the queue (the alarm `workvm_start_wait`)."""
 
 
 Emit = Callable[[Identity, str, Mapping[str, Any]], Awaitable[None]]
@@ -473,6 +497,10 @@ async def _idle_cpu() -> float:
 
 
 async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
+    return None
+
+
+async def _no_slow_start(_vm: WorkVm, _seconds: int, _held_back: str) -> None:
     return None
 
 
@@ -506,6 +534,8 @@ class WorkVms:
         self.start_failed: dict[tuple[str, str], Starting] = {}
         """The last failed implicit start per scope that no waiting call saw: its failure goes once to the next call."""
         self.start_times = StartTimes()
+        self.alarms: set[asyncio.Future[None]] = set()
+        """Alarms of slow starts being raised (`_slow_start`, kept until they end)."""
         self.silent: dict[str, datetime] = {}
         """Per running work VM: since when it has not answered (HOT-45; `heard`, `unheard`, `health_pass`)."""
         self.alerted: set[str] = set()
@@ -849,6 +879,9 @@ class WorkVms:
                     continue
                 if await self._make_room(memory_mib, free):
                     continue
+                if slot is None and fits and disk and await self._free_a_slot():
+                    continue
+                waiter.reason = _held_back(fits=fits, disk=disk, admit=waiter.admit)
                 return None
 
         queued = time.monotonic()
@@ -859,22 +892,62 @@ class WorkVms:
                 vm = await self._boot(vm, phases)
         finally:
             await self._leave(waiter)
-        self._measured(vm, phases)
+        self._measured(vm, phases, waiter.reason)
         return vm
 
-    def _measured(self, vm: WorkVm, phases: Mapping[str, float]) -> None:
-        """Count the phases of a VM start (`start_times`) and log them (`start_phases`; pooled: no clone)."""
+    def _measured(self, vm: WorkVm, phases: Mapping[str, float], held_back: str | None = None) -> None:
+        """Count the phases of a VM start (`start_times`) and log them (`start_phases`; pooled: no clone) with what held
+        it back last in the queue (`held_back`: `turn`, `cpu`, `memory`, `disk`, `slot`; `none`). A start that waited
+        longer than `SLOW_QUEUE_SECONDS` raises the alarm (`_slow_start`)."""
         cold = "clone" in phases
         times = self.start_times
         times.starts += 1
         times.cold += cold
         for phase, seconds in phases.items():
             times.seconds[phase] += seconds
+        queue = phases.get("queue", 0.0)
         parts = " ".join(f"{phase}_ms={int(phases.get(phase, 0.0) * 1000)}" for phase in START_PHASES)
         self.deps.log(
             f"runner.workvm start_phases workvm_id={vm.id} scope={vm.scope} pooled={int(not cold)} {parts}"
-            f" total_ms={int(sum(phases.values()) * 1000)}"
+            f" total_ms={int(sum(phases.values()) * 1000)} held_back={held_back or 'none'}"
         )
+        if queue > SLOW_QUEUE_SECONDS:
+            self._slow_start(vm, queue, held_back)
+
+    def _slow_start(self, vm: WorkVm, seconds: float, held_back: str | None) -> None:
+        """A start waited longer than `SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03: an overload is a bug, never
+        a wait for a free VM): log line `runner.alert workvm_start_wait` and the audit row of `Deps.slow_start` (best
+        effort, in the background: the start itself is never held up by its alarm)."""
+        times = self.start_times
+        times.slow += 1
+        self.deps.log(
+            f"runner.alert workvm_start_wait workvm_id={vm.id} queue_s={int(seconds)} held_back={held_back or 'none'}"
+        )
+        alarm = asyncio.ensure_future(self.deps.slow_start(vm, int(seconds), held_back or "none"))
+        self.alarms.add(alarm)
+        alarm.add_done_callback(self._alarm_done)
+
+    def _alarm_done(self, alarm: asyncio.Future[None]) -> None:
+        self.alarms.discard(alarm)
+        if not alarm.cancelled() and alarm.exception() is not None:
+            self.deps.log(f"runner.workvm start_wait_alert_failed error={type(alarm.exception()).__name__}")
+
+    async def _free_a_slot(self, slot: int | None = None) -> bool:
+        """Every slot account is held while the host still has room (or `slot`, the own slot of a stopped VM, is held):
+        the slot of a ready pool entry, else of the least recently used idle task or session VM (`idle`: no call, no job
+        and not used for `WORKVM_IDLE_SECONDS` or no working session) is given back - the VM is stopped (`idle`), its
+        disk stays. The accounts only isolate; they never hold a request back while an idle VM could give way (owner,
+        2026-12-03, the queue of up to six minutes after a restart). True when a slot was freed."""
+        for entry in await records.pool(self.deps.db):
+            if entry.state == "ready" and slot in (None, entry.slot):
+                await self._drop(entry)
+                self.deps.log(f"runner.workvm gave_slot slot={entry.slot} pooled=1")
+                return True
+        for vm in await self.idle():
+            if slot in (None, vm.slot) and await self.stop(vm, reason="idle", unless_busy=True):
+                self.deps.log(f"runner.workvm gave_slot slot={vm.slot} workvm_id={vm.id}")
+                return True
+        return False
 
     async def _queued(self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int) -> WorkVm:
         """Wait in the queue until it is the waiter's turn (`_turn`) and `attempt` finds capacity, at most
@@ -900,7 +973,7 @@ class WorkVms:
                             waiter.granted = True
                             return found
                     else:
-                        admit.reason = TURN  # a request before it in the FIFO goes first
+                        admit.reason = waiter.reason = TURN  # a request before it in the FIFO goes first
                     if self.deps.now() >= deadline:
                         raise OperationFailed(
                             "timeout", message="No capacity for a work VM became free in time; request again."
@@ -991,9 +1064,12 @@ class WorkVms:
         requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk quota is
         `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
         room = await self.deps.free_memory_mib()
-        # the VM's memory and its host share (its Lima helper, `vm.capacity.VM_HOST_MIB`), counted at its start
+        # the VM's memory and its host share (its Lima helper, `vm.capacity.VM_HOST_MIB`), counted at its start; a work
+        # VM a request waits for (`own`) has no other device: a busy CPU holds it back only while another start boots
+        # (`Demand.booting`); a CI VM, a look (`can_start`) and the pool refill keep the CPU as a hard bound
+        booting = None if own is None or kind == CI else sum(1 for waiter in self.queue if waiter.granted)
         verdict = await self.deps.admission.judge(
-            Demand(kind, vm_footprint_mib(memory_mib)), Device(free_mib=room), own
+            Demand(kind, vm_footprint_mib(memory_mib), booting=booting), Device(free_mib=room), own
         )
         return verdict.admitted, room
 
@@ -1694,13 +1770,19 @@ class WorkVms:
                     continue
                 if not enough and await self._make_room(vm.memory_mib, free):
                     continue
+                if enough and await self._free_a_slot(vm.slot):  # an idle VM holds its own slot: it gives way
+                    continue
+                waiter.reason = _held_back(fits=enough, disk=True, admit=waiter.admit)
                 return None
 
+        queued = time.monotonic()
         try:
             starting = await self._queued(waiter, attempt, vm.memory_mib)
         except _Gone:
             current = await records.get(self.deps.db, vm.id)
             return current if current is not None and current.state != "deleted" else None
+        if (waited := time.monotonic() - queued) > SLOW_QUEUE_SECONDS:
+            self._slow_start(starting, waited, waiter.reason)
         try:
             return await self._start_stopped(starting)
         finally:
@@ -2107,7 +2189,10 @@ class WorkVms:
         if status is None:
             return False
         state = "running" if status == "Running" and vm.state != "stopped" else "stopped"
-        fields: dict[str, Any] = {"state": state, "last_used_at": self.deps.now()}  # no idle stop right away
+        # the VM keeps its real last use: a VM idle before the restart gives its slot back as it would have without
+        # the restart, instead of holding it for another `WORKVM_IDLE_SECONDS` while every waiting request comes back
+        # at once (owner, 2026-12-03: the queue of up to six minutes after the restart of release 48)
+        fields: dict[str, Any] = {"state": state}
         if state == "stopped" and vm.state != "stopped":
             fields["stopped_at"] = self.deps.now()
         # one conditional update: a row this daemon changed since the look (a start, stop or deletion that ended in

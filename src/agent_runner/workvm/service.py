@@ -229,6 +229,35 @@ class Alarm:
             await env.outbox.enqueue(conn, "audit", alert)
 
 
+START_WAIT_ALERT = "workvm_start_wait"
+
+
+class SlowStartAlarm:
+    """The alarm of a start that waited longer than `manager.SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03): an
+    audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM, through the
+    outbox to the hub - the release's operational check counts these rows after the restart."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, vm: WorkVm, seconds: int, _held_back: str) -> None:
+        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+        service = service_for(self.context)
+        if service is None:
+            return
+        env = service.env
+        alert = {
+            "action": "runner.alert",
+            "result": "failed",
+            "target_kind": "workvm",
+            "target_id": vm.id,
+            "detail": {"alert": START_WAIT_ALERT, "value": seconds},
+        }
+        async with env.transaction() as conn:
+            await env.outbox.enqueue(conn, "audit", alert)
+
+
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
@@ -618,6 +647,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=VolumeCheck(config.workvm_slots_self),
         alert=Alarm(context),
+        slow_start=SlowStartAlarm(context),
     )
     return install(context, WorkVms(deps))
 

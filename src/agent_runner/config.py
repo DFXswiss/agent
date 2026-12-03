@@ -143,7 +143,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "WORKVM_POOL_SIZE": (1, 0, 16),
     "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
-    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_435),
+    # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
+    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
     # KOR-43 logs of test runs and long work VM jobs (ADR-080 section 3): the kept bytes of one log (its last part).
     "LOG_MAX_MIB": (256, 1, 1_000_000),
     # KOR-33 context checkpoints (ADR-072 sections 4 and 6): generous defaults, never a precondition.

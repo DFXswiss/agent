@@ -66,6 +66,9 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `open_files` (HOT-61): the soft limit of open files the daemon set at its last start and its need
   (`agent_runner.files`, stored under `files.STATE_KEY`); ok `enough`, fail `too_small` (the limit is below the need),
   warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
+- `workvm_queue` (owner, 2026-12-03): ok `empty` / `moving`, fail `stuck` when a work VM request has waited longer
+  than 60 s (value `waiting=<n>,oldest_s=<s>`); warn `unknown` without the store. The release's operational check
+  runs it after the restart; the runner log names what held a request back (`runner.alert workvm_start_wait`).
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -190,6 +193,30 @@ class StoreFacts:
     """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
     goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
     """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
+    workvm_waiting: tuple[int, int] = (0, 0)
+    """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
+    them has waited."""
+
+
+WORKVM_QUEUE = "workvm_queue"
+WORKVM_QUEUE_MAX_S = 60
+"""A work VM request waiting longer than this fails `workvm_queue` (`workvm.manager.SLOW_QUEUE_SECONDS`)."""
+
+
+def check_workvm_queue(facts: StoreFacts) -> Check:
+    """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
+    it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
+    `WORKVM_QUEUE_MAX_S`, fail `stuck` when it waited longer (value `waiting=<n>,oldest_s=<s>`); warn `unknown` when
+    the store cannot be read. The runner log names what held it back (`runner.alert workvm_start_wait ... held_back=`)."""
+    if not facts.reachable:
+        return Check(WORKVM_QUEUE, WARN, "unknown")
+    waiting, oldest = facts.workvm_waiting
+    value = f"waiting={waiting},oldest_s={oldest}"
+    if waiting == 0:
+        return Check(WORKVM_QUEUE, OK, "empty", value)
+    if oldest > WORKVM_QUEUE_MAX_S:
+        return Check(WORKVM_QUEUE, FAIL, "stuck", value)
+    return Check(WORKVM_QUEUE, OK, "moving", value)
 
 
 def check_os(platform: str) -> Check:
@@ -245,14 +272,20 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 )
             }
             goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
+            waiting = conn.execute(
+                "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint"
+                " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
+            ).fetchone()
     except psycopg.Error:
         return StoreFacts()
+    assert waiting is not None  # an aggregate always has its row
     return StoreFacts(
         reachable=True,
         golden=None if row is None else str(row[0]),
         state=state,
         connections=connections,
         goldens=goldens,
+        workvm_waiting=(int(waiting[0]), int(waiting[1])),
     )
 
 

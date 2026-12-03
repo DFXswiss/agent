@@ -179,7 +179,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
         "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "sync",
+        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -201,9 +201,48 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["workvm_boundary"] == [("ok", "off", None)]
     assert found["service_throttle"] == [("ok", "no_service", None)]
     assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test
+    assert found["workvm_queue"] == [("ok", "empty", "waiting=0,oldest_s=0")]
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
+
+
+def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
+    """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
+    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count."""
+    case.enroll()
+    case.golden()
+
+    def queue(out: str) -> tuple[str, str, int, int]:
+        [(result, detail, value)] = check_map(out)["workvm_queue"]
+        waiting, oldest = (int(part.split("=")[1]) for part in str(value).split(","))
+        return result, detail, waiting, oldest
+
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since, until) VALUES"
+            " ('00000000000000a1', 'session', now() - interval '1 hour', now() + interval '1 minute'),"
+            " ('00000000000000a2', 'work', now() - interval '10 seconds', NULL)"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (0, "ok", "moving", 1)
+    assert 10 <= oldest < 60
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since) VALUES"
+            " ('00000000000000a3', 'work', now() - interval '377 seconds')"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
+    assert oldest >= 377
+    assert out.splitlines()[-1] == "runner.doctor result=fail"
+
+
+def test_the_work_vm_queue_check_without_the_store() -> None:
+    found = checks.check_workvm_queue(checks.StoreFacts())
+    assert (found.name, found.result, found.detail, found.value) == ("workvm_queue", "warn", "unknown", None)
 
 
 @pytest.mark.parametrize(
