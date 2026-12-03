@@ -2306,6 +2306,40 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
 
+### 12.3a `loki.query`: the production logs (LOKI-01, ADR-440)
+
+`loki.query` (`agent_runner.loki`), read only:
+- **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
+  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
+  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
+  only be read by sessions that run on an Anthropic model ...", the personal-data exception of the log store); and only
+  while every session of the task that has not ended (`stopped`, `failed`) is on such an access too, else
+  `rights_denied` ("Production logs may only be read while every running session of this task runs on an Anthropic
+  model ...", `loki.reads.task_outside`: the lines can reach a subagent or the main session).
+- **Whose login**: the shared check of a task owner's released credential (`credentials.owner_access`, the same as
+  12.3) on the record `loki` (the device route `/v1/device/credentials/{owner}/loki`); the refusals name
+  `agent-platform credentials set-loki` and `release-loki`.
+- **Checks** (`loki.window`, formal step 1): `query` printable ASCII 1–2048; either `since_minutes` (1–1440, default
+  60) or `start` and `end` (`end` ≤ now + 60 s, `end` > `start`, at most 24 h apart, `start` ≥ now − 30 days, a valid
+  calendar time; the valid times, the order and the span are `queries.analysis_api.period` with these bounds);
+  `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600;
+  `params_invalid` with a pointer to every field concerned.
+- **Bounds** (`loki.limits` with `credentials.owner_bounds`, the admission of 12.3 counted per type): per task owner at
+  most 2 admitted queries open at once and 20 admitted in the last 60 s; no runner migration (the column
+  `operation.dfx_admitted_at` is shared).
+- **Query** (`loki.client`): `GET {url}/loki/api/v1/query_range` with Basic authentication, `start`/`end` in
+  nanoseconds, `limit`, `direction` and the optional `step`; 30 s, no redirects, `https` only. There is no other path.
+- **Answer** `{result_type, entries: [{ts, labels, line}], series: [{labels, values}], rows_total, truncated}`: the
+  streams merged and ordered by time in the requested direction (at most `limit`, each line cut to 2000 characters) or
+  the series of a metric query (`matrix`, `vector`); at most 200 KiB (the last entries or series are left out first).
+- **Failures**: `400` → `params_invalid` with the store's message; `401` → `upstream_error` (the owner stores the login
+  again with `set-loki`); `403` → `upstream_error` (the login is not admitted to the query path); `429`/`5xx` →
+  `upstream_error`, retryable; no answer → `timeout`, retryable; a redirect or a body that is no query result →
+  `upstream_error`. Messages pass as printable ASCII with the user and the password replaced by `[hidden]`.
+- **Audit**: the outbox item `audit` `loki.read` (target `credential`/the login record) with `{operation_id,
+  owner_id, range_seconds, limit, entries, result}` after every attempt that went to the store; never the query, a
+  label value or a line; `entries` is `rows_total` (also when truncated), 0 after a failure.
+
 ## 13. Subagents (ADR-088, ADR-038)
 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
