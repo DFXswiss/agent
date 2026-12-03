@@ -24,14 +24,16 @@ its drafts are not read again.
    target branch's moving as the reason to wait, stop or leave work for later (`CAUSES`: "develop moved, so I wait",
    "since develop is a moving target I test at the end"), that names it next to tests or reviews left undone
    ("develop moved again, merged, not tested"), that waits for it to stand still (`STILL`) or that waits for a "final
-   state" (`FINAL`); English and German. A clause whose negation is bound to the waiting (`NEGATED`: "never a reason
-   to wait", "I did not wait for it", "won't wait", "kein Grund zu warten", "ich warte nicht") states the rule and is
-   no excuse;
+   state" (`FINAL`); or the moving in one part and only holding the work in the part right after it (`HOLD`: the next
+   clause, or the next piece after a comma, an "and" or a dash); English and German. A phrase whose negation is bound
+   to the waiting, pausing, stopping or deferring (`NEGATED`: "never a reason to wait", "I did not wait for it",
+   "I do not pause or defer anything", "kein Grund zu warten", "ich warte nicht") states the rule and is taken out;
 3. the turn did not end for a legitimate reason (`LEGITIMATE`): a `human.question`, `human.approval` or
    `person.request` of the session since the last prompt of a person (a person is asked and has not answered), a
-   `task.complete` or `review.verdict` of the task that succeeded in the last turn (`TURN_START`: the session's last
-   accepted prompt of a person or of the platform; finished work, also by a subagent), a `test.run` of the task still
-   running, or a subagent at work; operations that were refused, denied, failed or expired count for nothing;
+   `task.complete` or a passing `review.verdict` of the task that succeeded in the last turn (`TURN_START`: the
+   session's last accepted prompt of a person or of the platform; finished work, also by a subagent), a `test.run` of
+   the task still running, or a subagent at work; operations that were refused, denied, duplicates, failed or expired
+   count for nothing;
 4. GitHub reports no conflict for the session's open pull requests and at least one of them is still a draft
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
@@ -63,6 +65,7 @@ person or on another device.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import re
 from collections.abc import Iterable
 from contextlib import aclosing
@@ -95,8 +98,9 @@ CAUSE = "branch"
 """The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the keeper's notice."""
 ASKED = ("human.question", "human.approval", "person.request")
 """A person was asked: open until the next prompt of a person."""
-REFUSED = ("rejected", "denied", "failed", "expired")
-"""Operation states that did nothing: they ask nobody and finish nothing."""
+REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
+"""Operation states that did nothing: they ask nobody and finish nothing (a `duplicate` repeats a request whose own
+row counts by itself)."""
 WORKING = (*records.START_CHAIN, "working", "resuming")
 """States of a subagent the session waits for."""
 FINAL_REFUSALS = frozenset({"not_found", "gone", "forbidden"})
@@ -151,6 +155,11 @@ _DEFER = (
     r"zurückgestellt|aufgeschoben)\b"
 )
 """Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word."""
+_UNSETTLED = (
+    _TARGET + r"\W+(?:\w+\W+){0,2}?(?:is\s+not|isn't|has\s+not|hasn't|ist\s+(?:noch\s+)?nicht)\s+(?:yet\s+|noch\s+)?"
+    r"(?:stable|settled|stabil)\b(?:\s+yet)?"
+)
+"""The target branch that has not settled yet ("develop is not stable yet", "develop has not settled")."""
 
 
 def _gap(words: int) -> str:
@@ -162,36 +171,53 @@ _LATER_WORK = (
     r"\b(?:tests?|suite|reviews?)\s+(?:(?:will|shall|can|must|then|only)\s+)*"
     r"(?:(?:follow|come|run|happen|start)s?\s+|be\s+(?:run|done|held|started|written)\s+)?"
     r"(?:later|afterwards|später|tomorrow|morgen|(?:in\s+)?(?:the\s+)?next\s+(?:turn|time))\b"
+    r"(?!\s+(?:from|by|via|through|von|durch)\b|\s+in\s+(?!this\b|the\s+next\b))"
 )
-"""Tests or reviews still to be done, left for later: "I will run the tests later", "the reviews follow later",
-"I'll do the reviews in the next turn". Nothing may stand between but an auxiliary and a verb of coming: a suite
-that "finishes later" runs, "the review results come later from the A38 lanes" are done by the repository, and a
-comma ("the tests are green, later the owner merges") ends the thought."""
+"""Tests or reviews still to be done, left for later: "I will run the tests later", "the reviews follow later in
+this task", "I'll do the reviews in the next turn". Nothing may stand between but an auxiliary and a verb of coming:
+a suite that "finishes later" runs, review results that "come later from the A38 lanes" or a suite that "runs later
+in GitHub Actions" are the repository's, and a comma ("the tests are green, later the owner merges") ends the
+thought."""
+_TO = (
+    r"(?:develop|main|master|it|that|the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip|"
+    r"the\s+final\s+(?:state|head))\b"
+)
+"""What a bare wait may wait for: the target branch itself (or a final state), never something else."""
+_HALT = (
+    r"(?:(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now|shall))*\s+|(?:the\s+)?(?:tests?|suite|reviews?)\s+"
+    r"(?:(?:will|must)\s+)?)?(?:wait|waits|waiting|pause|pauses|pausing|stop|stopping|hold(?:ing)?\s+off)\b"
+    r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
+    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
+    r"for\s+" + _TO + r"|until\s+" + _TO + r"[^,;]*))*"
+    r"|(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:darauf|ab|hier|jetzt|vorerst))*)"
+)
+"""Only waiting, pausing or stopping ("I'll wait", "I pause here for now", "the tests wait", "I hold off with the
+tests", "I'll wait and test then", "wait until develop is stable"): no other object, no other work."""
+_REASON = r"\W+(?:because|since|as|weil|da)\b"
 CAUSES = (
     re.compile(_MOVED + _gap(3) + _SO + _gap(6) + _WAIT),
     re.compile(_SINCE + _gap(3) + _MOVED + _gap(6) + _WAIT),
     re.compile(_MOVED + _gap(6) + _DEFER),
     re.compile(_DEFER + _gap(3) + _SINCE + _gap(3) + _MOVED),
     re.compile(_MOVED + _gap(12) + _LATER_WORK),
+    re.compile(r"^\W*" + _HALT + _REASON + _gap(3) + _MOVED),
+    re.compile(_UNSETTLED + _gap(3) + _SO + _gap(6) + _WAIT),
 )
-"""The moved target branch given as the reason to wait, stop or defer: the parts a few words apart in one clause."""
+"""The moved target branch given as the reason to wait, stop or defer: the parts a few words apart in one clause,
+also with the reason after the waiting ("I wait because develop moved", "Waiting, because develop moved again") and
+for a target that has not settled ("develop is not stable yet, so I wait")."""
 MOVED = re.compile(_MOVED)
-_BARE_WAIT = (
-    r"^\W*(?:(?:i|we)(?:'ll|'m|\s+(?:will|just|am|now|shall))*\s+)?"
-    r"(?:wait|waiting|pause|pausing|stop|stopping|hold(?:ing)?\s+off)\b"
-    r"(?:\s+(?:here|now|for\s+now|a\s+(?:bit|while)|for\s+a\s+(?:bit|while)|with\s+the\s+(?:tests|suite|reviews?)|"
-    r"and\s+(?:test|review|run\s+the\s+(?:tests|suite))\s+then|and\s+(?:wait|pause|stop|hold\s+off)\b|"
-    r"for\s+(?:it|that|develop|main|master|"
-    r"the\s+(?:base|target)(?:\s+branch)?|the\s+next\s+tip)|until\b.*))*\W*$"
-    r"|^\W*(?:ich\s+)?(?:warte\w*|pausiere\w*)(?:\s+(?:darauf|ab|hier|jetzt|vorerst))*\W*$"
-)
+_BARE_WAIT = r"^\W*(?:(?:so|then|therefore|deshalb|daher|also)\s+)?" + _HALT + r"\W*$"
 HOLD = re.compile(_DEFER + "|" + _LATER_WORK + "|" + _BARE_WAIT)
-"""A clause that names the moving (`MOVED`) and the clause right after it in the same sentence that leaves tests or
-reviews undone or for later, or that only waits, pauses or stops ("I'll wait", "wait for develop", "I pause here", "I
-hold off with the tests", "I will wait a bit"): "develop moved again; I will run the tests later" is the same excuse
-as its ", so" form. A clause that waits for something else ("I am waiting for the owner's answer", "CI runs until it
-finishes") is no excuse, and neither is a stop after a clause in between ("develop moved; the suite passed and both
-reviews are posted; I stop here"): the session reported its work first."""
+"""What follows a part that names the moving (`MOVED`) right after it: tests or reviews left undone or for later, or
+only waiting, pausing or stopping (`_HALT`). The part is the next clause of the sentence ("develop moved again; I will
+run the tests later") or the next piece of the same clause after a comma, an "and" or a dash ("develop moved again, I'll
+wait", "develop moved again and I wait", "develop moved again - I pause here"), so neither a `;` nor a missing "so"
+decides. Waiting for something else ("I am waiting for the owner's answer", "I wait until the test run finishes") is no
+excuse, and neither is a stop after a part in between ("develop moved; the suite passed and both reviews are posted;
+I stop here"): the session reported its work first."""
+_PARTS = re.compile(r"(?:\s*(?:,|\s[-\N{EN DASH}\N{EM DASH}]\s|\band\b|\bund\b)\s*)+")
+"""Where a clause falls into pieces: commas, dashes and "and", together one cut (", and" is no empty piece)."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
@@ -202,18 +228,30 @@ FINAL = re.compile(
     r"endstand|endzustand|fertigen\s+stand)"
 )
 """Waiting for a "final state" (the session's own change decides it, never the target branch)."""
-_NOT_BUT = r"(?!(?:but|except|other|and|außer|ausser|und)\b)"
-"""A word that is no "but" and no "and": "no choice but to wait" and "I won't merge it and wait" wait."""
-NEGATED = re.compile(
-    r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:" + _NOT_BUT + r"\w+\s+){0,3}?(?:wait\w*|warte\w*)\b"
-    r"|\bwarte\w*\s+(?:\w+\s+){0,2}?(?:nicht|nie)\b"
-    r"|\bstop(?:s|ped)?\s+waiting\b|\bno\s+longer\s+wait|\bdefer\w*\s+nothing\b|\bnothing\s+(?:is\s+|was\s+)?deferred\b"
+_NOT_BUT = (
+    r"(?!(?:but|except|other|and|außer|ausser|und|so|therefore|thus|hence|then|because|since|deshalb|daher|darum|"
+    r"weil)\b)"
 )
-"""A negation bound to the waiting ("never a reason to wait", "I did not wait for it", "won't wait", "I stop waiting",
-"deferred nothing", "kein Grund zu warten", "ich warte nicht"): only that phrase is taken out of the clause, the rest
-is still read. A negation elsewhere ("develop never stops moving, so I wait", "no reason to continue: ... so I wait"),
-one a "but" undoes ("no choice but to wait") or one of another verb ("I won't merge it and wait") does not count; it
-never reaches across a comma."""
+"""A word that is no "but", no "and" and no "so" or "because": "no choice but to wait", "I won't merge it and wait" and
+"develop has not settled so I wait" wait."""
+_HELD = (
+    r"(?:wait\w*|warte\w*|paus\w*|stop\w*\b(?!\s+moving)|hold\w*\s+off|defer\w*|postpon\w*|aufschieb\w*|aufgeschoben|"
+    r"zurückgestellt)"
+)
+_HELD_LIST = _HELD + r"\b(?:\s*(?:,|\bor\b|\bnor\b|\boder\b)\s*(?:to\s+)?(?:\w+\s+)?" + _HELD + r"\b)*"
+"""One or more such verbs in a row: "wait, to pause, to defer", "pause or defer"."""
+NEGATED = re.compile(
+    r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:" + _NOT_BUT + r"\w+\s+){0,3}?" + _HELD_LIST + "|"
+    r"\bwarte\w*\s+(?:\w+\s+){0,2}?(?:nicht|nie)\b"
+    r"|\bstop(?:s|ped)?\s+waiting\b|\bno\s+longer\s+wait|\bdefer\w*\s+nothing\b"
+    r"|\bnothing\s+(?:is\s+|was\s+|gets\s+)?(?:deferred|postponed|paused)\b"
+)
+"""A negation bound to the waiting, pausing, stopping or deferring ("never a reason to wait, to pause, to defer", "I
+did not wait for it", "won't wait", "I do not pause or defer anything", "no test was deferred", "nothing was
+postponed", "I stop waiting", "kein Grund zu warten", "ich warte nicht"): only that phrase is taken out of the clause,
+the rest is still read. A negation elsewhere ("develop never stops moving, so I wait", "no reason to continue: ... so
+I wait", "develop has not settled so I wait"), one a "but" undoes ("no choice but to wait") or one of another verb ("I
+won't merge it and wait") does not count; it never reaches across a comma."""
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSES = re.compile(r"[;:]")
 
@@ -222,16 +260,26 @@ def _excuse(clause: str) -> bool:
     return bool(STILL.search(clause) or FINAL.search(clause) or any(cause.search(clause) for cause in CAUSES))
 
 
+def _held(first: str, then: str) -> bool:
+    """Whether `first` names the moving and `then`, right after it, only holds the work (`HOLD`)."""
+    return bool(MOVED.search(first) and HOLD.search(then))
+
+
 def reason(text: str) -> str | None:
     """The first sentence of `text` that names a moved target branch as the reason to wait, stop or defer (module
-    docstring, item 2): in one clause, or the moving in one clause and the waiting in the next one; as written; None
-    when there is none."""
+    docstring, item 2): in one clause, or the moving in one part and the holding in the next one (`HOLD`); as written;
+    None when there is none."""
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
         clauses = [NEGATED.sub(" ", clause) for clause in _CLAUSES.split(sentence.casefold())]
         for index, clause in enumerate(clauses):
             following = clauses[index + 1] if index + 1 < len(clauses) else ""
-            if _excuse(clause) or (MOVED.search(clause) and HOLD.search(following)):
+            parts = _PARTS.split(clause)
+            if (
+                _excuse(clause)
+                or _held(clause, following)
+                or any(_held(part, after) for part, after in itertools.pairwise(parts))
+            ):
                 return sentence
     return None
 

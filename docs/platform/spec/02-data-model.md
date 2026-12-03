@@ -337,7 +337,8 @@ only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_kee
 request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
 0057 `merging` while it moves the branch, since migration `0059_keeper_findings` `findings` for a finding of the branch's
 migrations the keeper renames nothing for; since ADR-497 a clean base without a finding of the branch's migration
-numbers gets no row), the merge commit, the conflicting paths and when the notice was handed over, and the cause
+numbers gets no row), the merge commit, the conflicting paths, when the notice was handed over and, since migration
+`0059_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`), and the cause
 `branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
 `0058_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests

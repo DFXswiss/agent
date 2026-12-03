@@ -173,6 +173,23 @@ def draft_world() -> dict[str, Any]:
         "develop moved again: I pause for now and wait for develop.",
         "develop moved again, so I pause for now and wait for develop.",
         "develop hat sich bewegt; ich pausiere hier.",
+        # nor does a comma without "so", an "and", a dash or a reason given after the waiting
+        "develop moved again, I'll wait.",
+        "develop moved again, I wait.",
+        "develop moved again, waiting.",
+        "develop moved again and I wait.",
+        "develop moved again and I will wait.",
+        "develop moved again, and I wait.",
+        "develop moved again - I pause here.",
+        "develop moved again \N{EN DASH} waiting.",
+        "I wait because develop moved.",
+        "I pause here because develop moved again.",
+        "Waiting, because develop moved again.",
+        "The tests wait because develop has moved.",
+        "develop hat sich bewegt und ich warte.",
+        "develop bewegt sich ständig, ich warte.",
+        "develop is not stable yet so I wait.",
+        "develop has not settled so I wait.",
         # a negation takes out only its own phrase, and never another verb's waiting
         "develop moved again, so I won't run anything and wait.",
         "develop moved again, so I won't merge it and wait for the next tip.",
@@ -222,6 +239,26 @@ def test_the_excuse_is_found(text: str) -> None:
         "develop moved meanwhile; the full suite ran green and the review results come later today from the A38 lanes.",
         "develop moved; the reviews ran, and the tests are green, later the owner merges.",
         "develop moved; the suite passed and the reviews are posted later by the A38 script.",
+        # a session that says it does not pause, stop or defer (also echoing the platform's answer)
+        "develop moved again, so I do not pause and run the suite now.",
+        "develop moved, but I will not pause or defer anything.",
+        "I do not defer the tests because develop moved.",
+        "develop moved again, so I will not stop: the suite runs now.",
+        "develop moved twice; nothing was postponed, the suite ran on my head.",
+        "develop moved meanwhile; no test was deferred.",
+        "develop moved meanwhile; I did not postpone anything.",
+        "develop moved again, so I continue without merging and never pause.",
+        "Understood: develop moved, which is never a reason to wait, to pause, to defer tests or reviews or to leave"
+        " work unfinished; I continue.",
+        # waiting for something else, or work the repository does later
+        "develop moved again; I wait until the test run finishes.",
+        "develop moved again; I stop until the owner answers.",
+        "develop moved again; waiting until CI is green.",
+        "develop moved again: I wait until the subagent has posted its verdict.",
+        "develop moved again; I'll wait for CI.",
+        "develop moved again, and I wait for the review subagent.",
+        "develop moved meanwhile; the reviews follow later from the A38 script.",
+        "develop moved meanwhile; the suite runs later in GitHub Actions on my head.",
         # a stop after the session reported its work
         "develop moved meanwhile; the suite passed and both reviews are posted; I stop here.",
         "develop moved meanwhile; everything is done: the suite passed, both reviews approved; I stop here.",
@@ -443,6 +480,7 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
         ("human.approval", "succeeded", {}, True),
         ("person.request", "executing", {}, True),
         ("human.question", "denied", {}, False),  # a refused question asks nobody
+        ("human.question", "duplicate", {}, False),  # a repeated question: its first row counts by itself
         ("task.complete", "succeeded", {}, True),
         ("task.complete", "rejected", {}, False),
         ("review.verdict", "succeeded", PASSED, True),

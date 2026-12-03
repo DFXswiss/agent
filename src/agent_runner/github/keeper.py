@@ -46,7 +46,9 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 4b. **clean, with findings the keeper renames nothing for** (a changed base migration, a name that is not
    `NNNN_<name>.sql`, a rename held back): the row and notice `findings` without a merge - the session makes the
    change itself; the same findings on a later base tip are not told again once their notice reached the session
-   (`findings_told`, in memory, written by `_hand_over`) and that round is quiet;
+   (`findings_told`: the note is stored with the row by `_hand_over`, so also not after a restart of the daemon) and
+   that round is quiet; a round without findings forgets them, so findings that come back are told again. A
+   `findings` notice that could not be handed over is told late unless the branch fixed its findings meanwhile;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -156,7 +158,6 @@ MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behin
 FINDINGS = "findings"
 """A clean base with a finding of the branch's migrations the keeper renames nothing for (step 4b): told, never merged
 (runner migration `0059_keeper_findings`)."""
-FINDINGS_ATTRIBUTE = "github_keeper_findings_told"
 QUIET = "quiet"
 """The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
 notice."""
@@ -839,7 +840,9 @@ async def _hand_over(
     if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
         await _told(env, item, pull)
         if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
-            findings_told(env.context)[item.key()] = migrations
+            async with env.transaction() as conn:
+                query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
+                await conn.execute(query, (migrations, *item.key(), pull.base_sha))
         if untold:
             async with env.transaction() as conn:
                 await conn.execute(
@@ -891,14 +894,27 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         quota.CALLER.reset(caller)
 
 
-def findings_told(context: Any) -> dict[tuple[str, str, int], str]:
-    """Candidate key -> the migration note of the findings told last (step 4b; in memory, so a restart of the daemon
-    tells them once more)."""
-    found: dict[tuple[str, str, int], str] | None = getattr(context, FINDINGS_ATTRIBUTE, None)
-    if found is None:
-        found = {}
-        setattr(context, FINDINGS_ATTRIBUTE, found)
-    return found
+FINDINGS_TOLD = (
+    "SELECT findings FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
+    " AND findings IS NOT NULL ORDER BY created_at DESC LIMIT 1"
+)
+
+
+async def findings_told(env: SessionEnv, item: Candidate, migrations: str) -> bool:
+    """Whether the findings `migrations` are the ones whose notice reached the session last (step 4b; stored with
+    their row, so a restart of the daemon does not tell them again). A round without findings forgets them, so the
+    same findings that come back later are told again."""
+    async with env.transaction() as conn:
+        if not migrations:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET findings = NULL WHERE session_id = %s AND repo = %s AND number = %s"
+                " AND findings IS NOT NULL",
+                item.key(),
+            )
+            return False
+        cur = await conn.execute(FINDINGS_TOLD, item.key())
+        found = await cur.fetchone()
+    return found is not None and found[0] == migrations
 
 
 HEADS_ATTRIBUTE = "github_keeper_quiet_heads"
@@ -968,8 +984,15 @@ async def _settled(
         return True, STALE
     async with env.transaction() as conn:
         acted = await stored(conn, item, pull.base_sha)
-    if acted is not None and not acted.notified and acted.merge_sha is None and pull.merge_base_sha == pull.base_sha:
-        # a conflict or behind notice the branch caught up with by itself meanwhile: nothing to tell any more (HOT-54)
+    if (
+        acted is not None
+        and not acted.notified
+        and acted.merge_sha is None
+        and acted.outcome != FINDINGS
+        and pull.merge_base_sha == pull.base_sha
+    ):
+        # a conflict or behind notice the branch caught up with by itself meanwhile: nothing to tell any more (HOT-54);
+        # catching up fixes no migration finding, so a findings notice goes on below (`recall` decides, ADR-497)
         await _told(env, item, pull)
     async with env.transaction() as conn:
         waiting = await unnotified(conn, item)
@@ -1052,7 +1075,7 @@ async def _keep(
         )
     finally:
         await bulkio.run(snapshot.remove, env.context, name)
-    if outcome == FINDINGS and findings_told(env.context).get(item.key()) == migrations:
+    if await findings_told(env, item, migrations) and outcome == FINDINGS:
         outcome = QUIET  # step 4b: the same findings were told for an earlier base tip - nothing new
     if outcome == QUIET:
         _line(env, f"quiet session_id={item.session_id}")

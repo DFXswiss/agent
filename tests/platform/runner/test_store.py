@@ -276,7 +276,8 @@ TABLES = {
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
-    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request; 0059_keeper_findings
+    # (ADR-497): the migration note of a findings notice that reached the session
     "branch_keeper": [
         "session_id",
         "repo",
@@ -288,6 +289,7 @@ TABLES = {
         "conflicts",
         "created_at",
         "notified_at",
+        "findings",
     ],
     # 0058_moved_target (ADR-497): the last turn end of a session checked for a moved target branch as its reason;
     # 0060_moved_target_turn_start: the start of the turn that check read

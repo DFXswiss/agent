@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from agent_doubles.github.objects import Commit, Signature
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
@@ -216,6 +217,89 @@ def test_findings_the_keeper_renames_nothing_for_are_told_once_and_never_merged(
         async with r.ok.env.pool.connection() as conn:
             cur = await conn.execute("SELECT outcome FROM runner.branch_keeper")
             assert await cur.fetchall() == [("findings",)]
+        # a restart of the daemon forgets everything in memory, not what was told (review 2 of #510)
+        restart(r)
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def restart(r: R10) -> None:
+    """What a restart of the daemon loses: the keeper's memory of the refs it read."""
+    keeper.seen(r.ok.kit.session_env.context).clear()
+    keeper.quiet_heads(r.ok.kit.session_env.context).clear()
+
+
+async def told_notes(r: R10) -> list[str | None]:
+    async with r.ok.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT findings FROM runner.branch_keeper ORDER BY created_at")
+        return [found for (found,) in await cur.fetchall()]
+
+
+def test_findings_that_went_away_and_came_back_are_told_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of #510: a round without findings forgets the told ones, so the same finding that comes back later is
+    told again instead of being suppressed."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert len(files.prompts) == 1
+        assert [note is not None and "mine.sql" in note for note in await told_notes(r)] == [True]
+        advance(github, "feature", {"db/mine.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/later.md": "later\n"})
+        assert await keeper.keep(deliverer, item(sid)) is None  # no findings: quiet, and the told ones forgotten
+        assert await told_notes(r) == [None]
+        advance(github, "feature", {"db/0003_mine.sql": None, "db/mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert len(files.prompts) == 2
+        assert "mine.sql" in files.prompts[1][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_base(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #510: catching up with the base (a merge the owner ordered) fixes no migration finding, so a
+    findings notice that could not be handed over is still told."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        monkeypatch.setattr(keeper, "notify", notify)
+        held = repo(github)
+        objects = held.objects
+        head_sha, base_sha = held.refs["refs/heads/feature"], held.refs["refs/heads/main"]
+        both = {
+            path: (entry.mode, entry.sha)
+            for sha in (base_sha, head_sha)
+            for path, entry in objects.files(objects.commit(sha).tree).items()
+        }
+        who = Signature("Octo", "octo@example.com", 1_800_000_000)
+        merged = objects.put_commit(Commit(objects.build(both), (head_sha, base_sha), who, who, "Merge main.\n"))
+        held.refs["refs/heads/feature"] = merged
+        assert await keeper.keep(deliverer, item(sid)) is None
+        [(_to, _id, text, _line)] = files.prompts
+        assert "mine.sql" in text
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT outcome, notified_at IS NOT NULL FROM runner.branch_keeper")
+            assert await cur.fetchall() == [("findings", True)]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -240,7 +324,7 @@ def test_a_findings_notice_that_could_not_be_handed_over_is_told_after_the_base_
         sid, deliverer = await ready(r)
         assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
         assert files.prompts == []  # a prompt of a person came first, say
-        assert keeper.findings_told(r.ok.kit.session_env.context) == {}
+        assert await told_notes(r) == [None]
         advance(github, "main", {"docs/later.md": "later\n"})  # the base moves before the notice is retried
         assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
         [(_to, _id, text, _line)] = files.prompts
