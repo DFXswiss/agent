@@ -22,6 +22,10 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
 const ID_CUTS: Readonly<Record<string, string>> = {
   'task-tabs/charges/ChargesTab.tsx: session: row.sessionId.slice(0, 8),':
     'a session is no person, device, workgroup or organization and has no name; the charges table tells them apart',
+  'task-tabs/consumption/ConsumptionTab.tsx: session: vm.sessionId.slice(0, 8),':
+    'a session has no name; the breakdown of the consumption tells the session of a work VM apart (ADR-477)',
+  'task-tabs/consumption/ConsumptionTab.tsx: session: row.sessionId.slice(0, 8),':
+    'a session has no name; the breakdown of the consumption tells its sessions apart (ADR-477)',
 };
 
 const ID_CUT = /[A-Za-z_.]*(?:[iI]d|_id|ID)[!?]?\)?\.slice\(/;

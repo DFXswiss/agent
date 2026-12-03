@@ -22,8 +22,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { type AgentState, agentState, overviewHint } from '../../../core/attention/agent-state';
+import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatBytes, formatDuration } from '../../../core/monitoring/units';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
@@ -83,6 +85,32 @@ export function durationLabel(locale: string, ms: number): string {
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
 
+/**
+ * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
+ * market prices, tokens, the comparison value (never money charged), CPU core time, memory peak and runtime of the
+ * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them.
+ */
+function RowFigures({ row }: { readonly row: TaskRow }) {
+  const { t, locale } = useI18n();
+  const figures = rowFigures(row.consumption);
+  if (figures === null) return null;
+  return (
+    <span className="text-xs text-gray-700" data-testid="tasks.row.consumption">
+      {t('tasks.row.consumption', {
+        equivalent: formatMoney(figures.equivalent / 1_000_000, locale),
+        tokens: formatNumber(figures.tokens, locale),
+        value: formatMoney(figures.value / 1_000_000, locale),
+        cpu:
+          figures.core_time === null
+            ? t('tasks.row.not-measured')
+            : t('tasks.row.core', { core: formatDuration(figures.core_time / 1000) }),
+        memory: figures.memory_peak === null ? t('tasks.row.not-measured') : formatBytes(figures.memory_peak, locale),
+        runtime: formatDuration(figures.runtime / 1000),
+      })}
+    </span>
+  );
+}
+
 /** Everything one row shows. */
 export interface TaskItemData {
   readonly org: string;
@@ -99,6 +127,9 @@ export interface TaskItemData {
   readonly topic?: string | null;
   /** The overview the list is filtered by (`waiting`, `working`, `no_agent`), null or absent: none. */
   readonly overview?: string | null;
+  /** The list is ordered by a consumption figure (ADR-477 section 4): only then the row shows the figures, which the
+   * store keeps from such a list (they are not refreshed in another order). */
+  readonly figures?: boolean;
 }
 
 export const taskKey = (item: TaskItemData): string => item.row.task_id;
@@ -113,6 +144,7 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.assignee === b.assignee &&
   a.topic === b.topic &&
   a.overview === b.overview &&
+  a.figures === b.figures &&
   sameTitle(a.title, b.title);
 
 export const taskRowAttributes = (item: TaskItemData): RowAttributes => ({
@@ -142,7 +174,7 @@ function Columns({
   readonly card?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null } = item;
+  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null, figures = false } = item;
   const activity = parseTime(row.last_activity_at);
   // the words of the start page: the task's record where the browser holds it, else what the list's overview filter
   // says of it, with the main session's state (the same word as the card, 06-web.md section 4.0)
@@ -180,6 +212,7 @@ function Columns({
             </span>
           )}
         </span>
+        {figures && <RowFigures row={row} />}
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
       {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (

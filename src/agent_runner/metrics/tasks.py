@@ -7,7 +7,8 @@ probe, the store or a sink failed, and it runs independently of the hub connecti
 
 The task `loop-watch` (`loopwatch.py`, HOT-40) logs the frames of code that keeps the daemon's event loop from
 running for more than two seconds; the task `files-watch` (`agent_runner.files`, HOT-61) warns when the open
-descriptors pass 70 % of the limit.
+descriptors pass 70 % of the limit; the task `threads-watch` (`agent_runner.threads`) warns when the process holds
+more than `threads.ALERT_THREADS` threads.
 
 The sampler is built once per daemon context (`sampler_for`); tests set `metrics_options` (`MetricsOptions`) on the
 context to inject the probe tools and the wall clock.
@@ -20,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from agent_runner import files
+from agent_runner import files, threads
 from agent_runner.metrics import loopwatch
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.sampler import Sampler
@@ -59,4 +60,9 @@ async def run(context: Any) -> None:
         await sleep(max(INTERVAL_S - (clock() - started), 0.0))
 
 
-TASKS = [TaskSpec("metrics", run), TaskSpec("loop-watch", loopwatch.run), TaskSpec("files-watch", files.run)]
+TASKS = [
+    TaskSpec("metrics", run),
+    TaskSpec("loop-watch", loopwatch.run),
+    TaskSpec("files-watch", files.run),
+    TaskSpec("threads-watch", threads.run),
+]

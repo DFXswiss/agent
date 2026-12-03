@@ -75,6 +75,8 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.anthropic_usage_url == "https://api.anthropic.com/api/oauth/usage"
     assert cfg.login_argv == DEFAULT_LOGIN_ARGV == ("claude", "setup-token")
     assert cfg.login_automation is False
+    # not enrolled: the operator's root in the guest VMs is off (ADR-465 addendum, fail closed)
+    assert (cfg.guest_operator_root, cfg.guest_operator_root_set) == (False, False)
     assert cfg.golden_template is None
     assert cfg.test_mode is True
     assert cfg.vm_prefix == ""
@@ -90,10 +92,11 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 64
+    assert len(NAMES) == len(set(NAMES)) == 65
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
+    assert "GUEST_OPERATOR_ROOT" in NAMES  # ADR-465 addendum
     assert "TEST_MODE" in NAMES
     assert frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"}) == HUB_NAMES
 
@@ -542,6 +545,46 @@ def test_login_automation_invalid(value: str, base: dict[str, str]) -> None:
     refused(base, "LOGIN_AUTOMATION")
 
 
+@pytest.mark.parametrize(
+    ("kind", "value", "expected"),
+    [
+        # ADR-465 addendum: the operator's root only on platform devices by default; before enrollment it is off
+        (None, "", False),
+        ("org", "", False),
+        ("platform", "", True),
+        # an organisation's device admin switches it on explicitly; a platform device may switch it off
+        ("org", "on", True),
+        ("platform", "off", False),
+        (None, "on", True),
+    ],
+)
+def test_guest_operator_root(kind: str | None, value: str, expected: bool, base: dict[str, str]) -> None:
+    if value:
+        base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
+    cfg = load(base, device_kind=kind)
+    assert (cfg.guest_operator_root, cfg.guest_operator_root_set) == (expected, value != "")
+
+
+@pytest.mark.parametrize("value", ["yes", "ON", "1", "true", "on "])
+def test_guest_operator_root_invalid(value: str, base: dict[str, str]) -> None:
+    base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
+    refused(base, "GUEST_OPERATOR_ROOT")
+
+
+def test_environment_leaves_the_operator_root_default_to_the_device_kind(base: dict[str, str]) -> None:
+    """Like `LOGIN_AUTOMATION`: an unset value is not pinned, an explicit one is kept in both directions."""
+    env = environment(load(base))
+    assert "AGENT_RUNNER_GUEST_OPERATOR_ROOT" not in env
+    assert load(env, device_kind="platform").guest_operator_root is True
+    assert load(env, device_kind="org").guest_operator_root is False
+    for value, expected in (("off", False), ("on", True)):
+        base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
+        pinned = environment(load(base))
+        assert pinned["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] == value
+        assert load(pinned, device_kind="platform").guest_operator_root is expected
+        assert load(pinned, device_kind="org").guest_operator_root is expected
+
+
 def test_login_sandbox(base: dict[str, str]) -> None:
     """KOR-73, ADR-100 section 3: a login VM per login unless `process` is set; the environment keeps only `process`."""
     assert load(base).login_sandbox == "vm"
@@ -601,6 +644,7 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
             "AGENT_RUNNER_ANTHROPIC_USAGE_URL": "http://127.0.0.1:20054/usage",
             "AGENT_RUNNER_LOGIN_ARGV": '["login-double"]',
             "AGENT_RUNNER_LOGIN_AUTOMATION": "on",
+            "AGENT_RUNNER_GUEST_OPERATOR_ROOT": "on",
             "AGENT_RUNNER_VM_PREFIX": "wp-run01-",
             "AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE": str(tmp_path / "github.token"),
             "AGENT_RUNNER_OPERATOR_GITHUB_USERS": USER_A,

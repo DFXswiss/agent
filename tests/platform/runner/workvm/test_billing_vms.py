@@ -83,9 +83,12 @@ def test_running_work_and_run_vms_with_who_bears_them(runner_dsn: str) -> None:
             await db.close()
 
     shared, own, run_vm, browser_vm, alone, own_again, run_again, browser_again = asyncio.run(run())
-    assert shared == meter.MeteredVm("wvm-0000000a", "work", "standard", (S1, S2))
-    assert own == meter.MeteredVm("wvm-0000000b", "work", "standard", (S2,))
-    assert run_vm == meter.MeteredVm("wvm-0000000c", "work", "large", (S3,))
-    assert alone == meter.MeteredVm("wvm-0000000a", "work", "standard", (S3,))  # nobody holds it: its requester
-    assert browser_vm == meter.MeteredVm("wvm-0000000e", "work", "standard", (S1,))  # a browser VM: its session
+    # every VM names its capacity (ADR-477 section 7)
+    size = (4, 8192, 50)
+    assert shared == meter.MeteredVm("wvm-0000000a", "work", "standard", (S1, S2), capacity=size)
+    assert own == meter.MeteredVm("wvm-0000000b", "work", "standard", (S2,), capacity=size)
+    assert run_vm == meter.MeteredVm("wvm-0000000c", "work", "large", (S3,), capacity=size)
+    # nobody holds it: its requester; a browser VM: its session
+    assert alone == meter.MeteredVm("wvm-0000000a", "work", "standard", (S3,), capacity=size)
+    assert browser_vm == meter.MeteredVm("wvm-0000000e", "work", "standard", (S1,), capacity=size)
     assert (own_again, run_again, browser_again) == (own, run_vm, browser_vm)

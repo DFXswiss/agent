@@ -12,8 +12,11 @@ Every `running` work VM of this device is billed to the second as `vm_kind` `wor
   row names: the session that created the pull request - so the hub books it to that task and its workgroup (check ->
   pull request -> task -> workgroup, decision D-13).
 
+Each VM names its capacity (cpus, memory, disk of its row) for the USD equivalent (ADR-477 section 7).
+
 A stopped VM (paused session) is not running and costs nothing. A login VM (KOR-73, ADR-100 section 3) is the device's
-own work for a Claude login and is not billed. The meter runs only on platform devices.
+own work for a Claude login and is not billed. The meter runs on platform devices, and on every device towards a hub
+that records the reserved capacity (`agent_runner.billing.meter`).
 """
 
 from __future__ import annotations
@@ -33,15 +36,18 @@ async def work_vms(_context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]
     """The running work, run and browser VMs with the sessions that bear them (module docstring)."""
     cursor = await conn.execute(
         "SELECT w.id, w.size, w.scope, COALESCE(w.session_id, w.requested_by)::text,"
-        " array_remove(array_agg(s.id::text ORDER BY s.id), NULL) FROM runner.workvm w"
+        " array_remove(array_agg(s.id::text ORDER BY s.id), NULL), w.cpus, w.memory_mib, w.disk_gib"
+        " FROM runner.workvm w"
         " LEFT JOIN runner.session s ON w.scope = 'task' AND s.task_id = w.task_id AND s.state = ANY(%s)"
         " WHERE w.state = 'running' AND w.scope <> 'login' GROUP BY w.id ORDER BY w.id",
         (sorted(HOLDING),),
     )
     found: list[MeteredVm] = []
-    for vm_id, size, scope, own, holders in await cursor.fetchall():
+    for vm_id, size, scope, own, holders, cpus, memory, disk in await cursor.fetchall():
         sessions = tuple(holders) if scope == "task" and holders else (str(own),)
-        found.append(MeteredVm(str(vm_id), CI_KIND if scope == CI_SCOPE else VM_KIND, str(size), sessions))
+        kind = CI_KIND if scope == CI_SCOPE else VM_KIND
+        capacity = (int(cpus), int(memory), int(disk))
+        found.append(MeteredVm(str(vm_id), kind, str(size), sessions, capacity=capacity))
     return found
 
 

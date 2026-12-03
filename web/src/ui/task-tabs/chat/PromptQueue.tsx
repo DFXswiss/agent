@@ -2,7 +2,8 @@
 // instructions waiting" (nothing while none waits), the waiting prompts in delivery order with their sender (the
 // verified author, "you" for oneself, "(through their agent)" when the hub received the prompt from the author's
 // agent) and their state - waiting, waiting for the device (the session's device is offline or there is none), being
-// withdrawn. A writer withdraws their own prompts that are not already being withdrawn ("Withdraw"); a refusal is
+// withdrawn - and, for a prompt that has waited past the hub's fixed period, that it has not reached the AI and why. A
+// writer withdraws their own prompts that are not already being withdrawn ("Withdraw"); a refusal is
 // shown with its reason (`peer_outdated`: the device must be updated first). The queue is read when the chat opens
 // and again after changes of the task, its sessions and its prompts (`core/chat/queue.ts`). The waiting prompts are a
 // windowed list (`task.queue`, KOR-35, ADR-086 section 1): a task may have thousands queued.
@@ -65,6 +66,16 @@ function QueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
       <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="chat.queue.state">
         {t(`queue.state.${prompt.state}`)}
       </span>
+      {prompt.undelivered !== null && (
+        <p
+          className="basis-full text-amber-900"
+          role="status"
+          data-testid="chat.queue.undelivered"
+          data-reason={prompt.undelivered.reason}
+        >
+          {t(`queue.undelivered.${prompt.undelivered.reason}`)}
+        </p>
+      )}
       {writer && prompt.authorId === me && prompt.state !== 'withdrawing' && (
         <button
           type="button"

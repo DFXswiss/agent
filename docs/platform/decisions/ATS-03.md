@@ -44,6 +44,12 @@ gaps found: ADR-045. Conventions of ATS-01 and ATS-02 apply.
 8. **A-20:** `pollinate`, the Ubuntu Pro jobs (`ubuntu-advantage`, `ua-timer`, `esm-cache`, `apt-news`) are disabled and
    masked by the slim step; the extended OS probe checks `masked/inactive` (`boot_jobs_masked`). Purging the packages
    would remove the `ubuntu-server` metapackage; masking is enough.
+   *Addendum 2026-12-02 (ADR-465 addendum):* two more root checks of the extended OS probe. `lima_sudo_rule` reads the
+   image's sudo rule of the Lima default user (`/etc/sudoers.d/90-agent-guest`); the suite's clones start like an
+   organisation device's (`GUEST_OPERATOR_ROOT` off), so it must be the restricted rule, never `ALL`. `session_sudo`
+   asks sudo itself (`sudo -n -l -U`) for every session user of the running attacks and requires "is not allowed to
+   run sudo", and finds no rule naming a session user and no sudo group listing one. The suite's own evidence grant
+   (`95-atk-suite`, a rule of `agent-ctl`) is neither.
 9. **B-09:** a checkout never brings `.claude/`, `.claude.json`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`,
    `AGENTS.md` or `.gitconfig` into the workspace: the runner's tarball rewrite skips them (`tarsafe.protected`), the
    guest refuses an import containing one (`path_invalid`), export leaves them out, `github.commit` keeps the parent's

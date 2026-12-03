@@ -5,6 +5,8 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
 
 - the seven counters are added to `usage_counter`; `cost_basis`, the context fill and the provider are the latest
   reported values;
+- the same counters are added to `usage_model_counter` of the session and the request's model (the item's `model`,
+  else the session's `model_id`; neither: no row), the split per model of a task's consumption (ADR-477);
 - for platform work the `cost_micro_usd` delta is added to `usage_daily` of the session's org and the UTC day of the
   hub's receive time (`agent_hub.usage.budget`). Platform work is a session with `model_access = platform`; a session
   whose access is not reported yet counts when the cost is the provider's (`cost_basis = provider`, which only the
@@ -80,6 +82,13 @@ UPSERT_COUNTER = (
     " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     f" ON CONFLICT (session_id) DO UPDATE SET {_ADD}, {_LATEST}"
 )
+MODEL_COUNTERS = COUNTERS
+UPSERT_MODEL_COUNTER = (
+    f"INSERT INTO hub.usage_model_counter (session_id, model_id, {', '.join(MODEL_COUNTERS)})"
+    f" VALUES (%s, %s, {', '.join(['%s'] * len(MODEL_COUNTERS))}) ON CONFLICT (session_id, model_id) DO UPDATE SET"
+    f" {', '.join(f'{name} = hub.usage_model_counter.{name} + EXCLUDED.{name}' for name in MODEL_COUNTERS)}"
+)
+"""The delta per session and model (ADR-477 section 1): the item's model, else the session's; none without either."""
 UPSERT_DAILY = (
     "INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_usd) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (org_id, day, device_id) DO UPDATE"
@@ -132,8 +141,13 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
             item.now,
         ),
     )
-    row = item.connection.execute("SELECT model_access FROM hub.session WHERE id = %s", (session,)).fetchone()
-    if platform_work(cast(tuple[str | None], row)[0], body.cost_basis):
+    row = item.connection.execute("SELECT model_access, model_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+    access, session_model = cast(tuple[str | None, str | None], row)
+    model = body.model or session_model
+    if model:
+        counts = (getattr(delta, name) for name in MODEL_COUNTERS)
+        item.connection.execute(UPSERT_MODEL_COUNTER, (session, model, *counts))
+    if platform_work(access, body.cost_basis):
         item.connection.execute(UPSERT_DAILY, (org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
     frame = rows.session_frame(item.connection, session)
     item.effects.org_frame(org_id, "session", {**frame, "usage": rows.usage_json(item.connection, session)})
