@@ -44,9 +44,9 @@ way (`subscriptions.resign_replaced`, `mailboxes.resign_replaced`; `subscription
 (ADR-082 sections 9.5 and 9.14). Another client may have rotated first (the browser rotates when it confirms the
 pairing): `follow_replacements`, in the checks around every writing command, runs the same steps once for every
 replaced agent of the user (`resign.replaced_agents`) this pairing has not handled yet and keeps them in `state.json`
-(`resigned_for`; a rotation that re-sealed everything keeps them too). These automatic steps re-sign for every replaced
-agent of the user, also one a pairing on another computer replaced (ADR-082 section 9.14, "never orphan"); the
-person's own `credentials rotate [--force]` does the same also for an agent handled before, and when no rotation
+(`resigned_for`, all of them; a rotation that re-sealed everything keeps them too). These automatic steps re-sign
+for every replaced agent of the user, also one a pairing on another computer replaced (ADR-082 section 9.14, "never
+orphan"); the person's own `credentials rotate [--force]` does the same also for an agent handled before, and when no rotation
 happens (not owed, or blocked) it still runs the further steps: the one-time repair of a record already affected.
 """
 
@@ -483,10 +483,11 @@ def resigned_for(account: Account) -> list[str]:
 
 
 def remember_resigned(account: Account, agents: Iterable[str]) -> None:
-    """Keep the replaced agents handled (the newest `HANDLED_MAX`): later checks do not list the records again."""
+    """Keep the replaced agents handled, every one of them: later checks do not list the records again. No cap, unlike
+    `handled_losses`: the replaced agents stay in the logs, so one dropped would be owed again at every command."""
     known = resigned_for(account)
     added = [agent for agent in agents if agent not in known]
-    account.state["resigned_for"] = [*known, *added][-HANDLED_MAX:]
+    account.state["resigned_for"] = [*known, *added]
     account.home.save(account.state)
 
 

@@ -55,17 +55,17 @@ export function orgEntry(orgs: OrgsState, org: string): OrgEntry {
 }
 
 /**
- * Whether the log of one of the orgs `ids` is missing or blocked, or the platform log is: the keys of the devices that
- * write the user's records come from them, so an author they do not name is no verdict then (ADR-082 section 9.14).
+ * Whether the log of one of the orgs `ids` is missing or blocked, or the platform log one of them needs is: the keys of
+ * the devices that write the user's records come from them, so an author they do not name is no verdict then (ADR-082
+ * section 9.14). Only a log with a platform device needs the platform log; an empty platform log is never stored, so
+ * without such a device its absence is no gap (as the reader decides, `store/reader.ts`).
  */
 export function logsIncomplete(orgs: OrgsState, ids: readonly string[]): boolean {
-  return (
-    orgs.platform === null ||
-    ids.some((id) => {
-      const entry = orgEntry(orgs, id);
-      return entry.log === null || entry.blocked !== null;
-    })
-  );
+  return ids.some((id) => {
+    const entry = orgEntry(orgs, id);
+    if (entry.log === null || entry.blocked !== null) return true;
+    return orgs.platform === null && [...entry.log.state.principals.values()].some((p) => p.platformSeq !== null);
+  });
 }
 
 /** Makes the org known to the store (e.g. from `GET /v1/me`). */

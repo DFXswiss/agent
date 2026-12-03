@@ -504,7 +504,8 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
     for (const org of meOrgs(profile).map((item) => item.org_id))
       if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
     // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
-    // the platform log is (the keys of a device that wrote a record come from them); otherwise no verdict now
+    // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
+    // otherwise no verdict now
     const logsMissing = logsIncomplete(
       context.store.getState().orgs,
       meOrgs(profile).map((item) => item.org_id),

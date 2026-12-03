@@ -7,7 +7,8 @@
 //   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json` (`isSubscriptionRecord`).
 //   Only label, note, address, status, use and the reading leave this module – never the token. The primary record is
 //   `own sessions`; a record that does not open is `unverifiable` with its code - or `unchecked` when only its author
-//   is unknown while a log of the user's orgs or the platform log is missing (no verdict yet, ADR-082 section 9.14).
+//   is unknown while a log of the user's orgs, or the platform log one of them needs, is missing (no verdict yet,
+//   ADR-082 section 9.14).
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) that announced `subscriptions`; the online one first.
@@ -104,7 +105,8 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   EMAIL_RE.test(value.email);
 
 /** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). `unchecked`: an author the
- *  logs do not name while a log of the user's orgs or the platform log is missing - no verdict yet. */
+ *  logs do not name while a log of the user's orgs, or the platform log one of them needs, is missing - no verdict
+ *  yet. */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
