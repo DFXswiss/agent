@@ -11,6 +11,7 @@ import pytest
 
 from agent_platform import customfields as cf
 from agent_platform import labels
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.reader import Tail
 from agent_runner.crypto.ids import uuid7
@@ -546,42 +547,57 @@ def test_a_writer_builds_on_the_newest_definitions(monkeypatch: pytest.MonkeyPat
 TOPIC = uuid7()
 
 
-def _definitions_hub(monkeypatch: pytest.MonkeyPatch, reads: list[list[dict[str, Any]]]) -> list[Any]:
-    """The definitions of `TOPIC` as each read answers them (the last one again for any further read); the posted
+class DefinitionsClient:
+    """A hub client answering the definitions of `TOPIC`, one answer per request that reaches it (the last one again
+    for any further request)."""
+
+    def __init__(self, reads: list[list[dict[str, Any]]]) -> None:
+        self.reads, self.gets = reads, 0
+
+    def call(self, _method: str, _path: str, _body: object | None = None) -> dict[str, Any]:
+        self.gets += 1
+        fields = self.reads[min(self.gets, len(self.reads)) - 1]
+        return {"items": [{"ref": TOPIC, "body": {"fields": fields}}]}
+
+
+def _definitions_hub(monkeypatch: pytest.MonkeyPatch, reads: list[list[dict[str, Any]]]) -> tuple[Any, list[Any]]:
+    """A real `Account` (its read cache, `cached_reads` and `fresh_reads`) over `DefinitionsClient`; the posted
     bodies are recorded."""
-    answers = iter(reads)
-    last: list[list[dict[str, Any]]] = []
-
-    def opened(*_args: Any) -> list[Any]:
-        last[:] = [next(answers, last[0] if last else [])]
-        return [{"ref": TOPIC, "body": {"fields": last[0]}}]
-
+    account: Any = object.__new__(Account)
+    account._reads = None
+    account.client = DefinitionsClient(reads)
+    monkeypatch.setattr(account, "keys", lambda _org: None)
+    monkeypatch.setattr(cf, "new_kind_events", lambda acct, _org, _query: acct.call("GET", "/definitions")["items"])
+    monkeypatch.setattr(cf, "open_item", lambda *args, **_kwargs: args[3])
     posted: list[Any] = []
-    monkeypatch.setattr(cf, "_opened_definitions", opened)
     monkeypatch.setattr(cf, "_topic_name", lambda *_args: "Security")
     monkeypatch.setattr(cf, "seal", lambda *args, **_kwargs: args[4])
     monkeypatch.setattr(cf, "posted", lambda _account, event: posted.append(event["fields"]))
-    return posted
+    return account, posted
 
 
 def test_a_change_of_definitions_keeps_a_concurrent_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`topic field edit|add` read the newest definitions again right before writing and apply only their own change
-    to them, by IDs: a field or option another writer added in between stays."""
+    """`topic field edit|add` read the newest definitions again right before writing - past the command's read cache,
+    so the hub answers it - and apply only their own change to them, by IDs: a field or option another writer added
+    in between stays."""
     org, topic = uuid7(), TOPIC
     concurrent = {**PHASE, "options": [*PHASE["options"], {"id": O3, "label": "Review"}]}
-    posted = _definitions_hub(monkeypatch, [[SEVERITY, PHASE], [SEVERITY, concurrent, KEY]])
+    account, posted = _definitions_hub(monkeypatch, [[SEVERITY, PHASE], [SEVERITY, concurrent, KEY]])
     change = cf.FieldChange(rename_options=("Analyse=Analysis",))
-    edited = cf.field_edit(None, org, topic, "Phase", change)  # type: ignore[arg-type]
+    with account.cached_reads():  # as the command runs (`Account.reading`)
+        edited = cf.field_edit(account, org, topic, "Phase", change)
+    assert account.client.gets == 2  # the re-read reached the hub
     assert [option["label"] for option in edited["field"]["options"]] == ["Analysis", "Fix", "Review"]
     renamed = [{"id": O1, "label": "Analysis"}, *concurrent["options"][1:]]
     assert posted == [[SEVERITY, {**concurrent, "options": renamed}, KEY]]
     # the field was removed in between (only by a broken writer): nothing is posted
-    posted = _definitions_hub(monkeypatch, [[SEVERITY, PHASE], [SEVERITY]])
-    _refused("field_unknown", cf.field_edit, None, org, topic, "Phase", change)
+    account, posted = _definitions_hub(monkeypatch, [[SEVERITY, PHASE], [SEVERITY]])
+    with account.cached_reads():
+        _refused("field_unknown", cf.field_edit, account, org, topic, "Phase", change)
     assert posted == []
     # a new field is added to the definitions read again
-    posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
-    added = cf.field_add(None, org, topic, cf.FieldSpec(name="Due", type="date"))  # type: ignore[arg-type]
+    account, posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
+    added = cf.field_add(account, org, topic, cf.FieldSpec(name="Due", type="date"))
     assert [field["name"] for field in posted[0]] == ["Severity", "ID", "Due"]
     assert added["field"]["name"] == "Due"
 
@@ -591,15 +607,15 @@ def test_unique_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
     org, topic = uuid7(), TOPIC
     plain = {**KEY, "id": F3, "name": "Code"}
     del plain["unique"]
-    _definitions_hub(monkeypatch, [[SEVERITY, plain]])
-    on = cf.field_edit(None, org, topic, "Code", cf.FieldChange(unique=True))  # type: ignore[arg-type]
+    account, _posted = _definitions_hub(monkeypatch, [[SEVERITY, plain]])
+    on = cf.field_edit(account, org, topic, "Code", cf.FieldChange(unique=True))
     assert on["field"]["unique"] is True
-    posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
-    off = cf.field_edit(None, org, topic, "ID", cf.FieldChange(unique=False))  # type: ignore[arg-type]
+    account, posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
+    off = cf.field_edit(account, org, topic, "ID", cf.FieldChange(unique=False))
     assert "unique" not in off["field"]
     assert posted == [[SEVERITY, {key: value for key, value in KEY.items() if key != "unique"}]]
-    posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
-    _refused("unique_invalid", cf.field_edit, None, org, topic, "Severity", cf.FieldChange(unique=True))
+    account, posted = _definitions_hub(monkeypatch, [[SEVERITY, KEY]])
+    _refused("unique_invalid", cf.field_edit, account, org, topic, "Severity", cf.FieldChange(unique=True))
     assert posted == []
 
 

@@ -394,8 +394,11 @@ def _fresh_change(
     account: Account, org: str, topic: str, change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
     """Posts `change` applied to the topic's newest definitions read again right before writing: a field or option
-    another writer added meanwhile is kept (everything goes by IDs), only the requested change is applied."""
-    return _post_definitions(account, org, topic, change(writable_definitions(account, org, topic)))
+    another writer added meanwhile is kept (everything goes by IDs), only the requested change is applied. The re-read
+    reaches the hub past the command's read cache (`Account.fresh_reads`)."""
+    with account.fresh_reads():
+        fresh = writable_definitions(account, org, topic)
+    return _post_definitions(account, org, topic, change(fresh))
 
 
 def field_edit(account: Account, org: str, topic: str, ref: str, change: FieldChange) -> dict[str, Any]:

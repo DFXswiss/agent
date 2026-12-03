@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 import pytest
@@ -36,6 +37,10 @@ class Hub:
     def keys(self, _org: str) -> None:
         """No keys: the tests that read events open them themselves."""
         return None
+
+    def fresh_reads(self) -> contextlib.AbstractContextManager[None]:
+        """No read cache here: every read reaches the answer function."""
+        return contextlib.nullcontext()
 
 
 def test_locked_values_are_never_overwritten() -> None:
@@ -236,6 +241,38 @@ def test_an_import_update_keeps_a_concurrent_value(monkeypatch: pytest.MonkeyPat
         taskimport._update(known, item, {})  # type: ignore[arg-type]
     assert _reason(error) == "fields_locked"
     assert len(written) == 2
+
+
+def test_the_import_update_rereads_past_the_command_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task import` runs within the command's read cache (`Account.reading`): the re-read of the task's values right
+    before the update still reaches the hub, so a value set since the plan's read is kept."""
+    answers = [{F1: "K-1"}, {F1: "K-1", "extra": 3}]
+
+    class Client:
+        gets = 0
+
+        def call(self, _method: str, _path: str, _body: object | None = None) -> dict[str, Any]:
+            Client.gets += 1
+            return {"values": answers[min(Client.gets, len(answers)) - 1]}
+
+    account: Any = object.__new__(Account)
+    account._reads = None
+    account.client = Client()
+    monkeypatch.setattr(
+        customfields,
+        "task_values",
+        lambda acct, *_args, **_kwargs: {T1: customfields.Stored(acct.call("GET", f"/values/{T1}")["values"], [])},
+    )
+    written: list[dict[str, Any]] = []
+    monkeypatch.setattr(customfields, "write", lambda _account, _place, values, _labels: written.append(values))
+    known = Known([])
+    known.account = account  # the real read cache
+    item = taskimport.Planned(1, values={F2: "C-2"}, task_id=T1, changes=["Code"], custom=True)
+    with account.cached_reads():
+        customfields.task_values(account, ORG, WG, [T1])  # the plan's read, kept in the cache
+        taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert Client.gets == 2
+    assert written == [{F1: "K-1", "extra": 3, F2: "C-2"}]
 
 
 def _refusal(status: int, retry_after: int | None = None) -> PlatformError:

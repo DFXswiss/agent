@@ -612,7 +612,8 @@ def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
     if item.custom:
         # read again right before the write: a value another writer set meanwhile is kept, only the file's columns
         # change; values that cannot be opened (any more) are never overwritten
-        fresh = customfields.task_values(account, org, wg, [task])[task]
+        with account.fresh_reads():  # past the command's read cache: the hub's newest values
+            fresh = customfields.task_values(account, org, wg, [task])[task]
         if fresh.locked:
             raise invalid("fields_locked")
         values = dict(fresh.values)

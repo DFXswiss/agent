@@ -314,6 +314,18 @@ class Account:
         finally:
             self._reads = outer
 
+    @contextlib.contextmanager
+    def fresh_reads(self) -> Iterator[None]:
+        """Within `cached_reads`, the reads that must reach the hub: the re-read right before a write (the newest
+        definitions or values another writer may have changed since the command's first read). Their answers neither
+        come from the cache nor go into it; the cache is kept for the reads after it."""
+        outer = self._reads
+        self._reads = None
+        try:
+            yield
+        finally:
+            self._reads = outer
+
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""
         return self.client.upgrade(path)
