@@ -50,7 +50,7 @@ from agent_runner.store.migrate import (
 from agent_runner.store.pool import open_pool
 
 TABLES = {
-    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at"],
+    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at", "wrapped_by"],
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],

@@ -175,6 +175,13 @@ def test_operator_flow_end_to_end(cli_hub: tuple[HubHarness, Path]) -> None:
     assert call("grant-org-access", "--org", org, "--revoke")[0] == 0
     renewed = "platform key epoch 2 created; wraps stored 0 ignored 0\n"
     assert call("decertify", "--device", device.device_id) == (0, f"appended device_decertify (seq 8)\n{renewed}", "")
+    # a hub that hides its certificates never gets an old epoch certified again: the epoch follows the log
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.platform_key_wrap")
+        connection.execute("DELETE FROM hub.platform_key")
+    assert call("key") == (0, renewed, "")
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT epoch FROM hub.platform_key").fetchall() == [(2,)]
     with hub.pool.connection() as connection:
         assert connection.execute("SELECT state FROM hub.device").fetchall() == [("decertified",)]
         rows = connection.execute("SELECT type FROM hub.platform_entry ORDER BY seq").fetchall()

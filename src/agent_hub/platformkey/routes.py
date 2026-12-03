@@ -120,18 +120,18 @@ async def post_root(context: Context, body: RootRequest) -> dict[str, Any]:
 async def get_device(
     context: Context, principal: ActiveDevice, after: Annotated[str | None, Query(pattern=AFTER_PATTERN)] = None
 ) -> dict[str, Any]:
-    device = device_id(principal)
-    return await _run(context, lambda connection: store.device_view(connection, device, after))
+    device, root = device_id(principal), context.config.platform_root_key
+    return await _run(context, lambda connection: store.device_view(connection, device, after, root))
 
 
 @router.post("/v1/device/platform-key/wraps", auth="device", right="device", max_body=EVENT_BATCH_BYTES)
 async def post_device(context: Context, principal: ActiveDevice, body: DeviceRequest) -> dict[str, Any]:
-    device, now = device_id(principal), context.clock()
+    device, now, root = device_id(principal), context.clock(), context.config.platform_root_key
     keys = [item.model_dump() for item in body.key_wraps]
     creds = [item.model_dump() for item in body.cred_wraps]
 
     def work(connection: Any) -> tuple[dict[str, int], set[str]]:
-        answer = store.put_device(connection, device=device, key_wraps=keys, cred_wraps=creds, now=now)
+        answer = store.put_device(connection, device=device, key_wraps=keys, cred_wraps=creds, now=now, root_key=root)
         others = {str(found) for found in store.platform_devices(connection) if found != device}
         return answer, others
 

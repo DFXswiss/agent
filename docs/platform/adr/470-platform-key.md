@@ -37,10 +37,12 @@ for **platform devices**; it stays for devices of organizations.
    platform log the root saw. Not a new platform-log entry type: an older runner or browser verifies the whole
    platform log and would stop at an unknown type (ADR-060 §7), so the certificate is an object of its own that only
    the new code reads.
-2. **Who holds it.** `agent-hub platform key` creates epoch 1, or epoch e+1 when the verified log has a
-   `device_decertify` after the newest certificate's `seq`, and wraps the newest epoch (HPKE, `P‖"platform-wrap\0"`,
-   signed by the root) for every device the operator's **verified** platform log certifies now - the device keys come
-   from that log, never from the hub. `certify-pending` and `decertify` run it by themselves. Every platform device
+2. **Who holds it.** The epoch is one more than the number of device decertifications in the operator's **verified**
+   platform log - never taken from the hub's list, so a hub that hides certificates can never get an epoch a
+   decertified device held certified again under a later `seq`. `agent-hub platform key` certifies that epoch when the
+   hub does not list it (the hub takes any epoch above its stored ones) and wraps it (HPKE, `P‖"platform-wrap\0"`,
+   signed by the root) for every device the verified platform log certifies now - the device keys come from that log,
+   never from the hub. `certify-pending` and `decertify` run it by themselves. Every platform device
    that holds an epoch also wraps it for the certified platform devices the hub lists as missing (the key again from
    its own verified log). A recipient takes a wrap only from the root or a device its verified log certifies now and
    only when the opened key's public half equals the certificate's `kem` (key confirmation): nobody but the root can
@@ -51,10 +53,12 @@ for **platform devices**; it stays for devices of organizations.
    a platform device the verified platform log certifies now. A user's key from a membership log is no wrapper: the
    key one organization's log names counts only inside that organization, while a sealed `CK` reaches every platform
    device. Only a row of such a device counts as sealed; the hub replaces a row whose wrapper is no active platform
-   device any more. Every platform device seals every `CK` it holds (from any organization) for the newest **usable** epoch (the
-   verified log reaches the certificate's `seq` and has no decertification after it) - automatically, on its reconcile
-   run, without anybody's step. Every platform device reads the sealed `CK` of every user and stores it like a wrapped
-   one. The simplest secure way to reach the users whose `CK` no platform device holds yet (for example a person
+   device any more. Every platform device seals every `CK` it holds (from any organization) for the newest **usable**
+   epoch (the verified log reaches the certificate's `seq`, has no device decertification after it, and the epoch is one
+   more than the device decertifications of the log) - automatically, on its reconcile run, without anybody's step.
+   Every platform device reads the sealed `CK` of every user and stores it like a wrapped one, together with its
+   wrapper; once its verified log no longer certifies that wrapper it drops the key and never seals it again, and takes
+   the user's `CK` again from a certified device's row. The simplest secure way to reach the users whose `CK` no platform device holds yet (for example a person
    admitted with `admit` whose own organizations have no platform device): the person's own browser seals it on the
    next unlock and the agent tool on its next start, as the user (section 6, next step); the readers then take the
    user's key from the identity anchor of the platform log (`user_certify` or the invitation proof of ADR-060), never
@@ -97,15 +101,18 @@ for **platform devices**; it stays for devices of organizations.
     signatures checked by the readers). It
     can withhold certificates or wraps (denial) and serve an older certificate list; withholding a newer epoch after a
     decertification does not let new secrets reach the decertified device, because a usable epoch needs a log with no
-    decertification after its `seq` (a hub that also withholds the decertification from the readers is the residual
-    risk of §9 for decertified devices).
+    decertification after its `seq`, and hiding the certificates from the operator cannot get an old epoch certified
+    again, because the operator takes the epoch from the decertifications of its verified log and the readers check the
+    same (a hub that also withholds the decertification from the readers is the residual risk of §9 for decertified
+    devices).
   - *Compromised platform device*: before, it held the credentials of the persons of the organizations assigned to it;
     now it can open the credentials of **every** person of the platform, as long as it is certified. That is the price
     of E-50 and is stated here plainly. Mitigation: decertification (ends hub access at once, next epoch without the
     device), the hardening of the platform devices, and that org devices never hold the platform key. A decertified
     device keeps the `CK` epochs it held (section 5). A certified device that seals a wrong `CK` first can block that
-    user's slot for one epoch on the platform devices until it is decertified (its row is then replaced) or the user
-    rotates `CK`; there is no commitment to `CK` that would let a reader detect it earlier.
+    user's slot on the platform devices until it is decertified - then the hub replaces its row and every platform
+    device drops the `CK` it took from it and never seals it again - or the user rotates `CK`; there is no commitment to
+    `CK` that would let a reader detect it earlier.
   - *Compromised operator root*: unchanged in kind - it could already certify a rogue device; it can now also derive
     every `PK_e`. The root stays offline.
 

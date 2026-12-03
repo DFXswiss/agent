@@ -466,9 +466,10 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
 
 - **Certificate** of epoch e: `{"cert": {"epoch": e, "kem": b64u(X25519 public key of PK_e), "seq": s, "v": 1}, "sig"}`,
   `sig = Ed25519_root(P‖"platform-key-cert\0"‖canonical(cert))`; `s` is the head of the platform log the root saw.
-  Not a platform-log entry: an older verifier of the platform log never meets it. An epoch is **usable** for new
-  secrets while the verifier's platform log reaches `s` and has no `device_decertify` after `s`; the CLI makes epoch
-  e+1 as soon as one follows.
+  Not a platform-log entry: an older verifier of the platform log never meets it. The epoch is one more than the number
+  of `device_decertify` entries in the operator's verified platform log (never taken from the hub's list); the CLI
+  certifies it when the hub does not list it. An epoch is **usable** for new secrets while the verifier's platform log
+  reaches `s`, has no `device_decertify` after `s`, and e is one more than its `device_decertify` entries.
 - **Wrap of `PK_e` to a device**: `b64u(enc‖ct)` = HPKE seal of `PK_e` to the device's X25519 key **from the verified
   platform log** with `info = P‖"platform-wrap\0"‖canonical({"epoch","recipient"})`; the wrapper (the root, `wrapped_by`
   empty, or a platform device the platform log certifies now) signs `P‖"platform-wrap\0"‖canonical({"epoch",
@@ -479,7 +480,8 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   is a platform device their platform log certifies now; a user's key from a membership log is no wrapper (it counts
   only inside its organization). The user as wrapper (ADR-470 §6 b) will take its key from the identity anchor of the
   platform log. Only a row of a certified platform device counts as sealed; the hub replaces a row whose wrapper is no
-  active platform device any more.
+  active platform device any more. A reader keeps the wrapper with the `CK` it took and drops that `CK` once its
+  platform log no longer certifies the wrapper (it never seals such a `CK` again).
 - Recipients are platform devices only (`hub.device.kind = platform`, certified); a device of an organization never
   receives `PK` (the hub refuses, its runner never asks). Every platform device seals each user `CK` it holds for the
   newest usable epoch and opens every sealed `CK` (05-runner.md §2.5b).
@@ -798,7 +800,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Compromised Claude Code session | Two sandbox layers (`05-runner.md` §4); no credentials, keys or network in the sandbox | Session can corrupt its own workspace and produce misleading output |
 | Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use |
 | Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it |
-| Active hub against the platform key (ADR-470) | certificates signed by the root; device keys only from the verified platform log; key confirmation of every opened `PK` against the certificate; `CK` wrappers only certified platform devices (keys from the verified platform log); an epoch is usable only without a later decertification in the reader's log | withholding certificates or wraps (denial); a hub that also withholds a decertification from the readers keeps the old epoch in use (as for decertified devices); a decertification rotates no user's `CK`: a decertified platform device keeps every `CK` epoch it held, only the hub's refusal keeps it from the records until the users rotate |
+| Active hub against the platform key (ADR-470) | certificates signed by the root; device keys only from the verified platform log; key confirmation of every opened `PK` against the certificate; `CK` wrappers only certified platform devices (keys from the verified platform log), and a `CK` taken from a wrapper is dropped once the reader's log decertifies it; the epoch follows the device decertifications of the operator's verified log (never the hub's list) and is usable only when it does in the reader's log as well and no decertification follows its `seq` | withholding certificates or wraps (denial); a hub that also withholds a decertification from the readers keeps the old epoch in use (as for decertified devices); a decertification rotates no user's `CK`: a decertified platform device keeps every `CK` epoch it held, only the hub's refusal keeps it from the records until the users rotate |
 | Support person, the hub or a former support person (ADR-096) | release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch; a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held | what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys |
 | Community (`14-community.md`, ADR-069) | messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight | Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet |
 | Replay of signed requests | time window 120 s + nonce store (reused `agent-request-v1` rules) | – |
