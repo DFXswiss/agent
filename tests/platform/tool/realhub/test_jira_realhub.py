@@ -13,7 +13,7 @@ import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.tasks import fields as hub_fields
-from agent_platform import customfields
+from agent_platform import customfields, sessions
 
 from ..test_mcp import INIT, call, stdio
 from .support import Person, RealHub, pair, person, run_ok
@@ -223,14 +223,15 @@ def test_links_and_history(real: RealHub) -> None:
     made = run_ok(ada.tool, "task", "link", "--task", one, "--to", two, "--kind", "blocked-by")["link"]
     assert (made["relation"], made["other_task_id"], made["direction"]) == ("blocked-by", two, "in")
     run_ok(ada.tool, "task", "link", "--task", one, "--to", two, "--kind", "relates")
-    seen = {
+    # newest first, as the hub lists them
+    seen = [
         (row["relation"], row["other_task_id"]) for row in run_ok(ada.tool, "task", "links", "--task", one)["links"]
-    }
-    assert seen == {("blocked-by", two), ("relates", two)}
-    other = {
+    ]
+    assert seen == [("relates", two), ("blocked-by", two)]
+    other = [
         (row["relation"], row["other_task_id"]) for row in run_ok(ada.tool, "task", "links", "--task", two)["links"]
-    }
-    assert other == {("blocks", one), ("relates", one)}
+    ]
+    assert other == [("relates", one), ("blocks", one)]
     assert _error(ada, "task", "link", "--task", one, "--to", one, "--kind", "relates") == (
         "invalid_argument",
         "link_self",
@@ -513,6 +514,50 @@ def _titles_and_not_unique(ada: Person, org: str, topic: str) -> None:
         (("--title-filter", "a\nb"), "title_filter_invalid"),
     ):
         assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == ("invalid_argument", reason)
+
+
+def test_view_ranges_and_a_cut_list(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ranges of a saved view (task number, day of creation, day of the last activity, both bounds included) and
+    `complete`/`read`/`cut` of a list the tool read only in part."""
+    ada, org, wg, _topic = _setup(real)
+    for title in ("One", "Two", "Three", "Four"):
+        run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", title)
+    every = ("--name", "Every", "--columns", "number,title", "--sort", "number:asc")
+    run_ok(ada.tool, "task", "view", "save", "--org", org, *every)
+    applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Every")
+    numbers = [row["number"] for row in applied["rows"]]
+    assert (applied["complete"], applied["read"], "cut" in applied) == (True, len(numbers), False)
+    low, high = numbers[1], numbers[2]
+    ranged = ("--name", "Ranged", "--columns", "number", "--sort", "number:asc", "--number-range", f"{low}:{high}")
+    saved = run_ok(ada.tool, "task", "view", "save", "--org", org, *ranged, "--created", "2000-01-01:")
+    assert saved["filters"] == {"number": {"min": low, "max": high}, "created": {"from": "2000-01-01"}}
+    shown = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Ranged")["rows"]
+    assert [row["number"] for row in shown] == [low, high]
+    run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Old", "--activity", ":2000-01-01")
+    assert run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Old")["rows"] == []
+    run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Upper", "--number-range", f":{low}")
+    upper = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Upper")["rows"]
+    assert sorted(row["number"] for row in upper) == numbers[:2]
+    for argv in (
+        ("--number-range", "0:"),
+        ("--number-range", "5:2"),
+        ("--created", "2026-13-01:"),
+        ("--activity", "x"),
+    ):
+        assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == (
+            "invalid_argument",
+            "range_invalid",
+        )
+    # a list read only in part (one row per page, one page): complete false, and the sort applied here says so
+    monkeypatch.setattr(sessions, "TASK_PAGE", 1)
+    monkeypatch.setattr(sessions, "OVERVIEW_PAGES", 1)
+    cut = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Every")
+    assert (cut["complete"], cut["read"], cut["cut"]["applied_here"]) == (False, len(cut["rows"]), ["sort"])
+    assert cut["read"] < len(numbers)
+    assert "`read`" in cut["cut"]["note"]
+    run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Latest", "--sort", "activity:desc")
+    latest = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Latest")
+    assert (latest["complete"], "cut" in latest) == (False, False)  # the hub's own order: nothing applied here
 
 
 CSV = """ID,title,Dringlichkeit,Aktiv,assignee,status,repo,labels,Notes

@@ -77,8 +77,8 @@ def _listed(account: Account, task: str) -> list[dict[str, Any]]:
 
 
 def task_links(account: Account, task: str) -> dict[str, Any]:
-    """`task links`: the task's links in both directions, as the hub lists them (only those whose other task the user
-    reads)."""
+    """`task links`: the task's links in both directions, as the hub lists them: newest first, only those whose other
+    task the user reads."""
     task_row(account, uuid_argument(task))
     return {"task_id": task, "links": _listed(account, task)}
 

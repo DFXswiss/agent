@@ -228,7 +228,7 @@ class Known:
         self.people = tickets.person_names(account, org)
         self.labels = labels.labels(account, org)
         self.tasks = customfields.topic_tasks(account, org, topic)
-        self.meta = tickets.ticket_meta(account, org, wg)
+        self.meta, self.meta_locked = tickets.meta_state(account, org, wg)
 
 
 def _reason(error: PlatformError) -> str:
@@ -357,11 +357,16 @@ def compare(context: Known, planned: Planned, held: tuple[dict[str, Any], custom
     planned.changes += custom
     if stored.locked and (planned.values or planned.labels is not None):
         planned.fail("fields", "fields_locked")
+    if task in context.meta_locked and any(name in tickets.META_FIELDS for name in planned.changes):
+        planned.fail("meta", "meta_locked")
     planned.action = "update" if planned.changes else "unchanged"
 
 
 def holders(context: Known, field_id: str, text: str) -> list[tuple[str, dict[str, Any], customfields.Stored]]:
-    """The tasks of the topic whose unique field `field_id` holds `text` (folded)."""
+    """The tasks of the topic whose unique field `field_id` holds `text` (folded); `unique_unchecked` when a task of
+    the topic has values this user cannot open (it may hold the text: the import would create a duplicate)."""
+    if any(stored.locked for _wg, _row, stored in context.tasks):
+        raise invalid("unique_unchecked")
     return [
         (wg, row, stored)
         for wg, row, stored in context.tasks
@@ -454,7 +459,8 @@ def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
     held = next((row, stored) for _wg, row, stored in context.tasks if row.get("task_id") == task)
     changed = {name: item.meta[name] for name in tickets.META_FIELDS if name in item.changes}
     if changed:
-        merged = tickets.merged_meta(context.meta.get(task, {}), changed)
+        # the task's own newest `task.meta`, read again: a locked one is refused, never merged over an older one
+        merged = tickets.merged_meta(tickets.editable_meta(account, org, wg, task), changed)
         post_event(account, seal(account, org, (WG, wg), "task.meta", merged, wg=wg, task=task))
     plain = {name: item.plain[name] for name in ("status", "urgency", "assignee_id") if name in item.changes}
     if plain:

@@ -377,7 +377,8 @@ agent-platform task history --task <task_id>    # who changed which field when, 
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs. A value of a unique field that another
-task of the topic holds is refused (`unique_taken`).
+task of the topic holds is refused (`unique_taken`); while another task of the topic has values this tool cannot open,
+a unique value cannot be checked and is refused (`unique_unchecked`).
 
 A list kept elsewhere (a Markdown table, a spreadsheet) comes in with `task import`: export it as CSV with a header
 row, one column per field. It checks every row and changes nothing until `--apply`; re-running the same file changes
@@ -400,13 +401,15 @@ agent-platform task view save --org <org_id> --name "Security" --shared --topic 
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
 # or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
-# --title-filter <text>, --not-unique, --column-title <column>=<display name> (repeatable); --view <own view> changes
+# --title-filter <text>, --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
+# side may be empty), --column-title <column>=<display name> (repeatable); --view <own view> changes
 # one and keeps everything not given (filters are replaced only when a filter is given; --clear-widths,
 # --no-group-by, --clear-collapsed and --clear-titles drop what is stored);
 # --group-by topic|label|status|urgency|assignee|field:<name> and --collapsed <key> (repeatable: a code, an ID or
 # none) keep the groups; task view apply answers groups, collapsed and titles (column -> display name)
 agent-platform task view list --org <org_id>
 agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
+# complete false: a list was cut after `read` rows (cut names the filters or the sort applied only to those rows)
 agent-platform task view rename --org <org_id> --view Security --name "Security list"
 agent-platform task view share --org <org_id> --view Security    # --private makes it private again
 agent-platform task view delete --org <org_id> --view Security

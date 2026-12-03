@@ -114,9 +114,29 @@ def test_view_arguments() -> None:
         _refused("column_invalid", taskviews.parse_columns, wrong)
     assert taskviews.parse_widths(["title=300", "number=40"]) == {"title": 300, "number": 40}
     assert taskviews.parse_widths(["title=20", "number=2000"]) == {"title": 20, "number": 2000}
-    for width in ("title=19", "title=2001", "title=x", "title", "nope=100"):
-        with pytest.raises(PlatformError):
-            taskviews.parse_widths([width])
+    for width in ("title=19", "title=2001", "title=x", "title"):
+        _refused("width_invalid", taskviews.parse_widths, [width])
+    _refused("column_invalid", taskviews.parse_widths, ["nope=100"])
+    assert taskviews.parse_range("number", " 10:250 ") == {"min": 10, "max": 250}
+    assert taskviews.parse_range("number", ":5") == {"max": 5}
+    assert taskviews.parse_range("number", "5:5") == {"min": 5, "max": 5}
+    assert taskviews.parse_range("number", f"{2**53 - 1}:") == {"min": 2**53 - 1}
+    assert taskviews.parse_range("created", "2026-01-01:") == {"from": "2026-01-01"}
+    assert taskviews.parse_range("activity", "2026-01-01:2026-01-31") == {"from": "2026-01-01", "to": "2026-01-31"}
+    for kind, text in (
+        ("number", "5"),
+        ("number", ":"),
+        ("number", "0:"),
+        ("number", f"{2**53}:"),
+        ("number", "-1:"),
+        ("number", "x:"),
+        ("number", chr(0xFF11) + ":"),  # a digit, but not an ASCII one
+        ("number", "9:3"),
+        ("created", "2026-02-30:"),
+        ("created", ":20260101"),
+        ("activity", "2026-02-01:2026-01-01"),
+    ):
+        _refused("range_invalid", taskviews.parse_range, kind, text)
 
 
 INTEGER = {"id": F1, "name": "Severity", "type": "integer"}
@@ -162,6 +182,29 @@ def test_rows_against_the_filters_of_a_view() -> None:
     assert not taskviews.row_matches({**row, "title": "Rotate"}, {"title": "keys"})
     assert not taskviews.row_matches(row, {"title": "keys"})
     assert taskviews.row_matches(row, {"title": 3})  # not a text: no filter
+    # the ranges: task number, the day of creation and of the last activity (local days, both bounds included)
+    day = taskviews.local_day("2026-06-15T12:00:00.000Z")
+    assert day is not None
+    assert day.startswith("2026-06-1")
+    assert taskviews.local_day(None) is None
+    assert taskviews.local_day("yesterday") is None
+    dated = {
+        **row,
+        "number": 7,
+        "created_at": "2026-06-15T12:00:00.000Z",
+        "last_activity_at": "2026-06-15T12:00:00.000Z",
+    }
+    assert taskviews.row_matches(dated, {"number": {"min": 7, "max": 7}})
+    assert taskviews.row_matches(dated, {"number": {"max": 9}, "created": {"from": "2026-06-01"}})
+    assert taskviews.row_matches(dated, {"activity": {"from": "2026-06-01", "to": "2026-06-30"}})
+    assert not taskviews.row_matches(dated, {"number": {"min": 8}})
+    assert not taskviews.row_matches(dated, {"created": {"to": "2026-06-01"}})
+    assert not taskviews.row_matches(dated, {"activity": {"from": "2026-07-01"}})
+    assert not taskviews.row_matches(row, {"number": {"min": 1}})  # no number: in no range
+    assert not taskviews.row_matches({**dated, "number": True}, {"number": {"min": 1}})
+    assert not taskviews.row_matches(dated, {"number": {"min": "7"}})  # a bound of another type matches nothing
+    assert taskviews.row_matches(dated, {"number": "7..9"})  # not a range: no filter
+    assert taskviews.within(3, {}, ("min", "max"))
     match = taskviews.value_matches
     assert match({"bool": "empty"}, None)
     assert not match({"bool": "empty"}, False)
@@ -180,7 +223,16 @@ def test_rows_against_the_filters_of_a_view() -> None:
 def test_the_dashboard_of_a_view() -> None:
     view = {
         **VIEW,
-        "filters": {"status": "todo", "github_repo": "o/r", "overview": "no_agent", "mine": True, "search": "x"},
+        "filters": {
+            "status": "todo",
+            "github_repo": "o/r",
+            "overview": "no_agent",
+            "mine": True,
+            "search": "x",
+            "number": {"min": 2},
+            "created": {"from": "2026-01-01"},
+            "activity": {"to": "2026-12-31"},
+        },
         "sort": {"column": "urgency", "direction": "desc"},
     }
     query, ignored = taskviews.dashboard("org", view)
@@ -197,15 +249,30 @@ def test_the_dashboard_of_a_view() -> None:
     assert ignored == []
     plain, ignored = taskviews.dashboard("org", {**VIEW, "filters": {"orgs": [A], "later": 1}, "sort": VIEW["sort"]})
     assert (plain.org, plain.filters, plain.order, ignored) == (None, None, "activity", ["later"])
+    # what applying does here on the rows the hub listed (a cut list says so)
+    assert taskviews.applied_here(view) == ["filter"]  # repository, mine and search; urgency is a hub order
+    latest = {"column": "activity", "direction": "desc"}
+    assert taskviews.applied_here({"filters": {"status": "todo"}, "sort": latest}) == []
+    assert taskviews.applied_here({"filters": {"number": {"min": 1}}, "sort": VIEW["sort"]}) == ["filter", "sort"]
+    oldest = {"column": "activity", "direction": "asc"}
+    assert taskviews.applied_here({"filters": {}, "sort": oldest}) == ["sort"]
 
 
 def test_cells_and_their_order() -> None:
-    names: dict[str, Any] = {
+    own: dict[str, Any] = {
         "people": {"u1": "Ada"},
         "labels": {L1: {"name": "security", "color": None, "archived": False}},
         "fields": {F1: {"id": F1, "name": "Phase", "type": "single", "options": [{"id": O1, "label": "Fix"}]}},
     }
+    other: dict[str, Any] = {
+        "people": {"u1": "Ada (B)"},
+        "labels": {L1: {"name": "sicherheit", "color": None, "archived": False}},
+        "fields": {F1: {"id": F1, "name": "Phase", "type": "single", "options": [{"id": O1, "label": "Behoben"}]}},
+    }
+    # each row is named by its own organization (a view over several organizations)
+    names: dict[str, Any] = {C: own, B: other}
     row: dict[str, Any] = {
+        "org_id": C,
         "task_id": A,
         "number": 7,
         "title": "T",
@@ -222,6 +289,19 @@ def test_cells_and_their_order() -> None:
     assert taskviews.cell(row, f"field:{F1}", names) == "Fix"
     assert taskviews.cell(row, f"field:{F2}", names) is None
     assert taskviews.cell({**row, "fields_locked": True}, f"field:{F1}", names) == "locked"
+    elsewhere = {**row, "org_id": B}
+    assert [taskviews.cell(elsewhere, column, names) for column in ("assignee", "labels", f"field:{F1}")] == [
+        "Ada (B)",
+        ["sicherheit", "gone"],
+        "Behoben",
+    ]
+    # an organization whose names were not read: the IDs and values as they are
+    unknown = {**row, "org_id": UNKNOWN}
+    assert [taskviews.cell(unknown, column, names) for column in ("assignee", "labels", f"field:{F1}")] == [
+        "u1",
+        [L1, "gone"],
+        O1,
+    ]
     assert taskviews.sort_key(True) == (0, 1)
     assert taskviews.sort_key(2.5) == (0, 2.5)
     assert taskviews.sort_key(["B", "a"]) == (1, "b, a")

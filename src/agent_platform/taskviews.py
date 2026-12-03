@@ -6,7 +6,9 @@ ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, 
 deleted?}`: `mode` `list` or `table`; `filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`, `state`,
 `overview`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of them -,
 `fields` - field ID -> `{min, max, from, to, options, bool, text}` -, `mine`, `search`, `title` - the title column's
-filter -, `not_unique`; a filter this tool does not know is named in `ignored_filters` when applied); `columns` the
+filter -, `not_unique`, and the ranges `number` `{min, max}` - task numbers -, `created` and `activity` `{from, to}` -
+days in the local time zone -, both bounds included; a filter this tool does not know is named in `ignored_filters`
+when applied); `columns` the
 ordered column keys (`COLUMNS` and `field:<field id>`, default the web's `DEFAULT_COLUMNS`); `sort` `{column,
 direction}`; `widths` column key -> 20-2000 pixels; `titles` column key -> display name.
 
@@ -18,9 +20,11 @@ direction}`; `widths` column key -> 20-2000 pixels; `titles` column key -> displ
 - **Private or shared:** `shared: false` lists it only for its owner, `shared: true` for every member. Private means
   "not listed for others": it is sealed under the organization key, so hidden from the hub, not from a member.
 - **Apply** runs the dashboard (`task overview`) with the view's filters (status, urgency, person and topic at the hub;
-  organizations, workgroups, repository, labels, custom fields, search and "only mine" here) and answers its rows
-  projected to the view's columns, sorted by its sort column (a hub order where there is one, else here; empty values
-  last).
+  organizations, workgroups, repository, labels, custom fields, ranges, search and "only mine" here) and answers its
+  rows projected to the view's columns (people, labels and fields named by the organization of each row), sorted by
+  its sort column (a hub order where there is one, else here; empty values last). `complete` and `read` say whether
+  every workgroup's list was read to its end and how many rows the hub listed; a cut list with filters or a sort
+  applied here adds `cut` (what was applied here and that it saw only the rows read).
 """
 
 from __future__ import annotations
@@ -37,6 +41,8 @@ from agent_platform.customfields import folded, invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
 from agent_platform.sessions import TASK_STATES, Dashboard, task_overview
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import ORG
 
@@ -87,7 +93,36 @@ FILTER_KEYS = (
     "search",
     "title",
     "not_unique",
+    "number",
+    "created",
+    "activity",
 )
+LOCAL_FILTERS = (
+    "orgs",
+    "workgroups",
+    "github_org",
+    "github_repo",
+    "labels",
+    "fields",
+    "mine",
+    "search",
+    "title",
+    "not_unique",
+    "number",
+    "created",
+    "activity",
+)
+"""The filters applied here to the rows the hub listed (the others narrow the hub's list itself)."""
+RANGES = {"number": ("min", "max"), "created": ("from", "to"), "activity": ("from", "to")}
+"""The range filters of a view and their bounds (`view_number_range`, `view_date_range`)."""
+RANGE_COLUMNS = {"created": "created_at", "activity": "last_activity_at"}
+NUMBER_MAX = 2**53 - 1
+CUT_NOTE = (
+    "The task list was cut after `read` rows (`complete` false), so the filters and the sort applied here saw only "
+    "these rows and a matching task may be missing: narrow the view (a workgroup, a status, a topic) and apply it "
+    "again."
+)
+EMPTY_NAMES: dict[str, dict[str, Any]] = {"people": {}, "labels": {}, "fields": {}}
 RANKS: dict[str, tuple[str, ...]] = {"urgency": tickets.URGENCIES, "status": tickets.STATUSES}
 """Columns of codes sorted in their order (low before urgent, todo before completed), not by their text."""
 RANGE = ".."
@@ -298,6 +333,30 @@ def _date(text: str) -> str:
     return text
 
 
+def _range_bound(kind: str, text: str) -> int | str:
+    """One bound of a range filter: a task number (1 to 2^53 - 1) or a day `YYYY-MM-DD` (`range_invalid` otherwise)."""
+    if kind != "number":
+        if not customfields.fits({"type": "date"}, text):
+            raise invalid("range_invalid")
+        return text
+    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= NUMBER_MAX:
+        raise invalid("range_invalid")
+    return int(text)
+
+
+def parse_range(kind: str, text: str) -> dict[str, Any]:
+    """`--number-range MIN:MAX`, `--created FROM:TO` or `--activity FROM:TO` (`kind` of `RANGES`): either side may be
+    empty, not both; both bounds included, the lower one not above the upper one (`range_invalid` otherwise)."""
+    low, sep, high = text.strip().partition(":")
+    if not sep or not (low.strip() or high.strip()):
+        raise invalid("range_invalid")
+    lower: Any = _range_bound(kind, low.strip()) if low.strip() else None
+    upper: Any = _range_bound(kind, high.strip()) if high.strip() else None
+    if lower is not None and upper is not None and lower > upper:
+        raise invalid("range_invalid")
+    return {name: bound for name, bound in zip(RANGES[kind], (lower, upper), strict=True) if bound is not None}
+
+
 def field_filter(field: Mapping[str, Any], spec: str) -> dict[str, Any]:
     """The `view_field_filter` of `--field-filter <name>=<spec>`: `min..max` for an integer field, `from..to` for a
     date field (either side may be empty; one value is both), option labels separated by `;` for a choice field (any
@@ -389,6 +448,7 @@ def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dic
             found[key] = text
     if given.get("not_unique"):
         found["not_unique"] = True
+    found.update({kind: parse_range(kind, str(given[kind])) for kind in RANGES if given.get(kind)})
     return found
 
 
@@ -533,11 +593,45 @@ value_matches = customfields.matches_rule
 """Whether a custom field value passes a `view_field_filter` (every key of it)."""
 
 
+def local_day(value: object) -> str | None:
+    """The day `YYYY-MM-DD` of a hub time in the local time zone (None for a missing or malformed time)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_time(value).astimezone().date().isoformat()
+    except CryptoError:
+        return None
+
+
+def within(value: Any, rule: object, names: tuple[str, str]) -> bool:
+    """Whether `value` lies in a range filter `rule` (`names` its lower and upper bound; both included); a value
+    without a value, or of another type than a bound, lies in none."""
+    if not isinstance(rule, dict):
+        return True
+    low, high = rule.get(names[0]), rule.get(names[1])
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return (low is None or low <= value) and (high is None or value <= high)
+    except TypeError:
+        return False
+
+
+def in_ranges(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
+    """Whether the row lies in the view's ranges: its number, the day it was created and the day of its last
+    activity."""
+    if not within(row.get("number"), filters.get("number"), RANGES["number"]):
+        return False
+    return all(
+        within(local_day(row.get(column)), filters.get(kind), RANGES[kind]) for kind, column in RANGE_COLUMNS.items()
+    )
+
+
 def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
-    """The filters a view applies to the dashboard's rows here: organizations, workgroups, the title column's filter
-    (contained, any case), labels (every one) and custom fields (a row whose values are locked passes no field
-    filter); "not unique" is applied by `view_apply`."""
-    if filters.get("orgs") and row.get("org_id") not in filters["orgs"]:
+    """The filters a view applies to the dashboard's rows here: organizations, workgroups, the ranges (number, created,
+    activity), the title column's filter (contained, any case), labels (every one) and custom fields (a row whose
+    values are locked passes no field filter); "not unique" is applied by `view_apply`."""
+    if (filters.get("orgs") and row.get("org_id") not in filters["orgs"]) or not in_ranges(row, filters):
         return False
     if filters.get("workgroups") and row.get("wg_id") not in filters["workgroups"]:
         return False
@@ -553,10 +647,26 @@ def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
     return all(value_matches(rule, values.get(field)) for field, rule in rules.items() if isinstance(rule, dict))
 
 
-def cell(row: Mapping[str, Any], column: str, names: Mapping[str, Any]) -> object:
-    """The value of `column` for a dashboard row (`names`: people, labels and field definitions)."""
+def org_names(account: Account, orgs: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Organization ID -> its people, labels and field definitions (each organization read once): a row is named by
+    the organization it belongs to."""
+    found: dict[str, dict[str, Any]] = {}
+    for org in dict.fromkeys(orgs):
+        defined = customfields.definitions(account, org)
+        found[org] = {
+            "people": tickets.person_names(account, org),
+            "labels": labels.labels(account, org),
+            "fields": {field["id"]: field for fields in defined.values() for field in fields},
+        }
+    return found
+
+
+def cell(row: Mapping[str, Any], column: str, by_org: Mapping[str, Mapping[str, Any]]) -> object:
+    """The value of `column` for a dashboard row (`by_org`: per organization its people, labels and field
+    definitions; the row's own organization names it)."""
     if column in ROW_KEYS:
         return row.get(ROW_KEYS[column])
+    names = by_org.get(str(row.get("org_id")), EMPTY_NAMES)
     if column == "assignee":
         person = row.get("assignee_id")
         return names["people"].get(person, person) if isinstance(person, str) else None
@@ -580,8 +690,10 @@ def sort_key(value: object) -> tuple[int, Any]:
     return (1, str(value).casefold())
 
 
-def projected(rows: list[dict[str, Any]], view: Mapping[str, Any], names: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The rows as the view's columns, in its sort (empty values last)."""
+def projected(
+    rows: list[dict[str, Any]], view: Mapping[str, Any], names: Mapping[str, Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """The rows as the view's columns, in its sort (empty values last); `names` per organization (`org_names`)."""
     shown = [
         {"task_id": row["task_id"], **{column: cell(row, column, names) for column in view["columns"]}} for row in rows
     ]
@@ -606,6 +718,18 @@ def not_unique(account: Account, rows: list[dict[str, Any]]) -> list[dict[str, A
     return [row for row in rows if row.get("task_id") in doubled]
 
 
+def applied_here(view: Mapping[str, Any]) -> list[str]:
+    """What applying the view does here on the rows the hub listed: `filter` (a filter of `LOCAL_FILTERS`) and `sort`
+    (a sort column without a hub order, or an ascending one: the hub lists the newest, latest or most urgent first)."""
+    found = []
+    if any(view["filters"].get(key) for key in LOCAL_FILTERS):
+        found.append("filter")
+    sort = view["sort"]
+    if sort["column"] not in HUB_ORDERS or sort["direction"] != "desc":
+        found.append("sort")
+    return found
+
+
 def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
     """`task view apply` (module docstring): it only reads, so every source (the logs, names, definitions, labels,
     the task pages and their `task.fields`) is asked once (`Account.cached_reads`)."""
@@ -622,23 +746,23 @@ def _applied(account: Account, org: str, view: str) -> dict[str, Any]:
     rows = [row for row in result["tasks"] if row_matches(row, chosen["filters"])]
     if chosen["filters"].get("not_unique") is True:
         rows = not_unique(account, rows)
-    defined = customfields.definitions(account, org)
-    names = {
-        "people": tickets.person_names(account, org),
-        "labels": labels.labels(account, org),
-        "fields": {field["id"]: field for fields in defined.values() for field in fields},
-    }
+    names = org_names(account, [org, *(str(row.get("org_id")) for row in rows)])
     shown = projected(rows, chosen, names)
-    answer = {
+    answer: dict[str, Any] = {
         "org_id": org,
         "view": _row(ref, chosen),
         "columns": chosen["columns"],
         "counts": result["counts"],
         "rows": shown,
+        "complete": result["complete"],
+        "read": result["read"],
         "ignored_filters": ignored,
         "collapsed": chosen["collapsed"],
         "titles": {column: chosen["titles"].get(column, column) for column in chosen["columns"]},
     }
+    here = applied_here(chosen)
+    if not result["complete"] and here:
+        answer["cut"] = {"applied_here": here, "note": CUT_NOTE}
     how = grouping.fitting(account, result["organizations"], chosen["group_by"], chosen["filters"].get("topic"))
     if how is None:
         return answer
@@ -671,6 +795,9 @@ def _filters(args: Any) -> dict[str, Any]:
         "search": args.search,
         "title": args.title_filter,
         "not_unique": args.not_unique,
+        "number": args.number_range,
+        "created": args.created,
+        "activity": args.activity,
     }
 
 
@@ -788,6 +915,13 @@ def register(tree: Tree) -> None:
     sub.add_argument("--title-filter", metavar="TEXT", help="the title column's filter: part of the title")
     sub.add_argument(
         "--not-unique", action="store_true", help="only tasks whose unique field's value another task holds too"
+    )
+    sub.add_argument(
+        "--number-range", metavar="MIN:MAX", help="only task numbers in this range (either side may be empty)"
+    )
+    sub.add_argument("--created", metavar="FROM:TO", help="only tasks created on these days, YYYY-MM-DD (either side)")
+    sub.add_argument(
+        "--activity", metavar="FROM:TO", help="only tasks last active on these days, YYYY-MM-DD (either side)"
     )
     _layout_arguments(sub)
     sub = tree.command(

@@ -654,7 +654,8 @@ def unique_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
 def topic_tasks(account: Account, org: str, topic: str) -> list[tuple[str, dict[str, Any], Stored]]:
     """`(wg, task row, stored values)` of every task of the topic in the workgroups the user reads: the hub filter
     `topic`, paged to the end (no cut-off: a uniqueness check that stopped early would be wrong), the values read only
-    for these tasks (`Values`)."""
+    for these tasks (`Values`; a task whose newest values are locked is kept with `locked`, so a uniqueness check
+    refuses with `unique_unchecked` instead of passing over it)."""
     from agent_platform.sessions import wg_tasks  # noqa: PLC0415 - sessions imports tickets, which imports this
 
     state = account.org_log(org).state
@@ -675,21 +676,26 @@ def taken(
     fields: Sequence[Mapping[str, Any]],
     place: tuple[str, Mapping[str, Any]],
 ) -> set[str]:
-    """The unique fields whose text in `place` = (task, its values) another of `tasks` holds."""
+    """The unique fields whose text in `place` = (task, its values) another of `tasks` holds; `unique_unchecked` when
+    another of them has values this user cannot open (it may hold the text, so the check cannot be made)."""
     task, values = place
     wanted = unique_values(fields, values)
     found: set[str] = set()
     for _wg, row, stored in tasks if wanted else ():
-        if row.get("task_id") != task:
-            held = unique_values(fields, stored.values)
-            found |= {field for field, text in wanted.items() if held.get(field) == text}
+        if row.get("task_id") == task:
+            continue
+        if stored.locked:
+            raise invalid("unique_unchecked")
+        held = unique_values(fields, stored.values)
+        found |= {field for field, text in wanted.items() if held.get(field) == text}
     return found
 
 
 def check_unique(
     account: Account, org: str, topic: str, fields: Sequence[Mapping[str, Any]], place: tuple[str, Mapping[str, Any]]
 ) -> None:
-    """Refuses (`unique_taken`) a unique text another task of the topic holds; `place` = (task, its new values)."""
+    """Refuses (`unique_taken`) a unique text another task of the topic holds, and (`unique_unchecked`) any unique
+    text while another task of the topic has values this user cannot open; `place` = (task, its new values)."""
     if unique_values(fields, place[1]) and taken(topic_tasks(account, org, topic), fields, place):
         raise invalid("unique_taken")
 

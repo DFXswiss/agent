@@ -189,11 +189,33 @@ def newest_meta(events: Iterable[Mapping[str, Any] | None]) -> dict[str, dict[st
     return found
 
 
-def ticket_meta(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, dict[str, str]]:
-    """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`."""
+def meta_state(
+    account: Account, org: str, wg: str, task: str | None = None
+) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`, and the tasks
+    whose newest opened `task.meta` is locked (this user lacks its key: a new one would drop what it holds)."""
     query = {"kinds": "task.meta", **({"task": task} if task is not None else {})}
     ring = account.keys(org)
-    return newest_meta(open_item(account, org, (WG, wg), item, ring=ring) for item in scope_events(account, wg, query))
+    opened = [open_item(account, org, (WG, wg), item, ring=ring) for item in scope_events(account, wg, query)]
+    newest: dict[str, bool] = {}
+    for event in opened:
+        if event is not None:
+            newest[str(event["task"])] = event.get("locked") is True
+    return newest_meta(opened), {found for found, locked in newest.items() if locked}
+
+
+def ticket_meta(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, dict[str, str]]:
+    """Task ID -> the sealed fields of the workgroup's tasks (of `task` alone when given), `newest_meta`."""
+    return meta_state(account, org, wg, task)[0]
+
+
+def editable_meta(account: Account, org: str, wg: str, task: str) -> dict[str, str]:
+    """The sealed fields a new `task.meta` of `task` builds on, read from the task's own events (hub filter `task`):
+    `meta_locked` when its newest one cannot be opened here, instead of a merge over an older readable one."""
+    found, locked = meta_state(account, org, wg, task)
+    if task in locked:
+        raise _invalid("meta_locked")
+    return found.get(task, {})
 
 
 def merged_meta(current: Mapping[str, str], changed: Mapping[str, str]) -> dict[str, str]:
@@ -525,7 +547,7 @@ def task_edit(account: Account, task: str, ticket: Ticket) -> dict[str, Any]:
         custom = custom_changes(account, org, topic, current, ticket)
         _check_unique(account, org, topic, task, custom)
     if sealed:
-        merged = merged_meta(ticket_meta(account, org, wg, task).get(task, {}), sealed)
+        merged = merged_meta(editable_meta(account, org, wg, task), sealed)
         post_event(account, seal(account, org, (WG, wg), "task.meta", merged, wg=wg, task=task))
     if plain:
         row = answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", plain), task)

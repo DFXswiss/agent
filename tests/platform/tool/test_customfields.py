@@ -332,6 +332,13 @@ def test_view_of_a_task() -> None:
     assert cf.view(defined, topic, cf.Stored({}, [], locked=True)) == [
         {"field_id": None, "name": None, "value": "locked", "locked": True}
     ]
+    # an archived field of the topic is shown only while the task holds a value of it, marked archived
+    held = cf.view(defined, topic, cf.Stored({gone["id"]: "OLD-1"}, []))
+    assert [(row["name"], row["value"], row["archived"], row["other_topic"]) for row in held] == [
+        ("Severity", None, False, False),
+        ("Phase", None, False, False),
+        ("Old", "OLD-1", True, False),
+    ]
 
 
 def _held(task: str, values: dict[str, Any]) -> tuple[str, dict[str, Any], cf.Stored]:
@@ -344,6 +351,12 @@ def test_unique_texts_among_the_tasks_of_a_topic() -> None:
     assert cf.taken(tasks, [KEY], ("c", {F2: "SEC-2"})) == set()
     assert cf.taken(tasks, [KEY], ("d", {})) == set()
     assert cf.duplicated(tasks, [KEY, SEVERITY]) == {"a", "b"}
+    # another task's values cannot be opened: it may hold the text, so the check cannot be made
+    locked = [*tasks, ("wg", {"task_id": "e"}, cf.Stored({}, [], locked=True))]
+    _refused("unique_unchecked", cf.taken, locked, [KEY], ("c", {F2: "SEC-2"}))
+    # the task's own locked values, or no unique text written, need no check
+    assert cf.taken(locked, [KEY], ("e", {F2: "SEC-3"})) == set()
+    assert cf.taken(locked, [KEY, SEVERITY], ("c", {F1: 3})) == set()
 
 
 def test_check_unique_asks_only_for_a_unique_text(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -361,6 +374,8 @@ def test_check_unique_asks_only_for_a_unique_text(monkeypatch: pytest.MonkeyPatc
     cf.check_unique(None, "org", "topic", [KEY], ("a", {F2: "SEC-2"}))  # type: ignore[arg-type]
     assert asked == ["topic"]
     _refused("unique_taken", cf.check_unique, None, "org", "topic", [KEY], ("a", {F2: "SEC-1"}))
+    monkeypatch.setattr(cf, "topic_tasks", lambda *_args: [("wg", {"task_id": "b"}, cf.Stored({}, [], locked=True))])
+    _refused("unique_unchecked", cf.check_unique, None, "org", "topic", [KEY], ("a", {F2: "SEC-2"}))
 
 
 def test_filters_on_field_values() -> None:

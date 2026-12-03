@@ -157,8 +157,9 @@ def test_a_link_shows_on_both_tasks(desk: Desk) -> None:
     assert _link(writer, first, second, "duplicates").status_code == 200
     assert _link(writer, second, first, "duplicates").json() == {"error": "conflict"}
     assert _link(writer, second, first, "blocks", direction="in").json() == {"error": "conflict"}
-    listed = sorted((item["kind"], item["direction"]) for item in _links(reader, first).json()["links"])
-    assert listed == [("blocks", "out"), ("duplicates", "out")]
+    # newest first: the duplicates link was written after the blocks link
+    listed = [(item["kind"], item["direction"]) for item in _links(reader, first).json()["links"]]
+    assert listed == [("duplicates", "out"), ("blocks", "out")]
     # direction in: written from the task's side, stored from the other task ("third is blocked by first")
     third = _capture(desk)
     inward = _link(writer, third, first, "blocks", direction="in")

@@ -18,7 +18,7 @@ the time - so the hub keeps it and shows it on both tasks. `blocks` reads "is bl
 - `delete` (`DELETE /v1/tasks/{task}/links/{link}`, rights `task:read` + `task:write`): `task` must be one of the
   link's two tasks and readable by the caller (`404 not_found` otherwise, also for a link that is gone); the caller
   needs `task:write` on either of them (`403 forbidden` otherwise).
-- `list_links` (`GET /v1/tasks/{task}/links`, `task:read`): the links of the task in both directions, oldest first,
+- `list_links` (`GET /v1/tasks/{task}/links`, `task:read`): the links of the task in both directions, newest first,
   only those whose other task the caller reads; the bound above keeps it within `LIST_MAX` (ADR-086).
 
 Each change writes one audit row on **each** of the two tasks (`task.link`/`task.unlink`, detail `{link_id, kind,
@@ -194,7 +194,7 @@ def list_links(connection: Connection, user: UUID, task_id: UUID) -> dict[str, A
         f"SELECT {', '.join(f'l.{name}' for name in _COLUMNS.split(', '))} FROM hub.task_link l JOIN hub.task t"
         " ON t.id = CASE WHEN l.from_task_id = %s THEN l.to_task_id ELSE l.from_task_id END"
         " WHERE (l.from_task_id = %s OR l.to_task_id = %s) AND t.wg_id = ANY(%s)"
-        " ORDER BY l.created_at, l.id LIMIT %s",
+        " ORDER BY l.created_at DESC, l.id DESC LIMIT %s",
         (task_id, task_id, task_id, readable, LIST_MAX),
     ).fetchall()
     return {"links": [link_json(row, task_id) for row in rows]}

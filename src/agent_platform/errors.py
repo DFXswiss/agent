@@ -286,6 +286,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
         "with `agent-platform task list --org <org_id> --topic <topic_id>`."
     ),
+    ("invalid_argument", "unique_unchecked"): (
+        "Another task of the topic has custom field values that cannot be opened with the keys held here, so whether "
+        "it holds this unique value cannot be checked; nothing was changed. A member who holds that key (or that "
+        "member's agent) can make the change."
+    ),
+    ("invalid_argument", "meta_locked"): (
+        "The task's newest title and description cannot be opened with the keys held here (a key of an older epoch is "
+        "missing), so they are not overwritten from an older version; nothing was changed. A member who holds that key "
+        "(or that member's agent) can change them."
+    ),
     ("invalid_argument", "fields_locked"): (
         "The task's custom fields cannot be opened with the keys held here (a key of an older epoch is missing), so "
         "they are not overwritten from here; a member who holds that key (or that member's agent) can change them."

@@ -33,6 +33,10 @@ class Hub:
         found: dict[str, Any] = self.answer(method, path, body)
         return found
 
+    def keys(self, _org: str) -> None:
+        """No keys: the tests that read events open them themselves."""
+        return None
+
 
 def test_locked_values_are_never_overwritten() -> None:
     locked = customfields.Stored({}, [], locked=True)
@@ -81,13 +85,16 @@ def test_the_history_pages_to_its_limit() -> None:
         return {"rows": [_audit(len(hub.calls)), {**_audit(0), "task_id": T2}, {"seq": "x"}], "next_before": "c"}
 
     hub = Hub(endless)
-    rows, read_back_to = taskhistory.audit_rows(hub, ORG, T1)  # type: ignore[arg-type]
-    assert (len(hub.calls), len(rows)) == (taskhistory.PAGES, taskhistory.PAGES)
+    rows, complete, read_back_to = taskhistory.audit_rows(hub, ORG, T1)  # type: ignore[arg-type]
+    assert (len(hub.calls), len(rows), complete) == (taskhistory.PAGES, taskhistory.PAGES, False)
     assert read_back_to == rows[0]["at"]
     assert "before=c" in hub.calls[1][1]
     assert "action=task&" in hub.calls[0][1]  # only the task's own actions, as the web asks
+    # every row read was filtered out, but a further page exists: not complete (by the cursor, not by the rows)
     empty = Hub(lambda *_args: {"rows": [], "next_before": "c"})
-    assert taskhistory.audit_rows(empty, ORG, T1) == ([], None)  # type: ignore[arg-type]
+    assert taskhistory.audit_rows(empty, ORG, T1) == ([], False, None)  # type: ignore[arg-type]
+    done = Hub(lambda *_args: {"rows": [_audit(1)]})
+    assert taskhistory.audit_rows(done, ORG, T1) == ([_audit(1)], True, None)  # type: ignore[arg-type]
 
 
 class Known:
@@ -105,6 +112,7 @@ class Known:
         self.labels = {L1: {"name": "old", "color": None, "archived": True}}
         self.tasks = tasks
         self.meta: dict[str, dict[str, str]] = {}
+        self.meta_locked: set[str] = set()
 
 
 def test_import_rows_against_a_race() -> None:
@@ -122,9 +130,73 @@ def test_import_rows_against_a_race() -> None:
     assert [error["reason"] for error in planned[0].errors] == ["unique_taken"]
     # the task the key finds may hold the other unique value itself; the file may not hold it twice
     assert [error["reason"] for error in planned[1].errors] == ["unique_duplicate"]
-    locked = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.Stored({F1: "K-1"}, [], locked=True))])
-    planned = _plan(locked, [{"ID": "K-1", "title": "T"}])
-    assert [error["reason"] for error in planned[0].errors] == ["fields_locked"]
+    # a task of the topic whose values cannot be opened may hold the key: the import fails before it writes
+    locked = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.Stored({}, [], locked=True))])
+    with pytest.raises(PlatformError) as error:
+        _plan(locked, [{"ID": "K-1", "title": "T"}])
+    assert _reason(error) == "unique_unchecked"
+    # a row without a unique value needs no check (it fails on its own: no key)
+    assert [error["reason"] for error in _plan(locked, [{"title": "T"}])[0].errors] == ["key_empty"]
+
+
+def test_import_compares_against_locked_values_and_meta() -> None:
+    """A task found by its key whose values or sealed fields cannot be opened is never written over."""
+    known = Known([])
+    known.meta_locked = {T1}
+    item = taskimport.Planned(1, meta={"title": "New"}, values={F2: "C-9"})
+    taskimport.compare(known, item, ({"task_id": T1}, customfields.Stored({}, [], locked=True)))  # type: ignore[arg-type]
+    assert [error["reason"] for error in item.errors] == ["fields_locked", "meta_locked"]
+    plain = taskimport.Planned(2, plain={"urgency": "high"})
+    taskimport.compare(known, plain, ({"task_id": T1}, customfields.EMPTY))  # type: ignore[arg-type]
+    assert (plain.errors, plain.action) == ([], "update")  # no sealed field changes: the lock does not matter
+
+
+def _meta_events(monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any] | None]) -> list[object]:
+    """`scope_events` answers `events` (already opened: `open_item` passes them on); the writes are recorded."""
+    monkeypatch.setattr(tickets, "scope_events", lambda *_args: events)
+    monkeypatch.setattr(tickets, "open_item", lambda *args, **_kwargs: args[3])
+    posted: list[object] = []
+    monkeypatch.setattr(tickets, "post_event", lambda _account, event: posted.append(event))
+    monkeypatch.setattr(taskimport, "post_event", lambda _account, event: posted.append(event))
+    monkeypatch.setattr(tickets, "seal", lambda *args, **_kwargs: args[4])
+    monkeypatch.setattr(taskimport, "seal", lambda *args, **_kwargs: args[4])
+    return posted
+
+
+def test_a_locked_meta_is_never_merged_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task edit` and the update of `task import` build a new `task.meta` on the task's own newest one: when that one
+    cannot be opened they refuse (`meta_locked`) instead of merging over an older readable one."""
+    older = {"task": T1, "body": {"title": "Old", "description": "Kept"}}
+    events: list[dict[str, Any] | None] = [
+        older,
+        None,
+        {"task": T1, "locked": True},
+        {"task": T2, "body": {"title": "B"}},
+    ]
+    posted = _meta_events(monkeypatch, events)
+    account = Hub(lambda *_args: {})
+    found, locked = tickets.meta_state(account, ORG, WG)  # type: ignore[arg-type]
+    assert (found, locked) == ({T1: {"title": "Old", "description": "Kept"}, T2: {"title": "B"}}, {T1})
+    with pytest.raises(PlatformError) as error:
+        tickets.editable_meta(account, ORG, WG, T1)  # type: ignore[arg-type]
+    assert _reason(error) == "meta_locked"
+    assert tickets.editable_meta(account, ORG, WG, T2) == {"title": "B"}  # type: ignore[arg-type]
+    assert tickets.editable_meta(account, ORG, WG, F1) == {}  # type: ignore[arg-type]
+    monkeypatch.setattr(tickets, "_task_row", lambda _account, task: {"task_id": task, "wg_id": WG})
+    monkeypatch.setattr(tickets, "find_org", lambda *_args: ORG)
+    with pytest.raises(PlatformError) as error:
+        tickets.task_edit(account, T1, tickets.Ticket(title="New"))  # type: ignore[arg-type]
+    assert _reason(error) == "meta_locked"
+    known = Known([(WG, {"task_id": T1, "status": "todo"}, customfields.EMPTY)])
+    item = taskimport.Planned(1, meta={"title": "New"}, task_id=T1, changes=["title"])
+    with pytest.raises(PlatformError) as error:
+        taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert _reason(error) == "meta_locked"
+    assert posted == []  # nothing was written
+    # a readable newest one: the new version keeps what it does not change
+    events.append({"task": T1, "body": {"title": "Again"}})
+    taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert posted == [{"title": "New", "description": "Kept"}]
 
 
 def _plan(known: Known, rows: list[dict[str, str]]) -> list[taskimport.Planned]:
@@ -195,12 +267,27 @@ def test_the_topic_scan_pages_to_the_end() -> None:
         return {"tasks": rows, "next_before": str(page) if page < pages else None}
 
     hub = Hub(answer)
-    rows = sessions.wg_tasks(hub, WG, None, {"topic": TOPIC}, pages=None)  # type: ignore[arg-type]
-    assert (len(hub.calls), len(rows)) == (pages, pages)
+    whole = sessions.Reading()
+    rows = sessions.wg_tasks(hub, WG, None, {"topic": TOPIC}, pages=None, reading=whole)  # type: ignore[arg-type]
+    assert (len(hub.calls), len(rows), whole) == (pages, pages, sessions.Reading(True, pages))
     assert "topic=" in hub.calls[0][1]
     assert "before=24" in hub.calls[-1][1]
     hub = Hub(answer)
-    assert len(sessions.wg_tasks(hub, WG, None)) == sessions.OVERVIEW_PAGES  # type: ignore[arg-type]
+    cut = sessions.Reading()
+    assert len(sessions.wg_tasks(hub, WG, None, reading=cut)) == sessions.OVERVIEW_PAGES  # type: ignore[arg-type]
+    # the hub named a further page: cut, by the cursor (the rows of another workgroup are not counted)
+    assert cut == sessions.Reading(False, sessions.OVERVIEW_PAGES)
+    hub = Hub(answer)
+    assert len(sessions.wg_tasks(hub, WG, None, pages=2)) == 2  # type: ignore[arg-type]
+    for query in (sessions.Dashboard(order="nope"), sessions.Dashboard(state="nope")):
+        with pytest.raises(PlatformError) as error:
+            sessions.task_overview(hub, query)  # type: ignore[arg-type]
+        assert error.value.code == "invalid_argument"
+    # the last allowed page is the hub's last one: complete
+    hub = Hub(answer)
+    exact = sessions.Reading()
+    assert len(sessions.wg_tasks(hub, WG, None, pages=pages, reading=exact)) == pages  # type: ignore[arg-type]
+    assert exact == sessions.Reading(True, pages)
 
 
 def test_person_names_prefer_the_person_and_fall_back_to_its_agent() -> None:

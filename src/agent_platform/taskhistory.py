@@ -52,8 +52,10 @@ PLAIN = {"status": "status", "urgency": "urgency", "assignee_id": "person", "top
 EVENT_KINDS = ("task.meta", customfields.VALUES_KIND)
 
 
-def audit_rows(account: Account, org: str, task: str) -> tuple[list[dict[str, Any]], str | None]:
-    """The task's audit rows oldest first and, when the start was not reached, the time of the oldest one read."""
+def audit_rows(account: Account, org: str, task: str) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """The task's audit rows oldest first, whether the start was reached (the hub named no further page: complete by
+    the cursor, not by the rows, which may all be filtered out) and, when not, the time of the oldest one read (None
+    when none was used)."""
     rows: list[dict[str, Any]] = []
     before: str | None = None
     for _page in range(PAGES):
@@ -63,10 +65,10 @@ def audit_rows(account: Account, org: str, task: str) -> tuple[list[dict[str, An
         rows += [row for row in rows_of(answer, "rows") if audit_row(row) and row.get("task_id") == task]
         following = answer.get("next_before")
         if not isinstance(following, str):
-            return list(reversed(rows)), None
+            return list(reversed(rows)), True, None
         before = following
     rows.reverse()
-    return rows, rows[0]["at"] if rows else None
+    return rows, False, rows[0]["at"] if rows else None
 
 
 class Join:
@@ -276,7 +278,7 @@ def task_history(account: Account, task: str) -> dict[str, Any]:
     row = task_row(account, uuid_argument(task))
     wg = str(row["wg_id"])
     org = find_org(account, wg)
-    rows, read_back_to = audit_rows(account, org, task)
+    rows, complete, read_back_to = audit_rows(account, org, task)
     events, unverified = task_events(account, org, wg, task)
     join = Join(account, org)
     join.audit(rows)
@@ -286,7 +288,7 @@ def task_history(account: Account, task: str) -> dict[str, Any]:
         "org_id": org,
         "wg_id": wg,
         "entries": join.sorted(),
-        "complete": read_back_to is None,
+        "complete": complete,
         "read_back_to": read_back_to,
         "unverified": unverified,
     }

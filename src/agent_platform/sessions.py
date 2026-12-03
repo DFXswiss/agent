@@ -23,7 +23,9 @@
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
   (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations. ADR-455: `--label` filters here on the opened
   `task.fields`; every row carries its `number`, and a saved view's dashboard (`Dashboard.details`) also the sealed
-  GitHub fields, custom field values and labels of each row.
+  GitHub fields, custom field values and labels of each row. Each workgroup's list is read for at most
+  `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further page), `read` how many rows
+  the hub listed before the filters applied here.
 """
 
 from __future__ import annotations
@@ -189,22 +191,41 @@ def search_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).lower().strip()
 
 
+@dataclass
+class Reading:
+    """How far the lists were read: `complete` false when a list was cut after `OVERVIEW_PAGES` pages while the hub
+    named a further one, `read` the rows the hub listed (before the filters applied here)."""
+
+    complete: bool = True
+    read: int = 0
+
+
 def wg_tasks(
     account: Account,
     wg: str,
     state: str | None,
     extra: dict[str, str] | None = None,
+    *,
     pages: int | None = OVERVIEW_PAGES,
+    reading: Reading | None = None,
 ) -> list[dict[str, Any]]:
     """The rows of a workgroup's list, page by page (at most `pages`, None: to the end); `extra` the order and the
-    hub's ticket filters (default newest activity first)."""
+    hub's ticket filters (default newest activity first); `reading` counts the rows and notes a cut list."""
     rows: list[dict[str, Any]] = []
     before: str | None = None
     read = 0
-    while pages is None or read < pages:
+    while True:
+        if pages is not None and read >= pages:
+            # the hub named a further page: the list is cut (complete by the cursor, not by the rows)
+            if reading is not None:
+                reading.complete = False
+            break
         query = {"limit": TASK_PAGE, "order": "activity", **({"state": state} if state else {}), **(extra or {})}
         answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/tasks?{urlencode({**query, **_cursor(before)})}")
-        rows += [row for row in rows_of(answer, "tasks") if row.get("wg_id") == wg]
+        found = [row for row in rows_of(answer, "tasks") if row.get("wg_id") == wg]
+        rows += found
+        if reading is not None:
+            reading.read += len(found)
         read += 1
         following = answer.get("next_before")
         if not isinstance(following, str):
@@ -267,7 +288,9 @@ def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
     return found
 
 
-def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> list[dict[str, Any]]:
+def _org_rows(
+    account: Account, org: str, wgs: list[str], query: Dashboard, reading: Reading | None = None
+) -> list[dict[str, Any]]:
     """The rows of one organization's workgroups for the query (before the filters applied here)."""
     hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
     sealed = query.filters is not None and query.filters.sealed()
@@ -282,7 +305,9 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
         state = None if query.state == OPEN else query.state
         listed = [
             row
-            for row in wg_tasks(account, wg, state, {**hub, "order": query.order})
+            for row in wg_tasks(
+                account, wg, state, {**hub, "order": query.order}, pages=OVERVIEW_PAGES, reading=reading
+            )
             if query.state != OPEN or row.get("state") != "closed"
         ]
         if custom is not None:
@@ -364,7 +389,8 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
     if query.order not in tickets.ORDERS or query.state not in (None, OPEN, *TASK_STATES):
         raise PlatformError("invalid_argument")
     places = _places(account, query)
-    merged = [row for org, wgs in places for row in _org_rows(account, org, wgs, query)]
+    reading = Reading()
+    merged = [row for org, wgs in places for row in _org_rows(account, org, wgs, query, reading)]
     merged.sort(key=tickets.sort_key(query.order), reverse=True)
     wanted = search_text(query.search)
 
@@ -385,6 +411,8 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "workgroups": [wg for _org, wgs in places for wg in wgs],
         "counts": _summed([_counts(account, org, query) for org, _wgs in places]),
         "tasks": rows,
+        "complete": reading.complete,
+        "read": reading.read,
     }
 
 
