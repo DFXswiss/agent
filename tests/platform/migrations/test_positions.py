@@ -3,9 +3,10 @@
 Two databases with the same migrations can hold the columns of a table in another order (two late `ADD COLUMN`
 applied in another order), so the SQL of `src/agent_hub` and `src/agent_runner` - the string literals of the Python
 sources, f-strings with `{}` for their values, and the migration files - has no `INSERT INTO <table>` without a column
-list (`DEFAULT VALUES` names no column) and no `SELECT *` whose columns a caller would read by position. A `SELECT *`
-in parentheses is a subquery whose outer query names its columns, and `SELECT * FROM unnest(` yields the arrays the
-statement passes, in their order; any other one is listed in `ALLOWED` with its reason.
+list (`DEFAULT VALUES` names no column), no `RETURNING *` and no `SELECT *` or `SELECT <alias>.*` whose columns a
+caller would read by position. A `SELECT *` in parentheses is a subquery whose outer query names its columns - unless
+the parentheses follow the column list of an `INSERT`, which takes its values by position - and `SELECT * FROM
+unnest(` yields the arrays the statement passes, in their order; any other one is listed in `ALLOWED` with its reason.
 """
 
 from __future__ import annotations
@@ -23,8 +24,12 @@ INSERT_RE = re.compile(
     r"\bINSERT\s+INTO\s+(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])(?:\s+AS\s+\w+(?!\w))?\s*(?![\s(]|DEFAULT\s+VALUES|AS\s)"
 )
 """An `INSERT INTO <table> [AS <alias>]` that no column list follows."""
-SELECT_STAR_RE = re.compile(r"\bSELECT\s+\*(?=\s*(?:,|FROM\b))")
+SELECT_STAR_RE = re.compile(r"\bSELECT\s+(?:\w+\.)?\*(?=\s*(?:,|FROM\b))")
+"""A `SELECT *` or `SELECT <alias>.*` with its list of columns left to the table."""
+RETURNING_STAR_RE = re.compile(r"\bRETURNING\s+(?:\w+\.)?\*")
 UNNEST_RE = re.compile(r"\s*FROM\s+unnest\(")
+INSERT_COLUMNS_RE = re.compile(r"\bINSERT\s+INTO\b[^;]*\)\s*$")
+"""Text that ends with the column list of an `INSERT`: a parenthesized `SELECT *` after it gives values by position."""
 ALLOWED = {
     ("src/agent_hub/backup/restore.py", "SELECT *, 0::integer AS"): (
         "creates each staging table with the target table's columns (`WITH NO DATA`); the `COPY` into it names its"
@@ -56,8 +61,11 @@ def _findings(items: Iterator[tuple[str, int, str]]) -> list[str]:
     found: list[str] = []
     for name, line, text in items:
         found.extend(f"{name}:{line}: INSERT without a column list" for _ in INSERT_RE.finditer(text))
+        found.extend(f"{name}:{line}: RETURNING *" for _ in RETURNING_STAR_RE.finditer(text))
         for match in SELECT_STAR_RE.finditer(text):
-            subquery = text[: match.start()].rstrip().endswith("(") or UNNEST_RE.match(text, match.end())
+            before = text[: match.start()].rstrip()
+            opened = before.endswith("(") and INSERT_COLUMNS_RE.search(before[:-1].rstrip()) is None
+            subquery = opened or UNNEST_RE.match(text, match.end())
             if not subquery and not any(name == file and snippet in text for file, snippet in ALLOWED):
                 found.append(
                     f"{name}:{line}: SELECT * outside a subquery ({text[match.start() : match.start() + 40]!r})"
@@ -85,6 +93,12 @@ def test_every_allowed_select_star_is_still_there() -> None:
         ("INSERT INTO hub.t DEFAULT VALUES", False),
         ("INSERT INTO hub.t AS o (a) VALUES (1) ON CONFLICT (a) DO NOTHING", False),
         ("INSERT INTO hub.t AS o VALUES (1)", True),
+        ("SELECT t.* FROM hub.t t", True),
+        ("SELECT a FROM (SELECT t.* FROM hub.t t) AS x", False),
+        ("UPDATE hub.t SET a = 1 RETURNING *", True),
+        ("UPDATE hub.t SET a = 1 RETURNING a, b", False),
+        ("INSERT INTO hub.t (a, b) (SELECT * FROM hub.s)", True),
+        ("x IN (SELECT * FROM hub.s) AND INSERT INTO hub.t (a) VALUES (1)", False),
         ("SELECT * FROM hub.t", True),
         ("SELECT a FROM (SELECT * FROM hub.t) AS x", False),
         ("INSERT INTO runner.o (a, b) SELECT * FROM unnest(%s::int[], %s::text[])", False),

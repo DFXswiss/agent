@@ -107,7 +107,10 @@ def test_the_snapshot_ignores_column_positions_and_finds_a_real_difference(
     migrations that each set a default first give another schema in another order: different, named by the
     snapshot."""
     admin = runner_pg_admin
-    base = "CREATE TABLE runner.t (id int PRIMARY KEY);\nINSERT INTO runner.t (id) VALUES (1);\n"
+    base = (
+        "CREATE TABLE runner.t (id int PRIMARY KEY);\nINSERT INTO runner.t (id) VALUES (1);\n"
+        "CREATE POLICY t_all ON runner.t USING (true);\n"  # its roles are a text[]: `_normal` makes a tuple
+    )
     source = _write(
         tmp_path / "s",
         {
