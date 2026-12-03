@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { refreshShown, skips } from '../../src/core/store/focus';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
@@ -347,10 +348,14 @@ describe('the tab Consumption', () => {
       new Promise((_, reject) => {
         release = () => reject(new HubError('unavailable', 503));
       });
-    await consumptionTab(
+    let pulls = 0;
+    const t = await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () => pull(),
+      () => {
+        pulls += 1;
+        return pull();
+      },
     );
     expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent(
       'Sessions 1 h 20 min · work VMs and dedicated Macs: loading …',
@@ -363,13 +368,28 @@ describe('the tab Consumption', () => {
     );
     expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('could not be read');
-    // "Reload" pulls the machine events again (a failed pull is not kept)
-    pull = () => Promise.resolve(NO_EVENTS());
+    // "Reload" pulls the machine events again (a failed pull is not kept) ...
+    pull = () => Promise.reject(new HubError('unavailable', 503));
+    const before = pulls;
     fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(pulls).toBe(before + 1));
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
+    // ... and so does a resync of the live channel (frames may have been lost; the account session refreshes the
+    // shown views on it, core/account/session.ts)
+    pull = () => Promise.resolve(NO_EVENTS());
+    act(() => refreshShown(t.store));
     await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s'));
     expect(screen.getByTestId('consumption.jobs')).not.toHaveTextContent('could not be read');
-    // an answer of the pull after the tab closed changes nothing
+    expect(pulls).toBe(before + 2);
+    // a done pull is not reused by "Reload": it reads the events anew
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(pulls).toBe(before + 3));
+    // while the tab is open it shows the task: the live channel stores its test runs and jobs (bulk kinds)
+    expect(skips(t.store, 'test.run', TASK, null)).toBe(false);
+    expect(skips(t.store, 'workvm.run', TASK, null)).toBe(false);
+    // an answer of the pull after the tab closed changes nothing; a closed tab shows the task no more
     cleanup();
+    expect(skips(t.store, 'test.run', TASK, null)).toBe(true);
     let late: () => void = () => undefined;
     await consumptionTab(
       () => consumptionBody(TASK),

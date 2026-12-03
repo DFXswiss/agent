@@ -5,7 +5,9 @@
 // the breakdown, one row per session and per work VM (a `WindowedList`, newest first). Read from
 // `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
 // (the figures grow), after a reconnect and with "Reload"; the work VM and Mac runtime comes from their sealed state
-// events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0). From the
+// events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0) and,
+// while it is open, receives live: it shows the task (`core/store/focus.ts`), so the live channel also stores the
+// task's test runs and jobs, and a resync or "Reload" pulls them anew. From the
 // same pull come the test runs and the work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
 // their number by result, the waiting and the run time, and the capacity their VMs reserved - beside the measured use,
 // never as use -, in the breakdown one row per test run and per job (all rows in one order, newest first). The pull
@@ -39,7 +41,8 @@ import {
   selectMachineStates,
 } from '../../../core/consumption/runtime';
 import { PAGE_MAX } from '../../../core/net/pages';
-import { pullPagesOnce } from '../../../core/tasks/pull';
+import { show } from '../../../core/store/focus';
+import { pullPages, pullPagesOnce } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
@@ -268,21 +271,31 @@ function useMachines(
   const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
     null,
   );
+  // while the tab is mounted it shows the task (core/store/focus.ts): the live channel stores the task's test runs and
+  // jobs (bulk kinds it skips for a task no view shows), and a resync of the channel reads the events again
+  const [resynced, setResynced] = useState(0);
+  useEffect(
+    () =>
+      wg === undefined ? undefined : show(app.store, { scope: wg, task, refresh: () => setResynced((n) => n + 1) }),
+    [app, wg, task],
+  );
+  const attempt = retry + resynced;
   useEffect(() => {
     if (wg === undefined) return undefined;
     let live = true;
     const done = (ok: boolean, cut: boolean) => {
       if (live) setPulled({ task, ok, cut });
     };
-    pullPagesOnce(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
+    const query = { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES };
+    // the first pull is shared with other views; "Reload" and a resync pull anew
+    (attempt === 0 ? pullPagesOnce(app.tasks, org, wg, query) : pullPages(app.tasks, org, wg, query)).then(
       (read) => done(true, read.cut),
       () => done(false, false),
     );
     return () => {
       live = false;
     };
-    // `retry`: "Reload" and a reconnect pull again (a failed pull is not kept, a done one is shared)
-  }, [app, org, wg, task, retry]);
+  }, [app, org, wg, task, attempt]);
   const known = pulled?.task === task ? pulled.ok : null;
   const cut = pulled?.task === task && pulled.cut;
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
@@ -513,7 +526,6 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const [retry, setRetry] = useState(0);
-  useLiveReload(app.store, () => setRetry((n) => n + 1));
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null, retry);
   const reload = () => {
     again();
