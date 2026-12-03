@@ -506,6 +506,42 @@ def test_only_an_unreachable_source_is_tried_again(
     assert waits == list(fetch.RETRY_DELAYS_S[: attempts - 1])
 
 
+def test_a_failing_load_ends_before_the_watchdog_ends_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 round 12 of #433: attempts that each run out their time, with the waits between them, end within
+    `TOTAL_TIMEOUT_S`; with the catch-up that stays below the watchdog's bound of the states a start amends in, so the
+    start fails `skills_unavailable` (chat, audit, admins told), never `stalled`."""
+    from agent_hub.failover.watchdog import MAX_SECONDS  # noqa: PLC0415
+    from agent_runner.skills import session_request  # noqa: PLC0415
+
+    worst = session_request.CATCH_UP_S + fetch.TOTAL_TIMEOUT_S
+    assert worst < min(MAX_SECONDS["vm_ready"], MAX_SECONDS["agent_starting"])
+    now = [0.0]
+    calls: list[float] = []
+
+    async def attempt(_context: Any, _owner: str, _source: Source, timeout: float, _note: fetch.Note) -> SkillSet:
+        calls.append(timeout)
+        now[0] += timeout  # every attempt runs out its time
+        raise fetch.Failed("source_unreachable", SHA)
+
+    async def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(fetch, "_attempt", attempt)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    async def main() -> SkillSet:
+        return await fetch.load(context(tmp_path), "owner", SOURCE, clock=lambda: now[0])
+
+    with pytest.raises(fetch.Failed) as raised:
+        asyncio.run(main())
+    assert raised.value.code == "source_unreachable"
+    first_wait = fetch.RETRY_DELAYS_S[0]
+    assert calls == [fetch.LOAD_TIMEOUT_S, fetch.TOTAL_TIMEOUT_S - fetch.LOAD_TIMEOUT_S - first_wait]
+    assert now[0] <= fetch.TOTAL_TIMEOUT_S
+
+
 def test_kept_sets_beyond_the_bound_are_removed_least_recently_used_first(tmp_path: Path) -> None:
     for index, name in enumerate(("old.json", "mid.json", "new.json")):
         path = tmp_path / name

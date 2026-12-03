@@ -1600,7 +1600,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
   hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
   answer; `sessions.notice_keys`, `take_notice`). The runner runs the guest's own check before
-  it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s. Every start records the sealed `session.status` `skills` and the outbox audit
+  it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
+  for `vm_ready`). Every start records the sealed `session.status` `skills` and the outbox audit
   `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.

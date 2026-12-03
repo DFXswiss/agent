@@ -25,9 +25,10 @@ are `source_unreachable`. Each request is bounded by `REQUEST_TIMEOUT_S`, so a s
 each attempt by `LOAD_TIMEOUT_S`, sized for the largest set the limits allow (both `source_unreachable`).
 `source_unreachable` is the one passing failure - nothing in the source is wrong - so the load tries again after each
 of `RETRY_DELAYS_S` (review 1 of #433: a short GitHub outage must not block every start for an admin); every other
-code, and an outage that outlasts the attempts, fails at once. A failure names the commit it was pinned to, when the
-pin succeeded (`Failed.sha`). File work runs outside the event loop's thread (`bulkio`, HOT-49). Nothing of a set
-leaves the device but the session's copy: the hub sees no content.
+code, and an outage that outlasts the attempts, fails at once. The whole load, attempts and waits, ends within
+`TOTAL_TIMEOUT_S`, below the hub watchdog's bound of the start (a retry that would not fit is not made). A failure
+names the commit it was pinned to, when the pin succeeded (`Failed.sha`). File work runs outside the event loop's
+thread (`bulkio`, HOT-49). Nothing of a set leaves the device but the session's copy: the hub sees no content.
 """
 
 from __future__ import annotations
@@ -63,6 +64,12 @@ REQUEST_TIMEOUT_S = 30.0
 LOAD_TIMEOUT_S = 300.0
 """One attempt: the largest set (`MAX_SKILLS` x `MAX_FILES_PER_SKILL` blobs, `BLOB_PARALLEL` at once) at up to about
 0.5 s per request."""
+TOTAL_TIMEOUT_S = 480.0
+"""Every attempt and wait of one load: with the start's catch-up (`session_request.CATCH_UP_S`) well below the hub
+watchdog's 600 s for `vm_ready` (`agent_hub.failover.watchdog.MAX_SECONDS`), so a load that fails ends the start
+`skills_unavailable`, never `stalled`."""
+MIN_ATTEMPT_S = 30.0
+"""No further attempt starts with less time left than this."""
 Note = Callable[[str], None]
 RETRY_DELAYS_S = (5.0, 20.0)
 """The waits before the second and third attempt after `source_unreachable` (module docstring)."""
@@ -275,15 +282,20 @@ async def load(
     timeout: float = LOAD_TIMEOUT_S,
     *,
     delays: Sequence[float] = RETRY_DELAYS_S,
+    total: float = TOTAL_TIMEOUT_S,
     note: Note = _quiet,
+    clock: Callable[[], float] | None = None,
 ) -> SkillSet:
     """The set of `source` for a start (module docstring); `Failed` with the code and the pinned commit. `note` takes
-    the log line of a set that could not be kept."""
-    for delay in delays:
+    the log line of a set that could not be kept. Every attempt and wait ends within `total`: an attempt gets at most
+    the time left, and none starts with less than `MIN_ATTEMPT_S` left."""
+    now = clock if clock is not None else asyncio.get_running_loop().time
+    deadline = now() + total
+    for delay in (*delays, None):
         try:
-            return await _attempt(context, owner_id, source, timeout, note)
+            return await _attempt(context, owner_id, source, min(timeout, deadline - now()), note)
         except Failed as failure:
-            if failure.code != "source_unreachable":
+            if failure.code != "source_unreachable" or delay is None or deadline - now() - delay < MIN_ATTEMPT_S:
                 raise
         await asyncio.sleep(delay)
-    return await _attempt(context, owner_id, source, timeout, note)
+    raise AssertionError("unreachable")  # the last pass returns or raises

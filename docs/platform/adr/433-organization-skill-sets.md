@@ -88,9 +88,12 @@ organization the team's skills, the same for everybody, pinned and visible.
    - **Errors of GitHub.** `404`, `409`, `410`, `422`, `403` (the connection does not reach the repository, the ref or
      the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape, a request
      over 30 s and an attempt over 300 s are `source_unreachable`. The blobs are read 8 at once, so the largest set the
-     limits allow (4 096 files) fits one attempt at up to about 0.5 s per request; `401` is `github_not_connected`. `source_unreachable` is the one
-     passing cause - nothing in the source is wrong - so the start tries again after 5 s and after 20 s more before it
-     fails; every other code fails at once, since an admin or the owner must act.
+     limits allow (4 096 files) fits one attempt at up to about 0.5 s per request; `401` is `github_not_connected`.
+     `source_unreachable` is the one passing cause - nothing in the source is wrong - so the start tries again after
+     5 s and after 20 s more before it fails; every other code fails at once, since an admin or the owner must act. The
+     whole load, attempts and waits, ends within 480 s (an attempt gets at most the time left, and none starts with
+     less than 30 s left), so with the catch-up of 20 s a failed load ends the start `skills_unavailable` well before
+     the hub's watchdog would end it `stalled` (600 s in `vm_ready`, `agent_hub.failover.watchdog`).
 4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
    every start of every session - main session, subagent, a session started again or moved, and a session resumed on
    its own VM. A local session (ADR-308, the person's own `claude` on the computer) starts on no device, so no amender
