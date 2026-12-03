@@ -44,8 +44,8 @@ joined in the client:
    marks an agent account). The client pages to the start (newest first at the hub, at most 20 pages of `LIST_MAX`;
    beyond that it says how far it read) and shows oldest → newest. Rows used: `task.create` (created or captured, or
    imported – §7), `task.fields` (status, urgency, person, topic: new value; the old value is the previous one in the
-   history), `task.close`, `task.link`/`task.unlink` (§4) and `event.append` of the task's sealed kinds (who and when;
-   the content comes from 2). The rows come from the hub's audit chain, which the hub hash-links and signs in its
+   history), `task.close` and `task.link`/`task.unlink` (§4). Who and when of a sealed change come from the signed
+   envelope of its event (2), not from an `event.append` row. The rows come from the hub's audit chain, which the hub hash-links and signs in its
    checkpoints; an admin verifies the whole chain with `GET /v1/orgs/{org}/audit/verify` (existing, `org:admin`). The
    clients take the rows as the hub answers them and do not recompute the chain themselves: that check needs every row
    of the organization, which a member may not read. What a row says in codes and IDs is the hub's record; every text
@@ -103,7 +103,9 @@ exactly like `topic.profile`. The body is the full set:
   before it writes: it scans every task of the topic in the workgroups it reads (hub filter `topic`, bounded scan of
   ADR-086, without a cut-off) and refuses a value another task of the topic holds (case-insensitive, trimmed). Two
   writers at the same second can still collide; both tasks then show the hint "not unique" and the dashboard can filter
-  for it. A deterministic tag at the hub was rejected (§ Alternatives).
+  for it. The filter "Only not unique" (and `task list|overview --not-unique`) scans every task of the rows' topics in
+  the organization's readable workgroups, as the check before a write does; without it, the table marks only loaded
+  rows whose value another loaded row holds, so no scan runs without a user action. A deterministic tag at the hub was rejected (§ Alternatives).
 
 Web: the task page shows the fields of the task's topic with "Edit" per field; "Capture task" shows them once a topic
 is chosen; the topic's fields are defined in a dialog "Fields of this topic". Agent tool: `topic field list --org
@@ -145,7 +147,7 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique in
   Neither says "an equal link exists under another ID": the client must not retry and must show the existing link. So
   a code of its own is added, `409 conflict` (an equal object exists; the clients show the existing link).
 - `GET /v1/tasks/{task}/links` (`task:read`) answers `{links: [{link_id, from_task_id, to_task_id, kind, created_by,
-  created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads.
+  created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads, newest first like every list.
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
   direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`).
 - `relates` reads the same from both sides, so the reverse pair of an existing `relates` link is the same link
@@ -220,8 +222,9 @@ title search and the table's title filter);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
 key → pixels.
 
-- **Owned by its author.** The newest verified event of a `ref` by the author of its first event wins; an event of
-  another member on that `ref` is ignored. `deleted: true` removes it from the lists.
+- **Owned by its author.** The newest verified event of a `ref` by the author of its first event – or by an agent
+  account of that same person, which acts with its user's rights (ADR-082) – wins; an event of another member on that
+  `ref` is ignored. `deleted: true` removes it from the lists.
 - **Private or shared.** `shared: false` lists the view only for its author; `shared: true` for every member of the
   organization, who may apply it or save it as their own. Private means "not listed for others": the body is sealed
   under the organization key, so it is hidden from the hub, not from a member who reads the raw events. A personal
