@@ -60,7 +60,7 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   keeper still merges and renumbers when the workspace is the branch head (`merged`, `stale`), or names the numbers to
   take (`behind`).
 - **A finding of the branch's migrations the keeper renames nothing for** (a changed base migration, a name that is
-  not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0059_keeper_findings`
+  not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0061_keeper_findings`
   adds the outcome) tells the session to make the change in a commit of its own, and the same finding on a later base
   tip is not told again (its note is stored with the row once the notice reached the session, column `findings`, so
   also not after a restart of the daemon; a round without findings forgets it, so a finding that comes back is told).
@@ -133,7 +133,7 @@ that this decision does not make; the text check is kept narrow and is only one 
 - Not covered: a session that stops for this reason without saying it in a sentence the patterns know, or with a
   part in between ("develop moved again: I merged it; tests later"); subagent sessions (their parent is checked); pull requests opened by a
   person or on another device. The checked turn ends and the answers in a row are stored (runner migration
-  `0058_moved_target`, with the turn start the check read since `0062_moved_target_turn_start`; a turn end is settled,
+  `0059_moved_target`, with the turn start the check read since `0062_moved_target_turn_start`; a turn end is settled,
   its drafts no longer read, only once a second check confirmed it under the same turn start), so a restart of
   the daemon neither counts nor answers a turn end again; the metric itself
   counts since the daemon started, like every device counter.
