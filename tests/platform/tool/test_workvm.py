@@ -112,6 +112,13 @@ def test_the_panel_of_a_session(tool: Tool, hub: HubFake, account: User) -> None
     gone = tool.run("session", "workvm", "--session", session)[1]
     assert (gone["phase"], gone["vm"]["reason"], gone["invalid"]) == ("deleted", "idle", 0)
     assert gone["runtime"] == {"session_ms": 90_000, "task_ms": 100_000, "vms": 2, "running": True}
+    # a `starting` and a `stopped` state follow the contract: never invalid, and the runtime reads only `created` and
+    # `deleted`
+    device_event(hub, account, device, "workvm.state", state_body("wvm-0000000c", state="starting"), **place)
+    stopped = state_body("wvm-0000000b", state="stopped", started_at=at(10), ended_at=at(2))
+    device_event(hub, account, device, "workvm.state", stopped, wg=wg, task=task, session=other)
+    paused = tool.run("session", "workvm", "--session", session)[1]
+    assert (paused["phase"], paused["invalid"], paused["runtime"]) == ("deleted", 0, gone["runtime"])
     # the session ran a job in the other session's (task) VM: that VM is the session's too, the newest by start
     run = run_body(vm="wvm-0000000b", started_at=at(5))
     device_event(hub, account, device, "workvm.run", run, **place)

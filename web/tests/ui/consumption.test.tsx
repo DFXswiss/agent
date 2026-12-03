@@ -10,7 +10,7 @@ import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
 import { tab } from '../../src/ui/task-tabs/consumption';
-import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
+import { ConsumptionTab, type Item, newestFirst } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
 import { consumptionBody, TOTAL_EQUIVALENT } from '../core/consumption/world';
 import { taskRow, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
@@ -38,6 +38,17 @@ describe('registration', () => {
     expect(tab).toMatchObject({ id: 'consumption', order: 34, labelKey: 'consumption.tab' });
     const ids = taskTabs().map((entry) => entry.id);
     expect(ids.indexOf('consumption')).toBe(ids.indexOf('charges') - 1);
+  });
+});
+
+describe('the order of the breakdown', () => {
+  it('puts the newest first and breaks a tie by the key', () => {
+    const at = (id: string, createdAt: number) =>
+      ({ kind: 'session', row: { sessionId: id, createdAt } }) as unknown as Item;
+    const rows = [at('a', 1), at('c', 2), at('b', 2)].sort(newestFirst);
+    expect(rows.map((item) => (item.kind === 'session' ? item.row.sessionId : ''))).toEqual(['c', 'b', 'a']);
+    expect(newestFirst(at('b', 2), at('c', 2))).toBe(1);
+    expect(newestFirst(at('c', 2), at('b', 2))).toBe(-1);
   });
 });
 
@@ -215,19 +226,22 @@ describe('the tab Consumption', () => {
     expect(jobs[0]).toHaveTextContent('Job j-000000000002 on mac-0a1b2c3d');
     expect(jobs[0]).toHaveTextContent('waited 0 s · ran 1 min · exited · dedicated Mac');
     expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
-    // four groups, each newest first: the test run (requested 11:17) stays above the jobs requested later
+    // one order, newest first: the Mac job (11:50), the lost job (requested 11:41), the test run (11:17), the work VM
+    // (measured last 11:05), the subagent (created 11:00), the main session (10:00)
     const kinds = [
       ...screen
         .getByTestId('consumption.breakdown')
         .querySelectorAll<HTMLElement>(
           '[data-testid="consumption.session"], [data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
         ),
-    ].map((node) => node.dataset.testid);
-    expect(kinds.indexOf('consumption.session')).toBeLessThan(kinds.indexOf('consumption.test-run'));
-    expect(kinds.slice(kinds.indexOf('consumption.test-run'))).toEqual([
+    ].map((node) => `${node.dataset.testid} ${node.dataset.job ?? node.dataset.role ?? ''}`.trim());
+    expect(kinds).toEqual([
+      'consumption.job j-000000000002',
+      'consumption.job j-000000000001',
       'consumption.test-run',
-      'consumption.job',
-      'consumption.job',
+      'consumption.workvm',
+      'consumption.session subagent',
+      'consumption.session main',
     ]);
   });
 
@@ -293,6 +307,22 @@ describe('the tab Consumption', () => {
       expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('1 (1 running) · waited 0 s for a VM'),
     );
     expect(screen.getByTestId('consumption.job')).toHaveTextContent('running · dedicated Mac');
+  });
+
+  it('says when its page limit left older machine events out', async () => {
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      () => ({ events: [], next_before: 5, head: 9 }),
+    );
+    expect(await screen.findByTestId('consumption.machines-cut')).toHaveTextContent(
+      'Only the newest 10,000 events of work VMs, Macs, test runs and jobs were read',
+    );
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(10);
+    cleanup();
+    await consumptionTab(() => consumptionBody(TASK));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    expect(screen.queryByTestId('consumption.machines-cut')).toBeNull();
   });
 
   it('says "loading" until the machine events are read and when they cannot be read, never 0', async () => {

@@ -39,7 +39,7 @@ COUNTS = ("sessions", "workvms", "requests", "tokens", "value_micro_usd", "charg
 
 
 PARSERS: dict[str, Callable[[object], dict[str, Any] | None]] = {
-    workvm.STATE_KIND: machines.parse_state,
+    workvm.STATE_KIND: workvm.parse_state,
     mac.STATE_KIND: mac.parse_state,
     testruns.RUN_KIND: testruns.parse_run,
     workvm.RUN_KIND: workvm.parse_run,
@@ -85,7 +85,7 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
         raise unverified("response_invalid")
     found, left_out = _bodies(account, task)
     # the runtime counts the created and deleted states, as the session's work VM panel does
-    vms = [body for _ts, body in found[workvm.STATE_KIND] if body["state"] in ("created", "deleted")]
+    vms = [body for _ts, body in found[workvm.STATE_KIND] if body["state"] in workvm.COUNTED_STATES]
     macs = [body for _ts, body in found[mac.STATE_KIND]]
     now = workvm.now_ms()
     vm_runtime = workvm.workvm_runtime(vms, now)

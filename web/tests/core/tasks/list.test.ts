@@ -19,7 +19,7 @@ import {
   titles,
 } from '../../../src/core/tasks/list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
-import { pullEvents, pullOnce } from '../../../src/core/tasks/pull';
+import { pullEvents, pullOnce, pullPages, pullPagesOnce } from '../../../src/core/tasks/pull';
 import { signCert } from '../../../src/core/crypto/agent';
 import { actor } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
@@ -205,6 +205,23 @@ describe('pulls', () => {
     t.store.reset();
     await pullOnce(t.context, t.org, t.wg, { kinds: ['task.meta'] });
     expect(calls).toBe(3);
+  });
+
+  it('says whether its page limit left older events out', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes(`before=${NEWEST}`)
+        ? { events: [{ scope_seq: 3, event: {} }], next_before: 3, head: 3 }
+        : { events: [{ scope_seq: 2, event: {} }], next_before: null, head: 3 },
+    );
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'] })).toEqual({ count: 1, cut: true });
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'], pages: 2 })).toEqual({
+      count: 2,
+      cut: false,
+    });
+    const first = pullPagesOnce(t.context, t.org, t.wg, { kinds: ['workvm.run'] });
+    expect(pullPagesOnce(t.context, t.org, t.wg, { kinds: ['workvm.run'] })).toBe(first);
+    expect(await first).toEqual({ count: 1, cut: true });
   });
 });
 

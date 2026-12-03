@@ -830,12 +830,13 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
   the summed run time, and the reserved capacity in core-hours and GiB-hours, named a reservation, not use, with
   "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
-  events are known, never 0.
+  events are known, never 0. The tab reads at most ten pages of these events (`consumption.machines-cut`): when older
+  ones remain, a line says that these figures miss them.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
-- **Per session and work VM** (`consumption.breakdown`, windowed list `task.consumption`, in four groups, each newest
-  first: the sessions by their creation, the work VMs by their newest measurement, then the test runs and the jobs by
-  their request; the session and work VM rows of the hub carry no time to sort the groups into one order): role (main
+- **Per session and work VM** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a
+  session by its creation, a work VM by its newest measurement, a test run and a job by its request, the key breaking a
+  tie): role (main
   session or subagent and its level), model, state, runtime, USD equivalent, tokens, comparison value, charges, CPU and memory per
   session; measured runtime, CPU and memory per work VM; per test run and per job requested at, waiting, run time,
   result and reserved size (cores, memory; "dedicated Mac" for a job of a Mac). When the hub cut the list (1000 rows) a line says so; the

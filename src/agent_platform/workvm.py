@@ -140,9 +140,14 @@ RUN_SHAPE: Mapping[str, Check] = {
     "output_bytes": _COUNT,
 }
 
+VM_STATES = ("created", "deleted", "starting", "stopped")
+"""The states of `body_workvm_state` (contracts/events/objects.json)."""
+COUNTED_STATES = ("created", "deleted")
+"""The states the runtime and the panel read: a VM is up from `created` until its `deleted`."""
+
 STATE_SHAPE: Mapping[str, Check] = {
     "workvm_id": _WORKVM_ID,
-    "state": _one_of("created", "deleted"),
+    "state": _one_of(*VM_STATES),
     "scope": _one_of("task", "session"),
     "size": _one_of("standard", "large", "xlarge"),
     "cpus": _integer(1, 64),
@@ -303,7 +308,8 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
         state = parse_state(event.get("body"))
         invalid += state is None
         if state is not None:
-            states.append((event["session"], state))
+            if state["state"] in COUNTED_STATES:
+                states.append((event["session"], state))
             if event["session"] == session:
                 own.add(state["workvm_id"])
     of_task = [state for _session, state in states]

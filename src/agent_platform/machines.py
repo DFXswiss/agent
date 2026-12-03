@@ -23,10 +23,9 @@ request, `started_at`, to its end). `machines(...)` takes the verified bodies (w
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any, cast
+from collections.abc import Iterable, Mapping
+from typing import Any
 
-from agent_platform import workvm
 from agent_platform.workvm import _ms
 
 SIZE_CAPACITY: Mapping[str, tuple[int, int]] = {"standard": (4, 8192), "large": (8, 16384), "xlarge": (16, 32768)}
@@ -189,17 +188,3 @@ def measured_workvms(rows: object) -> list[str]:
     if not isinstance(rows, list):
         return []
     return [str(row["workvm_id"]) for row in rows if isinstance(row, dict) and "workvm_id" in row]
-
-
-STATE_SHAPE: Mapping[str, Callable[[object], bool]] = {
-    **workvm.STATE_SHAPE,
-    "state": lambda value: value in ("created", "deleted", "starting", "stopped"),
-}
-"""A `workvm.state` body as `body_workvm_state` of contracts/events/objects.json allows it: all four states (the
-runtime of `agent_platform.workvm` reads only `created` and `deleted`)."""
-
-
-def parse_state(body: object) -> dict[str, Any] | None:
-    """A `workvm.state` body of any state, with the optional `requested_at`, or None when it breaks the contract."""
-    shape = workvm.optional(body, STATE_SHAPE, workvm.STATE_OPTIONAL)
-    return cast(dict[str, Any], body) if workvm._matches(body, shape) else None

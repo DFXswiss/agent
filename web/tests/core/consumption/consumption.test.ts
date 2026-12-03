@@ -77,6 +77,8 @@ describe('the answer', () => {
       { ...body, workvms: [{ ...vm, workvm_id: null }] },
       { ...body, workvms: [{ ...vm, session_id: null }] },
       { ...body, workvms: [{ ...vm, cpu: 'x' }] },
+      { ...body, sessions: [{ ...session, created_at: 'soon' }] },
+      { ...body, workvms: [{ ...vm, last_at: null }] },
       { ...body, total: { ...total, equivalent: null } },
       { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, total_micro_usd: -1 } } },
       { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: 'x' } } },

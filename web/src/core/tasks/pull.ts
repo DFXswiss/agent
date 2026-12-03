@@ -46,6 +46,22 @@ export async function pullEvents(
   scopeId: string,
   query: PullQuery,
 ): Promise<number> {
+  return (await pullPages(context, org, scopeId, query)).count;
+}
+
+/** What a pull read: the number of events and whether older ones remain that its page limit left out. */
+export interface Pulled {
+  readonly count: number;
+  readonly cut: boolean;
+}
+
+/** `pullEvents`, also saying whether the page limit left older events out. */
+export async function pullPages(
+  context: TasksContext,
+  org: string,
+  scopeId: string,
+  query: PullQuery,
+): Promise<Pulled> {
   const filter = {
     kinds: query.kinds,
     ...(query.task !== undefined && { task: query.task }),
@@ -59,23 +75,40 @@ export async function pullEvents(
     count += read.events.length;
     before = read.nextBefore;
   }
-  return count;
+  return { count, cut: before !== null };
 }
 
 const shared = new WeakMap<object, Map<string, Promise<number>>>();
+const sharedPages = new WeakMap<object, Map<string, Promise<Pulled>>>();
 
-/** `pullEvents` once per query and store generation (concurrent callers share the pull). */
-export function pullOnce(context: TasksContext, org: string, scopeId: string, query: PullQuery): Promise<number> {
+function once<T>(
+  maps: WeakMap<object, Map<string, Promise<T>>>,
+  context: TasksContext,
+  org: string,
+  scopeId: string,
+  query: PullQuery,
+  run: () => Promise<T>,
+): Promise<T> {
   const store = context.store;
-  const pulls = shared.get(store) ?? new Map<string, Promise<number>>();
-  shared.set(store, pulls);
+  const pulls = maps.get(store) ?? new Map<string, Promise<T>>();
+  maps.set(store, pulls);
   const key = `${store.generation} ${org} ${scopeId} ${query.kinds.join(',')} ${query.task ?? ''} ${query.ref ?? ''} ${query.pages ?? 1}`;
   const known = pulls.get(key);
   if (known !== undefined) return known;
-  const pull = pullEvents(context, org, scopeId, query).catch((error: unknown) => {
+  const pull = run().catch((error: unknown) => {
     pulls.delete(key);
     throw error;
   });
   pulls.set(key, pull);
   return pull;
+}
+
+/** `pullEvents` once per query and store generation (concurrent callers share the pull). */
+export function pullOnce(context: TasksContext, org: string, scopeId: string, query: PullQuery): Promise<number> {
+  return once(shared, context, org, scopeId, query, () => pullEvents(context, org, scopeId, query));
+}
+
+/** `pullPages` once per query and store generation (concurrent callers share the pull). */
+export function pullPagesOnce(context: TasksContext, org: string, scopeId: string, query: PullQuery): Promise<Pulled> {
+  return once(sharedPages, context, org, scopeId, query, () => pullPages(context, org, scopeId, query));
 }

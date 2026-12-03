@@ -802,7 +802,7 @@ class WorkVms:
                 return pooled
 
         def build(slot: int) -> WorkVm:
-            row = self._row(
+            return self._row(
                 session,
                 scope=scope,
                 size=size,
@@ -813,8 +813,6 @@ class WorkVms:
                 workvm_id=workvm_id,
                 triggered_by=triggered_by,
             )
-            self.requested.setdefault(row.id, requested)  # an implicit start names the earlier time of its call
-            return row
 
         memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
         waiter = Waiter(secrets.token_hex(8), kind=kind, task_id=_task_of(session.task_id), cpus=SIZES[size][0])
@@ -836,7 +834,10 @@ class WorkVms:
                     if slot is not None and fits and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
-                        return await self._insert(row)
+                        inserted = await self._insert(row)
+                        # only a VM whose row exists; an implicit start names the earlier time of its call
+                        self.requested.setdefault(inserted.id, requested)
+                        return inserted
                 if await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
                     continue
                 if not disk and await self._drop_one_stopped():
@@ -1092,6 +1093,7 @@ class WorkVms:
             self.start_times.failures += 1
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
+            self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         running = await records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now())
         assert running is not None
@@ -1122,7 +1124,7 @@ class WorkVms:
             return None
 
         def build(lima_name: str, slot: int) -> WorkVm:
-            row = self._row(
+            return self._row(
                 session,
                 scope=scope,
                 size=size,
@@ -1134,8 +1136,6 @@ class WorkVms:
                 state="running",
                 workvm_id=workvm_id,
             )
-            self.requested.setdefault(row.id, requested)
-            return row
 
         try:
             vm = await records.pool_assign(self.deps.db, image, SIZES[size][1], build)
@@ -1143,6 +1143,7 @@ class WorkVms:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
         if vm is None:
             return None
+        self.requested.setdefault(vm.id, requested)  # only once the row is assigned
         self.pool_wanted.set()
         result = await self.deps.shell_for(vm)(
             jobs.list_argv(), stdin=None, timeout=POOL_HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT
@@ -1150,6 +1151,7 @@ class WorkVms:
         if result.returncode != 0:
             self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
             await self._remove(vm, reason="failed")
+            self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
             return None
         self.deps.log(
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} size={vm.size} scope={vm.scope} pooled=1"
@@ -1400,6 +1402,8 @@ class WorkVms:
         self.last_call.pop(vm.id, None)
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
+        if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
+            self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:

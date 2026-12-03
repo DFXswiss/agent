@@ -5,6 +5,7 @@
 // session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are never
 // priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
 // capacity, a comparison value never shown as money spent. Twin of `agent_platform/consumption.py`.
+import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -104,12 +105,16 @@ export interface SessionRow extends Ai, Measured, Priced {
   readonly valueMicroUsd: number;
   readonly costBasis: string | null;
   readonly chargedMicroUsd: number;
+  /** When the session was created (Unix ms): its place in the newest-first breakdown. */
+  readonly createdAt: number;
 }
 
 export interface WorkvmRow extends Measured {
   readonly workvmId: string;
   readonly sessionId: string;
   readonly measuredMs: number;
+  /** The start of its newest measured bucket (Unix ms): its place in the newest-first breakdown. */
+  readonly lastAt: number;
 }
 
 export interface TaskConsumption {
@@ -129,6 +134,13 @@ const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const textOrNull = (value: unknown): string | null | undefined =>
   value === null ? null : typeof value === 'string' ? value : undefined;
+const time = (value: unknown): number | null => {
+  try {
+    return parseTime(value);
+  } catch {
+    return null;
+  }
+};
 
 function ai(row: Record<string, unknown>): Ai | null {
   const found: Partial<Record<AiName, number>> = {};
@@ -251,7 +263,8 @@ function session(row: Record<string, unknown>): SessionRow | null {
   const priced = equivalent(row.equivalent);
   if (tokens === null || figures === null || numbers.includes(null) || role === null || priced === null) return null;
   if (typeof row.session_id !== 'string' || typeof row.state !== 'string') return null;
-  if (modelId === undefined || costBasis === undefined) return null;
+  const createdAt = time(row.created_at);
+  if (modelId === undefined || costBasis === undefined || createdAt === null) return null;
   const [depth, runtimeMs, valueMicroUsd, chargedMicroUsd] = numbers as number[];
   return {
     ...tokens,
@@ -266,15 +279,17 @@ function session(row: Record<string, unknown>): SessionRow | null {
     valueMicroUsd: valueMicroUsd!,
     costBasis,
     chargedMicroUsd: chargedMicroUsd!,
+    createdAt,
   };
 }
 
 function workvm(row: Record<string, unknown>): WorkvmRow | null {
   const figures = measured(row);
   const ms = count(row.measured_ms);
-  if (figures === null || ms === null || typeof row.workvm_id !== 'string' || typeof row.session_id !== 'string')
-    return null;
-  return { ...figures, workvmId: row.workvm_id, sessionId: row.session_id, measuredMs: ms };
+  const lastAt = time(row.last_at);
+  if (figures === null || ms === null || lastAt === null) return null;
+  if (typeof row.workvm_id !== 'string' || typeof row.session_id !== 'string') return null;
+  return { ...figures, workvmId: row.workvm_id, sessionId: row.session_id, measuredMs: ms, lastAt };
 }
 
 function rows<T>(value: unknown, make: (row: Record<string, unknown>) => T | null): T[] | null {

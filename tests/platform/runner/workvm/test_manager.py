@@ -104,6 +104,39 @@ def test_the_state_events_name_when_the_request_came(world: World) -> None:
     assert kept is False  # forgotten once the VM is gone
 
 
+def test_the_time_of_a_request_is_kept_only_for_a_vm_that_exists(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-477 section 6: a start that fails before its row exists, a VM that never was `created` and a VM of its own
+    session's run (which writes no `workvm.state`) leave no time of their request behind."""
+    seen: list[WorkVms] = []
+
+    async def taken(db: Any, vm: Any) -> Any:
+        raise RunnerError("workvm_exists")
+
+    async def asked(vms: WorkVms) -> dict[str, Any]:
+        seen.append(vms)
+        return await request(vms)
+
+    original = records.insert
+    monkeypatch.setattr(records, "insert", taken)
+    with pytest.raises(OperationFailed):
+        world.run(asked)
+    assert seen[-1].requested == {}
+    monkeypatch.setattr(records, "insert", original)
+    world.fail.add("start")
+    with pytest.raises(OperationFailed):
+        world.run(asked)
+    assert seen[-1].requested == {}
+    world.fail.clear()
+
+    async def run_vm(vms: WorkVms) -> bool:
+        run = await vms.obtain(session(), scope="run", size="standard")
+        held = run.id in vms.requested
+        await vms.delete(run, reason="released")
+        return held and vms.requested == {}
+
+    assert world.run(run_vm) is True
+
+
 def test_session_scope_gets_its_own_vm_and_its_commands_use_it(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, Any, Any]:
         task_vm = await request(vms)
@@ -1444,7 +1477,10 @@ def test_an_unhealthy_entry_is_removed_and_the_request_goes_cold(world: World) -
         await vms.pool_pass()
         world.helper_fail["list"] = ShellResult(255, b"", False)
         world.on_sleep = heal
-        return await request(vms)
+        result = await request(vms)
+        # only the cold VM keeps the time of its request (ADR-477 section 6), not the removed entry
+        assert set(vms.requested) == {result["workvm_id"]}
+        return result
 
     result = world.run(body)
     assert result["created"] is True

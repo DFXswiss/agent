@@ -8,8 +8,9 @@
 // events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0). From the
 // same pull come the test runs and the work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
 // their number by result, the waiting and the run time, and the capacity their VMs reserved - beside the measured use,
-// never as use -, in the breakdown one row per test run and per job. A figure that was never measured says
-// "not measured", never 0.
+// never as use -, in the breakdown one row per test run and per job (all rows in one order, newest first). The pull
+// reads at most `MACHINE_PAGES` pages; when older events remain, a line says the figures miss them. A figure that was
+// never measured says "not measured", never 0.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -35,7 +36,8 @@ import {
   machineRuntime,
   selectMachineStates,
 } from '../../../core/consumption/runtime';
-import { pullOnce } from '../../../core/tasks/pull';
+import { PAGE_MAX } from '../../../core/net/pages';
+import { pullPagesOnce } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
@@ -53,7 +55,7 @@ import { useAppEnv } from '../../shell/context';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
-type Item =
+export type Item =
   | { readonly kind: 'session'; readonly row: SessionRow }
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
   | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number }
@@ -70,6 +72,24 @@ function itemKey(item: Item): string {
     case 'job':
       return item.row.jobId;
   }
+}
+
+/** The time of a row in the breakdown: a session's creation, a work VM's newest measurement, a test run's or job's
+ * request. */
+function itemTime(item: Item): number {
+  switch (item.kind) {
+    case 'session':
+      return item.row.createdAt;
+    case 'workvm':
+      return item.row.lastAt;
+    default:
+      return item.row.requestedAt;
+  }
+}
+
+/** One newest-first order over all rows (06-web.md section 5.2c), the (unique) key breaking a tie. */
+export function newestFirst(a: Item, b: Item): number {
+  return itemTime(b) - itemTime(a) || (itemKey(a) < itemKey(b) ? 1 : -1);
 }
 
 /** "2 passed, 1 lost" of the counts per result. */
@@ -220,6 +240,8 @@ interface MachineView {
   readonly states: MachineStates;
   /** Null until the events are read, false when they could not be read: then nothing of them is known (never 0). */
   readonly known: boolean | null;
+  /** The page limit left older events out: the figures of the machines miss them (a note says so). */
+  readonly cut: boolean;
   readonly now: number;
   readonly figures: Machines;
   /** Work VMs that were up but have no measured row: the use inside them was not measured. */
@@ -233,22 +255,26 @@ function useMachines(org: string, wg: string | undefined, task: string, found: T
   const select = useMemo(() => (wg === undefined ? () => NO_MACHINES : selectMachineStates(wg, task)), [wg, task]);
   const states = useStore(select, app.store);
   // the events of the task's work VMs, Macs, test runs and jobs, whichever page of the chat is loaded
-  const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean } | null>(null);
+  // `cut`: the page limit left older events out (ADR-086 section 1: never every page), so the figures miss them
+  const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
+    null,
+  );
   useEffect(() => {
     if (wg === undefined) return undefined;
     let live = true;
-    const done = (ok: boolean) => {
-      if (live) setPulled({ task, ok });
+    const done = (ok: boolean, cut: boolean) => {
+      if (live) setPulled({ task, ok, cut });
     };
-    pullOnce(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
-      () => done(true),
-      () => done(false),
+    pullPagesOnce(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
+      (read) => done(true, read.cut),
+      () => done(false, false),
     );
     return () => {
       live = false;
     };
   }, [app, org, wg, task]);
   const known = pulled?.task === task ? pulled.ok : null;
+  const cut = pulled?.task === task && pulled.cut;
   const running =
     states.workvms.some((vm) => vm.state === 'created' || vm.state === 'starting') ||
     states.macs.some((mac) => mac.state === 'assigned') ||
@@ -260,7 +286,10 @@ function useMachines(org: string, wg: string | undefined, task: string, found: T
     const measured = new Set(found?.workvms.map((vm) => vm.workvmId) ?? []);
     return [...vmTimes(states.timedWorkvms, now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length;
   }, [found, states, now]);
-  return useMemo(() => ({ states, known, now, figures, unmeasured }), [states, known, now, figures, unmeasured]);
+  return useMemo(
+    () => ({ states, known, cut, now, figures, unmeasured }),
+    [states, known, cut, now, figures, unmeasured],
+  );
 }
 
 /** The test runs or jobs of the summary: their number by result, waiting and run time (ADR-477 section 6). */
@@ -392,6 +421,11 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
             : formatEventTime(parseTime(found.measuredAt), { locale, timeZone: localTimeZone(), now })}
         </Figure>
       </dl>
+      {machinesKnown === true && machines.cut && (
+        <p className="text-sm text-gray-700" data-testid="consumption.machines-cut">
+          {t('consumption.machines.cut', { events: formatNumber(MACHINE_PAGES * PAGE_MAX, locale) })}
+        </p>
+      )}
       {found.models.length > 0 && (
         <>
           <h3 className="font-semibold">{t('consumption.models')}</h3>
@@ -471,7 +505,6 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null);
-  // four groups, each newest first (06-web.md section 5.2c): the hub's session and work VM rows carry no time
   const items = useMemo<readonly Item[]>(
     () =>
       read.status === 'ready'
@@ -480,7 +513,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
             ...read.found.workvms.map((vm): Item => ({ kind: 'workvm', row: vm })),
             ...machines.figures.testRuns.map((run): Item => ({ kind: 'test', row: run, now: machines.now })),
             ...machines.figures.jobs.map((job): Item => ({ kind: 'job', row: job, now: machines.now })),
-          ]
+          ].sort(newestFirst)
         : [],
     [read, machines],
   );

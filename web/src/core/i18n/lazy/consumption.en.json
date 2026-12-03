@@ -50,6 +50,7 @@
   "machines.none": "none",
   "machines.loading": "loading …",
   "machines.unknown": "could not be read",
+  "machines.cut": "Only the newest {events} events of work VMs, Macs, test runs and jobs were read: the runtime of work VMs and Macs, the test runs, the jobs and the reserved capacity miss the older ones.",
   "reserved": "Reserved capacity",
   "reserved.value": "{core} core-hours · {gib} GiB-hours reserved – a reservation, not use; {unmeasured}",
   "reserved.measured": "the use is under CPU and memory",

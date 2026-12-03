@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import machines
+from agent_platform import machines, workvm
 from agent_runner.crypto.encoding import format_time
 
 NOW = datetime(2026, 12, 2, 12, 0, 0, tzinfo=UTC)
@@ -172,10 +172,10 @@ def test_every_state_of_the_contract_and_the_measured_work_vms() -> None:
     body = {**state("wvm-0a1b2c3d", "created", 5), "scope": "task", "implicit": False, "reason": None, "runtime_ms": 0}
     body |= {"disk_gib": 50}
     for kind in ("created", "deleted", "starting", "stopped"):
-        assert machines.parse_state({**body, "state": kind}) is not None
-    assert machines.parse_state({**body, "requested_at": at(6)}) is not None
+        assert workvm.parse_state({**body, "state": kind}) is not None
+    assert workvm.parse_state({**body, "requested_at": at(6)}) is not None
     for broken in ({**body, "state": "gone"}, {**body, "requested_at": "soon"}, {**body, "extra": 1}, "x"):
-        assert machines.parse_state(broken) is None
+        assert workvm.parse_state(broken) is None
     assert machines.measured_workvms([{"workvm_id": "wvm-0a1b2c3d"}, {"x": 1}, "y"]) == ["wvm-0a1b2c3d"]
     assert machines.measured_workvms(None) == []
 

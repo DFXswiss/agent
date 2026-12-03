@@ -83,8 +83,8 @@ Two figures, never added and named as what they are:
   section 7 in micro-USD), the cursor the figure. The ordering figures are the sums of the hub; the runtime of work VMs
   and Macs (sealed) is not among them.
 - **Web:** the tab "Details" shows the six figures at one glance as a link to the new tab "Consumption" (summary, per
-  model, breakdown as a windowed list in four groups, each newest first: sessions, work VMs, test runs, jobs of work
-  VMs and Macs (section 6); the work VM and Mac runtime from their sealed events as
+  model, breakdown per session, work VM, test run and job (section 6) as a windowed list, newest first; the work VM
+  and Mac runtime from their sealed events as
   in the session header); the task overview and the task list sort by each figure and then show them in the row.
   The tab "Costs" stays the charges' own page (per session the token and runtime charges, per person).
 - **Agent:** `agent-platform task usage --task` (the same answer plus the work VM and Mac runtime and the test runs
@@ -138,8 +138,9 @@ them alike from the verified events of the task:
   measured row; the summary says "not measured" for them (the agent tool: `unmeasured`, the number of test runs and
   of such work VMs).
 - **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
-  says "loading" or "could not be read" until they are known, never 0; a still starting VM's wait, a running VM's
-  reservation, a running job and a running test run grow every second.
+  says "loading" or "could not be read" until they are known, never 0; when older events remain beyond the ten pages
+  (ADR-086 section 1: never every page), a line says that these figures miss them. A still starting VM's wait, a
+  running VM's reservation, a running job and a running test run grow every second.
 
 ### 7. The USD equivalent at market prices
 
