@@ -1,0 +1,427 @@
+"""U-RUN-selfcheck (05-runner.md section 1.1): the daemon checks every 15 s that it can still start a thread, open a
+file and start a process, and ends itself for a restart after a minute in which the limits of its own process refused
+it (incident of 2026-12-02: the thread limit of the process, 27 minutes of failed work VM steps)."""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import io
+import subprocess
+import sys
+import textwrap
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner import threads
+from agent_runner.selfcheck import check, tasks
+from agent_runner.store.migrate import migrate
+from agent_runner.store.pool import open_pool
+
+SRC = str(Path(check.__file__).parents[2])
+
+
+def test_refused_names_what_the_system_refused() -> None:
+    assert check.refused(RuntimeError("can't start new thread")) == "threads"
+    assert check.refused(RuntimeError("can't create new thread at interpreter shutdown")) is None
+    assert check.refused(RuntimeError("something else")) is None
+    assert check.refused(OSError(errno.EMFILE, "Too many open files")) == "open_files"
+    assert check.refused(OSError(errno.ENFILE, "Too many open files in system")) == "open_files_in_system"
+    assert check.refused(BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")) == "processes"
+    assert check.refused(OSError(errno.ENOENT, "missing")) is None
+    assert check.refused(ValueError("x")) is None
+    assert set(check.RESTART_REASONS) < set(check.REASONS)
+
+
+def test_refused_follows_the_cause_and_the_context_a_bounded_way() -> None:
+    wrapped = ValueError("outer")
+    wrapped.__cause__ = RuntimeError("can't start new thread")
+    assert check.refused(wrapped) == "threads"
+    during = ValueError("outer")
+    during.__context__ = OSError(errno.EMFILE, "x")
+    assert check.refused(during) == "open_files"
+    # a refusal deeper than eight links is not looked for (a cycle of causes never loops)
+    deepest: BaseException = RuntimeError("can't start new thread")
+    for _ in range(8):
+        outer = ValueError("link")
+        outer.__cause__ = deepest
+        deepest = outer
+    assert check.refused(deepest) is None
+    cycle = ValueError("a")
+    other = ValueError("b")
+    cycle.__cause__, other.__cause__ = other, cycle
+    assert check.refused(cycle) is None
+
+
+def test_every_probe_passes_on_a_healthy_process() -> None:
+    assert check.probe() is None
+    assert [name for name, _step in check.PROBES] == ["threads", "open_files", "processes"]
+
+
+def test_a_probe_names_the_first_refusal_and_lets_other_failures_through() -> None:
+    order: list[str] = []
+
+    def passes() -> None:
+        order.append("pass")
+
+    def no_thread() -> None:
+        order.append("threads")
+        raise RuntimeError("can't start new thread")
+
+    def never() -> None:
+        order.append("never")
+
+    assert check.probe((("a", passes), ("b", no_thread), ("c", never))) == "threads"
+    assert order == ["pass", "threads"]
+
+    def broken() -> None:
+        raise FileNotFoundError(errno.ENOENT, "no /usr/bin/true")
+
+    with pytest.raises(FileNotFoundError):  # no verdict on the process: the task fails and is restarted
+        check.probe((("x", broken),))
+
+
+def run_isolated(code: str) -> str:
+    """`code` in a fresh interpreter (its limits never reach the test process); its standard output."""
+    done = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={"PYTHONPATH": SRC},
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="RLIMIT_AS is enforced on Linux only")
+def test_a_process_out_of_threads_is_recognized() -> None:
+    """Real refusal: the address space is limited so no thread stack fits any more - `pthread_create` fails, Python
+    raises `RuntimeError: can't start new thread`, as on the night of the finding at the per-process limit."""
+    out = run_isolated(
+        """
+        import resource, threading
+        from agent_runner.selfcheck import check
+        size = int(open("/proc/self/status").read().split("VmSize:")[1].split()[0]) * 1024
+        threading.stack_size(512 * 1024 * 1024)
+        resource.setrlimit(resource.RLIMIT_AS, (size + 64 * 1024 * 1024, resource.RLIM_INFINITY))
+        try:
+            threading.Thread(target=lambda: None).start()
+        except RuntimeError as error:
+            print(check.refused(error), check.probe())
+        """
+    )
+    assert out == "threads threads"
+
+
+def test_a_process_out_of_descriptors_is_recognized() -> None:
+    """Real refusal: every descriptor below the limit is taken; a thread still starts, the pipe is refused."""
+    out = run_isolated(
+        """
+        import os, resource
+        from agent_runner.selfcheck import check
+        resource.setrlimit(resource.RLIMIT_NOFILE, (64, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+        held = []
+        try:
+            while True:
+                held.append(os.open(os.devnull, os.O_RDONLY))
+        except OSError:
+            pass
+        print(check.probe())
+        """
+    )
+    assert out == "open_files"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def rounds(found: check.SelfCheck, clock: Clock, times: list[int]) -> tuple[list[str | None], list[str | None]]:
+    """`look()` at each time; the answers and `due` after each round."""
+    seen, due = [], []
+    for at in times:
+        clock.now = float(at)
+        seen.append(found.look())
+        due.append(found.due)
+    return seen, due
+
+
+def test_a_minute_of_refusals_decides_one_restart() -> None:
+    answers: list[str | None] = [None, "threads", "threads", None, "threads", "threads", "threads", None, None, None]
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(
+        log, clock, lambda: 10000.0, look_once=lambda: answers.pop(0), restarts={"threads": 2, "other": 9}
+    )
+    assert found.restarts == {**dict.fromkeys(check.REASONS, 0), "threads": 2}
+    assert found.state() == {"restarts": found.restarts, "recent": []}  # nothing decided: the store keeps what it has
+    seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105, 120, 135])
+    # one passing round within the series (at 45 s, a thread that ended freed a place) does not end it
+    assert seen == [None, "threads", "threads", None, "threads", "threads", "threads", None, None, None]
+    assert due == [None, None, None, None, None, "threads", "threads", "threads", "threads", "threads"]
+    # the restart counts once it is stored, and only once
+    assert (found.restarts["threads"], found.recent) == (2, [])
+    assert found.state()["restarts"]["threads"] == 3
+    found.recorded()
+    found.recorded()
+    assert (found.restarts["threads"], found.recent) == (3, [10000.0])
+    assert found.failures == {**dict.fromkeys(check.REASONS, 0), "threads": 5}
+    assert log.getvalue().splitlines() == [
+        "runner.alert pass_failing area=selfcheck pass=probe reason=threads",
+        "runner.alert self_restart reason=threads failed_s=60",
+        "runner.alert pass_recovered area=selfcheck pass=probe",  # after three passing rounds in a row
+    ]
+
+
+def test_three_passing_rounds_end_the_series_before_the_minute() -> None:
+    answers: list[str | None] = ["threads", None, None, None, "threads", "threads"]
+    clock = Clock()
+    found = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: answers.pop(0))
+    rounds(found, clock, [0, 15, 30, 45, 60, 105])
+    assert found.due is None  # 45 s of the new series only
+    assert found.own_since == 60.0
+    assert found.alarm.failing == {check.PASS: "reason=threads"}  # raised again by the new series
+    assert found.restarts == dict.fromkeys(check.REASONS, 0)
+
+
+@pytest.mark.parametrize("reason", ["open_files_in_system", "processes"])
+def test_a_limit_outside_the_process_raises_the_alarm_but_never_restarts(reason: str) -> None:
+    """HOT-59: other processes hold the system's file table and the account's processes; a restart frees nothing."""
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 0.0, look_once=lambda: reason)
+    seen, due = rounds(found, clock, [0, 60, 600])
+    assert seen == [reason, reason, reason]
+    assert due == [None, None, None]
+    assert log.getvalue().splitlines() == [f"runner.alert pass_failing area=selfcheck pass=probe reason={reason}"]
+    assert found.failures[reason] == 3
+
+
+def test_refusals_outside_the_process_never_count_towards_the_minute_of_a_restart() -> None:
+    """A series of `processes` refusals that runs on (alarm only) must not turn a single later `threads` refusal into a
+    restart: the minute counts from the first refusal of a limit of the process itself."""
+    out = "processes"
+    answers: list[str | None] = [out, out, out, out, out, out, "threads", out, "threads", "threads"]
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 0.0, look_once=lambda: answers.pop(0))
+    _seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105, 120, 150])
+    assert due[:9] == [None] * 9  # one threads refusal at 90 s, 30 s of them at 120 s
+    assert due[9] == "threads"  # 60 s after the first threads refusal
+    assert log.getvalue().splitlines() == [
+        "runner.alert pass_failing area=selfcheck pass=probe reason=processes",
+        "runner.alert self_restart reason=threads failed_s=60",
+    ]
+
+
+def test_two_lone_refusals_of_the_process_far_apart_never_restart_it() -> None:
+    """An endless series outside the process keeps the alarm, but three rounds in a row without a refusal of the
+    process's own limits end the restart's series: two transient `threads` refusals an hour apart restart nothing."""
+    clock = Clock()
+    answers: list[str | None] = ["threads", *(["processes"] * 240), "threads"]
+    found = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: answers.pop(0))
+    _seen, due = rounds(found, clock, [15 * index for index in range(242)])
+    assert due[-1] is None
+    assert found.own_since == 3615.0  # the second refusal begins a new series of its own
+    assert found.alarm.failing == {check.PASS: "reason=threads"}  # the alarm's series goes on
+
+
+def test_at_most_three_restarts_an_hour() -> None:
+    """A cause that comes back at once never restarts the daemon in a loop: the fourth restart within an hour is held
+    back (logged once per series); an hour after the oldest one a restart is possible again."""
+    clock = Clock()
+    log = io.StringIO()
+    wall = {"now": 5000.0}
+    recent = [1000.0, 3000.0, 4000.0]  # the oldest one is more than an hour ago: it no longer counts
+    found = check.SelfCheck(log, clock, lambda: wall["now"], look_once=lambda: "open_files", recent=recent)
+    rounds(found, clock, [0, 60])
+    assert found.due == "open_files"  # two within the hour
+    found.recorded()
+    assert found.recent == [3000.0, 4000.0, 5000.0]
+    held = check.SelfCheck(log, clock, lambda: wall["now"], look_once=lambda: "threads", recent=found.recent)
+    rounds(held, clock, [100, 160, 175])
+    assert held.due is None
+    assert log.getvalue().splitlines()[-1] == "runner.alert self_restart_held reason=threads restarts_1h=3"
+    assert log.getvalue().count("self_restart_held") == 1
+    wall["now"] = 6700.0  # the restart at 3000 left the hour
+    rounds(held, clock, [190])
+    assert held.due == "threads"
+
+
+def host(clock: Callable[[], float] = lambda: 0.0) -> SimpleNamespace:
+    async def sleep(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    return SimpleNamespace(clock=clock, sleep=sleep)
+
+
+class Context:
+    def __init__(self, pool: Any = None, clock: Callable[[], float] = lambda: 0.0) -> None:
+        self.log = io.StringIO()
+        self.stopping = asyncio.Event()
+        self.restart: Callable[[str], None] | None = None
+        self.pool = pool
+        self.host = host(clock)
+
+
+def no_limit(_log: Any) -> int | None:
+    """No known limit of threads per process (as on Linux): a thread refusal is the process's own, on every system
+    the tests run on."""
+    return None
+
+
+def stop_after(context: Context, rounds: int, answer: str | None) -> Callable[[], str | None]:
+    seen: list[int] = []
+
+    def look() -> str | None:
+        seen.append(1)
+        if len(seen) >= rounds:
+            context.stopping.set()
+        return answer
+
+    return look
+
+
+def test_the_task_looks_with_the_hosts_clock_until_the_daemon_stops_and_keeps_its_check() -> None:
+    context = Context()
+    asyncio.run(tasks.watch(context, look_once=stop_after(context, 2, "threads"), thread_limit=no_limit))
+    kept = check.failures(context, "threads")
+    assert kept == 2
+    # a restart of the task keeps the check of the daemon: its counters go on
+    context.stopping.clear()
+    asyncio.run(tasks.watch(context, look_once=lambda: None))  # not used: the daemon's check stays
+    assert check.failures(context, "threads") > kept
+    assert check.failures(Context(), "threads") == 0
+    assert check.restarts(Context(), "threads") is None  # not read from the store yet: left out of the metrics
+    assert check.restarts(context, "threads") == 0
+    assert ("self-check", tasks.run) in [(spec.name, spec.run) for spec in tasks.TASKS]
+    stopped = Context()
+    stopped.stopping.set()
+    asyncio.run(tasks.run(stopped))  # stops at once
+    assert check.failures(stopped, "processes") == 0
+
+
+def ticking(step: int = 30) -> Callable[[], float]:
+    ticks = iter(range(0, 100000, step))
+    return lambda: float(next(ticks))
+
+
+def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) -> None:
+    """The restart is stored before the daemon is asked to end: the next daemon exports it
+    (`agent_runner_device_self_restarts_total`) and keeps the bound of restarts within an hour, also when the exhausted
+    one could no longer write its metrics."""
+    assert migrate(runner_dsn).status == "applied"
+    walls = iter([1000.0, 2000.0])
+
+    async def body() -> tuple[list[str], tuple[dict[str, int], list[float]], tuple[Any, ...], int | None]:
+        pool = await open_pool(runner_dsn)
+        try:
+            restarts: list[str] = []
+            assert await tasks.load(pool) == ({}, [])
+            for _ in range(2):  # two daemons one after the other
+                context = Context(pool, ticking())
+                context.restart = restarts.append
+                await tasks.watch(context, wall=lambda: next(walls), look_once=lambda: "threads", thread_limit=no_limit)
+            stored = await tasks.load(pool)
+            broken = []
+            for value in ("x", "[]", '{"restarts": {"threads": "many"}, "recent": []}', '{"recent": []}'):
+                async with pool.connection() as conn:  # an unreadable value counts as none
+                    await conn.execute(
+                        "UPDATE runner.sync_state SET value = %s WHERE key = %s", (value, check.STATE_KEY)
+                    )
+                broken.append(await tasks.load(pool))
+            return restarts, stored, tuple(broken), check.restarts(context, "threads")
+        finally:
+            await pool.close()
+
+    restarts, stored, broken, exported = asyncio.run(body())
+    assert restarts == ["threads", "threads"]
+    assert stored == ({**dict.fromkeys(check.REASONS, 0), "threads": 2}, [1000.0, 2000.0])
+    assert broken == (({}, []),) * 4
+    assert exported == 2
+
+
+def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str) -> None:
+    assert migrate(runner_dsn).status == "applied"
+
+    async def body() -> tuple[list[str], str]:
+        pool = await open_pool(runner_dsn)
+        await pool.close()  # the store is gone: the record fails, the restart still comes
+        context = Context(pool)
+        restarts: list[str] = []
+        context.restart = restarts.append
+        found = check.SelfCheck(context.log, ticking(), lambda: 0.0, look_once=lambda: "open_files")
+        setattr(context, check.ATTRIBUTE, found)
+        await tasks.watch(context)
+        return restarts, context.log.getvalue()
+
+    restarts, text = asyncio.run(body())
+    assert restarts == ["open_files"]
+    assert "runner.selfcheck save_failed error=PoolClosed" in text
+
+
+def test_without_a_store_or_a_supervisor_the_restart_is_only_logged() -> None:
+    context = Context(clock=ticking())
+    asyncio.run(tasks.watch(context, look_once=lambda: "threads", thread_limit=no_limit))
+    assert "runner.alert self_restart reason=threads failed_s=60" in context.log.getvalue()
+    assert check.restarts(context, "threads") == 0  # not stored, so not counted
+    found = check.SelfCheck(context.log, ticking(), lambda: 0.0)
+    assert asyncio.run(tasks.save(None, found)) is False  # nothing to write to
+
+
+def test_a_thread_refusal_counts_as_the_process_own_only_at_its_own_limit() -> None:
+    """CPython says `can't start new thread` for the process's limit, the system's and a stack that does not fit. Only
+    a process that holds at least 90 % of its own limit restarts; below that it is the system (alarm only)."""
+    clock = Clock()
+    own = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: "threads", thread_limit=100,
+                          count_threads=lambda: 90)  # fmt: skip
+    system = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: "threads", thread_limit=100,
+                             count_threads=lambda: 89)  # fmt: skip
+    assert rounds(own, clock, [0, 60]) == (["threads", "threads"], [None, "threads"])
+    assert rounds(system, clock, [120, 180]) == (["threads_in_system", "threads_in_system"], [None, None])
+    unknown = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: "threads", count_threads=lambda: 1)
+    assert unknown.look() == "threads"  # no known limit (not macOS): the process's own
+
+
+def test_the_limit_of_threads_per_process_is_read_on_macos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def tool(name: str, body: str) -> str:
+        path = tmp_path / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+        return str(path)
+
+    log = io.StringIO()
+    assert check.LIMIT_COMMAND == ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")  # never through the PATH
+    assert check.task_thread_limit(log, "linux") is None
+    assert check.task_thread_limit(log, "darwin", [tool("ok", "echo 16384")]) == 16384
+    assert log.getvalue() == ""  # no known limit elsewhere is no news; a limit read is none either
+    assert check.task_thread_limit(log, "darwin", [tool("junk", "echo unknown")]) is None
+    assert check.task_thread_limit(log, "darwin", [tool("fails", "exit 1")]) is None
+    assert check.task_thread_limit(log, "darwin", [str(tmp_path / "missing")]) is None
+    monkeypatch.setattr(check, "JOIN_S", 0.05)
+    assert check.task_thread_limit(log, "darwin", [tool("slow", "sleep 2")]) is None
+    assert log.getvalue().splitlines() == ["runner.selfcheck thread_limit=unknown"] * 4
+
+
+def test_the_task_classifies_thread_refusals_with_the_limit_it_read() -> None:
+    """Through the task: the limit read at its start decides whether a thread refusal restarts the daemon. The thread
+    count is the system's (`threads.count`): a limit of 1 is always reached, one of a billion never."""
+    assert threads.count() >= 1
+    own = Context(clock=ticking())
+    asyncio.run(tasks.watch(own, look_once=lambda: "threads", thread_limit=lambda _log: 1))
+    assert "runner.alert self_restart reason=threads failed_s=60" in own.log.getvalue()
+    system = Context(clock=ticking())
+    far_below = stop_after(system, 5, "threads")
+    asyncio.run(tasks.watch(system, look_once=far_below, thread_limit=lambda _log: 10**9))
+    assert "reason=threads_in_system" in system.log.getvalue()
+    assert "self_restart" not in system.log.getvalue()

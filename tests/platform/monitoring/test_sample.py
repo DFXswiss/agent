@@ -32,8 +32,10 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the five series of GitHub's quota (HOT-52) + the eight series of the memory inside the VMs
     # (08-monitoring.md section 1.1) + the memory and the threads of both guest services (HOT-55)
     # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
-    # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02)
-    assert len(names) == 91
+    # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
+    # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
+    # start threads or open files
+    assert len(names) == 94
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]

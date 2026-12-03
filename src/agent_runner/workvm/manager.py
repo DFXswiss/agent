@@ -477,6 +477,11 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
 
 
 class WorkVms:
+    step_failures = 0
+    """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
+    `runner.workvm step_failed`; in memory, a restart starts at 0; `agent_runner_workvm_step_failures_total`, alert
+    `agent-runner-workvm-steps-failing`)."""
+
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
@@ -2141,10 +2146,12 @@ class WorkVms:
     async def _step(self, step: str, subject: str, work: Awaitable[Any]) -> bool:
         """One step of a pass for one VM, pool entry or instance (HOT-59): an unexpected failure is logged with its
         place (`runner.workvm step_failed step=<pass> <subject> error= at=`, `failplace.describe`) and the pass goes
-        on with the next one, so no single VM or instance ends the daemon task. False when it failed."""
+        on with the next one, so no single VM or instance ends the daemon task. Each failure is counted
+        (`step_failures`): a series of them is the alarm `agent-runner-workvm-steps-failing`. False when it failed."""
         try:
             await work
         except Exception as error:
+            self.step_failures += 1
             self.deps.log(f"runner.workvm step_failed step={step} {subject} {self._unexpected(error)}")
             return False
         return True
@@ -2190,6 +2197,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
             return 0
         except Exception as error:
+            self.step_failures += 1
             self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
             return 0
         self.deps.log(f"runner.workvm orphan_deleted slot={slot}")

@@ -61,7 +61,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
-  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
+  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
   writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
@@ -72,8 +72,28 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   that runs longer than 60 s before each failure); `runner.alert task_recovered` ends it after the window of that
   rule without failure (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
   the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
-  (`exit_watchdog`), so the service manager can always restart it: normally within the 10 s below, at the latest
-  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s. The passes of the tasks `workvm`, `workvm_health`,
+  (`ExitWatchdog`, its thread started before the event loop, so it needs no new thread when it is armed), so the
+  service manager can always restart it: normally within the 10 s below, at the latest
+  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s.
+  Task `self-check` (`agent_runner.selfcheck`): every 15 s the daemon starts a thread, opens a pipe and starts
+  `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread` while the
+  process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
+  limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
+  `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
+  `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
+  after three passing rounds in a row). When a limit of the process itself (`threads`, `open_files`) is
+  still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
+  stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
+  {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor
+  restart_requested`; when closing the event loop then fails for want of a thread, `runner.loop_close_failed` and the
+  code stays 75); launchd's `KeepAlive` starts a new process. At most three such restarts within an hour; one more
+  writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
+  every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
+  (`threads_in_system`, `open_files_in_system`, `processes`) and any other failure only raise the alarm and never
+  restart the daemon (HOT-59). The restart counts once it is stored; one whose record failed (`runner.selfcheck
+  save_failed`) still happens but is not counted by the next daemon. When the daemon fails after it decided to end,
+  its exit watchdog stays armed. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a
@@ -97,7 +117,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
 Output: one line per fact with fixed prefixes (`runner.status …`), JSON with `--json`; never secrets, tokens or
-decrypted content (repository rule). Exit codes: 0 ok, 1 failure, 2 usage.
+decrypted content (repository rule). Exit codes: 0 ok, 1 failure, 2 usage; `run` also 75 (`EX_TEMPFAIL`): the daemon
+ended itself for a restart (`self-check`, §1.1).
 
 ### 1.3 Configuration (`AGENT_RUNNER_*`, fail-closed)
 
