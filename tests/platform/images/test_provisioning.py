@@ -197,7 +197,8 @@ def test_test_mode_port_is_validated() -> None:
 
 def test_harden_replaces_cloud_inits_sudo_with_the_images_rule_and_installs_the_token() -> None:
     text = HARDEN.read_text(encoding="utf-8")
-    # cloud-init's grant is removed before anything else can fail; the image's rule (sudoers.in) takes its place.
+    # cloud-init's grant is removed before anything else can fail; the image's rule (sudoers.in or, for a staged `on`,
+    # sudoers-operator-root.in) takes its place.
     assert text.index('rm -f "$CLOUD_INIT_SUDOERS"') < text.index("lima_user=")
     for fragment in (
         'gpasswd -M "$lima_user" agent-ctl',
@@ -216,7 +217,8 @@ def test_harden_replaces_cloud_inits_sudo_with_the_images_rule_and_installs_the_
 def test_harden_writes_the_test_mode_grant_only_in_a_test_mode_golden() -> None:
     text = HARDEN.read_text(encoding="utf-8")
     # TEST_MODE is unchanged (ADR-036): its own grant is removed on every boot before any exit path and written only
-    # for a TEST_MODE install record; the operator's root of sudoers.in does not depend on it (ADR-465 section 6).
+    # for a TEST_MODE install record; the operator's root (sudoers-operator-root.in) does not depend on it (ADR-465
+    # section 6 and its addendum).
     removed = text.index('rm -f "$TEST_SUDOERS_FILE"')
     assert removed < text.index("lima_user=")
     assert text.index('mv -f "$rendered" "$SUDOERS_FILE"') < text.index('python3 -I -c "$TEST_MODE_CHECK"')
@@ -230,9 +232,104 @@ def test_harden_writes_the_test_mode_grant_only_in_a_test_mode_golden() -> None:
         assert fragment in text, fragment
 
 
-def _test_mode_check() -> str:
-    line = next(line for line in HARDEN.read_text(encoding="utf-8").splitlines() if line.startswith("TEST_MODE_CHECK="))
+def test_harden_picks_the_rule_from_the_operator_root_parameter_and_fails_closed() -> None:
+    """ADR-465 addendum: the root rule only for a staged `on`; the restricted rule is the default; a full grant of an
+    earlier boot goes before anything can fail on a boot that is not `on`."""
+    text = HARDEN.read_text(encoding="utf-8")
+    for fragment in (
+        "SUDOERS_TEMPLATE=/usr/local/lib/agent-guest/sudoers.in\n",
+        "OPERATOR_ROOT_TEMPLATE=/usr/local/lib/agent-guest/sudoers-operator-root.in\n",
+        "operator_root=off\n"
+        'if python3 -I -c "$OPERATOR_ROOT_CHECK" "$STAGED_OPERATOR_ROOT" 2>/dev/null; then\n'
+        "  operator_root=on\nfi\n",
+        'template=$SUDOERS_TEMPLATE\nif [ "$operator_root" = on ]; then\n  template=$OPERATOR_ROOT_TEMPLATE\nfi\n',
+        'sed "s/@LIMA_USER@/$lima_user/g" "$template" >"$rendered"',
+        'log "operator root: $operator_root"',
+    ):
+        assert fragment in text, fragment
+    # the parameter is read before the staged directory goes, and before anything can fail
+    decided = text.index('if python3 -I -c "$OPERATOR_ROOT_CHECK"')
+    assert decided < text.index('rm -rf "$(dirname "$STAGED")"')
+    assert decided < text.index("exit 1")
+    removed = text.index(
+        'if [ "$operator_root" != on ] && [ -e "$SUDOERS_FILE" ] && '
+        "grep -Eq 'NOPASSWD:[[:space:]]*ALL[[:space:]]*$' \"$SUDOERS_FILE\"; then\n"
+        '  rm -f "$SUDOERS_FILE"'
+    )
+    assert decided < removed < text.index("lima_user=") < text.index("exit 1")
+    # the template is chosen only by the parameter, never by TEST_MODE (ADR-036 keeps its own file)
+    assert text.count("template=") == 2
+    assert text.index('mv -f "$rendered" "$SUDOERS_FILE"') < text.index('python3 -I -c "$TEST_MODE_CHECK"')
+
+
+def _check(name: str) -> str:
+    line = next(line for line in HARDEN.read_text(encoding="utf-8").splitlines() if line.startswith(f"{name}="))
     return line.split("=", 1)[1].strip("'")
+
+
+def _test_mode_check() -> str:
+    return _check("TEST_MODE_CHECK")
+
+
+@pytest.mark.parametrize(
+    ("staged", "granted"),
+    [
+        (b"on", True),
+        (b"off", False),
+        (b"", False),
+        (b"On", False),
+        (b"ON", False),
+        (b"on\n", False),
+        (b" on", False),
+        (b"yes", False),
+        (b"1", False),
+        (b"true", False),
+        (b"\xff", False),
+        (None, False),  # no parameter: a runner that does not hand it over
+    ],
+)
+def test_harden_operator_root_check_grants_only_exactly_on(tmp_path: Path, staged: bytes | None, granted: bool) -> None:
+    path = tmp_path / "operator-root"
+    if staged is not None:
+        path.write_bytes(staged)
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _check("OPERATOR_ROOT_CHECK"), str(path)], capture_output=True, check=False
+    )
+    assert (done.returncode == 0) is granted
+
+
+def test_harden_operator_root_check_refuses_a_directory(tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _check("OPERATOR_ROOT_CHECK"), str(tmp_path)], capture_output=True, check=False
+    )
+    assert done.returncode != 0
+
+
+@pytest.mark.parametrize(
+    ("rule", "removed"),
+    [
+        ("lima ALL=(root) NOPASSWD: ALL\n", True),
+        ("lima ALL=(root) NOPASSWD:ALL  \n", True),
+        ("lima ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ\n", False),
+    ],
+)
+def test_harden_recognises_an_earlier_full_grant(tmp_path: Path, rule: str, removed: bool) -> None:
+    """The pattern harden.sh removes an earlier boot's operator root with matches the rendered root rule and never the
+    restricted one (both rendered from the image's templates in other tests)."""
+    path = tmp_path / "90-agent-guest"
+    path.write_text(rule, encoding="utf-8")
+    done = subprocess.run(
+        ["grep", "-Eq", "NOPASSWD:[[:space:]]*ALL[[:space:]]*$", str(path)], capture_output=True, check=False
+    )
+    assert (done.returncode == 0) is removed
+    for name, full in (("sudoers.in", False), ("sudoers-operator-root.in", True)):
+        rendered = tmp_path / name
+        template = IMAGES / "files" / "usr" / "local" / "lib" / "agent-guest" / name
+        rendered.write_text(template.read_text(encoding="utf-8").replace("@LIMA_USER@", "lima"), encoding="utf-8")
+        found = subprocess.run(
+            ["grep", "-Eq", "NOPASSWD:[[:space:]]*ALL[[:space:]]*$", str(rendered)], capture_output=True, check=False
+        )
+        assert (found.returncode == 0) is full
 
 
 @pytest.mark.parametrize(
