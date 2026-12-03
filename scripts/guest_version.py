@@ -194,7 +194,10 @@ def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
     if isinstance(newest, str):
         own = read_contracts(root)
         if isinstance(own, str):
-            return [f"develop {tip[:12]}: {newest} - this tree cannot be read either: repair develop first"]
+            return [
+                f"develop {tip[:12]}: {newest} - this tree cannot be read either: if it has that from develop, "
+                "develop is repaired first"
+            ]
         newest = own
     watched = sorted({*(f"contracts/{name}" for name in WHOLE), *(key.split("#")[0] for key in newest)})
     span = f"{began.decode().split()[-1]}..{tip}"
@@ -380,9 +383,9 @@ def check(base_root: Path, head_root: Path) -> list[str]:
         # the base cannot be read and the head can: the head repairs it, and the parts cannot be compared
         if not added:
             findings.append(
-                f"The base's guest contracts cannot be read ({old}) and this tree's can: a repair moves the guest "
-                'version, run `python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers '
-                "<the commit of develop that broke them>`."
+                "The base's guest contracts cannot be read and this tree's can: a repair moves the guest version, run "
+                '`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers <the commit of '
+                f"develop that broke them>`. The base: {old}"
             )
         changed: list[str] = []
         listed = set()

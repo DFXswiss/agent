@@ -312,6 +312,7 @@ def test_develop_history_catches_a_change_that_slipped_through(
 
 
 GONE = "the guest contracts or versions cannot be compared: KeyError: 'gone'"
+EITHER = "this tree cannot be read either: if it has that from develop, develop is repaired first"
 
 
 def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
@@ -330,7 +331,7 @@ def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
     capsys.readouterr()
     assert SCRIPT.main([], root=repo) == 1
     assert capsys.readouterr().out == (
-        f"{GONE}\ndevelop {broken[:12]}: {GONE} - this tree cannot be read either: repair develop first\n"
+        f"{GONE}\ndevelop {broken[:12]}: {GONE} - {EITHER}\n"
     )
     assert SCRIPT.main(["--record", "HOT-1", "--summary", "S."], root=repo) == 2
     assert capsys.readouterr().out == f"guest_version: this tree: {GONE}\n"
@@ -340,9 +341,9 @@ def test_a_develop_whose_guest_contracts_cannot_be_read_and_its_repair(
     assert SCRIPT.main([], root=repo) == 1
     without, history = capsys.readouterr().out.splitlines()
     assert without == (
-        f"The base's guest contracts cannot be read ({GONE}) and this tree's can: a repair moves the guest version, "
-        'run `python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers <the commit of '
-        "develop that broke them>`."
+        "The base's guest contracts cannot be read and this tree's can: a repair moves the guest version, run "
+        '`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers <the commit of '
+        f"develop that broke them>`. The base: {GONE}"
     )
     assert history.startswith(f"develop {broken[:12]}: {GONE} - a change that repairs it names the commit: ")
     assert history.endswith(hint)
@@ -372,7 +373,7 @@ def test_a_develop_whose_guest_version_cannot_be_read(tmp_path: Path) -> None:
     assert git(repo, "update-ref", "refs/remotes/origin/develop", tip).returncode == 0
     assert SCRIPT.history(repo, tmp_path / "scratch", set()) == [
         f"develop {tip[:12]}: the guest version cannot be read (golden_source_missing) from "
-        "src/agent_guest/contract_changes or __init__.py - this tree cannot be read either: repair develop first"
+        f"src/agent_guest/contract_changes or __init__.py - {EITHER}"
     ]
 
 

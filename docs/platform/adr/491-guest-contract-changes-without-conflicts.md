@@ -97,10 +97,13 @@ that it produces no conflicts."
   other begins to use). That commit is a finding of every check, and so is every branch that cannot be read either.
   The pull request that repairs develop is readable against a base that is not: its parts cannot be compared, so the
   check asks only for a change file, which moves the version and names the commit that broke develop
-  (`--record <NAME> --summary "<one sentence>" --covers <commit>`); after its merge develop's history passes from the
-  broken commit to the repair. Change files that cannot be read arrive only through a merge without the check (every
-  pull request that breaks them fails it), and are repaired the same way, with a change file that names that merge
-  afterwards.
+  (`--record <NAME> --summary "<one sentence>" --covers <commit>`); further contract changes of that pull request ride
+  on it without their parts being compared. After its merge develop's history passes from the broken commit to the
+  repair.
+- Change files that cannot be read (a changed `base.json`, a file whose name `contract_version` refuses) arrive only
+  through a merge without the check: every pull request that breaks them fails it. Their repair changes or removes a
+  file of the base, which the check always refuses, so it too is merged without the check, with a change file that
+  names the breaking merge; a later change file names the repair commit.
 - A revert on `develop` adds a change file listing exactly the parts it restores (none if it restores none) instead of
   deleting one: a change file of the base that was removed fails the check.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`
