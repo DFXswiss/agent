@@ -610,13 +610,38 @@ def test_every_other_visible_section_is_still_refused() -> None:
     assert repeated.text.startswith("The section Depends on is visible more than once")
     # the labels belong to the summary before the sections, each refusal is named once
     assert pulled("EN:\nOne.\n## Depends on\n- A.\nDE:\nEins.\nDE:\nZwei.\n") == ["summary_labels"]
-    # a section is no summary
-    assert pulled(IMPACT + DETAILS, TEAM) == ["summary_missing"]
-    assert pulled(IMPACT + DETAILS + "The summary.\n", TEAM) == ["summary_missing"]
+    # a section is no summary, and the summary comes first
+    (none,) = summary(IMPACT + DETAILS, TEAM, pull=True)
+    assert (none.code, none.text.startswith("Nothing outside <details> summarises the text")) == ("summary_missing", True)
+    (late,) = summary(IMPACT + DETAILS + "The summary.\n", TEAM, pull=True)
+    assert late.code == "summary_missing"
+    assert late.text.startswith("A section comes before the summary, but the team rule (one English sentence visible)")
+    assert late.text.endswith("move the summary above the sections.")
     # a section ends where a closed <details> starts: visible text after it is summary text, as before
     assert pulled("One.\n" + IMPACT + DETAILS, TEAM) == []
     assert pulled("One.\n" + IMPACT + DETAILS + "Two.\n", TEAM) == ["summary_too_long"]
     assert pulled("One.\n" + IMPACT + DETAILS + "## Notes\n", TEAM) == ["section_unknown"]
+
+
+def test_every_kind_of_heading_after_a_section_is_refused() -> None:
+    one = "One.\n## Depends on\n- A.\n"
+    # setext: an underline directly below a paragraph line makes it a heading
+    assert pulled(one + "Notes\n-----\nN.\n", TEAM) == ["section_unknown"]
+    (setext,) = summary(one + "Testing\n=====\n", TEAM, pull=True)
+    assert setext.text.startswith("The heading Testing is visible after a section")
+    # HTML: <h1> to <h6>, named without its tags
+    (html,) = summary(one + "<h2>Testing</h2>\n", TEAM, pull=True)
+    assert html.text.startswith("The heading Testing is visible after a section")
+    # below a blank line, a list item, a heading or another underline a line of dashes is a thematic break: a line
+    assert pulled(one + "\n---\n", TEAM) == []
+    assert pulled(one + "---\n", TEAM) == []  # below the list item `- A.`
+    assert pulled(one + "Text\n---\n---\n", TEAM) == ["section_unknown"]
+    assert pulled(one + "## Notes\n---\n", TEAM) == ["section_unknown"]
+    assert pulled("One.\n## Depends on\n" + bullets(5) + "\n---\n---\n", TEAM) == ["section_too_long"]  # 5 + 2
+    # the sections themselves may be written as setext or HTML headings
+    assert pulled("One.\nProduction impact\n=================\n- A.\n<h3>Depends on</h3>\n- B.\n", TEAM) == []
+    # before the first section a heading is summary text, as before
+    assert pulled("EN:\nNotes\n---\n" + IMPACT) == []
 
 
 def test_each_section_shows_at_most_six_sentences_or_lines() -> None:
@@ -639,6 +664,10 @@ def test_each_section_shows_at_most_six_sentences_or_lines() -> None:
     opened = "One.\n## Depends on\n- A.\n<details open>\n<summary>More</summary>\n\nB.\nC.\nD.\nE.\nF.\n"
     assert pulled(opened + "</details>\n", TEAM) == []
     assert pulled(opened + "G.\n</details>\n", TEAM) == ["section_too_long"]
+    # a closed <details> inside the open one hides its content but does not end the section
+    nested = opened + "<details>\n<summary>Log</summary>\n\nHidden. Lines.\n</details>\n"
+    assert pulled(nested + "</details>\n", TEAM) == []
+    assert pulled(nested + "G.\n</details>\n", TEAM) == ["section_too_long"]
 
 
 def test_visible_marks_where_a_closed_details_starts_when_asked() -> None:
@@ -646,4 +675,5 @@ def test_visible_marks_where_a_closed_details_starts_when_asked() -> None:
     assert lines == ["A.", "|", "C."]
     assert "|" not in (visible("A.\n<details open>\nB.\n</details>", hidden="|") or "")
     assert (visible("<details>\n<details>\nx\n</details>\n</details>", hidden="|") or "").count("|") == 1
+    assert "|" not in (visible("<details open>\n<details>\nB.\n</details>\nC.\n</details>", hidden="|") or "")
     assert "|" not in (visible("A.\n<details>\nB.\n</details>") or "")

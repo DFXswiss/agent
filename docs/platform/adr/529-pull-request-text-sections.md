@@ -24,15 +24,20 @@ Status: Accepted (2026-12-03)
 1. **Only pull request texts.** `github.create_pull_request` and `github.update_pull_request` (the texts the gate
    judges with `pull`) may show the sections; a comment keeps the team rule of ADR-382 unchanged.
 2. **Which sections.** Exactly two: `Production impact` and `Depends on`; `Depends on / conflicts with` is the same
-   section as `Depends on`. A section starts at a line that reads, without heading marks and emphasis
+   section as `Depends on`. A section starts at a line that reads, without heading marks, emphasis and tags
    (`text_rules.plain`), as its name in any case, optionally followed by `:` and text: `## Production impact`,
-   `**Depends on**`, `Depends on:` and `Production impact: none - docs only` all start one; a sentence that merely
-   begins with the words (`Depends on whether ...`) does not.
+   `**Depends on**`, `<h3>Depends on</h3>`, a setext heading, `Depends on:` and `Production impact: none - docs only`
+   all start one; a sentence that merely begins with the words (`Depends on whether ...`) does not.
 3. **Where.** After the summary, in either order, each once (`section_repeated`). The summary is everything visible
    before the first section and is judged exactly as before (labels, sentence counts). A section ends at the next
-   section or where a closed `<details>` starts; visible text after that `<details>` belongs to the summary, as before
-   ADR-529. After the first section no other Markdown heading may be visible (`section_unknown`) and no `EN:` / `DE:`
-   label (`summary_labels`). A section before any summary leaves the text without a summary (`summary_missing`).
+   section or where a closed `<details>` outside any other starts; visible text after that `<details>` belongs to the
+   summary, as before ADR-529. A closed `<details>` inside a `<details open>` hides its content but does not end the
+   section, whose open block stays visible. After the first section no other heading may be visible
+   (`section_unknown`): a `#` heading, an HTML heading `<h1>` to `<h6>`, or a setext heading (a line of `=` or `-`
+   directly below a paragraph line; below a blank line, a list item or a heading such a line is a thematic break and
+   counts as a line). Nor may an `EN:` / `DE:` label (`summary_labels`). A text whose only visible text is a section has
+   no summary (`summary_missing`, as before); a section before a summary that follows later is `summary_missing` with
+   the fix to move the summary above the sections.
 4. **How long.** Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted like the summary
    (ADR-382 section 3: each non-blank visible line at least one sentence; the heading line counts only the text after
    its `:`); more is `section_too_long`. Six is the template's longest section (five bullets of one sentence) plus one,
@@ -62,6 +67,8 @@ shape).
   interim rule of the toolbox (both sections first inside `<details>`) is no longer needed once this is deployed.
 - A visible pull request text grows by at most two section headings and twelve sentences or lines; everything else
   stays hidden.
-- Remaining risk: a section line that is no heading but reads like one of other content (`**Notes**`) after a section
-  is counted into that section, within its bound, rather than refused as `section_unknown`; only Markdown headings are
-  recognised as other sections.
+- A line that starts a section is now read as one also inside a labelled summary: `EN:`, `Depends on: #12.`, `DE:` ...
+  used to pass and is now refused with `summary_labels` (the `DE:` block follows a section). Such a line belongs into
+  the section after the summary.
+- Remaining risk: a line that is no heading but looks like one (`**Notes**`) after a section is counted into that
+  section, within its bound, rather than refused as `section_unknown`.
