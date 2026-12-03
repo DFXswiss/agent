@@ -1,12 +1,13 @@
 # ADR-504: Migration IDs instead of sequence numbers - every migration gets a unique, sortable ID when it is created
 
-Status: Proposed (2026-12-02). Supersedes ADR-027 §5 (a later migration takes the next free number) and ADR-386
-sections 1, 3 and 4 once accepted; ADR-386 section 2 (the check before the merge) stays with changed findings
-(section 6 below).
+Status: Proposed (2026-12-02). Once accepted and switched on for a series (section 7, step 2), it supersedes for that
+series ADR-027 §5 (a later migration takes the next free number) and ADR-386 sections 3 and 4 and the numbering rule of
+section 1; the required check with "up to date before merging" of ADR-386 §1 and the check of ADR-386 §2 stay, the
+check with changed findings (section 6 below). Series that are not switched on keep ADR-027 §5 and ADR-386 unchanged.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Hub and runner migrations stop using the gapless numbers `NNNN_<name>.sql`. A new migration is named `<UTC timestamp>_<name>.sql` (`20261203101530_task_links.sql`) when it is created, so two branches practically never pick the same name, and a merged name never changes. Hub and runner record the set of applied IDs and apply every missing one in ID order; checksums stay, an applied migration never changes. `version` stays the key of `schema_version` (widened to `bigint`), so the existing numbered files (hub 0001-0070, runner 0001-0062 on 2026-12-03) remain unchanged as the baseline and still sort first. The risk that ADR-386 named against this model - an existing database applies a late migration after newer ones - is checked, not assumed away: a test replays release histories (every release boundary alone and all together, and develop's merge order) and compares their schema with a fresh database, and the release dry run does the same against a schema copy of production. A migration that needs another one says so in a `-- requires:` header
+- Summary: Hub and runner migrations stop using the gapless numbers `NNNN_<name>.sql`. A new migration is named `<UTC timestamp>_<name>.sql` (`20261203101530_task_links.sql`) when it is created, so two branches practically never pick the same name, and a merged name never changes. Hub and runner record the set of applied IDs and apply every missing one in ID order; checksums stay, an applied migration never changes. `version` stays the key of `schema_version` (widened to `bigint`), so the existing numbered files remain unchanged as the baseline and still sort first. The risk that ADR-386 named against this model - an existing database applies a late migration after newer ones - is checked, not assumed away: a test replays release histories (every release boundary alone and all together) and compares their schema with a fresh database, and the release dry run does the same against a schema copy of production. A migration that needs another one says so in a `-- requires:` header
 
 ## Context
 
@@ -24,8 +25,9 @@ number. ADR-386 tried to catch this before the merge (status `agent/migrations`)
   migrate a database failed on develop.
 - 2026-12-03 night: runner `0058` three times (`0058_golden_guest_changes` #491, `0058_vm_cordon` #487,
   `0058_moved_target` #497) next to `0059_keeper_findings` and `0060_moved_target_turn_start`; no runner of develop
-  starts (`migration_invalid`) until one pull request renumbers five files.
-- On 2026-12-02 at 22:15 UTC, 17 open pull requests carried numbered migrations: hub 0062 (#440), 0064 (#385, #431,
+  started (`migration_invalid`) until #514 renamed four files.
+- 2026-12-03 morning, right after #514: hub `0071` twice (`0071_platform_key` #470, `0071_sample_vm_values` #385).
+- On 2026-12-02 at 22:15 UTC, 15 open pull requests carried numbered migrations: hub 0062 (#440), 0064 (#385, #431,
   #432), 0067 (#384, #392, #433, #454, #477), 0068 (#384, #455, #470); runner 0057 (#431, taken), 0058 (#384, #392,
   #433, #458, #463, #470, #487, #491). Whatever order they merge in, all but one per number must be renumbered, and
   every renumbering rewrites references in specs, contracts and tests (#495 touched five files for two renames).
@@ -58,7 +60,7 @@ What the current model relies on (ADR-386 "What relies on the gapless series"), 
 | **Django** (dependencies) | Each migration lists its dependencies; two leaf nodes in an app are a conflict, `makemigrations --merge` writes a merge migration; applied set in `django_migrations` | As Alembic with merge revisions. `django-linear-migrations` even forces a git conflict (`max_migration.txt`) to serialize on purpose. |
 
 Two families: models that **serialize** (Flyway default, Alembic and Django with merge revisions, our numbers) need an
-action after every other merge - exactly what failed four times. Models that **do not serialize** (Rails, Flyway
+action after every other merge - exactly what failed five times. Models that **do not serialize** (Rails, Flyway
 `outOfOrder`, Alembic `upgrade heads`) never collide but accept that an existing database may apply a late migration
 after newer ones. ADR-386 rejected the second family for that reason. It is a real risk, but a checkable one for us:
 our long-lived databases migrate at fixed points (a hub release, a runner release), so the histories that can occur in
@@ -109,9 +111,10 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
 - Files: numbered `NNNN_<name>.sql` (gapless 1..n, as today) and `<14-digit id>_<name>.sql`; sorted by version; a
   duplicate ID refused (hub step `files`, runner `migration_invalid`). That a numbered file is not added any more is a
   rule of the check before the merge (section 6), not of the loader, so the loader needs no baseline constant.
-- Applied: the rows of `schema_version`. Every applied row must have a file with the same version, name and checksum
-  (hub `migration_checksum_mismatch`, step `checksum`; runner `migration_checksum_mismatch` and `migration_unknown` as
-  today). The hub's prefix rule becomes this set rule.
+- Applied: the rows of `schema_version`. Every applied row must have a file with the same version and checksum, as
+  today in both loaders, and on the hub also the same name, as today (hub `migration_checksum_mismatch`, step
+  `checksum`; runner `migration_checksum_mismatch` and `migration_unknown`). The hub's prefix rule becomes this set
+  rule.
 - Pending = files whose version is not applied, in version order. The hub applies them in one transaction (as today),
   the runner each in its own (as today). The output line stays `applied <n>` / `unchanged <n>` / `failed <step>`; a
   pending migration below the highest applied ID ("late") is applied like any other and gets no line of its own.
@@ -120,13 +123,15 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
   have a smaller ID, else the loader refuses (hub `files`, runner `migration_invalid`). This makes an intended
   dependency explicit and refuses the one case ID order gets wrong: a migration created before another branch's
   migration and later changed to build on it. The fix is `--restamp`.
-- `schema_version.version` becomes `bigint`. This is a step of the loader, not a migration (a migration would need an
-  ID and run after ID migrations created earlier): in its locked transaction, after the numbered pending files and
-  before the first ID migration, the loader runs `ALTER TABLE <schema>.schema_version ALTER COLUMN version TYPE bigint`
+- `schema_version.version` becomes `bigint`. This is a step of the loader, not a migration: as a numbered migration
+  in release A it would make A ship a migration, and the way back from A would no longer be a plain redeploy
+  (section 8); as an ID migration it would only exist after A, and every ID migration created earlier would sort and
+  run before it, into an `integer` column. In its locked transaction, after the numbered pending files and before the
+  first ID migration, the loader runs `ALTER TABLE <schema>.schema_version ALTER COLUMN version TYPE bigint`
   when the column is still `integer` (hub: the owner role, which owns the table; a fresh hub database gets the table
   from `0001_hub.sql` as `integer` and is widened in the same run; a hub with nothing pending is widened too, before
-  the run answers `unchanged`). The runner creates the table in code; it creates it
-  as `bigint` and widens an existing one the same way. The `CHECK (version >= 1)` and the name check of the hub stay
+  the run answers `unchanged`). The runner creates the table in code; it creates it as `bigint` and widens an existing
+  one the same way. The `CHECK (version >= 1)` and the name check of the hub stay
   valid. Spec 02 §6 names the step, and the loader tests cover both paths (existing `integer` table, fresh database).
 
 ### 4. Order check: the histories production can have end with the schema of a fresh database
@@ -139,21 +144,26 @@ enumerate them. It uses what makes two histories differ: a pair of migrations `(
 smaller ID but shipped in a later release than `M`. A fresh database runs `L` before `M`; a history runs `M` before
 `L` exactly when it migrated at a boundary between their releases.
 
-- `released.txt` per series lists each ID with the release it shipped in (`20261203101530 48`). The release script
-  appends the IDs of a release when the release is cut; it is the only writer, so the file does not collide.
+- `released.txt` per series lists each ID with the release it shipped in (`20261203101530 48`). Cutting a release
+  starts with a pull request to develop that appends the IDs of the release - made by the release script, the only
+  writer, so it does not collide - and the release is cut from the develop commit that merged it. So a shipped ID is
+  in `released.txt` on develop before any database applies it.
 - Test `tests/platform/migrations/test_order.py`, for each series: the reference is a fresh database with all
   migrations in ID order. Compared with it, each starting from the baseline:
   - (a) release after release, each batch in ID order, then the unreleased migrations: every boundary, so every
     inverted pair runs in release order at once;
   - (b) for every single boundary `k` that some inverted pair crosses: the releases up to `k` as one batch, the rest as
     one batch, so the inversions of each boundary are seen without the others;
-  - (c) develop's merge order: the migrations in the order of the first-parent commits of develop that added them
-    (databases that follow develop, such as test and staging hubs).
-  Before the cutover all databases used number order, so older releases need no check.
+  The test needs only the files and `released.txt`, no git history. Before the switch (section 7) all databases used
+  number order, so older releases need no check.
+- Databases that follow develop (test and staging hubs) migrate in the order develop merged the migrations. That order
+  needs git history, which the test suite does not have; the release dry run (section 5) has a full clone and replays
+  it as a third history. A test or staging database that diverges is recreated, it holds no data of record.
 - A history with several boundaries but not all (a device that skipped twice) is not run as such. It differs from the
   reference only by the inverted pairs its boundaries separate; the pairs of each boundary run without the others in
   (b) and all together in (a). Inversions whose effects interact only in such a partial combination are the residual
-  risk of the test, together with the data case below; a pair found to interact is serialized with `-- requires:`.
+  risk of the test, together with the data case below; a pair found to interact is serialized with `-- requires:`
+  while it is unmerged, or fixed forward after the merge (section 8).
 - The comparison is a normalized catalog snapshot: tables, columns (name, type, default, nullability - not the
   position), constraints (`pg_get_constraintdef`), indexes (`pg_get_indexdef`), functions, triggers, grants, and the
   rows of the tables a migration seeds. A difference, or a migration that fails to apply in one history, fails the test
@@ -170,13 +180,16 @@ smaller ID but shipped in a later release than `M`. A fresh database runs `L` be
 
 ### 5. Dry run against a copy of production
 
-Two runs, both part of the cutover pull request and of every release dry run after it:
+Two runs, part of the release dry run of release A (before it is deployed) and of every release dry run after it;
+the dry run also replays develop's merge order (section 4):
 
 - **Schema**: `pg_dump --schema-only` of the production hub (owner role) plus the rows of `hub.schema_version` and of
   the tables a migration seeds (`pg_dump --data-only --table ...`), restored into an empty database, then the new
-  `agent-hub migrate`; its catalog snapshot (section 4) must equal that of a fresh database of the new release. Without
-  the rows of `schema_version` the run would start again at `0001_hub.sql`. This sees the order production really
-  applied, which an export cannot carry.
+  `agent-hub migrate`; its catalog snapshot (section 4) without the seeded rows must equal that of a fresh database of
+  the new release. Without the rows of `schema_version` the run would start again at `0001_hub.sql`; the seeded rows
+  are copied only so that migrations find them, and are not compared, because production changes them in normal
+  operation (`metric_rollup_cursor`) - whether migrations treat real rows correctly is the data run's question. This
+  sees the order production really applied, which an export cannot carry.
 - **Data**: the latest hub export restored into a database migrated to the production release, then the new
   `agent-hub migrate` on it; every migration must apply on real rows and the hub tests' data checks must pass.
 
@@ -197,20 +210,29 @@ there the findings become:
 - `duplicate` (the existing kind, new meaning): an ID that any ID series of the base or of the pull request already
   has - compared across all of them, so the uniqueness of section 1 holds also for a file named by hand; other open
   pull requests with the same ID are named as before (`overlaps`);
-- `requires`: a required stem that is neither on the base nor in the pull request, or has a larger ID.
+- `requires`: a required stem that is not in the same series on the base or in the pull request, or has a larger ID
+  (the loader's rule of section 3).
 
 `taken` and `gap` disappear for these series. A late migration is no finding; the status names it as information
-("applies after 20261203120000 on existing databases"). For `requires` the check reads the new migration files of a pull request
-(one blob per file and head, `GET /git/blobs/{sha}` through the response cache: the same content is never asked again,
-ADR-370); today it reads names only. The order test of section 4 runs with the test suite (on the merge result once
-ADR-386 §5 is built).
+("applies after 20261203120000 on existing databases"). For `requires` the check reads the new migration files of a
+pull request (one blob per file and head, `GET /git/blobs/{sha}` through the response cache: the same content is
+never asked again, ADR-370); today it reads names only. The order test of section 4 runs with the test suite (on the
+merge result once ADR-386 §5 is built).
+
+The required check of ADR-386 §1 stays: `agent/migrations` is required on develop with "Require branches to be up to
+date before merging" (a setting of the owner). Without it two pull requests, each green on its own head, can still
+break develop together - two files of the same second, or a `requires` on a migration the other one removes from its
+branch - as #320 and #370 did with numbers. With it the second one is checked again on a head that contains the first.
 
 The branch keeper's renumbering (ADR-386 §3) becomes a conversion in an ID series: every new numbered migration of the
 branch that the base does not have - above the base's highest number or on a number the base already uses, such as
 #454's `0070_context_start_failures` next to develop's `0070_task_consumption` - is converted by the `--convert` rule
 (in the branch's order, consecutive IDs unique across series, bytes unchanged) with the existing rename and reference
-machinery; since the IDs are unique across series, the hold rule for equal names in two series no longer triggers.
-The conversion stays for branches opened from an old base. A series without IDs keeps the renumbering of ADR-386.
+machinery. The new IDs never collide, but the keeper's hold rule stays for the old names: when two converted files
+share an old stem (hub and runner both `0002_quota`) or an old stem names another migration, a reference to the old
+name cannot be told apart, so the keeper converts the files and leaves those references to the session, named in its
+notice. The conversion stays for branches opened from an old base. A series without IDs keeps the renumbering of
+ADR-386.
 
 Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches") get a second case: in a
 series named in `.agent/migration-ids.json` of the base, create a migration with the repository's tool where it has
@@ -220,26 +242,29 @@ a requirement. In every other series the numbered rules stay.
 
 ### 7. Transition and open pull requests
 
-- The baseline is the numbered series on develop when the cutover takes effect (step 2 below). On 2026-12-03 that
-  would be hub 0001-0070 and runner 0001-0062, once the pending renumbering of the three runner 0058 files has merged.
-  Nothing changes for the baseline files, their checksums or any reference to them.
-- Order of the cutover:
+- Two words: *release A* is the release that brings the new code (section 8); *the switch* is step 2 below, when a
+  series starts to use IDs.
+- The baseline is the numbered series on develop at the switch. On 2026-12-03 morning develop holds hub 0001-0071
+  (with 0071 twice, to be renumbered) and runner 0001-0063. Nothing changes for the baseline files, their checksums or
+  any reference to them.
+- Order:
   1. Release A (section 8) is merged and deployed: hubs, every runner device and the CI controller run the new loader,
      checker and keeper. Until then the deployed checker and keeper know only numbers, so no ID migration may reach
      develop before.
   2. A pull request adds `.agent/migration-ids.json` with `runner` and `hub` to develop; the baseline is what develop
      holds at that merge. From then on a new numbered migration in these series is a `name` finding; the open pull
-     requests with numbered migrations (among them #470 with hub 0071 and runner 0063, and #454 with hub 0070; #482 and
-     #478 carry none on their current heads) are converted by the keeper on the next base move, or by their session
+     requests with numbered migrations (among them #454 with hub 0070; #470 has merged since, #482 and #478 carry none
+     on their current heads) are converted by the keeper on the next base move, or by their session
      with `scripts/new-migration --convert`. References to the old number in the branch's own lines are rewritten by
      the keeper as today. A converted file keeps its bytes, also a header comment that names its old number.
 - Until step 2, numbered migrations keep the rules of ADR-386; collisions of that time are fixed as today.
 
 ### 8. Rollout and the way back
 
-- **Release A** (cutover): the new loaders (including the widening step), the tool, the order test, the changed check
-  and keeper, the restore by column names, the contract change, docs. No migration freeze is needed for it: numbered
-  migrations keep merging under ADR-386 until step 2 of section 7.
+- **Release A**: the new loaders (including the widening step), the tool, the order test, the changed check and
+  keeper, the restore by column names, the contract change, and the docs and CONTRIBUTING.md (pull requests 1 to 4 of
+  section 9), so the rules are documented before the switch. No migration freeze is needed for it: numbered migrations
+  keep merging under ADR-386 until the switch.
   - Way back to the previous release, when A ships no numbered migration the previous release lacks: a plain
     redeploy. The old loaders read a `bigint` version like an `integer`, the rows are unchanged, and an export of A
     restores into the previous release (same header, same row format).
@@ -256,8 +281,11 @@ a requirement. In every other series the numbered rules stay.
 - Merging ID migrations to develop is allowed once step 2 of section 7 is done. A runner device that skips releases
   applies several releases as one batch; histories (a) and (b) of the order test cover its boundaries, within the
   residual risk named in section 4.
-- If the order test or the dry run finds a divergence that `--restamp` or `--requires` cannot fix, the fallback inside
-  this model is to serialize just that pair: the later migration requires the earlier one.
+- A divergence found before the merge (order test on a pull request) is fixed in the branch: `--restamp` or a
+  `-- requires:` header on the branch's own unmerged migration. A divergence found after the merge (order test on
+  develop, release dry run) cannot change a merged file - a rename is a `changed` finding and a new header changes the
+  checksum. It is fixed forward: a new migration that brings both orders to the same schema (for example one that
+  sets the disputed default or constraint explicitly), merged before the release that would ship the divergence.
 
 ### 9. What changes where
 
@@ -276,14 +304,17 @@ a requirement. In every other series the numbered rules stay.
 - Release scripts: the counting check "migrations in the image" compares counts; it becomes a comparison of sets:
   `agent-hub migrate --plan` (read-only, owner role) prints `plan <applied> <pending>`, and `--plan --list` the pending
   versions one per line, late ones marked (versions are not secrets); the release checks that every applied version is
-  in the image and that the image's versions are applied plus pending. The release script also appends `released.txt`.
-- Docs: `docs/platform/spec/02-data-model.md` §6, `docs/platform/agents.md` and its copies, `CONTRIBUTING.md`,
-  `images/harness/RULES.md`, runbooks `hub-operation.md`, `export-restore.md` (export before each migrate) and
-  `local-development-and-tests.md`; ADR-027 §5 and ADR-386 get "Superseded ... by ADR-504".
+  in the image and that the image's versions are applied plus pending. The release script also opens the
+  `released.txt` pull request (section 4) and replays develop's merge order in the dry run (section 5).
+- Docs: `docs/platform/spec/02-data-model.md` §6, `spec/05-runner.md` (branch keeper), `spec/16-ci-runners.md`
+  (the check), `decisions/DR-01.md` (restore by column names instead of column order), `docs/platform/agents.md` and its
+  copies, `CONTRIBUTING.md`, `images/harness/RULES.md`, runbooks `hub-operation.md`, `export-restore.md` (export before
+  each migrate) and `local-development-and-tests.md`; ADR-027 §5 and ADR-386 get "Superseded for ID series by ADR-504".
 
 Built in this order, one pull request each: (1) loaders, widening, restore by column names, tests; (2) tool,
 `released.txt`, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
-(1) to (3) together form release A; the pull request with `.agent/migration-ids.json` follows its deployment.
+(1) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch) follows its
+deployment.
 
 ## Consequences
 
@@ -294,6 +325,8 @@ Built in this order, one pull request each: (1) loaders, widening, restore by co
   and all together, the schema dry run checks production itself, and a real dependency is declared with
   `-- requires:`; inversions that interact only in a partial combination of boundaries remain a named residual risk.
 - Other repositories and series keep their numbers until they name a series in `.agent/migration-ids.json`.
+- The merge protection still depends on the owner's setting "up to date before merging" for `agent/migrations`;
+  without it two green pull requests can still break develop together (section 6).
 - The baseline, the checksums, `schema_version` (apart from the column type), the export format and goldens stay as
   they are; restore matches columns by name.
 - "Which migrations does this database have?" is answered by the set of versions in `schema_version`, not by one
