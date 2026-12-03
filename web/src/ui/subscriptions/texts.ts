@@ -11,6 +11,7 @@ import {
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
 import '../../core/i18n/lazy/subscriptions';
+import '../../core/i18n/lazy/names';
 
 /** Older than this, a measurement is marked old. */
 export const OLD_MS = 60 * 60 * 1000;
@@ -40,10 +41,12 @@ export function useTexts() {
       : window.startsWith('weekly:')
         ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
         : t(`subscriptions.window.${window}`);
-  // another owner's subscription is never named by its owner (ADR-528): a sentence, its ID only beside it (`NoName`)
+  // another owner's subscription is never named by its owner (ADR-528): a sentence with its whole ID (`names.id.value`,
+  // ADR-073), so the (i) of a total and the labels of its bars tell several of them apart; its line shows the sentence
+  // with the ID as a second line (`NoName`)
   const rowName = (row: SubscriptionRow): string =>
     row.source === 'shared'
-      ? t('subscriptions.shared.name')
+      ? `${t('subscriptions.shared.name')} (${t('names.id.value', { id: row.key })})`
       : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });

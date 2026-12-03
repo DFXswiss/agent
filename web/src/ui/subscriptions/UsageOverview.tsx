@@ -196,7 +196,7 @@ function SubscriptionBlock({
       data-own={usage.own ? 'yes' : 'no'}
     >
       <h2 className="font-semibold">
-        {shared ? <NoName t={t} text={title} id={usage.subscriptionId} showId /> : title}
+        {shared ? <NoName t={t} text={t('subscriptions.shared.name')} id={usage.subscriptionId} showId /> : title}
       </h2>
       <p className="text-sm text-gray-700">
         {t('subusage.span', { since: when(usage.since), until: when(usage.until) })}

@@ -317,7 +317,11 @@ function Account({
                   <span className="font-medium">
                     {/* another owner's subscription: a sentence, its ID as a small second line to tell them apart
                         (ADR-073 `NoName`, ADR-528) */}
-                    {row.source === 'shared' ? <NoName t={t} text={name} id={row.key} showId /> : name}
+                    {row.source === 'shared' ? (
+                      <NoName t={t} text={t('subscriptions.shared.name')} id={row.key} showId />
+                    ) : (
+                      name
+                    )}
                   </span>
                   {/* the address once: an unnamed subscription is named by it already */}
                   {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}

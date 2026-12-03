@@ -1475,6 +1475,8 @@ describe('the page', () => {
     const pooled = within(account(id(70)));
     // a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
     expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Shared subscriptionID: ${id(70)}`);
+    // the bar (and the (i) of the total) name it with its whole ID, so several shared ones stay apart
+    expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Shared subscription (ID: ${id(70)})`);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
     toggle(account(id(70)), true);
     expect(fact(id(70), 'use')).toBe('pool');
