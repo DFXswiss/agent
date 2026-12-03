@@ -273,6 +273,8 @@ class VmManager:
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
         self._locks: dict[str, asyncio.Lock] = {}
+        self.room_lock = asyncio.Lock()
+        """Workgroup VMs that give room back do so one after the other (`_slot`); work VM starts never wait for it."""
         self._reconciled = asyncio.Event()
         self._refill_wanted = asyncio.Event()
         self._failures: dict[str, int] = {}
@@ -1040,17 +1042,19 @@ class VmManager:
         # `limactl stop` of another VM (owner, 2026-12-03).
         # The slot is reserved at the look, under the lock, also while its room is still being given back: the
         # reservation counts as admitted and in flight (`admission.pending`), so a work VM start woken by the freed room
-        # does not take it meanwhile; a refusal gives the reservation back.
+        # does not take it meanwhile; a refusal or a cancellation gives the reservation back. Workgroup VMs give room
+        # back one after the other (`room_lock`, not the device's lock): two of them never pick the same idle victim.
         async with self.pool.slot_lock:
             short = await self._free_slot()
             self.reserved += 1
         try:
             if short is not None:
-                await self._give_room(short, wg_id, evict=evict)
+                async with self.room_lock:
+                    await self._give_room(short, wg_id, evict=evict)
+            await self.env.admission.started(SESSION)
         except BaseException:
             self.reserved -= 1
             raise
-        await self.env.admission.started(SESSION)
         held = True
 
         def release() -> None:

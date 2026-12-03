@@ -561,10 +561,12 @@ machine-id at first boot (cloud-init new instance-id).
   and `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3). `held_back` names what held the
   start back at its last look in the queue (`turn`, `cpu`, `memory`, `disk`, `slot`; `none`). A failed start logs
   `start_failed` as before and is not counted.
-- Slow start (owner, 2026-12-03): a start (new or stopped VM) that waited longer than 60 s in the queue logs `runner.alert
-  workvm_start_wait workvm_id= queue_s= held_back=` and writes the audit row `runner.alert` `{alert:
-  "workvm_start_wait", value: <seconds>}` with target the work VM; `agent-runner doctor` fails `workvm_queue` while a
-  request has waited longer than 60 s. Both are the release's operational check (runbooks/work-vms.md §4).
+- Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs
+  `runner.alert workvm_start_wait workvm_id= queue_s= held_back= outcome=` (`started`, or `timeout`, `cancelled`,
+  `failed` when it left the queue without a VM; `workvm_id=none` before a VM was known) and writes the audit row
+  `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM; `agent-runner doctor` fails
+  `workvm_queue` while a request has waited longer than 60 s (its mirror row goes once it got its slot: the clone and
+  boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
   refill keep the hard bound. The device's heartbeat leaves the RAM of its waiting work VMs out of `memory_free_mib`, so

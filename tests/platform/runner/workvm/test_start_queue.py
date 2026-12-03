@@ -70,6 +70,14 @@ def states(world: World) -> list[tuple[str, str | None]]:
     return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
 
 
+def waits(world: World) -> int:
+    """The rows of the queue's mirror (`runner.workvm_wait`, what `agent-runner doctor` reads)."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        row = conn.execute("SELECT count(*) FROM runner.workvm_wait").fetchone()
+        assert row is not None
+        return int(row[0])
+
+
 def phases(world: World) -> list[str]:
     return [line for line in world.logs if line.startswith("runner.workvm start_phases")]
 
@@ -136,8 +144,8 @@ def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
     raised: list[tuple[str, str]] = []
 
     async def body(vms: WorkVms) -> list[Any]:
-        async def slow_start(vm: WorkVm, _seconds: int, held_back: str) -> None:
-            raised.append((vm.id, held_back))
+        async def slow_start(target: str, _seconds: int, held_back: str) -> None:
+            raised.append((target, held_back))
 
         vms.deps.slow_start = slow_start
         await vms.request(of(TASK), {})
@@ -152,27 +160,153 @@ def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
         vms.deps.sleep = hold
         waiting = asyncio.ensure_future(vms.request(of(TASK_C), {}))
         await asyncio.wait_for(polled.wait(), 5)
-        held = vms.queue[0].reason
+        held, mirrored = vms.queue[0].reason, waits(world)
         await vms.close_task(TASK)
         created = await asyncio.wait_for(waiting, 5)
         await asyncio.gather(*vms.alarms)
-        return [held, created["workvm_id"], (await vm_of(vms, TASK_B)).state]
+        return [held, mirrored, created["workvm_id"], (await vm_of(vms, TASK_B)).state]
 
-    held, created, other = world.run(body)
-    assert (held, other) == ("slot", "running")
+    held, mirrored, created, other = world.run(body)
+    assert (held, mirrored, other) == ("slot", 1, "running")
     assert raised == [(created, "slot")]
     assert phases(world)[-1].endswith("held_back=slot")
     assert any(
-        line.startswith(f"runner.alert workvm_start_wait workvm_id={created} queue_s=") and "held_back=slot" in line
+        line.startswith(f"runner.alert workvm_start_wait workvm_id={created} queue_s=")
+        and line.endswith("held_back=slot outcome=started")
         for line in world.logs
     )
+
+
+def test_the_mirror_of_a_request_ends_when_it_gets_its_vm_not_after_the_boot(world: World) -> None:
+    """Review: `agent-runner doctor` reads the mirror; it counts the wait in the queue, so the row goes once the request
+    got its slot - the clone and the boot that follow are no wait (red before: the row stayed until the VM ran)."""
+    opened = asyncio.Event()
+    seen: list[int] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def base_for(_slot: int, image: str) -> str:
+            seen.append(waits(world))  # cloning now: the request no longer waits
+            await opened.wait()
+            return image
+
+        vms.deps.base_for = base_for
+        started = asyncio.ensure_future(vms.request(of(TASK), {}))
+        for _ in range(300):
+            if seen:
+                break
+            await asyncio.sleep(0.01)
+        opened.set()
+        return str((await started)["state"])
+
+    assert world.run(body) == "running"
+    assert seen == [0]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_a_long_wait_that_ends_without_a_vm_raises_the_alarm(
+    world: World, monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    """Review: the worst waits end without a VM - the queue time runs out, or the operation is cancelled. They raise
+    the alarm as well (`outcome=timeout` / `cancelled`; no work VM yet: `none`)."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
+    working(world, TASK, TASK_B)
+    raised: list[tuple[str, str]] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def slow_start(target: str, _seconds: int, held_back: str) -> None:
+            raised.append((target, held_back))
+
+        vms.deps.slow_start = slow_start
+        await vms.request(of(TASK), {})  # in use: it keeps the only slot
+        monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
+        if cancel:
+            polled = asyncio.Event()
+
+            async def hold(_seconds: float) -> None:
+                polled.set()
+                await asyncio.Event().wait()
+
+            vms.deps.sleep = hold
+            waiting = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+            await asyncio.wait_for(polled.wait(), 5)
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            outcome = "cancelled"
+        else:
+            with pytest.raises(OperationFailed):
+                await vms.request(of(TASK_B), {})
+            outcome = "timeout"
+        await asyncio.gather(*vms.alarms)
+        return outcome
+
+    outcome = world.run(body)
+    assert raised == [("none", "slot")]
+    assert any(
+        line.startswith("runner.alert workvm_start_wait workvm_id=none queue_s=")
+        and line.endswith(f"held_back=slot outcome={outcome}")
+        for line in world.logs
+    )
+
+
+def test_a_long_wait_whose_start_then_fails_raises_the_alarm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review: the request got its slot after a long wait, then the boot failed - reported with `failed`."""
+    world.fail.add("start")
+    monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
+
+    async def body(vms: WorkVms) -> str:
+        with pytest.raises(OperationFailed) as failed:
+            await vms.request(of(TASK), {})
+        await asyncio.gather(*vms.alarms)
+        return failed.value.code
+
+    assert world.run(body) == "upstream_error"
+    assert any(
+        line.startswith("runner.alert workvm_start_wait workvm_id=wvm-") and line.endswith("outcome=failed")
+        for line in world.logs
+    )
+
+
+WORKVM_ROW = (
+    "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, requested_by, org_id, wg_id, size, cpus,"
+    " memory_mib, disk_gib, image, state, created_at, last_used_at) VALUES (%s, %s, %s, 'task', %s, %s, %s, %s,"
+    " 'standard', 4, 8192, 50, 'img', 'stopped', %s, %s)"
+)
+POOL_ROW = (
+    "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at)"
+    " VALUES (%s, %s, 'img', 8192, 'ready', %s)"
+)
+WAIT_ROW = "INSERT INTO runner.workvm_wait (ticket, slot, since) VALUES (%s, %s, %s)"
+
+
+def test_the_store_holds_slots_up_to_249_and_no_further(world: World) -> None:
+    """Second review: migration `0067_workvm_slot_range` gives the three tables the range of 250 slot accounts
+    (`firewall.MAX_SLOTS`; before: 100)."""
+
+    def values(statement: str, slot: int) -> tuple[Any, ...]:
+        if statement == WORKVM_ROW:
+            return (f"wvm-0000{slot:04x}", f"wp-t-{slot}", slot, TASK, TASK, ORG, WG, START, START)
+        if statement == POOL_ROW:
+            return (f"wp-t-pool-{slot}", slot, START)
+        return (f"{slot:016x}", slot, START)
+
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        for statement in (WORKVM_ROW, POOL_ROW, WAIT_ROW):
+            conn.execute(statement, values(statement, 249))
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute(statement, values(statement, 250))
+
+
+def test_a_wait_that_ends_in_a_failure_names_it() -> None:
+    assert manager._outcome(RuntimeError("x")) == "failed"
+    assert manager._outcome(OperationFailed("upstream_error", message="x")) == "failed"
 
 
 def test_a_failing_alarm_is_logged_and_never_holds_the_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
 
     async def body(vms: WorkVms) -> str:
-        async def broken(_vm: WorkVm, _seconds: int, _held_back: str) -> None:
+        async def broken(_target: str, _seconds: int, _held_back: str) -> None:
             raise RuntimeError("outbox")
 
         vms.deps.slow_start = broken

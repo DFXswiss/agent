@@ -296,6 +296,19 @@ class Waiter:
     """What held it back at its last look (`_held_back`, or `turn`); None while nothing did."""
 
 
+def _wait_target(waiter: Waiter) -> str:
+    """The work VM a request waited for: its row's ID, else the implicit start's ID, else `none`."""
+    start = _START.get()
+    return waiter.workvm_id or (start.vm.id if start is not None else "none")
+
+
+def _outcome(error: BaseException) -> str:
+    """How a wait ended without a VM: `timeout` (the queue time ran out), `cancelled` or `failed`."""
+    if isinstance(error, OperationFailed) and error.code == "timeout":
+        return "timeout"
+    return "cancelled" if isinstance(error, asyncio.CancelledError) else "failed"
+
+
 def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:
     """What held a request back at a look that found no room: the admission's reason (`cpu`, `memory`, `turn`), else
     the disk quota, else no free slot account (the only one left)."""
@@ -366,8 +379,9 @@ class Deps:
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
-    slow_start: Callable[[WorkVm, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
-    """Raises the alarm of a start that waited longer than `SLOW_QUEUE_SECONDS` (VM, seconds, what held it back)."""
+    slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
+    """Raises the alarm of a request that waited longer than `SLOW_QUEUE_SECONDS` (work VM ID or `none`, seconds,
+    what held it back)."""
 
 
 RUN_HEAD = 2048
@@ -500,7 +514,7 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
     return None
 
 
-async def _no_slow_start(_vm: WorkVm, _seconds: int, _held_back: str) -> None:
+async def _no_slow_start(_target: str, _seconds: int, _held_back: str) -> None:
     return None
 
 
@@ -890,6 +904,10 @@ class WorkVms:
         try:
             if vm.state == "starting":
                 vm = await self._boot(vm, phases)
+        except BaseException as error:  # a long wait whose start then failed is reported as well
+            if phases["queue"] > SLOW_QUEUE_SECONDS:
+                self._slow_start(vm.id, phases["queue"], waiter.reason, _outcome(error))
+            raise
         finally:
             await self._leave(waiter)
         self._measured(vm, phases, waiter.reason)
@@ -912,18 +930,20 @@ class WorkVms:
             f" total_ms={int(sum(phases.values()) * 1000)} held_back={held_back or 'none'}"
         )
         if queue > SLOW_QUEUE_SECONDS:
-            self._slow_start(vm, queue, held_back)
+            self._slow_start(vm.id, queue, held_back)
 
-    def _slow_start(self, vm: WorkVm, seconds: float, held_back: str | None) -> None:
-        """A start waited longer than `SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03: an overload is a bug, never
-        a wait for a free VM): log line `runner.alert workvm_start_wait` and the audit row of `Deps.slow_start` (best
-        effort, in the background: the start itself is never held up by its alarm)."""
+    def _slow_start(self, target: str, seconds: float, held_back: str | None, outcome: str = "started") -> None:
+        """A request waited longer than `SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03: an overload is a bug,
+        never a wait for a free VM) - it got its VM (`started`) or left the queue without one (`timeout`, `cancelled`,
+        `failed`): log line `runner.alert workvm_start_wait` and the audit row of `Deps.slow_start` with the work VM's
+        ID (`none` before one was known; best effort, in the background: the start is never held up by its alarm)."""
         times = self.start_times
         times.slow += 1
         self.deps.log(
-            f"runner.alert workvm_start_wait workvm_id={vm.id} queue_s={int(seconds)} held_back={held_back or 'none'}"
+            f"runner.alert workvm_start_wait workvm_id={target} queue_s={int(seconds)}"
+            f" held_back={held_back or 'none'} outcome={outcome}"
         )
-        alarm = asyncio.ensure_future(self.deps.slow_start(vm, int(seconds), held_back or "none"))
+        alarm = asyncio.ensure_future(self.deps.slow_start(target, int(seconds), held_back or "none"))
         self.alarms.add(alarm)
         alarm.add_done_callback(self._alarm_done)
 
@@ -954,6 +974,7 @@ class WorkVms:
         self.queue.append(waiter)
         _mark_queued(waiter.ticket)
         deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        begun = time.monotonic()
         try:
             await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
             async with self.deps.admission.waits(
@@ -967,6 +988,10 @@ class WorkVms:
                         found = await attempt()
                         if found is not None:
                             waiter.granted = True
+                            # it waits no more: the mirror (`agent-runner doctor` `workvm_queue`) counts the queue
+                            # only, not the clone and boot that follow
+                            with contextlib.suppress(Exception):
+                                await records.wait_remove(self.deps.db, waiter.ticket)
                             return found
                     else:
                         admit.reason = waiter.reason = TURN  # a request before it in the FIFO goes first
@@ -975,8 +1000,10 @@ class WorkVms:
                             "timeout", message="No capacity for a work VM became free in time; request again."
                         )
                     await self._pause(released)
-        except BaseException:
+        except BaseException as error:
             await self._leave(waiter)
+            if (waited := time.monotonic() - begun) > SLOW_QUEUE_SECONDS:  # a long wait that ended without a VM
+                self._slow_start(_wait_target(waiter), waited, waiter.reason, _outcome(error))
             raise
 
     async def _turn(self, waiter: Waiter) -> bool:
@@ -1778,7 +1805,7 @@ class WorkVms:
             current = await records.get(self.deps.db, vm.id)
             return current if current is not None and current.state != "deleted" else None
         if (waited := time.monotonic() - queued) > SLOW_QUEUE_SECONDS:
-            self._slow_start(starting, waited, waiter.reason)
+            self._slow_start(starting.id, waited, waiter.reason)
         try:
             return await self._start_stopped(starting)
         finally:

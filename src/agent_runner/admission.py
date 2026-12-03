@@ -106,7 +106,8 @@ class Demand:
     macos: bool = False
     group: str | None = None
     booting: int | None = None
-    """The starts of its kind booting on this device now, for a VM that has no other device to go to (a work VM: its
+    """The starts of the work VM queue booting on this device now (every kind it serves, CI and stopped VMs included:
+    on the safe side), for a VM that has no other device to go to (a work VM: its
     session runs here); None: a busy CPU refuses it (the hub places a refused session on another device). With a number
     a CPU over its bound refuses it only while another start boots: the starts go one after the other at the pace of
     the real host instead of all waiting until the 1-minute load has fallen (owner, 2026-12-03)."""

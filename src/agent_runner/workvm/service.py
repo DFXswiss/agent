@@ -204,9 +204,9 @@ class Capturer:
         return await store_log(env, owner, ref=ref, total=output_bytes, pieces=spool.pieces())
 
 
-async def audit_alert(context: Any, vm: WorkVm, alert: str, seconds: int) -> None:
-    """An audit row `runner.alert` `{alert, value: <seconds>}` with target the work VM, through the outbox to the hub;
-    nothing before enrollment (no sessions service)."""
+async def audit_alert(context: Any, target: str, alert: str, seconds: int) -> None:
+    """An audit row `runner.alert` `{alert, value: <seconds>}` with target the work VM `target` (its ID), through the
+    outbox to the hub; nothing before enrollment (no sessions service)."""
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
 
     service = service_for(context)
@@ -217,7 +217,7 @@ async def audit_alert(context: Any, vm: WorkVm, alert: str, seconds: int) -> Non
         "action": "runner.alert",
         "result": "failed",
         "target_kind": "workvm",
-        "target_id": vm.id,
+        "target_id": target,
         "detail": {"alert": alert, "value": seconds},
     }
     async with env.transaction() as conn:
@@ -232,7 +232,7 @@ class Alarm:
         self.context = context
 
     async def __call__(self, vm: WorkVm, seconds: int) -> None:
-        await audit_alert(self.context, vm, "workvm_unresponsive", seconds)
+        await audit_alert(self.context, vm.id, "workvm_unresponsive", seconds)
 
 
 START_WAIT_ALERT = "workvm_start_wait"
@@ -246,8 +246,8 @@ class SlowStartAlarm:
     def __init__(self, context: Any) -> None:
         self.context = context
 
-    async def __call__(self, vm: WorkVm, seconds: int, _held_back: str) -> None:
-        await audit_alert(self.context, vm, START_WAIT_ALERT, seconds)
+    async def __call__(self, target: str, seconds: int, _held_back: str) -> None:
+        await audit_alert(self.context, target, START_WAIT_ALERT, seconds)
 
 
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:

@@ -1002,11 +1002,10 @@ def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkey
     found: list[Any] = [None]
     monkeypatch.setattr(sessions_service, "service_for", lambda ctx: found[0])
     alarm = service.SlowStartAlarm("ctx")
-    vm: Any = SimpleNamespace(id="wvm-0000000b")
-    asyncio.run(alarm(vm, 377, "slot"))  # not enrolled: nothing to write to
+    asyncio.run(alarm("wvm-0000000b", 377, "slot"))  # not enrolled: nothing to write to
     assert enqueued == []
     found[0] = SimpleNamespace(env=Env())
-    asyncio.run(alarm(vm, 377, "slot"))
+    asyncio.run(alarm("wvm-0000000b", 377, "slot"))
     assert enqueued == [
         (
             "conn",

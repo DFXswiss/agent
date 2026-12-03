@@ -408,18 +408,39 @@ def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding:
     harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=int(yielding), yielding_mib=8192 * yielding)
 
     async def body(manager: VmManager) -> list[Any]:
-        seen: list[tuple[bool, int]] = []
+        seen: list[tuple[bool, bool, int]] = []
         reclaim = manager.env.reclaim
 
         async def watched(need_mib: int) -> int:
-            seen.append((manager.env.admission.lock.locked(), manager.env.admission.pending()))
+            seen.append(
+                (manager.env.admission.lock.locked(), manager.room_lock.locked(), manager.env.admission.pending())
+            )
             return await reclaim(need_mib)
 
         manager.env.reclaim = watched
         row = await manager.ensure_vm(ORG, WG_A)
         return [row.state, seen, await manager.env.admission.waiting(), manager.reserved]
 
-    assert harness.run(body) == ["running", [(False, 8192 + 208)], {}, 0]
+    # not under the device's lock, under the workgroup VMs' own `room_lock` (two never pick the same victim)
+    assert harness.run(body) == ["running", [(False, True, 8192 + 208)], {}, 0]
+
+
+def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
+    """Second review: a claim cancelled after its slot was reserved (here while the admission ends its hold) gives the
+    reservation back; before, one workgroup VM of room stayed reserved until the restart."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> int:
+        async def cancelled(_kind: str) -> None:
+            raise asyncio.CancelledError
+
+        manager.env.admission.started = cancelled  # type: ignore[method-assign,assignment]
+        with pytest.raises(asyncio.CancelledError):
+            await manager.ensure_vm(ORG, WG_A)
+        return manager.reserved
+
+    assert harness.run(body) == 0
     assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
