@@ -534,8 +534,15 @@ describe('the dashboard of ADR-455', () => {
         },
       ),
     ]);
+    // a third task, captured by another member: not the user's
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const rowC = taskRow(t, { task_id: C, number: 3, status: 'todo', main_session_id: null }) as TaskRow;
+    putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.meta', task: C, author: OTHER }, { title: 'Pay rent' })]);
+    const rowA = taskRow(t, { task_id: A, number: 1, topic_id: TOPIC, status: 'todo', main_session_id: null });
+    const rowB = taskRow(t, { task_id: B, number: 2, status: 'todo', main_session_id: null });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [rowA, rowB, rowC], next_before: null }));
     mount(t);
-    await waitFor(() => expect(titles()).toHaveLength(2));
+    await waitFor(() => expect(titles()).toHaveLength(3));
     chooseView(PLAIN);
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     expect(screen.getByTestId('tasks.order')).toHaveValue('created');
@@ -557,8 +564,13 @@ describe('the dashboard of ADR-455', () => {
         'activity',
       ]),
     );
+    const shown = () => screen.getAllByTestId('table.row').map((item) => item.dataset.task);
+    await waitFor(() => expect(shown()).toHaveLength(3));
     fireEvent.click(screen.getByTestId('tasks.filter.mine'));
     await waitFor(() => expect(screen.getByTestId('tasks.filter.mine')).toBeChecked());
+    // only the tasks the user captured stay
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    expect([...shown()].sort()).toEqual([A, B]);
   });
 
   it('says why a view could not be saved', async () => {

@@ -47,6 +47,7 @@ export function CaptureForm({
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
+  const titleOf = (failed: string) => error(failed).title;
   const wgId = useId();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<TicketValues>(EMPTY_VALUES);
@@ -241,14 +242,18 @@ export function CaptureForm({
       )}
       {later !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.fields-error" data-code={later}>
+          {/* the cause by name, as on the task page: too many labels, a text that does not fit, an older hub */}
           {t('ticketing.capture.fields-failed', {
-            reason: later === 'ticketing_unsupported' ? t('ticketing.unsupported') : error(later).title,
+            reason:
+              later === 'labels_too_many' || later === 'text_invalid' || later === 'ticketing_unsupported'
+                ? valueError(t, titleOf, later)
+                : error(later).title,
           })}
         </p>
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.error" data-code={code}>
-          {valueError(t, (failed) => error(failed).title, code, {
+          {valueError(t, titleOf, code, {
             invalid: 'tickets.capture.invalid',
             failed: 'tickets.capture.failed',
           })}

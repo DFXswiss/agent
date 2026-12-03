@@ -176,6 +176,29 @@ describe('capture task with custom fields and labels', () => {
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
   });
 
+  it('names more than 20 labels as the cause when the set cannot follow the capture', async () => {
+    const t = await world();
+    const ids = Array.from({ length: 21 }, (_, index) => `l${String(index).padStart(2, '0')}`);
+    ids.forEach((id, index) => label(t, 40 + index, id, { name: `Label ${id}` }));
+    t.client.on('POST /v1/events', accept(t.wg));
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Many labels' } });
+    // the picker shows 20 at a time: the 21st is found by its name
+    for (const option of screen.getAllByTestId('tickets.capture.labels.option')) fireEvent.click(option);
+    fireEvent.change(screen.getByTestId('tickets.capture.labels.picker.search'), { target: { value: 'Label l20' } });
+    fireEvent.click(screen.getAllByTestId('tickets.capture.labels.option')[0]!);
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    const failed = await screen.findByTestId('tickets.capture.fields-error');
+    expect(failed).toHaveAttribute('data-code', 'labels_too_many');
+    expect(failed.textContent).toBe(
+      'The task was captured, but its custom fields and labels could not be saved: A task carries at most 20 labels.',
+    );
+    // captured once, nothing written
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it('captures without a set when no value or label is given, and offers no archived label alone', async () => {
     const t = await world();
     label(t, 22, 'l3', { name: 'Old', archived: true });
