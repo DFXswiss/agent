@@ -347,9 +347,9 @@ when the platform names a duplicate ID or a requirement. In every other series t
     rule "never change a reference to a migration ... that is on the base branch" each get this exception.
   - **Check.** The check of ADR-386 §2 does not report `changed` for exactly such a repair (a duplicate number on the
     base, only unreleased files renamed byte-identically, a gapless result); the branch keeper's notice no longer
-    tells the session to restore them. Until `released.txt` with the numbered files is on develop, the check keeps
-    reporting `changed`; the pull request then names the release commits it compared with, and the review decides
-    instead of the check.
+    tells the session to restore them. Until a release cut after step (0) is listed in `released.txt` (an entry above
+    the seed's highest release), the check keeps reporting `changed`; the pull request then names the release commits
+    it compared with, and the review decides instead of the check.
   - **Pull request text**: the duplicate, that no release shipped the renamed files, and the dependencies between
     them, as #495 and #514 did.
   So a repair of develop no longer needs a decision of the owner against a rule of the platform.
