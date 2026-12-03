@@ -423,6 +423,7 @@ def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding:
 
     # not under the device's lock, under the workgroup VMs' own `room_lock` (two never pick the same victim)
     assert harness.run(body) == ["running", [(False, True, 8192 + 208)], {}, 0]
+    assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
 def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
@@ -441,7 +442,6 @@ def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
         return manager.reserved
 
     assert harness.run(body) == 0
-    assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
 def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_the_lock(harness: Harness) -> None:
