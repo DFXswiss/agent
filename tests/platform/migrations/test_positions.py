@@ -21,11 +21,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = (ROOT / "src" / "agent_hub", ROOT / "src" / "agent_runner")
 INSERT_RE = re.compile(
-    r"\bINSERT\s+INTO\s+(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])(?:\s+AS\s+\w+(?!\w))?\s*(?![\s(]|DEFAULT\s+VALUES|AS\s)"
+    r"\bINSERT\s+INTO\s+(?:[\w\"{}]+\.)?[\w\"{}]+(?![\w\"{}.])(?:\s+AS\s+\w+(?!\w))?\s*"
+    r"(?!\s|\((?!\s*(?:SELECT|WITH|VALUES)\b)|DEFAULT\s+VALUES|AS\s)"
 )
-"""An `INSERT INTO <table> [AS <alias>]` that no column list follows."""
-SELECT_STAR_RE = re.compile(r"\bSELECT\s+(?:\w+\.)?\*(?=\s*(?:,|FROM\b))")
-"""A `SELECT *` or `SELECT <alias>.*` with its list of columns left to the table."""
+"""An `INSERT INTO <table> [AS <alias>]` that no column list follows (a parenthesized query is no column list)."""
+SELECT_STAR_RE = re.compile(r"\bSELECT\s+(?:DISTINCT\s+)?(?:\w+\.)?\*(?=\s*(?:,|FROM\b))")
+"""A `SELECT [DISTINCT] *` or `SELECT <alias>.*` with its list of columns left to the table."""
 RETURNING_STAR_RE = re.compile(r"\bRETURNING\s+(?:\w+\.)?\*")
 UNNEST_RE = re.compile(r"\s*FROM\s+unnest\(")
 INSERT_COLUMNS_RE = re.compile(r"\bINSERT\s+INTO\b[^;]*\)\s*$")
@@ -98,6 +99,9 @@ def test_every_allowed_select_star_is_still_there() -> None:
         ("UPDATE hub.t SET a = 1 RETURNING *", True),
         ("UPDATE hub.t SET a = 1 RETURNING a, b", False),
         ("INSERT INTO hub.t (a, b) (SELECT * FROM hub.s)", True),
+        ("INSERT INTO hub.t (SELECT a, b FROM hub.s)", True),
+        ("INSERT INTO hub.t ( WITH x AS (SELECT 1) SELECT * FROM x)", True),
+        ("SELECT DISTINCT * FROM hub.t", True),
         ("x IN (SELECT * FROM hub.s) AND INSERT INTO hub.t (a) VALUES (1)", False),
         ("SELECT * FROM hub.t", True),
         ("SELECT a FROM (SELECT * FROM hub.t) AS x", False),
