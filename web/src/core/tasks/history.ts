@@ -20,7 +20,7 @@
 // session and an agent principal.
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
-import { type AuditActors, type AuditRow, parseAuditPage } from '../monitoring/audit';
+import { type AuditRow, parseAuditPage } from '../monitoring/audit';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { memoize } from '../store/selectors';
@@ -265,9 +265,12 @@ export const selectHistoryEvents =
 export interface HistorySource {
   /** The audit rows of the task, newest first. */
   readonly rows: readonly AuditRow[];
-  readonly actors: AuditActors;
-  /** Both sources were read to their start. */
-  readonly complete: boolean;
+  /** The audit rows were read to their start (else only the newest `HISTORY_PAGES` pages). */
+  readonly auditComplete: boolean;
+  /** The task's `task.meta` / `task.fields` events read (the newest `EVENT_PAGES` pages at most). */
+  readonly events: number;
+  /** The events were read to their start. */
+  readonly eventsComplete: boolean;
   /** The linked tasks the reader cannot read (the hub answered `not_found` or `forbidden`). */
   readonly unreadable: readonly string[];
 }
@@ -319,20 +322,20 @@ export async function loadHistory(
   task: string,
 ): Promise<HistorySource> {
   const rows: AuditRow[] = [];
-  let actors: AuditActors = {};
   let next: string | null = null;
   for (let page = 0; page < HISTORY_PAGES && (page === 0 || next !== null); page += 1) {
     const read = parseAuditPage(await context.client.request('GET', historyTarget(org, task, next)));
     rows.push(...read.rows);
-    actors = { ...actors, ...read.actors };
     next = read.next;
   }
   let before: number | null = NEWEST;
+  let events = 0;
   for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
     const read = await eventsBefore(context.client, wg, { kinds: KINDS, task }, before, PAGE_MAX);
     await context.ingest(org, wg, read.events);
+    events += read.events.length;
     before = read.nextBefore;
   }
   const unreadable = await unreadableOthers(context, rows);
-  return { rows, actors, complete: next === null && before === null, unreadable };
+  return { rows, auditComplete: next === null, events, eventsComplete: before === null, unreadable };
 }

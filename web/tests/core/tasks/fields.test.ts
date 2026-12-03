@@ -17,7 +17,7 @@ import {
   editTaskFields,
   EMPTY_SET,
   readTaskFields,
-  scanQuietly,
+  knownTaskFields,
   notUniqueTasks,
   readableOf,
   scanScopes,
@@ -273,7 +273,12 @@ describe('definitions', () => {
   it('writes the full set of definitions of a topic as any member', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     await writeFieldDefs(t.context, t.org, TOPIC, [{ ...INT, name: ' Points ' }, BOOL]);
+    // the topic's newest definitions were read first (`kinds=topic.fields`, newest first)
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toBe(
+      eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: NEWEST }, PAGE_MAX),
+    );
     const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event as {
       header: Record<string, unknown>;
     };
@@ -289,6 +294,7 @@ describe('definitions', () => {
   it('keeps the type of a stored field and never removes one', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, TEXT] })]);
     // a type change of a stored field, or a stored field left out, is refused before anything is sent
     expect(
@@ -303,6 +309,70 @@ describe('definitions', () => {
       BOOL,
     ]);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('keeps every stored option of a field (an option is archived, never removed)', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [SINGLE] })]);
+    const without = SINGLE.options!.filter((option) => option.id !== 'm');
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [{ ...SINGLE, options: without }]))).toBe(
+      'request_invalid',
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // an archived, a renamed and a new option: written
+    const kept = SINGLE.options!.map((option) => (option.id === 'm' ? { ...option, archived: true } : option));
+    await writeFieldDefs(t.context, t.org, TOPIC, [{ ...SINGLE, options: [...kept, { id: 'l', label: 'Large' }] }]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it("builds on the topic's newest definitions read from the hub, never on the bounded pull", async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    // the store holds an older version; the hub's newest one (a second page) added TEXT
+    putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT] })]);
+    const targets: string[] = [];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      targets.push(target);
+      if (targets.length === 1) {
+        // another topic's newest definitions: read on
+        return { events: [{ scope_seq: 8, received_at: null, event: { header: { ref: TOPIC2 } } }], next_before: 8 };
+      }
+      putEvents(t.store, t.org, [entry(t, t.org, 7, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, TEXT] })]);
+      return { events: [{ scope_seq: 7, received_at: null, event: { header: { ref: TOPIC } } }], next_before: 3 };
+    });
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT, BOOL]))).toBe('request_invalid');
+    expect(targets).toEqual([
+      eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['topic.fields'] }, { before: 8 }, PAGE_MAX),
+    ]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // a failed read refuses: nothing is written over definitions it does not know
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT, TEXT, BOOL]))).toBe('unavailable');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('says the hub does not support it yet when the hub refuses the kind', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT]))).toBe('ticketing_unsupported');
+    const u = await taskWorld();
+    u.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    expect(await rejects(writeTaskFields(u.context, row(u), EMPTY_SET))).toBe('ticketing_unsupported');
+    // any other refusal stays what it is
+    u.client.on('POST /v1/events', () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(await rejects(writeTaskFields(u.context, row(u), EMPTY_SET))).toBe('forbidden');
   });
 
   it('creates new fields and options with new IDs', () => {
@@ -600,6 +670,37 @@ describe('loadTaskFields', () => {
     await loadTaskFields(t.context, [rows[0]!]);
     expect(targets).toEqual([]);
   });
+
+  it('knows a task without any task.fields as empty once its workgroup was read to the start', async () => {
+    const t = await taskWorld();
+    const [plain, held, sealed] = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' }), row(t, { task_id: 't3' })];
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { a: 1 }, labels: [] }),
+      {
+        ...entry(t, t.wg, 2, {}, null),
+        status: 'locked',
+        code: 'key_missing',
+        header: { id: `${t.wg}-2`, author: t.me.id, kind: 'task.fields', task: 't3' },
+      },
+    ]);
+    // not read to the start yet: a task without a set is unknown, not empty
+    expect(knownTaskFields(t.store.getState(), plain)).toBeNull();
+    expect(knownTaskFields(t.store.getState(), held)).toEqual({ values: { a: 1 }, labels: [] });
+    expect(knownTaskFields(t.store.getState(), sealed)).toBeNull();
+    let pages = 0;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      pages += 1;
+      return { events: [], next_before: pages < 2 ? 50 : null };
+    });
+    await loadTaskFields(t.context, [plain, held, sealed]);
+    expect(pages).toBe(2);
+    // read to the start: no task.fields is the empty set; a locked newest one stays unknown
+    expect(knownTaskFields(t.store.getState(), plain)).toBe(EMPTY_SET);
+    expect(knownTaskFields(t.store.getState(), sealed)).toBeNull();
+    // nothing is read again
+    await loadTaskFields(t.context, [plain, sealed]);
+    expect(pages).toBe(2);
+  });
 });
 
 describe('findHolders', () => {
@@ -723,18 +824,22 @@ describe('findHolders', () => {
     ]);
     expect([...select(t.store.getState()).get('ref')!].sort()).toEqual(['t1', 't2', 't3']);
     // a scan key without workgroups scans nothing
+    const before = t.client.calls.length;
     await scanScopes(t.context, `${t.org}|${TOPIC}|`);
-    expect(await scanQuietly(t.context, [t.wg], TOPIC)).toBe(true);
-    // a scan that fails is answered with false, never a rejection
-    const broken = {
-      ...t.context,
-      store: {
-        getState: () => {
-          throw new Error('boom');
-        },
-      },
-    } as never;
-    expect(await scanQuietly(broken, [t.wg], TOPIC)).toBe(false);
+    expect(t.client.calls.slice(before)).toEqual([]);
+  });
+
+  it('never rejects a scan: a failing hub leaves it incomplete', async () => {
+    const t = await taskWorld();
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+        throw new HubError('unavailable', 503);
+      })
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        throw new HubError('unavailable', 503);
+      });
+    await expect(scanScopes(t.context, `${t.org}|${TOPIC}|${t.wg}`)).resolves.toBeUndefined();
+    expect(taskList(t.store.getState().tasks, t.wg, filterKey({ topic: TOPIC })).status).toBe('error');
   });
 
   it("is incomplete when a holder's set is locked or its workgroup's sets could not be read", async () => {

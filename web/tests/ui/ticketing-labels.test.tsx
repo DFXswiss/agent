@@ -26,8 +26,13 @@ describe('the labels of the organization', () => {
     });
     const close = vi.fn();
     mount(t, <LabelsDialog org={t.org} onClose={close} />);
-    const items = () => screen.getAllByTestId('labels.item').filter((node) => node.tagName === 'LI');
+    const items = () => screen.getAllByTestId('labels.item').filter((node) => node.hasAttribute('data-label'));
     expect(items().map((node) => node.getAttribute('data-label'))).toEqual(['l1', 'l2']);
+    // the labels' newest versions are read from the hub first: no change meanwhile
+    expect(screen.getByTestId('labels.loading').textContent).toBe('Reading the newest version from the hub …');
+    expect(within(items()[0]!).getByTestId('labels.item.name')).toBeDisabled();
+    await waitFor(() => expect(screen.queryByTestId('labels.loading')).toBeNull());
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toContain('kinds=label.profile');
     const bug = () => items()[0]!;
     expect(within(bug()).getByTestId('labels.item.name')).toHaveValue('Bug');
     expect(within(bug()).getByTestId('labels.item.color')).toHaveValue('red');
@@ -93,6 +98,71 @@ describe('the labels of the organization', () => {
     fireEvent.click(screen.getByTestId('labels.close'));
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses a label whose newest version is locked with its text, and sends nothing', async () => {
+    const { t } = await ticketWorld();
+    label(t, 10, 'l1', { name: 'Bug' });
+    putEvents(t.store, t.org, [
+      { ...entry(t, t.org, 11, { kind: 'label.profile', ref: 'l1' }, null), status: 'locked', body: null },
+    ]);
+    t.client.on('POST /v1/events', accept(t.org, 20));
+    mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('labels.loading')).toBeNull());
+    const bug = screen.getAllByTestId('labels.item').find((node) => node.getAttribute('data-label') === 'l1')!;
+    fireEvent.change(within(bug).getByTestId('labels.item.name'), { target: { value: 'Defect' } });
+    fireEvent.click(within(bug).getByTestId('labels.item.save'));
+    await waitFor(() =>
+      expect(within(bug).getByTestId('labels.item.error')).toHaveAttribute('data-code', 'label_locked'),
+    );
+    expect(within(bug).getByTestId('labels.item.error').textContent).toBe(
+      'Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.',
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('offers no change while the newest versions cannot be read, and says when the hub lacks the kind', async () => {
+    const { t } = await ticketWorld();
+    label(t, 10, 'l1', { name: 'Bug' });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const first = mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('labels.load-error')).toHaveAttribute('data-code', 'unavailable'));
+    const bug = () => screen.getAllByTestId('labels.item').find((node) => node.getAttribute('data-label') === 'l1')!;
+    expect(within(bug()).getByTestId('labels.item.name')).toBeDisabled();
+    first.view.unmount();
+
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('labels.loading')).toBeNull());
+    fireEvent.change(within(screen.getByTestId('labels.new')).getByTestId('labels.new.name'), {
+      target: { value: 'Docs' },
+    });
+    fireEvent.click(within(screen.getByTestId('labels.new')).getByTestId('labels.new.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('labels.new.error')).toHaveAttribute('data-code', 'ticketing_unsupported'),
+    );
+    expect(screen.getByTestId('labels.new.error').textContent).toBe('The hub does not support this yet.');
+  });
+
+  it('lists many labels 20 at a time, narrowed by a search', async () => {
+    const { t } = await ticketWorld();
+    for (let index = 0; index < 25; index += 1) {
+      label(t, 100 + index, `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, {
+        name: `Label ${String(index).padStart(2, '0')}`,
+      });
+    }
+    mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
+    const shown = () => screen.getAllByTestId('labels.item').filter((node) => node.hasAttribute('data-label'));
+    expect(shown()).toHaveLength(20);
+    expect(screen.getByTestId('labels.picker.more')).toHaveTextContent('20');
+    fireEvent.change(screen.getByTestId('labels.picker.search'), { target: { value: 'label 24' } });
+    expect(shown().map((node) => within(node).getByTestId('labels.item.name'))).toHaveLength(1);
+    expect(within(shown()[0]!).getByTestId('labels.item.name')).toHaveValue('Label 24');
+  });
 });
 
 describe('the label picker', () => {
@@ -131,5 +201,22 @@ describe('the label picker', () => {
     render(<Picker labels={[LABELS[2]!]} initial={[]} />);
     expect(screen.queryByTestId('pick')).toBeNull();
     expect(screen.getByTestId('pick.none')).toHaveTextContent('The organization has no labels yet.');
+  });
+
+  it('offers many labels 20 at a time, narrowed by a search; a chosen one stays chosen', () => {
+    const many: Label[] = Array.from({ length: 25 }, (_, index) => ({
+      id: `m${index}`,
+      name: `Label ${String(index).padStart(2, '0')}`,
+      color: null,
+      archived: false,
+    }));
+    render(<Picker labels={many} initial={['m24']} />);
+    expect(screen.getAllByTestId('pick.option')).toHaveLength(20);
+    expect(screen.getByTestId('pick.picker.more')).toHaveTextContent('20');
+    fireEvent.change(screen.getByTestId('pick.picker.search'), { target: { value: 'label 24' } });
+    expect(screen.getAllByTestId('pick.option').map((node) => node.getAttribute('data-label'))).toEqual(['m24']);
+    expect(screen.getAllByTestId('pick.option')[0]).toBeChecked();
+    fireEvent.click(screen.getAllByTestId('pick.option')[0]!);
+    expect(screen.getByTestId('out')).toHaveTextContent(/^$/);
   });
 });

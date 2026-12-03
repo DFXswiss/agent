@@ -163,10 +163,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'list, twice) and the two bounds of a number',
   },
   'src/ui/screens/tasks/LabelsDialog.tsx': {
-    count: 3,
-    reason:
-      'the labels of the organization (a set the members keep, like the topics) in the dialog and in the picker, and ' +
-      'the eight label colors (closed list)',
+    count: 1,
+    reason: 'the eight label colors (closed list); the labels themselves are a searchable Picker',
   },
   'src/ui/screens/tasks/TableView.tsx': {
     count: 14,
@@ -186,7 +184,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/tasks/ViewsBar.tsx': {
     count: 1,
-    reason: 'native <option>s of the saved views the user sees (own ones and the shared ones of the organization)',
+    reason:
+      'native <option>s of the saved views: at most PICKER_LIMIT (20) views matching its search field, and the ' +
+      'applied one',
   },
   'src/ui/screens/task/TaskCustomFields.tsx': {
     count: 3,
@@ -197,14 +197,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/TaskLinks.tsx': {
     count: 3,
     reason:
-      'the five link kinds (closed list), at most CANDIDATES (8) tasks to pick and the links of one task (each one a ' +
-      'deliberate link between two tasks, like the pull requests of a task)',
-  },
-  'src/ui/task-tabs/history/HistoryTab.tsx': {
-    count: 1,
-    reason:
-      'the changes of one task: its own audit actions and its task.meta / task.fields events, read bounded (at most ' +
-      'HISTORY_PAGES pages of each, ADR-455 section 1)',
+      'the five link kinds (closed list), at most CANDIDATES (8) tasks to pick and the links of one task (at most ' +
+      "1000: the hub's bound per task, 413 quota_exceeded with detail.quota.scope task, ADR-455 section 4)",
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   'src/ui/composer/DeviceChoice.tsx': {

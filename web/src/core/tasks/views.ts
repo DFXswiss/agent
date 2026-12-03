@@ -11,7 +11,9 @@
 //   save it as their own. Private means "not listed for others": the body is sealed under the org key.
 // - The filters are the contract's `view_filters`: only the set ones are written; a custom field's filter is
 //   `fields[<field id>]` (`min`/`max`, `from`/`to`, `options`, `bool` or `text`); the table's filter of the title
-//   column is `title`, "Only not unique" is `not_unique: true`.
+//   column is `title`, its ranges of the number, creation and last activity are `number` (`min`/`max`), `created` and
+//   `activity` (`from`/`to`, days), "Only not unique" is `not_unique: true`. The table's filter of the workgroup column
+//   is kept as the view's `workgroups` (the screen maps it).
 import type { OrgState } from '../log/state';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
@@ -19,7 +21,7 @@ import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import { isDate } from './fields';
 import { collapsedKeys, isGroupBy } from './grouping';
-import { refEntries, writeOrgEvent } from './org-events';
+import { changeOrgEvent, refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
@@ -49,6 +51,8 @@ export interface ViewFilters {
   readonly labels: readonly string[];
   /** The filters of custom fields as the table's column filters (`field:<id>` columns). */
   readonly fields: readonly ColumnFilter[];
+  /** The table's ranges of the number, creation and last activity (`RANGE_COLUMNS`, column filters of kind range). */
+  readonly ranges: readonly ColumnFilter[];
   readonly mine: boolean;
   readonly search: string;
   /** The table's filter of the title column (contained, any case; "" = none). */
@@ -70,6 +74,7 @@ export const NO_VIEW_FILTERS: ViewFilters = {
   github_repo: '',
   labels: [],
   fields: [],
+  ranges: [],
   mine: false,
   search: '',
   title: '',
@@ -122,17 +127,48 @@ function fieldFilter(id: string, value: unknown): ColumnFilter | null {
   return range.min === '' && range.max === '' ? null : range;
 }
 
+/** The built-in columns a view keeps a range of: the number (`min`/`max`), creation and last activity (`from`/`to`). */
+export const RANGE_COLUMNS: ReadonlySet<string> = new Set(['number', 'created', 'activity']);
+
+/** A bound of the number range as the contract takes it (`view_task_number`: a task number, 1 or more). */
+const taskNumber = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 1;
+
+/** The range filter of a built-in column of a body (null when it holds no well-formed bound). */
+function rangeFilter(column: string, value: unknown): ColumnFilter | null {
+  if (!isRecord(value)) return null;
+  const numbered = column === 'number';
+  const bound = (item: unknown) =>
+    numbered ? (taskNumber(item) ? String(item) : '') : isText(item) && isDate(item) ? item : '';
+  const [min, max] = numbered ? [bound(value.min), bound(value.max)] : [bound(value.from), bound(value.to)];
+  return min === '' && max === '' ? null : { column, kind: 'range', min, max };
+}
+
+/** The `number`, `created` or `activity` body of a range filter (null when it narrows nothing well-formed). */
+function rangeBody(filter: ColumnFilter): Record<string, unknown> | null {
+  if (filter.kind !== 'range') return null;
+  const [min, max] = [filter.min.trim(), filter.max.trim()];
+  if (filter.column === 'number') {
+    const ok = (bound: string) => INTEGER_RE.test(bound) && taskNumber(Number(bound));
+    const numbers = { ...(ok(min) && { min: Number(min) }), ...(ok(max) && { max: Number(max) }) };
+    return Object.keys(numbers).length === 0 ? null : numbers;
+  }
+  const dates = { ...(isDate(min) && { from: min }), ...(isDate(max) && { to: max }) };
+  return Object.keys(dates).length === 0 ? null : dates;
+}
+
 /** The filters of a body (unknown or malformed parts take their default). */
 export function parseFilters(value: unknown): ViewFilters {
   if (!isRecord(value)) return NO_VIEW_FILTERS;
   const fields = isRecord(value.fields)
     ? Object.entries(value.fields).flatMap(([id, filter]) => fieldFilter(id, filter) ?? [])
     : [];
+  const ranges = [...RANGE_COLUMNS].flatMap((column) => rangeFilter(column, value[column]) ?? []);
   return {
     ...NO_VIEW_FILTERS,
     ...Object.fromEntries(TEXTS.flatMap((name) => (isText(value[name]) ? [[name, value[name]]] : []))),
     ...Object.fromEntries(LISTS.map((name) => [name, texts(value[name])])),
     fields,
+    ranges,
     mine: value.mine === true,
     search: isText(value.search) ? value.search : '',
     title: isText(value.title) ? value.title : '',
@@ -172,7 +208,14 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
   );
   const search = filters.search.trim();
   const title = filters.title.trim();
+  const ranges = Object.fromEntries(
+    filters.ranges.flatMap((filter): [string, unknown][] => {
+      const body = RANGE_COLUMNS.has(filter.column) ? rangeBody(filter) : null;
+      return body === null ? [] : [[filter.column, body]];
+    }),
+  );
   return {
+    ...ranges,
     ...Object.fromEntries(LISTS.flatMap((name) => (filters[name].length > 0 ? [[name, filters[name]]] : []))),
     ...Object.fromEntries(
       TEXTS.flatMap((name) => {
@@ -291,11 +334,40 @@ export function viewName(input: string): string | null {
   return name.length >= 1 && name.length <= VIEW_NAME_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
-/** Saves a view (a new one without `id`, else a newer version of the own view `id`); returns its ID. */
-export async function saveView(context: TasksContext, org: string, view: ViewBody, id?: string): Promise<string> {
+/** The body of `view` as written, or `request_invalid` for a name that is not one. */
+function namedBody(view: ViewBody) {
   const name = viewName(view.name);
   if (name === null) throw new SendError('request_invalid');
-  return writeOrgEvent(context, org, VIEW_KIND, viewBody({ ...view, name }), id);
+  return viewBody({ ...view, name });
+}
+
+/** Saves the dashboard as a new view (a new ID); returns it. */
+export function saveView(context: TasksContext, org: string, view: ViewBody): Promise<string> {
+  return Promise.resolve()
+    .then(() => namedBody(view))
+    .then((body) => writeOrgEvent(context, org, VIEW_KIND, body));
+}
+
+/**
+ * Changes the own view `id`: its newest event is read from the hub first (`changeOrgEvent`, refused while unknown or
+ * locked), then `change` turns the newest version into the one written – never the version the store held before.
+ * A view the user does not see, or one of someone else, is `not_found` / `forbidden`. `deleted` deletes it.
+ */
+export async function changeView(
+  context: TasksContext,
+  org: string,
+  id: string,
+  change: (view: ViewBody) => ViewBody,
+  deleted = false,
+): Promise<void> {
+  await changeOrgEvent(context, org, VIEW_KIND, id, (state) => {
+    const user = state.me.userId;
+    const view = selectViews(org, user)(state).find((item) => item.id === id);
+    if (view === undefined) throw new SendError('not_found');
+    if (view.author !== user) throw new SendError('forbidden');
+    const body = namedBody(change(view));
+    return deleted ? { ...body, deleted: true } : body;
+  });
 }
 
 /** The body as written: the fields of `ViewBody`, the contract's filters and an order always (the default one). */
@@ -319,7 +391,7 @@ function viewBody(view: ViewBody) {
   };
 }
 
-/** Deletes the own view (a newer version with `deleted: true`). */
-export async function deleteView(context: TasksContext, org: string, view: SavedView): Promise<void> {
-  await writeOrgEvent(context, org, VIEW_KIND, { ...viewBody(view), deleted: true }, view.id);
+/** Deletes the own view (a newer version of its newest one with `deleted: true`). */
+export function deleteView(context: TasksContext, org: string, view: SavedView): Promise<void> {
+  return changeView(context, org, view.id, (newest) => newest, true);
 }

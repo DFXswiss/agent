@@ -278,13 +278,13 @@
   "conflict": {
     "en": {
       "title": "Already there",
-      "body": "These two tasks are already linked in this way.",
-      "action": "Reload the page to see the link."
+      "body": "An equal entry already exists.",
+      "action": "Reload the page to see it."
     },
     "de": {
       "title": "Schon vorhanden",
-      "body": "Diese beiden Aufgaben sind bereits so verknüpft.",
-      "action": "Lade die Seite neu, um die Verknüpfung zu sehen."
+      "body": "Ein gleicher Eintrag besteht schon.",
+      "action": "Lade die Seite neu, um ihn zu sehen."
     }
   },
   "conflict_markers": {

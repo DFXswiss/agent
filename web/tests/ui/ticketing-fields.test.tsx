@@ -1,6 +1,6 @@
 // ADR-455 sections 2 and 3 in jsdom: the field kit (hooks, inputs, value texts and hints, label chips), "Fields of this
 // topic" (FieldsDialog) and the custom fields and labels of the task page (TaskCustomFields).
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -97,11 +97,15 @@ describe('the field kit', () => {
     expect(labelClass({ id: 'l', name: 'L', color: 'red', archived: false })).toContain('bg-red-100');
   });
 
-  it('names every locked refusal as locked', () => {
+  it('names every locked refusal as locked, and a kind the hub lacks as not supported yet', () => {
     const title = (code: string) => `title of ${code}`;
-    for (const code of ['fields_locked', 'meta_locked', 'definitions_locked', 'label_locked', 'view_locked']) {
+    for (const code of ['fields_locked', 'meta_locked']) {
       expect(valueError(tt, title, code)).toBe('ticketing.value.locked');
     }
+    for (const code of ['definitions_locked', 'label_locked', 'view_locked', 'locked']) {
+      expect(valueError(tt, title, code)).toBe('ticketing.ref.locked');
+    }
+    expect(valueError(tt, title, 'ticketing_unsupported')).toBe('ticketing.unsupported');
     expect(valueError(tt, title, 'forbidden')).toBe('ticketing.value.failed {"reason":"title of forbidden"}');
   });
 
@@ -292,6 +296,8 @@ describe('fields of this topic', () => {
     ]);
     const close = vi.fn();
     mount(t, <FieldsDialog org={t.org} topic={topic} topicName="Billing" onClose={close} />);
+    // the topic's newest definitions are read from the hub before anything can be changed
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
     return { t, close };
   }
 
@@ -401,6 +407,76 @@ describe('fields of this topic', () => {
     expect(screen.getByTestId('fields.empty')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('fields.close'));
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the topic's newest definitions first: loading meanwhile, the newest shown, no change while unknown", async () => {
+    const { t } = await ticketWorld();
+    defs(t, 20, TOPIC, [PRIO]);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fail = false;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, async (_body, target) => {
+      expect(target).toContain('kinds=topic.fields');
+      await held;
+      if (fail) throw new HubError('unavailable', 503);
+      // the hub's newest version added CODE
+      defs(t, 30, TOPIC, [PRIO, CODE]);
+      return { events: [{ scope_seq: 30, received_at: null, event: { header: { ref: TOPIC } } }], next_before: null };
+    });
+    const first = mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    expect(screen.getByTestId('fields.loading').textContent).toBe('Reading the newest version from the hub …');
+    expect(screen.getByTestId('fields.new.name')).toBeDisabled();
+    expect(screen.getByTestId('fields.field.name')).toBeDisabled();
+    expect(screen.getByTestId('fields.close')).toBeEnabled();
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    expect(screen.getAllByTestId('fields.field').map((node) => node.getAttribute('data-field'))).toEqual([
+      PRIO.id,
+      CODE.id,
+    ]);
+    expect(screen.getByTestId('fields.new.name')).toBeEnabled();
+    first.view.unmount();
+    // a failed read: the reason, and nothing can be changed or saved
+    fail = true;
+    mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('fields.error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(screen.getByTestId('fields.new.name')).toBeDisabled();
+    expect(screen.getByTestId('fields.save')).toBeDisabled();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('refuses a change of definitions whose newest version is locked, and says when the hub lacks the kind', async () => {
+    const { t } = await ticketWorld();
+    defs(t, 20, TOPIC, [PRIO]);
+    putEvents(t.store, t.org, [
+      { ...entry(t, t.org, 21, { kind: 'topic.fields', ref: TOPIC }, null), status: 'locked', body: null },
+    ]);
+    mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    fireEvent.change(screen.getByTestId('fields.field.name'), { target: { value: 'Prio' } });
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() => expect(screen.getByTestId('fields.error')).toHaveAttribute('data-code', 'definitions_locked'));
+    expect(screen.getByTestId('fields.error').textContent).toBe(
+      'Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.',
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+
+    const { t: u } = await ticketWorld();
+    defs(u, 20, TOPIC, [PRIO]);
+    u.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    cleanup();
+    mount(u, <FieldsDialog org={u.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    fireEvent.change(screen.getByTestId('fields.field.name'), { target: { value: 'Prio' } });
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('fields.error')).toHaveAttribute('data-code', 'ticketing_unsupported'),
+    );
+    expect(screen.getByTestId('fields.error').textContent).toBe('The hub does not support this yet.');
   });
 });
 

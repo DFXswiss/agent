@@ -2,7 +2,7 @@
 // list, "Manage labels", the custom fields of the topic filter in the table, and the saved views (save as private or
 // shared, apply, save, rename, share, delete; only the author's own view is changed, a shared view of someone else is
 // listed and applied) – in jsdom against the core test world.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../src/core/encoding/b64u';
@@ -14,7 +14,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { fieldColumn } from '../../src/core/tasks/table';
-import { NO_VIEW_FILTERS } from '../../src/core/tasks/views';
+import { DEFAULT_SORT, NO_VIEW_FILTERS } from '../../src/core/tasks/views';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -526,5 +526,181 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'request_invalid'));
     expect(screen.getByTestId('views.error')).toHaveTextContent('1 to 100 characters');
+    // a hub that does not know views yet
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Mine' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() =>
+      expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'ticketing_unsupported'),
+    );
+    expect(screen.getByTestId('views.error').textContent).toBe('The hub does not support this yet.');
+  });
+
+  it('shows each filter once in the table: the header of a shown column replaces the control above it', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const above = () =>
+      ['status', 'urgency', 'assignee', 'topic'].filter((name) => screen.queryByTestId(`tickets.filter.${name}`));
+    expect(above()).toEqual(['status', 'urgency', 'assignee', 'topic']);
+    expect(screen.getByTestId('tasks.filter.label')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    // the default columns show status, urgency and person in their headers; the topic and labels are not shown
+    expect(above()).toEqual(['topic']);
+    expect(screen.getByTestId('table.filter.status')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.filter.label')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = (column: string) =>
+      screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
+    fireEvent.click(within(item('labels')).getByTestId('table.columns.toggle'));
+    fireEvent.click(within(item('topic')).getByTestId('table.columns.toggle'));
+    expect(above()).toEqual([]);
+    expect(screen.queryByTestId('tasks.filter.label')).toBeNull();
+    // a filter set in the header filters as before
+    fireEvent.change(screen.getByTestId('table.filter.topic'), { target: { value: TOPIC } });
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
+    // back in the list every control is there again, with the value set in the table
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    expect(above()).toEqual(['status', 'urgency', 'assignee', 'topic']);
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
+  });
+
+  it('keeps the ranges of the number, creation and last activity and the workgroup filter in a view', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = (column: string) =>
+      screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
+    fireEvent.click(within(item('created')).getByTestId('table.columns.toggle'));
+    fireEvent.click(within(item('workgroup')).getByTestId('table.columns.toggle'));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
+    fireEvent.change(screen.getByTestId('table.filter.created.min'), { target: { value: '2026-11-21' } });
+    fireEvent.change(screen.getByTestId('table.filter.activity.max'), { target: { value: '2026-11-30' } });
+    // the workgroup chosen above the table too: the column's filter is kept within it
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    fireEvent.click(screen.getByTestId('table.filter.workgroup.option'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row').map((row) => row.dataset.task)).toEqual([B]));
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Ranges' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    const [view] = await written(t);
+    expect(view!.filters).toEqual({
+      workgroups: [t.wg],
+      number: { min: 2 },
+      created: { from: '2026-11-21' },
+      activity: { to: '2026-11-30' },
+    });
+    // applied again on a fresh dashboard: the same ranges, the workgroup chosen
+    cleanup();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const option = within(screen.getByTestId('views.select'))
+      .getAllByRole('option')
+      .find((node) => node.textContent === 'Ranges') as HTMLOptionElement;
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: option.value } });
+    await waitFor(() => expect(screen.getAllByTestId('table.row').map((row) => row.dataset.task)).toEqual([B]));
+    expect(screen.getByTestId('table.filter.number.min')).toHaveValue(2);
+    expect(screen.getByTestId('table.filter.created.min')).toHaveValue('2026-11-21');
+    expect(screen.getByTestId('table.filter.activity.max')).toHaveValue('2026-11-30');
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
+  });
+
+  it("reads the own view's newest version before a change, and refuses a locked one with its text", async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000d9';
+    const body = { name: 'Mine', shared: false, mode: 'list', filters: {}, columns: [], sort: DEFAULT_SORT };
+    putEvents(t.store, t.org, [event(t, t.org, { kind: 'view.profile', ref: OWN }, body)]);
+    let hold = false;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, async (_body, target) => {
+      if (hold && target.includes('kinds=view.profile')) await held;
+      return { events: [], next_before: null };
+    });
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    hold = true;
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    expect(screen.getByTestId('views.loading').textContent).toBe('Reading the newest version from the hub …');
+    expect(screen.getByTestId('views.save')).toBeDisabled();
+    expect(screen.getByTestId('views.rename')).toBeDisabled();
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByTestId('views.loading')).toBeNull());
+    expect(screen.getByTestId('views.save')).toBeEnabled();
+    // its newest version is sealed with a key this browser does not hold
+    act(() =>
+      putEvents(t.store, t.org, [
+        { ...event(t, t.org, { kind: 'view.profile', ref: OWN }, null), status: 'locked', body: null },
+      ]),
+    );
+    fireEvent.click(screen.getByTestId('views.save'));
+    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'view_locked'));
+    expect(screen.getByTestId('views.error').textContent).toBe(
+      'Its newest version is sealed with a key this browser does not hold, so it cannot be changed here.',
+    );
+    expect(await written(t)).toEqual([]);
+  });
+
+  it('offers no change of the own view while its newest version cannot be read', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000da';
+    const body = { name: 'Mine', shared: false, mode: 'list', filters: {}, columns: [], sort: DEFAULT_SORT };
+    putEvents(t.store, t.org, [event(t, t.org, { kind: 'view.profile', ref: OWN }, body)]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(screen.getByTestId('views.error').textContent).toBe('The view could not be saved: Service unavailable');
+    for (const control of ['views.save', 'views.rename', 'views.share', 'views.delete']) {
+      expect(screen.getByTestId(control)).toBeDisabled();
+    }
+    // "Save as …" makes a new view and needs no newest version
+    expect(screen.getByTestId('views.save-as')).toBeEnabled();
+  });
+
+  it('lists at most 20 views, narrowed by a search, and always the applied one', async () => {
+    const { t } = await world();
+    const id = (index: number) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
+    putEvents(
+      t.store,
+      t.org,
+      Array.from({ length: 25 }, (_, index) =>
+        event(
+          t,
+          t.org,
+          { kind: 'view.profile', ref: id(index) },
+          { name: `View ${String(index).padStart(2, '0')}`, shared: false, mode: 'list', filters: {}, columns: [] },
+        ),
+      ),
+    );
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const options = () =>
+      within(screen.getByTestId('views.select'))
+        .getAllByRole('option')
+        .map((node) => node.textContent);
+    // "No saved view" and the first 20 by name (the shared "Team table" sorts after them)
+    expect(options()).toHaveLength(21);
+    expect(screen.getByTestId('views.more').textContent).toBe('20 of 26 views listed – type to narrow the list.');
+    fireEvent.change(screen.getByTestId('views.search'), { target: { value: 'view 24' } });
+    expect(options()).toEqual(['No saved view', 'View 24']);
+    expect(screen.queryByTestId('views.more')).toBeNull();
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: id(24) } });
+    fireEvent.change(screen.getByTestId('views.search'), { target: { value: 'view 01' } });
+    expect(options()).toEqual(['No saved view', 'View 01', 'View 24']);
   });
 });

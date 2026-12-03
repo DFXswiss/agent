@@ -835,10 +835,13 @@ export function TableView(props: TableViewProps) {
       sort.direction,
     );
   }, [view.rows, sort, columns, cells, names, t]);
-  // "not unique" (ADR-455 section 2) as the agent tool counts it, the same set as the list's (`useNotUnique`: per topic
-  // of the rows, every task of it in the organization's readable workgroups, independent of the shown columns); a
-  // unique text column also marks loaded rows holding one value (two writers at the same moment)
-  const inTopic = useNotUnique(view.rows);
+  // "not unique" (ADR-455 section 2): a unique text column marks the loaded rows that hold one value (two writers at
+  // the same moment); only while "Only not unique" is on or a unique field is being edited, the topic-wide scan runs
+  // and marks as the agent tool counts – the same set as the list's (`useNotUnique`: per topic of the rows, every task
+  // of it in the organization's readable workgroups, independent of the shown columns)
+  const notUnique = config.notUnique;
+  const editingUnique = editing !== null && names.field(editing.column)?.unique === true;
+  const inTopic = useNotUnique(view.rows, notUnique || editingUnique);
   const doubled = useMemo(() => notUniqueTasks(inTopic), [inTopic]);
   const duplicates = useMemo(
     () =>
@@ -853,7 +856,6 @@ export function TableView(props: TableViewProps) {
   );
   // every loaded row that passes "Only not unique" (the tool's set, the same as the list's) – none is ever cut; the
   // page renders `limit` of them at a time
-  const notUnique = config.notUnique;
   const filtered = useMemo(
     () => (notUnique ? sorted.filter((row) => doubled.has(row.task_id)) : sorted),
     [sorted, notUnique, doubled],

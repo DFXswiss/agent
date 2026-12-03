@@ -17,11 +17,12 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import type { FieldDef } from '../../src/core/tasks/fields';
 import type { Label } from '../../src/core/tasks/labels';
-import { DEFAULT_CONFIG, fieldColumn, type TableConfig } from '../../src/core/tasks/table';
+import type { Order } from '../../src/core/tasks/filters';
+import { DEFAULT_CONFIG, fieldColumn, hubOrder, type TableConfig } from '../../src/core/tasks/table';
 import { I18nProvider } from '../../src/ui/i18n';
 import type { GroupProps } from '../../src/ui/screens/tasks/Grouping';
 import { retitle, TABLE_ROWS, TableView } from '../../src/ui/screens/tasks/TableView';
-import { NO_FILTERS, type TicketFilterValues } from '../../src/ui/screens/tasks/TicketFilters';
+import { hubKey, NO_FILTERS, type TicketFilterValues } from '../../src/ui/screens/tasks/TicketFilters';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
@@ -170,6 +171,23 @@ async function world(options: { readonly more?: boolean; readonly bare?: boolean
   return { t, rowA, rowB, pages: () => page };
 }
 
+const URGENCY_RANK: Readonly<Record<string, number>> = { low: 0, normal: 1, high: 2, urgent: 3 };
+
+/** `rows` in the hub's order of a list target (`order=`): most urgent, newest or latest activity first. */
+function hubOrdered(rows: readonly TaskRow[], target: string): TaskRow[] {
+  const order = new URLSearchParams(target.split('?')[1]).get('order');
+  const key = (row: TaskRow): string | number =>
+    order === 'urgency'
+      ? URGENCY_RANK[row.urgency ?? 'normal']!
+      : order === 'created'
+        ? row.created_at
+        : row.last_activity_at;
+  return [...rows].sort((a, b) => {
+    const [x, y] = [key(a), key(b)];
+    return x === y ? 0 : x < y ? 1 : -1;
+  });
+}
+
 const ALL: TableConfig = {
   columns: [
     'number',
@@ -209,6 +227,8 @@ function mount(
     readonly labels?: ReadonlyMap<string, readonly Label[]>;
     readonly group?: GroupProps;
     readonly tickets?: TicketFilterValues;
+    /** The list key follows the sort as the dashboard sets it (`hubOrder` into the key). */
+    readonly hubSorted?: boolean;
   } = {},
 ): Seen {
   const seen: Seen = {
@@ -228,7 +248,11 @@ function mount(
         org={t.org}
         orgs={[t.org]}
         wgs={[t.wg]}
-        listKey={options.listKey ?? null}
+        listKey={
+          options.hubSorted === true
+            ? hubKey(null, tickets, (hubOrder(config.sort) as Order | null) ?? 'activity')
+            : (options.listKey ?? null)
+        }
         mine={null}
         search=""
         githubOrg=""
@@ -381,10 +405,16 @@ describe('the table view', () => {
   });
 
   it('sorts in the browser and leaves a hub order to the hub', async () => {
-    const { t } = await world();
-    const seen = mount(t);
-    await waitFor(() => expect(rows()).toHaveLength(2));
+    const { t, rowA, rowB } = await world();
+    // the hub answers in the order of the list key (`order=`); by the latest activity B comes first here
+    const later = { ...rowB, last_activity_at: at(9) };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
+      tasks: hubOrdered([rowA, later], target),
+      next_before: null,
+    }));
+    const seen = mount(t, { hubSorted: true });
     const order = () => rows().map((row) => row.dataset.task);
+    await waitFor(() => expect(order()).toEqual([B, A]));
     const sortBy = (name: string) => fireEvent.click(within(header(name)).getByTestId('table.sort'));
     sortBy('Dringlichkeit');
     expect(seen.config.sort).toEqual({ column: fieldColumn(F.dring), direction: 'asc' });
@@ -395,28 +425,34 @@ describe('the table view', () => {
     expect(header('Dringlichkeit')).toHaveAttribute('aria-sort', 'descending');
     sortBy('Dringlichkeit');
     expect(seen.config.sort).toBeNull();
-    for (const [name, first] of [
-      ['Status', A],
-      ['Title', B],
-      ['Person', A],
-      ['Aktiv', B],
-      ['Created', A],
-      ['Due', A],
+    await waitFor(() => expect(order()).toEqual([B, A]));
+    // every column: the whole order ascending, then descending (empty values last both ways; creation, urgency and
+    // the latest activity descending are the hub's orders, answered by the hub)
+    for (const [name, ascending, descending] of [
+      ['Status', [A, B], [B, A]],
+      ['Title', [B, A], [A, B]],
+      ['Person', [A, B], [A, B]],
+      ['Aktiv', [B, A], [A, B]],
+      ['Created', [A, B], [B, A]],
+      ['Due', [A, B], [A, B]],
       // a text field sorts by its text
-      ['ID', A],
-      ['Labels', A],
-      ['#', A],
+      ['ID', [A, B], [B, A]],
+      ['Labels', [A, B], [A, B]],
+      ['#', [A, B], [B, A]],
+      ['Urgency', [B, A], [A, B]],
+      ['Last activity', [A, B], [B, A]],
     ] as const) {
       sortBy(name);
-      expect(order()[0]).toBe(first);
+      await waitFor(() => expect([name, order()]).toEqual([name, ascending]));
       sortBy(name);
+      await waitFor(() => expect([name, order()]).toEqual([name, descending]));
       sortBy(name);
+      await waitFor(() => expect([name, order()]).toEqual([name, [B, A]]));
     }
-    // urgency descending is the hub's order: the rows stay as the hub sent them
-    sortBy('Urgency');
-    expect(order()).toEqual([B, A]);
-    sortBy('Urgency');
-    expect(order()).toEqual([A, B]);
+    // the hub was asked for its orders
+    const targets = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => call.target);
+    expect(targets.some((target) => target.includes('order=urgency'))).toBe(true);
+    expect(targets.some((target) => target.includes('order=created'))).toBe(true);
     expect(screen.queryByTestId('table.load-all')).toBeNull();
   });
 
@@ -489,7 +525,7 @@ describe('the table view', () => {
     expect(rows()).toHaveLength(2);
   });
 
-  it('counts "not unique" over every task of the topic, not only the loaded rows (as the agent tool)', async () => {
+  it('scans the topic for "not unique" only while "Only not unique" is on or a unique field is edited', async () => {
     const { t, rowA } = await world();
     const C = '0190f000-0000-7000-8000-00000000000c';
     const rowC = taskRow(t, {
@@ -507,18 +543,33 @@ describe('the table view', () => {
     putEvents(t.store, t.wg, [
       event(t, t.wg, { kind: 'task.fields', task: C }, { values: { [F.id]: 'Sec-001 ' }, labels: [] }),
     ]);
+    // the organization's events cannot be pulled now: the definitions the store holds decide (a failed pull is quiet)
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
     mount(t, { tickets: { ...NO_FILTERS, topic: TOPIC }, listKey: null });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const id = fieldColumn(F.id);
+    const topicReads = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes(`topic=${TOPIC}`));
+    // neither on: nothing is scanned, only the loaded rows are compared (A and B hold different keys)
+    await act(async () => undefined);
+    expect(topicReads()).toEqual([]);
+    expect(within(cell(A, id)).queryByTestId('table.hint')).toBeNull();
+    // a unique field being edited: the topic-wide scan runs and counts as the agent tool (C, not loaded, holds A's key)
+    fireEvent.click(within(cell(B, id)).getByTestId('table.edit.open'));
+    await waitFor(() => expect(topicReads().length).toBeGreaterThan(0));
     await waitFor(() =>
-      expect(
-        t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes(`topic=${TOPIC}`)),
-      ).toBe(true),
+      expect(within(cell(A, id)).getByTestId('table.hint')).toHaveAttribute('data-hint', 'duplicate'),
     );
-    await waitFor(() =>
-      expect(within(cell(A, fieldColumn(F.id))).getByTestId('table.hint')).toHaveAttribute('data-hint', 'duplicate'),
-    );
-    expect(within(cell(B, fieldColumn(F.id))).queryByTestId('table.hint')).toBeNull();
+    // the edit ends: the loaded rows only again
+    fireEvent.click(within(cell(B, id)).getByTestId('table.edit.cancel'));
+    await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.hint')).toBeNull());
+    expect(within(cell(B, id)).queryByTestId('table.hint')).toBeNull();
+    // "Only not unique": the topic-wide set as the agent tool counts it
     fireEvent.click(screen.getByTestId('table.filter.duplicates'));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    expect(within(cell(A, id)).getByTestId('table.hint')).toHaveAttribute('data-hint', 'duplicate');
   });
 
   it('keeps the rows of a sort by a column that is not shown', async () => {
@@ -849,11 +900,20 @@ describe('inline edit', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
-  it('edits a task whose sealed values are not read yet, and an empty field', async () => {
+  it('edits a task without any task.fields once its workgroup was read to the start, and an empty field', async () => {
     const { t, rowB } = await world({ bare: true });
+    // the workgroup's task.fields pages: held back until the test lets them answer (the start: no set of B at all)
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     t.client
       .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 902 }] }))
-      .on(`GET /v1/tasks/${B}`, () => ({ task: rowB, sessions: [] }));
+      .on(`GET /v1/tasks/${B}`, () => ({ task: rowB, sessions: [] }))
+      .on(`GET /v1/scopes/${t.wg}/events`, async (_body, target) => {
+        if (target.includes('kinds=task.fields') && !target.includes('task=')) await held;
+        return { events: [], next_before: null };
+      });
     mount(t, { labels: new Map() });
     await waitFor(() => expect(rows()).toHaveLength(2));
     // an unnamed workgroup, no labels of the organization known
@@ -872,9 +932,11 @@ describe('inline edit', () => {
     expect(value(B, 'labels')).toBe('Loading …');
     expect(value(B, fieldColumn(F.aktiv))).toBe('Loading …');
     expect(within(cell(B, 'labels')).queryByTestId('table.edit.open')).toBeNull();
-    // once read (here: without values), they can be edited; the edit reads the task's own set first
-    act(() => putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.fields', task: B }, { values: {}, labels: [] })]));
+    // the workgroup's task.fields read to the start hold none of B: B has no values (known, empty), never "Loading"
+    // forever; they can be edited, and the edit reads the task's own set first
+    await act(async () => release());
     await waitFor(() => expect(value(B, 'labels')).toBe('–'));
+    expect(value(B, fieldColumn(F.aktiv))).toBe('–');
     await save('labels', () => undefined);
     const phase = fieldColumn(F.phase);
     await save(phase, () =>

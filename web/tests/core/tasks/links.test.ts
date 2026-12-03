@@ -74,6 +74,22 @@ describe('loadLinks', () => {
     expect(await loadLinks(t.context, TASK)).toEqual({ supported: true, links: [LINK] });
   });
 
+  it('lists the links newest first, also when an older hub answers another order', async () => {
+    const t = await taskWorld();
+    const at = (link_id: string, created_at: string): TaskLink => ({ ...LINK, link_id, created_at });
+    const [old, newer, same, newest] = [
+      at('0190f000-0000-7000-8000-0000000000e1', '2026-11-01T10:00:00.000Z'),
+      at('0190f000-0000-7000-8000-0000000000e2', '2026-11-02T10:00:00.000Z'),
+      at('0190f000-0000-7000-8000-0000000000e3', '2026-11-02T10:00:00.000Z'),
+      at('0190f000-0000-7000-8000-0000000000e4', '2026-11-03T10:00:00.000Z'),
+    ];
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [old, newer, newest, same] }));
+    const read = await loadLinks(t.context, TASK);
+    expect(read.supported && read.links.map((link) => link.link_id)).toEqual(
+      [newest, same, newer, old].map((link) => link.link_id),
+    );
+  });
+
   it('is unsupported on an older hub and fails on other errors and malformed bodies', async () => {
     const t = await taskWorld();
     expect(await loadLinks(t.context, TASK)).toEqual({ supported: false });

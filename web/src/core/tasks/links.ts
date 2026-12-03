@@ -2,8 +2,9 @@
 // show a link without a scan. Kinds `relates`, `blocks`, `duplicates`; "is blocked by" and "is duplicated by" are the
 // other side of `blocks` and `duplicates` (the inverse choices are sent with `direction: in`, `linkRequest`).
 //
-// - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task (`direction` `out` or `in` seen from it); an older
-//   hub without the route answers 404, which is `unsupported` (the page says the hub does not support links yet).
+// - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task newest first (`direction` `out` or `in` seen from
+//   it); an older hub without the route answers 404, which is `unsupported` (the page says the hub does not support
+//   links yet).
 // - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind, direction?}` (written on the task whose page
 //   adds it); the prepared
 //   request keeps its `link_id`, so a retry is the same link. `409 conflict`: the pair is linked so already (a
@@ -60,7 +61,14 @@ export type Links = { readonly supported: true; readonly links: readonly TaskLin
 
 const unsupported = (error: unknown): boolean => error instanceof HubError && error.status === 404;
 
-/** The links of `task` (malformed ones left out), or `{supported: false}` from a hub without the route. */
+/** Newest first: the later `created_at`, then the later `link_id` (a UUIDv7). */
+const newestFirst = (a: TaskLink, b: TaskLink): number =>
+  b.created_at.localeCompare(a.created_at) || b.link_id.localeCompare(a.link_id);
+
+/**
+ * The links of `task` newest first (malformed ones left out; the hub answers in that order, an older hub's other order
+ * is sorted here), or `{supported: false}` from a hub without the route. At most 1000 (the hub's bound per task).
+ */
 export async function loadLinks(context: TasksContext, task: string): Promise<Links> {
   let body: unknown;
   try {
@@ -70,7 +78,7 @@ export async function loadLinks(context: TasksContext, task: string): Promise<Li
     throw error;
   }
   if (!isRecord(body) || !Array.isArray(body.links)) throw new HubError('unavailable', 200);
-  return { supported: true, links: body.links.filter(isTaskLink) };
+  return { supported: true, links: body.links.filter(isTaskLink).sort(newestFirst) };
 }
 
 /** A link to send: the task it is written on (`from`) and the body. */

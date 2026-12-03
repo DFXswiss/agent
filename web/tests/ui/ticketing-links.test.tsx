@@ -11,14 +11,14 @@ import { meta, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld } from './ticket
 
 const FOURTH = '0190f000-0000-7000-8000-000000000004';
 
-function link(id: string, from: string, to: string, kind: string, direction: 'out' | 'in') {
+function link(id: string, from: string, to: string, kind: string, direction: 'out' | 'in', minute = 0) {
   return {
     link_id: id,
     from_task_id: from,
     to_task_id: to,
     kind,
     created_by: null,
-    created_at: '2026-11-21T12:00:00.000Z',
+    created_at: `2026-11-21T12:${String(minute).padStart(2, '0')}:00.000Z`,
     direction,
   };
 }
@@ -43,19 +43,20 @@ function show(t: TaskWorld, row: TaskRow, writer = true) {
 }
 
 describe('the links of a task', () => {
-  it('shows every link from both sides with the other task and removes one', async () => {
+  it('shows every link from both sides, newest first, with the other task and removes one', async () => {
     const { t, own } = await world();
+    // an older hub answers the oldest first: the page shows the newest first all the same
     let links = [
-      link('l1', TASK, OTHER, 'blocks', 'out'),
-      link('l2', THIRD, TASK, 'blocks', 'in'),
-      link('l3', FOURTH, TASK, 'relates', 'in'),
+      link('l3', FOURTH, TASK, 'relates', 'in', 1),
+      link('l1', TASK, OTHER, 'blocks', 'out', 3),
       { link_id: 'bad' },
+      link('l2', THIRD, TASK, 'blocks', 'in', 2),
     ];
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
     let refuse = true;
     t.client.on(`DELETE /v1/tasks/${TASK}/links/l1`, () => {
       if (refuse) throw new HubError('forbidden', 403);
-      links = links.slice(1);
+      links = links.filter((item) => item.link_id !== 'l1');
       return {};
     });
     const { router } = show(t, own);
@@ -168,6 +169,80 @@ describe('the links of a task', () => {
     await waitFor(() => expect(screen.getByTestId('task.links.error')).toHaveAttribute('data-code', 'link_quota'));
     error = screen.getByTestId('task.links.error');
     expect(error).toHaveTextContent('A task can have at most 1,000 links.');
+  });
+
+  it('finds a task by number or title that is not loaded yet, with the count of the tasks searched', async () => {
+    const { t, own } = await world();
+    const FIFTH = '0190f000-0000-7000-8000-000000000005';
+    const fourth = taskRow(t, { task_id: FOURTH, number: 40 }) as TaskRow;
+    const fifth = taskRow(t, { task_id: FIFTH, number: 41 }) as TaskRow;
+    meta(t, 12, FIFTH, { title: 'Gamma report' });
+    const other = taskRow(t, { task_id: OTHER, number: 12 }) as TaskRow;
+    // three pages of the workgroup's list: the number 40 and the title "Gamma" are on the second one
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
+      target.includes('before=c2')
+        ? { tasks: [], next_before: null }
+        : target.includes('before=c1')
+          ? { tasks: [fourth, fifth], next_before: 'c2' }
+          : { tasks: [own, other], next_before: 'c1' },
+    );
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
+    show(t, own);
+    fireEvent.click(await screen.findByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '#40' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.links.candidate').map((node) => node.getAttribute('data-task'))).toEqual([
+        FOURTH,
+      ]),
+    );
+    // the search stopped at the number's task: four tasks searched, one more page to search
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent(
+      'Searched the 4 most recent tasks.Search further',
+    );
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('before=c2'))).toBe(
+      false,
+    );
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'gamma' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.links.candidate').map((node) => node.getAttribute('data-task'))).toEqual([
+        FIFTH,
+      ]),
+    );
+    // a number no task holds: every page searched, then "no match"
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '99' } });
+    expect(await screen.findByTestId('task.links.no-match')).toHaveTextContent('No task matches.');
+    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+  });
+
+  it('says why the hub refused a link: not found, invalid, or an ID of another link (then a new ID)', async () => {
+    const { t, own } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
+    let refusal = new HubError('not_found', 404);
+    t.client.on(`POST /v1/tasks/${TASK}/links`, () => {
+      throw refusal;
+    });
+    show(t, own);
+    fireEvent.click(await screen.findByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'alpha' } });
+    await waitFor(() => expect(screen.getAllByTestId('task.links.candidate')).toHaveLength(1));
+    const pick = async (code: string) => {
+      fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
+      await waitFor(() => expect(screen.getByTestId('task.links.error')).toHaveAttribute('data-code', code));
+      return screen.getByTestId('task.links.error').textContent;
+    };
+    expect(await pick('not_found')).toBe('The link could not be added: Not found');
+    refusal = new HubError('request_invalid', 400);
+    expect(await pick('request_invalid')).toBe('The link could not be added: Invalid request');
+    refusal = new HubError('id_conflict', 409);
+    expect(await pick('id_conflict')).toBe('The link could not be added: Already exists');
+    // retried with the same link ID until the hub says the ID is another link's: then a new one
+    const ids = t.client.of(`POST /v1/tasks/${TASK}/links`).map((call) => (call.body as { link_id: string }).link_id);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).toBe(ids[0]);
+    refusal = new HubError('unavailable', 503);
+    await pick('unavailable');
+    const next = (t.client.of(`POST /v1/tasks/${TASK}/links`)[3]!.body as { link_id: string }).link_id;
+    expect(next).not.toBe(ids[0]);
   });
 
   it('explains an older hub, a failed reading, and shows links read-only to a reader', async () => {

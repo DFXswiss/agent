@@ -6,7 +6,7 @@ import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
-import { newestByRef, writeOrgEvent } from './org-events';
+import { changeOrgEvent, newestByRef, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { TOPIC_PAGES } from './tickets';
@@ -67,17 +67,22 @@ export interface LabelInput {
 }
 
 /**
- * Creates a label (a new ID) or changes `id`; returns the label ID. Any member of the org. A name another label of the
- * organization has already (any case, archived ones included, as the agent tool checks) is `duplicate`.
+ * Creates a label (a new ID) or changes `id` – over its newest event read from the hub first (`changeOrgEvent`);
+ * returns the label ID. Any member of the org. A name another label of the organization has already (any case,
+ * archived ones included, as the agent tool checks) is `duplicate`.
  */
 export async function writeLabel(context: TasksContext, org: string, input: LabelInput, id?: string): Promise<string> {
   const name = labelName(input.name);
   if (name === null || (input.color !== null && !isColor(input.color))) throw new SendError('request_invalid');
   const folded = name.toLocaleLowerCase();
-  const taken = selectLabels(org)(context.store.getState()).some(
-    (label) => label.id !== id && label.name.trim().toLocaleLowerCase() === folded,
-  );
-  if (taken) throw new SendError('duplicate');
-  const body = { name, ...(input.color !== null && { color: input.color }), ...(input.archived && { archived: true }) };
-  return writeOrgEvent(context, org, LABEL_KIND, body, id);
+  const body = (state: StoreState) => {
+    const taken = selectLabels(org)(state).some(
+      (label) => label.id !== id && label.name.trim().toLocaleLowerCase() === folded,
+    );
+    if (taken) throw new SendError('duplicate');
+    return { name, ...(input.color !== null && { color: input.color }), ...(input.archived && { archived: true }) };
+  };
+  return id === undefined
+    ? writeOrgEvent(context, org, LABEL_KIND, body(context.store.getState()))
+    : changeOrgEvent(context, org, LABEL_KIND, id, body);
 }

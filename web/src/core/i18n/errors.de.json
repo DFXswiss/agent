@@ -116,8 +116,8 @@
   },
   "conflict": {
     "title": "Schon vorhanden",
-    "body": "Diese beiden Aufgaben sind bereits so verknüpft.",
-    "action": "Lade die Seite neu, um die Verknüpfung zu sehen."
+    "body": "Ein gleicher Eintrag besteht schon.",
+    "action": "Lade die Seite neu, um ihn zu sehen."
   },
   "conflict_markers": {
     "title": "Marker übrig",

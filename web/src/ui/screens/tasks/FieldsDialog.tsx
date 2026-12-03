@@ -10,12 +10,13 @@ import {
   type FieldType,
   newField,
   newOption,
+  TOPIC_FIELDS_KIND,
   writeFieldDefs,
 } from '../../../core/tasks/fields';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useFieldDefs } from './fieldkit';
+import { useFieldDefs, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
@@ -251,11 +252,15 @@ export function FieldsDialog({
   const { t, error } = useI18n();
   const id = useId();
   const stored = useFieldDefs(org, topic);
+  // the topic's newest definitions are read from the hub first: nothing is edited over the bounded pull
+  const newest = useNewest(org, TOPIC_FIELDS_KIND, [topic]);
   const [draft, setDraft] = useState<readonly FieldDef[] | null>(null);
   const [name, setName] = useState('');
   const [type, setType] = useState<FieldType>('text');
-  const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
+  const [working, setBusy] = useState(false);
+  const [failed, setCode] = useState<string | null>(null);
+  const busy = working || newest.status !== 'ready';
+  const code = failed ?? (newest.status === 'error' ? newest.code : null);
   const fields = draft ?? stored;
   const change = (next: readonly FieldDef[]) => {
     setDraft(next);
@@ -346,11 +351,17 @@ export function FieldsDialog({
           {t('ticketing.fields.add')}
         </button>
       </div>
+      {newest.status === 'loading' && (
+        <p className="text-sm text-gray-600" data-testid="fields.loading">
+          {t('ticketing.newest.loading')}
+        </p>
+      )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="fields.error" data-code={code}>
-          {code === 'request_invalid'
-            ? t('ticketing.fields.invalid')
-            : t('ticketing.fields.failed', { reason: error(code).title })}
+          {valueError(t, (item) => error(item).title, code, {
+            invalid: 'ticketing.fields.invalid',
+            failed: 'ticketing.fields.failed',
+          })}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -363,7 +374,7 @@ export function FieldsDialog({
         >
           {t('ticketing.fields.save')}
         </button>
-        <button type="button" className={BUTTON} disabled={busy} onClick={onClose} data-testid="fields.close">
+        <button type="button" className={BUTTON} disabled={working} onClick={onClose} data-testid="fields.close">
           {t('ticketing.fields.close')}
         </button>
       </div>

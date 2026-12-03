@@ -17,7 +17,7 @@
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectTitle } from './directory';
-import { type FieldValue, selectTaskFields } from './fields';
+import { type FieldValue, knownTaskFields, selectTaskFields } from './fields';
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
 
 export const BUILTIN_COLUMNS = [
@@ -156,11 +156,11 @@ export function filterSet(filter: ColumnFilter): boolean {
 export const sealedColumn = (column: string): boolean => column === 'labels' || fieldOf(column) !== null;
 
 /**
- * Whether the `task.fields` of `row` are known: read, and the newest one not locked. Until then its labels and custom
- * values are unknown – not empty.
+ * Whether the labels and custom values of `row` are known (`knownTaskFields`): its newest `task.fields` was read and is
+ * not locked, or it has none – its workgroup's `task.fields` were read to the start. Until then they are unknown –
+ * not empty.
  */
-export const valuesKnown = (state: StoreState, row: TaskRow): boolean =>
-  selectTaskFields(row.wg_id, row.task_id)(state) !== null;
+export const valuesKnown = (state: StoreState, row: TaskRow): boolean => knownTaskFields(state, row) !== null;
 
 /**
  * Whether `row` passes every filter of the browser (module comment). A filter of labels or a custom field passes no
@@ -215,7 +215,11 @@ export interface TableConfig {
   readonly filters: readonly ColumnFilter[];
   /** Column key → the name the header shows instead of the built-in or field name. */
   readonly titles: Readonly<Record<string, string>>;
-  /** Only the rows whose unique text another loaded row holds as well ("Only not unique"). */
+  /**
+   * "Only not unique": only the rows whose unique text another task of their topic holds as well – while it is on, the
+   * topic-wide scan runs (`fields.ts` `selectNotUnique`, as the agent tool counts); while it is off and no unique field
+   * is being edited, a unique column marks only the loaded rows that share a value (`duplicateTasks`).
+   */
   readonly notUnique: boolean;
 }
 

@@ -3,19 +3,24 @@
 // rename, share or keep private and delete; "Save as" saves the current dashboard as a new view (also a copy of a
 // shared view of someone else). Views are sealed `view.profile` events on the hub (the same views in every browser).
 import { useEffect, useId, useMemo, useState } from 'react';
+import { formatNumber } from '../../../core/i18n';
 import { sendErrorCode } from '../../../core/tasks/send';
 import {
+  changeView,
   deleteView,
   loadViews,
   saveView,
   type SavedView,
   selectViews,
+  VIEW_KIND,
   VIEW_NAME_MAX,
   type ViewBody,
 } from '../../../core/tasks/views';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { PICKER_LIMIT } from '../../lists/Picker';
+import { NO_REFS, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
@@ -51,11 +56,17 @@ export function ViewsBar({
   readonly onActive: (id: string | null) => void;
 }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const id = useId();
   const views = useViews(org, userId);
   const chosen = views.find((view) => view.id === active) ?? null;
   const own = chosen !== null && chosen.author === userId;
+  // the choice lists at most PICKER_LIMIT views (a search narrows them, ADR-086 section 1) and always the applied one
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLocaleLowerCase(locale);
+  const matching = needle === '' ? views : views.filter((view) => view.name.toLocaleLowerCase(locale).includes(needle));
+  const first = matching.slice(0, PICKER_LIMIT);
+  const listed = chosen === null || first.includes(chosen) ? first : [...first, chosen];
   const [naming, setNaming] = useState<Naming | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,16 +84,21 @@ export function ViewsBar({
       setBusy(false);
     }
   };
+  // the own view's newest version is read from the hub before it can be changed (every change reads it again and
+  // builds on it, `changeView`)
+  const newest = useNewest(org, VIEW_KIND, own ? [chosen.id] : NO_REFS);
+  const blocked = busy || (own && newest.status !== 'ready');
   const submitName = async (form: Naming) => {
     const done = await run(async () => {
       if (form.kind === 'rename') {
-        await saveView(app.tasks, org, { ...chosen!, name: form.name }, chosen!.id);
+        await changeView(app.tasks, org, chosen!.id, (view) => ({ ...view, name: form.name }));
       } else {
         onActive(await saveView(app.tasks, org, { ...current, name: form.name, shared: form.shared }));
       }
     });
     if (done) setNaming(null);
   };
+  const shown = code ?? (own && newest.status === 'error' ? newest.code : null);
   return (
     <div className="flex flex-col gap-2" data-testid="views">
       <div className="flex flex-wrap items-end gap-2">
@@ -105,7 +121,8 @@ export function ViewsBar({
             data-testid="views.select"
           >
             <option value="">{t('ticketing.views.none')}</option>
-            {views.map((view) => (
+            {/* at most PICKER_LIMIT views matching the search, and the applied one */}
+            {listed.map((view) => (
               <option key={view.id} value={view.id}>
                 {view.author === userId
                   ? view.shared
@@ -115,15 +132,34 @@ export function ViewsBar({
               </option>
             ))}
           </select>
+          {views.length > PICKER_LIMIT && (
+            <input
+              type="search"
+              className={INPUT}
+              aria-label={t('ticketing.views.search')}
+              placeholder={t('lists.picker.search')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              data-testid="views.search"
+            />
+          )}
+          {matching.length > PICKER_LIMIT && (
+            <p className="text-sm text-gray-700" data-testid="views.more">
+              {t('ticketing.views.more', {
+                shown: formatNumber(PICKER_LIMIT, locale),
+                total: formatNumber(matching.length, locale),
+              })}
+            </p>
+          )}
         </div>
         {own && (
           <button
             type="button"
             className={BUTTON}
-            disabled={busy}
+            disabled={blocked}
             onClick={() =>
               void run(() =>
-                saveView(app.tasks, org, { ...current, name: chosen.name, shared: chosen.shared }, chosen.id),
+                changeView(app.tasks, org, chosen.id, (view) => ({ ...current, name: view.name, shared: view.shared })),
               )
             }
             data-testid="views.save"
@@ -145,7 +181,7 @@ export function ViewsBar({
             <button
               type="button"
               className={BUTTON}
-              disabled={busy}
+              disabled={blocked}
               onClick={() => setNaming({ kind: 'rename', name: chosen.name, shared: chosen.shared })}
               data-testid="views.rename"
             >
@@ -154,8 +190,11 @@ export function ViewsBar({
             <button
               type="button"
               className={BUTTON}
-              disabled={busy}
-              onClick={() => void run(() => saveView(app.tasks, org, { ...chosen, shared: !chosen.shared }, chosen.id))}
+              disabled={blocked}
+              onClick={() => {
+                const shared = !chosen.shared;
+                void run(() => changeView(app.tasks, org, chosen.id, (view) => ({ ...view, shared })));
+              }}
               data-testid="views.share"
               data-shared={chosen.shared}
             >
@@ -167,7 +206,7 @@ export function ViewsBar({
                 <button
                   type="button"
                   className="min-h-11 rounded bg-red-700 px-3 text-sm text-white disabled:opacity-50"
-                  disabled={busy}
+                  disabled={blocked}
                   onClick={async () => {
                     if (await run(() => deleteView(app.tasks, org, chosen))) {
                       setConfirm(false);
@@ -192,7 +231,7 @@ export function ViewsBar({
               <button
                 type="button"
                 className={BUTTON}
-                disabled={busy}
+                disabled={blocked}
                 onClick={() => setConfirm(true)}
                 data-testid="views.delete"
               >
@@ -241,7 +280,7 @@ export function ViewsBar({
           <button
             type="submit"
             className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={busy || naming.name.trim() === ''}
+            disabled={(naming.kind === 'rename' ? blocked : busy) || naming.name.trim() === ''}
             data-testid="views.submit"
           >
             {t(naming.kind === 'rename' ? 'ticketing.views.rename' : 'ticketing.views.save')}
@@ -257,11 +296,17 @@ export function ViewsBar({
           </button>
         </form>
       )}
-      {code !== null && (
-        <p className="text-sm text-red-800" role="alert" data-testid="views.error" data-code={code}>
-          {code === 'request_invalid'
-            ? t('ticketing.views.invalid')
-            : t('ticketing.views.failed', { reason: error(code).title })}
+      {own && newest.status === 'loading' && (
+        <p className="text-sm text-gray-600" data-testid="views.loading">
+          {t('ticketing.newest.loading')}
+        </p>
+      )}
+      {shown !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="views.error" data-code={shown}>
+          {valueError(t, (failed) => error(failed).title, shown, {
+            invalid: 'ticketing.views.invalid',
+            failed: 'ticketing.views.failed',
+          })}
         </p>
       )}
     </div>

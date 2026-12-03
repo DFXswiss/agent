@@ -116,8 +116,8 @@
   },
   "conflict": {
     "title": "Already there",
-    "body": "These two tasks are already linked in this way.",
-    "action": "Reload the page to see the link."
+    "body": "An equal entry already exists.",
+    "action": "Reload the page to see it."
   },
   "conflict_markers": {
     "title": "Markers left",

@@ -21,6 +21,7 @@ import {
   valueFits,
 } from '../../../core/tasks/fields';
 import { type Label, loadLabels, selectLabels } from '../../../core/tasks/labels';
+import { readRefs } from '../../../core/tasks/org-events';
 import { sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
@@ -85,14 +86,14 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
 
 /**
  * The tasks "not unique" among the topics of `rows`, as the agent tool counts them (`selectNotUnique`: per topic,
- * every task of it in the organization's readable workgroups, independent of shown columns), field ID → tasks. Pulls
- * the field definitions of the rows' organizations and scans each topic with a unique text field once per input.
+ * every task of it in the organization's readable workgroups, independent of shown columns), field ID → tasks. Only
+ * while `active` ("Only not unique" is on, or a unique field is being edited): it pulls the field definitions of the
+ * rows' organizations and scans each topic with a unique text field once per input; otherwise it scans nothing and
+ * finds nothing (the screen compares the loaded rows only, `duplicateTasks`).
  */
-export function useNotUnique(rows: readonly TaskRow[]): ReadonlyMap<string, ReadonlySet<string>> {
+export function useNotUnique(rows: readonly TaskRow[], active: boolean): ReadonlyMap<string, ReadonlySet<string>> {
   const { app } = useAppEnv();
-  const scopesKey = topicScopes(rows)
-    .map((scope) => `${scope.org}|${scope.topic}`)
-    .join(';');
+  const scopesKey = (active ? topicScopes(rows) : []).map((scope) => `${scope.org}|${scope.topic}`).join(';');
   const scopes = useMemo(
     () =>
       scopesKey === ''
@@ -164,6 +165,38 @@ export function useTaskFieldSet(row: TaskRow): TaskFieldState {
   return { set: found ?? EMPTY_SET, code: null };
 }
 
+/** What a dialog knows of the newest events it changes (`useNewest`). */
+export type NewestState =
+  { readonly status: 'loading' } | { readonly status: 'ready' } | { readonly status: 'error'; readonly code: string };
+
+const NEWEST_LOADING: NewestState = { status: 'loading' };
+const NEWEST_READY: NewestState = { status: 'ready' };
+export const NO_REFS: readonly string[] = [];
+
+/**
+ * Reads the newest event of `kind` of each of `refs` in `org` from the hub (`readRefs`) when a dialog opens and while
+ * the refs change: `loading` until it is done, then `ready`, or `error` with the code of the failed read – the dialog
+ * offers no change meanwhile (every write reads its `ref` again before it builds on it).
+ */
+export function useNewest(org: string, kind: string, refs: readonly string[]): NewestState {
+  const { app } = useAppEnv();
+  const key = `${org}|${kind}|${refs.join(',')}`;
+  const [read, setRead] = useState<{ readonly key: string; readonly code: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const [scope, wanted, list] = key.split('|');
+    readRefs(app.tasks, scope!, wanted!, list === '' ? [] : list!.split(',')).then(
+      () => live && setRead({ key, code: null }),
+      (failure: unknown) => live && setRead({ key, code: sendErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, key]);
+  if (read === null || read.key !== key) return NEWEST_LOADING;
+  return read.code === null ? NEWEST_READY : { status: 'error', code: read.code };
+}
+
 /** The raw input of a value: a text, or the option IDs of a multiple choice ("" / [] for none). */
 export type RawValue = string | readonly string[];
 
@@ -177,8 +210,10 @@ export function rawOf(def: FieldDef, value: FieldValue | undefined): RawValue {
 type T = (key: string, params?: Readonly<Record<string, string | number>>) => string;
 
 /**
- * The text of a refused value: another task of the topic holds it, the uniqueness could not be checked (not every task
- * of the topic was read), it does not fit (`invalid`), or the failure's catalog title in `failed`.
+ * The text of a refused change: another task of the topic holds the value, the uniqueness could not be checked (not
+ * every task of the topic was read), the newest event it builds on is locked (the task's values, a topic's fields, a
+ * label, a view), the hub does not support the kind yet, it does not fit (`invalid`), or the failure's catalog title
+ * in `failed`.
  */
 export function valueError(
   t: T,
@@ -196,10 +231,14 @@ export function valueError(
       return t('ticketing.value.unchecked');
     case 'fields_locked':
     case 'meta_locked':
+      return t('ticketing.value.locked');
     case 'definitions_locked':
     case 'label_locked':
     case 'view_locked':
-      return t('ticketing.value.locked');
+    case 'locked':
+      return t('ticketing.ref.locked');
+    case 'ticketing_unsupported':
+      return t('ticketing.unsupported');
     case 'request_invalid':
       return t(keys.invalid);
     default:

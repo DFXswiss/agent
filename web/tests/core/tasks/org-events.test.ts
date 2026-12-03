@@ -6,9 +6,11 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
+import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
-import { newestByRef, refEntries, refLocked, writeOrgEvent } from '../../../src/core/tasks/org-events';
+import { newestByRef, readRefs, refEntries, refLocked, writeOrgEvent } from '../../../src/core/tasks/org-events';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import { type TaskWorld, taskWorld } from './world';
 
@@ -53,6 +55,7 @@ describe('writeOrgEvent', () => {
   it('seals the body under the org key with the ref, sends it and reads it into the store', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 4 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     const id = await writeOrgEvent(t.context, t.org, 'label.profile', { name: 'Urgent' });
     const event = sentEvent(t);
     expect(event.header).toMatchObject({
@@ -69,9 +72,75 @@ describe('writeOrgEvent', () => {
       name: 'Urgent',
     });
     expect(t.ingested).toEqual([{ org: t.org, scope: t.org, items: [{ scope_seq: 4, received_at: null, event }] }]);
-    // a given ref is kept
+    // a new ref reads nothing first
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(0);
+    // a given ref is kept, after its newest event was read from the hub
     expect(await writeOrgEvent(t.context, t.org, 'label.profile', { name: 'Later' }, REF)).toBe(REF);
     expect(sentEvent(t, 1).header.ref).toBe(REF);
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toBe(
+      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
+    );
+  });
+
+  it('reads the newest pages of the kind until every ref was met or the start is reached (readRefs)', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = (seq: number, header: unknown) => ({ scope_seq: seq, received_at: null, event: { header } });
+    const targets: string[] = [];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      targets.push(target);
+      if (targets.length === 1) return { events: [stored(9, { ref: OTHER }), stored(8, 'x')], next_before: 8 };
+      if (targets.length === 2) return { events: [stored(7, { ref: 5 }), stored(6, { ref: REF })], next_before: 6 };
+      return { events: [], next_before: null };
+    });
+    await readRefs(t.context, t.org, 'view.profile', [REF, OTHER]);
+    expect(targets).toEqual([
+      eventsTarget(t.org, { kinds: ['view.profile'] }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['view.profile'] }, { before: 8 }, PAGE_MAX),
+    ]);
+    expect(t.ingested.map((item) => item.items.map((stored) => stored.scope_seq))).toEqual([
+      [8, 9],
+      [6, 7],
+    ]);
+    // a ref without any event: read to the start; no refs: nothing read
+    targets.length = 0;
+    await readRefs(t.context, t.org, 'view.profile', ['0190f000-0000-7000-8000-0000000000c9']);
+    expect(targets).toHaveLength(3);
+    targets.length = 0;
+    await readRefs(t.context, t.org, 'view.profile', []);
+    expect(targets).toEqual([]);
+  });
+
+  it('passes a failed read on and sends nothing', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await rejects(writeOrgEvent(t.context, t.org, 'label.profile', { name: 'X' }, REF))).toBe('unavailable');
+    // a page that leads no further back is no answer either (never read in a loop)
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: 50 }));
+    expect(await rejects(readRefs(t.context, t.org, 'label.profile', [REF]))).toBe('unavailable');
+    expect(
+      t.client
+        .of(`GET /v1/scopes/${t.org}/events`)
+        .slice(-2)
+        .map((call) => call.target),
+    ).toEqual([
+      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.org, { kinds: ['label.profile'] }, { before: 50 }, PAGE_MAX),
+    ]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('says the hub does not support a kind of ADR-455 it refuses with kind_not_allowed', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    for (const kind of ['topic.fields', 'label.profile', 'view.profile']) {
+      expect(await rejects(writeOrgEvent(t.context, t.org, kind, {}))).toBe('ticketing_unsupported');
+    }
+    // another kind keeps the hub's code
+    expect(await rejects(writeOrgEvent(t.context, t.org, 'topic.profile', {}))).toBe('kind_not_allowed');
   });
 
   it('refuses malformed answers', async () => {
@@ -119,6 +188,7 @@ describe('writeOrgEvent', () => {
   it('refuses to change a ref whose newest event is locked, as the agent tool does', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 40 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     const lockedEntry = (seq: number, kind: string, ref: string): EventEntry => ({
       ...entry(t, seq, {}, null),
       status: 'locked',
@@ -139,7 +209,7 @@ describe('writeOrgEvent', () => {
     // another kind with a locked newest event is refused too
     putEvents(t.store, t.org, [lockedEntry(seq, 'topic.profile', REF)]);
     expect(await rejects(writeOrgEvent(t.context, t.org, 'topic.profile', {}, REF))).toBe('locked');
-    expect(t.client.calls).toEqual([]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
     // a newer verified event opens the ref again; another ref and a new one are never locked
     putEvents(t.store, t.org, [entry(t, 30, { kind: 'label.profile', ref: REF }, { name: 'Open' })]);
     expect(await writeOrgEvent(t.context, t.org, 'label.profile', { name: 'New' }, REF)).toBe(REF);
@@ -152,6 +222,15 @@ describe('writeOrgEvent', () => {
 
   it('knows no locked ref in an unknown scope', () => {
     expect(refLocked(undefined, 'view.profile', REF)).toBe(false);
+  });
+
+  it('takes the newest event of a ref by scope_seq, in whatever order the store holds them', async () => {
+    const t = await taskWorld();
+    putEvents(t.store, t.org, [
+      { ...entry(t, 9, {}, null), status: 'locked', code: 'key_missing', header: { kind: 'view.profile', ref: REF } },
+      entry(t, 3, { kind: 'view.profile', ref: REF }, {}),
+    ]);
+    expect(refLocked(t.store.getState().events[t.org], 'view.profile', REF)).toBe(true);
   });
 });
 

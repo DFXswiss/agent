@@ -142,6 +142,10 @@ describe('the history tab', () => {
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
     expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
     expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');
+    // an event of another task changes nothing shown: the same entries, rendered as they were
+    const before = what();
+    act(() => putEvents(t.store, t.wg, [entry(t, t.wg, 40, { kind: 'task.meta', task: OTHER }, { title: 'Other' })]));
+    expect(what()).toEqual(before);
   });
 
   it('names the person behind an agent account, marked "by agent"', async () => {
@@ -176,12 +180,31 @@ describe('the history tab', () => {
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }));
     expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
-    expect(await screen.findByTestId('task.history.partial')).toHaveTextContent('1');
+    // the cut source is named: the task's sealed field events (the audit rows were read to their start)
+    const partial = await screen.findByTestId('task.history.partial');
+    expect(screen.getAllByTestId('task.history.partial')).toHaveLength(1);
+    expect(partial).toHaveAttribute('data-source', 'event');
+    expect(partial.textContent).toBe(
+      'Gelesen wurden nur die neuesten 0 versiegelten Feld-Ereignisse dieser Aufgabe; ältere werden nicht gezeigt.',
+    );
     expect(what()).toEqual([
       'Hat die Aufgabe angelegt',
       expect.stringContaining('In Arbeit'),
       expect.stringContaining('Hoch'),
     ]);
+  });
+
+  it('says that the audit cannot be read when the hub refuses it (403), and offers to try again', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    const failed = await screen.findByTestId('task.history.error');
+    expect(failed).toHaveTextContent('The history could not be read: No access');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByTestId('task.history.list')).toBeNull();
+    expect(screen.queryByTestId('task.history.empty')).toBeNull();
   });
 
   it('reads at most HISTORY_PAGES audit pages and says how far it read back', async () => {
@@ -199,8 +222,11 @@ describe('the history tab', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
     const read = HISTORY_PAGES * perPage;
-    expect(await screen.findByTestId('task.history.partial')).toHaveTextContent(
-      `Showing the newest ${read} changes; older ones were not read.`,
+    const partial = await screen.findByTestId('task.history.partial');
+    expect(screen.getAllByTestId('task.history.partial')).toHaveLength(1);
+    expect(partial).toHaveAttribute('data-source', 'audit');
+    expect(partial.textContent).toBe(
+      `Only the newest ${read} audit rows of this task were read; older ones are not shown.`,
     );
     // each page follows the previous page's cursor, and the cursor of the last page read is never followed
     const cursors = t.client

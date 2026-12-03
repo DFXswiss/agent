@@ -239,7 +239,9 @@ export function CaptureForm({
       )}
       {later !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.fields-error" data-code={later}>
-          {t('ticketing.capture.fields-failed', { reason: error(later).title })}
+          {t('ticketing.capture.fields-failed', {
+            reason: later === 'ticketing_unsupported' ? t('ticketing.unsupported') : error(later).title,
+          })}
         </p>
       )}
       {code !== null && (

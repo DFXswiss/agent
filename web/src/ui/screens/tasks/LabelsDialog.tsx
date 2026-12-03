@@ -2,11 +2,20 @@
 // member creates, renames, recolors or archives one (a newer sealed `label.profile` of the label), and the picker of a
 // task chooses several of them (`LabelPicker`).
 import { useId, useState } from 'react';
-import { type Label, LABEL_COLORS, type LabelColor, type LabelInput, writeLabel } from '../../../core/tasks/labels';
+import {
+  type Label,
+  LABEL_COLORS,
+  LABEL_KIND,
+  type LabelColor,
+  type LabelInput,
+  writeLabel,
+} from '../../../core/tasks/labels';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
+import { Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { labelClass, useLabels } from './fieldkit';
+import { labelClass, useLabels, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
@@ -18,16 +27,20 @@ function LabelForm({
   onSave,
   testId,
   submit,
+  blocked = false,
 }: {
   readonly initial: LabelInput;
   readonly onSave: (input: LabelInput) => Promise<void>;
   readonly testId: string;
   readonly submit: string;
+  /** No change is offered (the label's newest version is not read). */
+  readonly blocked?: boolean;
 }) {
   const { t, error } = useI18n();
   const id = useId();
   const [input, setInput] = useState(initial);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = working || blocked;
   const [code, setCode] = useState<string | null>(null);
   const save = async () => {
     setBusy(true);
@@ -101,11 +114,12 @@ function LabelForm({
       </button>
       {code !== null && (
         <p className="w-full text-sm text-red-800" role="alert" data-testid={`${testId}.error`} data-code={code}>
-          {code === 'request_invalid'
-            ? t('ticketing.labels.invalid')
-            : code === 'duplicate'
-              ? t('ticketing.labels.duplicate')
-              : t('ticketing.labels.failed', { reason: error(code).title })}
+          {code === 'duplicate'
+            ? t('ticketing.labels.duplicate')
+            : valueError(t, (item) => error(item).title, code, {
+                invalid: 'ticketing.labels.invalid',
+                failed: 'ticketing.labels.failed',
+              })}
         </p>
       )}
     </div>
@@ -115,12 +129,50 @@ function LabelForm({
 const inputOf = (label: Label): LabelInput => ({ name: label.name, color: label.color, archived: label.archived });
 const EMPTY: LabelInput = { name: '', color: null, archived: false };
 
+/** One label of the dialog with the context of its form. */
+interface LabelItemProps {
+  readonly org: string;
+  readonly label: Label;
+  /** The labels' newest versions are not read yet (or the read failed): no change. */
+  readonly blocked: boolean;
+}
+
+/** One label of the dialog as its form (a row of the `Picker`). */
+function LabelItem({ item }: RowProps<LabelItemProps>) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { org, label, blocked } = item;
+  return (
+    // the form starts again from a newer version of the label
+    <div key={JSON.stringify(inputOf(label))} className="flex flex-col" data-testid="labels.item" data-label={label.id}>
+      <LabelForm
+        initial={inputOf(label)}
+        testId="labels.item"
+        submit={t('ticketing.labels.save')}
+        blocked={blocked}
+        onSave={async (input) => {
+          await writeLabel(app.tasks, org, input, label.id);
+        }}
+      />
+    </div>
+  );
+}
+
 /** The labels of `org` (module comment); `onClose` ends the dialog. */
 export function LabelsDialog({ org, onClose }: { readonly org: string; readonly onClose: () => void }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const id = useId();
   const labels = useLabels(org);
+  // the newest version of every listed label is read from the hub before one can be changed (a change reads its
+  // label again, `writeLabel`)
+  const newest = useNewest(
+    org,
+    LABEL_KIND,
+    labels.map((label) => label.id),
+  );
+  const blocked = newest.status !== 'ready';
+  const items = labels.map((label): LabelItemProps => ({ org, label, blocked }));
   // a new label's form starts empty again after each creation
   const [round, setRound] = useState(0);
   return (
@@ -132,20 +184,32 @@ export function LabelsDialog({ org, onClose }: { readonly org: string; readonly 
       <h3 id={`${id}-heading`} className="font-semibold">
         {t('ticketing.labels.heading')}
       </h3>
-      <ul className="flex flex-col gap-2">
-        {labels.map((label) => (
-          <li key={`${label.id} ${JSON.stringify(inputOf(label))}`} data-testid="labels.item" data-label={label.id}>
-            <LabelForm
-              initial={inputOf(label)}
-              testId="labels.item"
-              submit={t('ticketing.labels.save')}
-              onSave={async (input) => {
-                await writeLabel(app.tasks, org, input, label.id);
-              }}
-            />
-          </li>
-        ))}
-      </ul>
+      {newest.status === 'loading' && (
+        <p className="text-sm text-gray-600" data-testid="labels.loading">
+          {t('ticketing.newest.loading')}
+        </p>
+      )}
+      {newest.status === 'error' && (
+        <p className="text-sm text-red-800" role="alert" data-testid="labels.load-error" data-code={newest.code}>
+          {valueError(t, (item) => error(item).title, newest.code, {
+            invalid: 'ticketing.labels.invalid',
+            failed: 'ticketing.labels.failed',
+          })}
+        </p>
+      )}
+      <div className="flex flex-col gap-2" data-testid="labels.list">
+        {/* the labels of the organization: at most PICKER_LIMIT at a time, a search narrows them (ADR-086) */}
+        {items.length > 0 && (
+          <Picker
+            items={items}
+            getKey={(item) => item.label.id}
+            text={(item) => item.label.name}
+            Row={LabelItem}
+            testId="labels.picker"
+            label={t('ticketing.labels.search')}
+          />
+        )}
+      </div>
       <LabelForm
         key={round}
         initial={EMPTY}
@@ -186,6 +250,13 @@ export function LabelPicker({
       </p>
     );
   }
+  const items = shown.map((label): PickItem => ({
+    label,
+    checked: chosen.includes(label.id),
+    disabled,
+    testId,
+    onToggle: (checked) => onChange(checked ? [...chosen, label.id] : chosen.filter((item) => item !== label.id)),
+  }));
   return (
     <div
       className="flex flex-wrap gap-x-3"
@@ -193,24 +264,45 @@ export function LabelPicker({
       aria-label={t('ticketing.labels.heading')}
       data-testid={testId}
     >
-      {shown.map((label) => (
-        <label key={label.id} className="flex min-h-11 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="h-5 w-5"
-            checked={chosen.includes(label.id)}
-            disabled={disabled}
-            onChange={(event) =>
-              onChange(event.target.checked ? [...chosen, label.id] : chosen.filter((item) => item !== label.id))
-            }
-            data-testid={`${testId}.option`}
-            data-label={label.id}
-          />
-          <span className={labelClass(label)}>
-            {label.archived ? t('ticketing.label.archived', { name: label.name }) : label.name}
-          </span>
-        </label>
-      ))}
+      {/* the labels of the organization: at most PICKER_LIMIT at a time, a search narrows them (ADR-086) */}
+      <Picker
+        items={items}
+        getKey={(item) => item.label.id}
+        text={(item) => item.label.name}
+        Row={PickRow}
+        testId={`${testId}.picker`}
+        label={t('ticketing.labels.search')}
+      />
     </div>
+  );
+}
+
+/** One label of the task's picker. */
+interface PickItem {
+  readonly label: Label;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly testId: string;
+  readonly onToggle: (checked: boolean) => void;
+}
+
+function PickRow({ item }: RowProps<PickItem>) {
+  const { t } = useI18n();
+  const { label } = item;
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="h-5 w-5"
+        checked={item.checked}
+        disabled={item.disabled}
+        onChange={(event) => item.onToggle(event.target.checked)}
+        data-testid={`${item.testId}.option`}
+        data-label={label.id}
+      />
+      <span className={labelClass(label)}>
+        {label.archived ? t('ticketing.label.archived', { name: label.name }) : label.name}
+      </span>
+    </label>
   );
 }

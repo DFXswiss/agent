@@ -125,6 +125,25 @@ describe('capture task with custom fields and labels', () => {
     expect(t.client.of('POST /v1/tasks')).toHaveLength(3);
   });
 
+  it('says when the hub does not support the values and labels of a task yet', async () => {
+    const t = await world();
+    label(t, 21, 'l1', { name: 'Bug', color: 'red' });
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 403);
+    });
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Labelled' } });
+    fireEvent.click(screen.getAllByTestId('tickets.capture.labels.option')[0]!);
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    const failed = await screen.findByTestId('tickets.capture.fields-error');
+    expect(failed).toHaveAttribute('data-code', 'ticketing_unsupported');
+    expect(failed.textContent).toBe(
+      'The task was captured, but its custom fields and labels could not be saved: The hub does not support this yet.',
+    );
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
   it('captures without a set when no value or label is given, and offers no archived label alone', async () => {
     const t = await world();
     label(t, 22, 'l3', { name: 'Old', archived: true });
@@ -167,7 +186,9 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.person'), { target: { value: t.me.id } });
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'unavailable');
-    expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent(/.+/);
+    expect(screen.getByTestId('tickets.capture.error').textContent).toBe(
+      'The task could not be captured: Service unavailable',
+    );
     fail = false;
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());

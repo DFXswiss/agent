@@ -4,9 +4,10 @@
 // session, a device, the platform), the time, the field and
 // both values; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
 // the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
-// the audit had more pages than are read, the tab says how far it read.
+// a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
+// events, or both. The entries are a `WindowedList` (oldest first, the newest at the end).
 import { useEffect, useMemo, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { AGENT, DEVICE } from '../../../core/log/state';
 import type { FieldDef } from '../../../core/tasks/fields';
 import {
@@ -22,6 +23,7 @@ import { STATUSES } from '../../../core/tasks/tickets';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useDefsByTopic, useLabels, valueText } from '../../screens/tasks/fieldkit';
@@ -168,9 +170,15 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
           </button>
         </div>
       )}
-      {loaded.status === 'ready' && !loaded.complete && (
-        <p className="text-sm text-gray-700" data-testid="task.history.partial">
-          {t('ticketing.history.partial', { count: loaded.rows.length })}
+      {/* which source was cut: the audit rows, the task's sealed field events, or both */}
+      {loaded.status === 'ready' && !loaded.auditComplete && (
+        <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="audit">
+          {t('ticketing.history.partial.audit', { count: formatNumber(loaded.rows.length, locale) })}
+        </p>
+      )}
+      {loaded.status === 'ready' && !loaded.eventsComplete && (
+        <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="event">
+          {t('ticketing.history.partial.events', { count: formatNumber(loaded.events, locale) })}
         </p>
       )}
       {loaded.status === 'ready' && entries.length === 0 && (
@@ -178,47 +186,77 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
           {t('ticketing.history.empty')}
         </p>
       )}
-      {entries.length > 0 && (
-        <ol className="flex flex-col gap-2" data-testid="task.history.list">
-          {entries.map((entry) => (
-            <li
-              key={entry.key}
-              className="flex flex-col gap-1 rounded border border-gray-200 p-2 text-sm"
-              data-testid="task.history.entry"
-              data-field={entry.field}
-              data-source={entry.source}
-            >
-              <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
-                <time dateTime={new Date(entry.at).toISOString()} data-testid="task.history.time">
-                  {time(entry.at)}
-                </time>
-                <span data-testid="task.history.who">{who(entry)}</span>
-                {entry.byAgent && (
-                  <span className="rounded bg-purple-100 px-2 text-purple-900" data-testid="task.history.by-agent">
-                    {t('ticketing.history.by-agent')}
-                  </span>
-                )}
-              </div>
-              {EVENTS.has(entry.field) ? (
-                <p data-testid="task.history.what">
-                  {t(`ticketing.history.event.${entry.field}`, {
-                    old: value(entry.old),
-                    new: value(entry.new),
-                  })}
-                </p>
-              ) : (
-                <p className="whitespace-pre-wrap break-words" data-testid="task.history.what">
-                  {t('ticketing.history.change', {
-                    field: fieldName(entry.field),
-                    old: value(entry.old),
-                    new: value(entry.new),
-                  })}
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
+      <WindowedList
+        listId="task.history"
+        items={entries.map((entry): Shown => ({
+          entry,
+          time: time(entry.at),
+          who: who(entry),
+          byAgent: t('ticketing.history.by-agent'),
+          what: EVENTS.has(entry.field)
+            ? t(`ticketing.history.event.${entry.field}`, { old: value(entry.old), new: value(entry.new) })
+            : t('ticketing.history.change', {
+                field: fieldName(entry.field),
+                old: value(entry.old),
+                new: value(entry.new),
+              }),
+        }))}
+        getKey={shownKey}
+        Row={EntryRow}
+        same={sameShown}
+        newest="end"
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        as="ol"
+        className="flex flex-col gap-2"
+        rowClassName="flex flex-col gap-1 rounded border border-gray-200 p-2 text-sm"
+        rowAttributes={entryAttributes}
+        testId="task.history.list"
+      />
     </section>
+  );
+}
+
+/** Entries a move of the history list adds, and the most it renders. */
+const PAGE = 50;
+const MAX_ROWS = 200;
+
+/** One entry of the list with its texts. */
+interface Shown {
+  readonly entry: HistoryEntry;
+  readonly time: string;
+  readonly who: string;
+  readonly byAgent: string;
+  readonly what: string;
+}
+
+const shownKey = (item: Shown): string => item.entry.key;
+const sameShown = (a: Shown, b: Shown): boolean =>
+  a.time === b.time && a.who === b.who && a.what === b.what && a.entry.byAgent === b.entry.byAgent;
+const entryAttributes = (item: Shown) => ({
+  'data-testid': 'task.history.entry',
+  'data-field': item.entry.field,
+  'data-source': item.entry.source,
+});
+
+function EntryRow({ item }: RowProps<Shown>) {
+  const { entry } = item;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
+        <time dateTime={new Date(entry.at).toISOString()} data-testid="task.history.time">
+          {item.time}
+        </time>
+        <span data-testid="task.history.who">{item.who}</span>
+        {entry.byAgent && (
+          <span className="rounded bg-purple-100 px-2 text-purple-900" data-testid="task.history.by-agent">
+            {item.byAgent}
+          </span>
+        )}
+      </div>
+      <p className="whitespace-pre-wrap break-words" data-testid="task.history.what">
+        {item.what}
+      </p>
+    </>
   );
 }

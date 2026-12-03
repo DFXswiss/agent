@@ -137,7 +137,12 @@ async function world(more = false) {
     total: 2,
   }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+  // the workgroup's task.fields pages never answer here: D's values stay unknown (not read to the start)
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+    target.includes('kinds=task.fields') && !target.includes('task=')
+      ? new Promise(() => undefined)
+      : { events: [], next_before: null },
+  );
   let written = 0;
   t.client.on('POST /v1/events', async (body) => {
     written += 1;

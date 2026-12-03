@@ -16,7 +16,6 @@ import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filt
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
-import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useNotUnique } from './fieldkit';
 import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
 import type { ColumnFilter } from '../../../core/tasks/table';
@@ -66,8 +65,6 @@ export interface TaskTableProps {
   /** What an empty list says. */
   readonly empty: ReactNode;
 }
-
-const NO_ROWS: readonly TaskRow[] = [];
 
 /**
  * Every loaded row in its groups (the counts of all of them), each group collapsible; `MAX_ROWS` rows are rendered at
@@ -173,7 +170,7 @@ export function TaskTable({
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
   // "Only not unique" of the dashboard: the same set as the table's (`useNotUnique`)
-  const found = useNotUnique(notUnique ? view.rows : NO_ROWS);
+  const found = useNotUnique(view.rows, notUnique);
   const rows = useMemo(() => {
     if (!notUnique) return view.rows;
     const doubled = notUniqueTasks(found);

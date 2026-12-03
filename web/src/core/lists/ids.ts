@@ -30,6 +30,8 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the history of a task (ADR-455 section 1)
+  'task.history',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

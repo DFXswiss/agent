@@ -1,8 +1,9 @@
 // The links of a task on the task page (ADR-455 section 4), inside the fields panel: every link of the task from both
-// sides ("blocks", "is blocked by", "relates to", "duplicates", "is duplicated by") with the other task's number and
-// title, "Remove" for writers, and "Add link" – a kind and a task picked by its number or title among the tasks of the
-// readable workgroups (the bounded title search of the dashboard, `scan.ts`). An older hub without the link routes
-// answers 404: the section says the hub does not support links yet.
+// sides ("blocks", "is blocked by", "relates to", "duplicates", "is duplicated by"), newest first, with the other
+// task's number and title, "Remove" for writers, and "Add link" – a kind and a task picked by its number or title
+// among the tasks of the readable workgroups, also one not loaded yet (the bounded search of the dashboard, `scan.ts`,
+// with the count of the tasks searched and "Search further"). An older hub without the link routes answers 404: the
+// section says the hub does not support links yet.
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -19,7 +20,7 @@ import {
   type TaskLink,
 } from '../../../core/tasks/links';
 import type { StoreState } from '../../../core/store/store';
-import { loadOverview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
+import { loadOverview, type Overview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
@@ -27,6 +28,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { useSearchScan } from '../tasks/scan';
+import { ScanStatus } from '../tasks/TaskTable';
 import '../../../core/i18n/lazy/ticketing';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
@@ -80,7 +82,10 @@ function AddLink({
   const [kept, setKept] = useState<{ readonly key: string; readonly request: LinkRequest } | null>(null);
   const wgsKey = state === null || userId === null ? '' : readableWorkgroups(state, userId).join(',');
   const wgs = useMemo(() => (wgsKey === '' ? [] : wgsKey.split(',')), [wgsKey]);
-  // a number (`12` or `#12`) picks by number among the loaded tasks, any other text searches the titles
+  // a number (`12` or `#12`) picks the task of that number, any other text searches the titles – both over the task
+  // lists of the readable workgroups with the bounded search of the dashboard (`scan.ts`): the pages are read further
+  // until the number's task or a page of title matches is found, at most SCAN_PAGES pages per request, with the count
+  // of the tasks searched and "Search further"
   const number = /^#?(\d+)$/.exec(text.trim())?.[1] ?? null;
   const query = useMemo(
     () => ({ org: row.org_id, wgs, state: null, mine: null, search: number === null ? text : '' }),
@@ -91,14 +96,22 @@ function AddLink({
   useEffect(() => {
     void loadOverview(app.tasks, wgs, null);
   }, [app, wgs]);
-  useSearchScan(app.tasks, query, view, query.search.trim() !== '');
+  const numbered = useMemo(
+    () => (item: TaskRow) => number !== null && item.number === Number(number) && item.task_id !== row.task_id,
+    [number, row.task_id],
+  );
+  const enough = useMemo(
+    () => (number === null ? undefined : (found: Overview) => found.rows.some(numbered)),
+    [number, numbered],
+  );
+  const scan = useSearchScan(app.tasks, query, view, text.trim() !== '', enough);
   const candidates = useMemo(
     () =>
       view.rows
         .filter((item) => item.task_id !== row.task_id)
-        .filter((item) => number === null || item.number === Number(number))
+        .filter((item) => number === null || numbered(item))
         .slice(0, CANDIDATES),
-    [view.rows, row.task_id, number],
+    [view.rows, row.task_id, number, numbered],
   );
   const name = useTaskNames(candidates);
   const link = async (other: TaskRow) => {
@@ -116,6 +129,8 @@ function AddLink({
       setCode(refused);
       // an equal link exists already (`409 conflict`): not retried, the existing one is shown
       if (refused === 'conflict') onExisting();
+      // the link ID belongs to another link (`409 id_conflict`): the next attempt is a new link with a new ID
+      if (refused === 'id_conflict') setKept(null);
     } finally {
       setBusy(false);
     }
@@ -162,10 +177,13 @@ function AddLink({
         </button>
       </div>
       {text.trim() !== '' && (
-        <ul className="flex flex-col gap-1" data-testid="task.links.candidates">
+        <ul className="flex flex-col gap-1" data-testid="task.links.candidates" aria-busy={scan.loading}>
           {candidates.length === 0 && (
-            <li className="text-sm text-gray-700" data-testid="task.links.no-match">
-              {t('ticketing.links.no-match')}
+            <li
+              className="text-sm text-gray-700"
+              data-testid={scan.loading ? 'task.links.searching' : 'task.links.no-match'}
+            >
+              {t(scan.loading ? 'ticketing.links.searching' : 'ticketing.links.no-match')}
             </li>
           )}
           {candidates.map((item) => (
@@ -184,6 +202,7 @@ function AddLink({
           ))}
         </ul>
       )}
+      {text.trim() !== '' && <ScanStatus scan={scan} />}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.links.error" data-code={code}>
           {code === 'conflict' || code === 'link_quota'

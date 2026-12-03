@@ -9,6 +9,7 @@ export const COVERS = [
   'tab:terminal',
   'tab:details',
   'tab:history',
+  'list:task.history',
   'tab:sessions',
   'list:task.sessions',
   'tab:operations',
@@ -52,6 +53,7 @@ test('tab:history', async ({ volume }, info) => {
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'history'),
     ready: (page) => page.getByTestId('task.history.entry').first(),
     primary: (page) => page.getByTestId('task.tabs.history'),
+    also: ['list:task.history'],
   });
 });
 

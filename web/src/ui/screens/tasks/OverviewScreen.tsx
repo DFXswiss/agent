@@ -21,8 +21,8 @@ import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
-import { DEFAULT_CONFIG, fieldOf, hubOrder, type TableConfig } from '../../../core/tasks/table';
-import { type SavedView, type ViewBody, VIEW_MODES, type ViewMode } from '../../../core/tasks/views';
+import { DEFAULT_CONFIG, fieldOf, HUB_COLUMNS, hubOrder, type TableConfig } from '../../../core/tasks/table';
+import { RANGE_COLUMNS, type SavedView, type ViewBody, VIEW_MODES, type ViewMode } from '../../../core/tasks/views';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -32,7 +32,14 @@ import { CaptureForm } from './CaptureForm';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
-import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
+import {
+  type HiddenFilter,
+  hubKey,
+  NO_FILTERS,
+  type TicketFilterValues,
+  TicketFilters,
+  ticketFiltered,
+} from './TicketFilters';
 import { selectLogs, useTopicsOf } from './tickets';
 import { useFieldDefs, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
@@ -45,6 +52,7 @@ const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 /** The choice shown while a saved view picked several organizations or workgroups. */
 const SEVERAL = '*several';
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
+const NO_COLUMNS: ReadonlySet<string> = new Set();
 
 interface Place {
   readonly org: string;
@@ -211,13 +219,19 @@ export function OverviewScreen() {
   };
   // the table's text filter of the title column (a view's `title`)
   const titleFilter = table.filters.find((item) => item.column === 'title' && item.kind === 'text');
+  // the table's filter of the workgroup column is the view's `workgroups` (within the chosen ones, when some are)
+  const wgFilter = table.filters.find((item) => item.column === 'workgroup' && item.kind === 'options');
+  const viewWgs =
+    wgFilter?.kind === 'options'
+      ? wgFilter.values.filter((wg) => picked.length === 0 || picked.some((item) => item.wg === wg))
+      : picked.map((item) => item.wg);
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
   // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
     mode,
     filters: {
       orgs: picks,
-      workgroups: picked.map((item) => item.wg),
+      workgroups: viewWgs,
       state: filter ?? '',
       overview: tickets.overview,
       status: tickets.status,
@@ -228,6 +242,7 @@ export function OverviewScreen() {
       github_repo: tickets.githubRepo,
       labels,
       fields: table.filters.filter((item) => fieldOf(item.column) !== null),
+      ranges: table.filters.filter((item) => RANGE_COLUMNS.has(item.column)),
       mine,
       search,
       title: titleFilter?.kind === 'text' ? titleFilter.text : '',
@@ -269,6 +284,7 @@ export function OverviewScreen() {
       widths: view.widths,
       filters: [
         ...chosenFilters.fields,
+        ...chosenFilters.ranges,
         ...(chosenFilters.title === '' ? [] : [{ column: 'title', kind: 'text' as const, text: chosenFilters.title }]),
       ],
       titles: view.titles,
@@ -277,6 +293,12 @@ export function OverviewScreen() {
     setGrouping({ by: view.groupBy, collapsed: view.collapsed });
   };
   const labelOptions = [...labelsBy.values()].flat().filter((item) => !item.archived);
+  // the table shows the filters of status, urgency, person, topic and labels in the header of their shown column: the
+  // same filter is not offered twice above it
+  const inHeader: ReadonlySet<string> =
+    mode === 'table'
+      ? new Set(table.columns.filter((column) => HUB_COLUMNS.has(column) || column === 'labels'))
+      : NO_COLUMNS;
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
   const heading = (
@@ -443,7 +465,7 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        {labelOptions.length > 0 && (
+        {labelOptions.length > 0 && !inHeader.has('labels') && (
           <div className={FIELD}>
             <label htmlFor={labelFilterId} className="text-sm">
               {t('ticketing.labels.filter')}
@@ -466,7 +488,13 @@ export function OverviewScreen() {
           </div>
         )}
       </div>
-      <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
+      <TicketFilters
+        org={org}
+        orgs={listOrgs}
+        values={tickets}
+        onChange={setTickets}
+        hidden={inHeader as ReadonlySet<HiddenFilter>}
+      />
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
         <ViewSwitch value={mode} onChange={setMode} />
         <GroupControl value={applied} onChange={setGrouping} fields={fields} />

@@ -99,6 +99,7 @@ describe('labels', () => {
   it('writes a label as any member, with the color and the archive flag only when set', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 3 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     const id = await writeLabel(t.context, t.org, { name: ' Bug ', color: null, archived: false });
     expect(await opened(t, 0)).toEqual({ name: 'Bug' });
     expect(await writeLabel(t.context, t.org, { name: 'Bug', color: 'blue', archived: true }, id)).toBe(id);
@@ -122,16 +123,37 @@ describe('labels', () => {
   it('refuses a name another label has already, in any case, archived ones included', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     putEvents(t.store, t.org, [entry(t, 1, A, { name: 'Bug' }), entry(t, 2, B, { name: 'Old', archived: true })]);
     const write = (name: string, id?: string) =>
       writeLabel(t.context, t.org, { name, color: null, archived: false }, id);
     expect(await rejects(() => write(' bug '))).toBe('duplicate');
     expect(await rejects(() => write('OLD'))).toBe('duplicate');
     expect(await rejects(() => write('Bug', B))).toBe('duplicate');
-    expect(t.client.calls).toEqual([]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
     // the label keeps its own name (recolored, renamed in case), a new name is free
     expect(await write('BUG', A)).toBe(A);
     await write('Docs');
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it("checks a change against the label's newest version and the names read with it, and refuses a locked one", async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    putEvents(t.store, t.org, [entry(t, 1, A, { name: 'Bug' })]);
+    // reading A's newest page brings B, named "Docs" meanwhile
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      expect(target).toContain('kinds=label.profile');
+      putEvents(t.store, t.org, [entry(t, 5, B, { name: 'Docs' })]);
+      return { events: [{ scope_seq: 5, received_at: null, event: { header: { ref: A } } }], next_before: null };
+    });
+    expect(await rejects(() => writeLabel(t.context, t.org, { name: 'docs', color: null, archived: false }, A))).toBe(
+      'duplicate',
+    );
+    putEvents(t.store, t.org, [{ ...entry(t, 6, A, null), status: 'locked', code: 'key_missing', body: null }]);
+    expect(await rejects(() => writeLabel(t.context, t.org, { name: 'Bugs', color: null, archived: false }, A))).toBe(
+      'label_locked',
+    );
+    expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 });

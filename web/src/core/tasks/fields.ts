@@ -16,10 +16,14 @@
 // - Unique text (`unique: true`): the hub cannot compare sealed values, so `findHolders` scans every task of the topic
 //   in the readable workgroups (hub filter `topic`, every page) and their `task.fields` before a value is written;
 //   `checkUnique` refuses a value another task holds and, when the scan could not finish, refuses to write at all.
-//   Two writers at the same moment can still collide: `duplicateTasks` names the tasks of a list holding one value,
-//   and `selectNotUnique` the tasks "not unique" as the agent tool counts them: per topic of the rows, over every task
-//   of the topic in every workgroup of its organization the user reads (`scanScopes`), independent of shown columns.
-// - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded).
+//   Two writers at the same moment can still collide. "Not unique" is marked in two ways: only while "Only not unique"
+//   is on or a unique field is being edited, the topic-wide scan runs (`scanScopes`) and `selectNotUnique` names the
+//   tasks as the agent tool counts them – per topic of the rows, over every task of the topic in every workgroup of its
+//   organization the user reads, independent of shown columns; otherwise nothing is scanned and `duplicateTasks`
+//   compares only the loaded rows.
+// - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded);
+//   `knownTaskFields` is what they know: a task without any `task.fields` is known as empty once its workgroup's list
+//   was read to the start.
 import { uuid7 } from '../encoding/ids';
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
@@ -31,7 +35,7 @@ import { taskList } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
-import { newestByRef, writeOrgEvent } from './org-events';
+import { changeOrgEvent, newestByRef, postEvent } from './org-events';
 import { readableWorkgroups } from './overview';
 import { pagesKey } from './paged-list';
 import { orgEntry } from '../store/slices/orgs';
@@ -193,7 +197,12 @@ export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
   });
 }
 
-/** Writes the full set of definitions of `topic` (a newer `topic.fields`); any member of the org. */
+/**
+ * Writes the full set of definitions of `topic` (a newer `topic.fields`); any member of the org. The topic's newest
+ * definitions are read from the hub first (`changeOrgEvent`, never the bounded pull): every stored field stays, with
+ * its type (a change would drop its options, range or unique mark) and every one of its options (an option is
+ * archived, never removed) – else `request_invalid`.
+ */
 export async function writeFieldDefs(
   context: TasksContext,
   org: string,
@@ -201,11 +210,16 @@ export async function writeFieldDefs(
   defs: readonly FieldDef[],
 ): Promise<void> {
   const fields = checkDefs(defs);
-  // a stored field keeps its type (a change would drop its options, range or unique mark) and is never removed
-  const stored = selectFieldDefs(org, topic)(context.store.getState());
-  const kept = (def: FieldDef) => fields.some((field) => field.id === def.id && field.type === def.type);
-  if (!stored.every(kept)) invalid();
-  await writeOrgEvent(context, org, TOPIC_FIELDS_KIND, { fields }, topic);
+  const optionIds = (def: FieldDef | undefined) => new Set((def?.options ?? []).map((option) => option.id));
+  const kept = (def: FieldDef) => {
+    const field = fields.find((item) => item.id === def.id && item.type === def.type);
+    const ids = optionIds(field);
+    return field !== undefined && [...optionIds(def)].every((id) => ids.has(id));
+  };
+  await changeOrgEvent(context, org, TOPIC_FIELDS_KIND, topic, (state) => {
+    if (!selectFieldDefs(org, topic)(state).every(kept)) invalid();
+    return { fields };
+  });
 }
 
 /** A new field (a new ID). */
@@ -394,7 +408,7 @@ export async function writeTaskFields(context: TasksContext, task: TaskRow, set:
   if (set.labels.length > LABELS_PER_TASK || new Set(set.labels).size !== set.labels.length || badText) invalid();
   const body = { values: set.values, labels: set.labels };
   const event = await sealWg(context, task.org_id, task.wg_id, task.task_id, TASK_FIELDS_KIND, body);
-  const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
+  const answer = await postEvent(context, TASK_FIELDS_KIND, event);
   const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
   if (!isRecord(result) || result.scope_id !== task.wg_id || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
@@ -407,19 +421,28 @@ export async function writeTaskFields(context: TasksContext, task: TaskRow, set:
 /** The paged list of a workgroup's `task.fields` events. */
 export const fieldsList = (org: string, wg: string) => ({ org, scope: wg, query: { kinds: [TASK_FIELDS_KIND] } });
 
-/** Reads the `task.fields` of `rows` that are not in the store yet (bounded, `pages` pages per workgroup). */
+/** A task as the readers of its `task.fields` name it. */
+export type FieldsTarget = Pick<TaskRow, 'org_id' | 'wg_id' | 'task_id'>;
+
+/**
+ * The known set of a task: its newest `task.fields`; the empty set when it has none – its workgroup's `task.fields`
+ * list was read to the start (`pullMissing`) and holds none of it; null while unknown (not read so far, or the newest
+ * one locked). The one rule of every reader of the bounded pull (the table, the grouping, `loadTaskFields`, the
+ * uniqueness check).
+ */
+export function knownTaskFields(state: StoreState, row: FieldsTarget): TaskFieldSet | null {
+  const found = selectTaskFields(row.wg_id, row.task_id)(state);
+  if (found !== null || selectFieldsLocked(row.wg_id, row.task_id)(state)) return found;
+  return state.pages[pagesKey(fieldsList(row.org_id, row.wg_id))]?.before === null ? EMPTY_SET : null;
+}
+
+/** Reads the `task.fields` of `rows` whose set is not known yet (bounded, `pages` pages per workgroup). */
 export function loadTaskFields(
   context: TasksContext,
   rows: readonly TitleTarget[],
   pages: number = FIELD_PAGES,
 ): Promise<void> {
-  return pullMissing(
-    context,
-    rows,
-    fieldsList,
-    (row, state) => selectTaskFields(row.wg_id, row.task_id)(state) === null,
-    pages,
-  );
+  return pullMissing(context, rows, fieldsList, (row, state) => knownTaskFields(state, row) === null, pages);
 }
 
 /** A text compared for uniqueness: trimmed, any case. */
@@ -456,13 +479,6 @@ export async function scanTopic(
   await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
   return { rows, complete };
 }
-
-/** `scanTopic` for a screen: never rejects (true when the scan ran, false when it failed). */
-export const scanQuietly = (context: TasksContext, wgs: readonly string[], topic: string): Promise<boolean> =>
-  scanTopic(context, wgs, topic).then(
-    () => true,
-    () => false,
-  );
 
 /** A topic of an organization whose tasks are checked for "not unique". */
 export interface TopicScope {
@@ -505,12 +521,15 @@ export const selectScanKey =
       .map((scope) => `${scope.org}|${scope.topic}|${readableOf(state, scope.org).join(',')}`)
       .join(';');
 
-/** Scans every topic of a `selectScanKey` text (`scanQuietly`: never rejects). */
+/**
+ * Scans every topic of a `selectScanKey` text. Never rejects: `scanTopic` records a list that fails in the list and
+ * a `task.fields` page that fails leaves those sets unknown (the scan is then incomplete, never an error).
+ */
 export async function scanScopes(context: TasksContext, key: string): Promise<void> {
   if (key === '') return;
   for (const part of key.split(';')) {
     const [, topic, wgs] = part.split('|');
-    await scanQuietly(context, wgs === '' ? [] : wgs!.split(','), topic!);
+    await scanTopic(context, wgs === '' ? [] : wgs!.split(','), topic!);
   }
 }
 
@@ -565,11 +584,7 @@ export async function findHolders(
   const others = scanned.rows.filter((row) => row.task_id !== query.task);
   // a holder's set that is locked, or unknown while its workgroup's `task.fields` were not read to the end (a page
   // failed), leaves the check incomplete
-  const unknown = (row: TaskRow) =>
-    selectFieldsLocked(row.wg_id, row.task_id)(state()) ||
-    (selectTaskFields(row.wg_id, row.task_id)(state()) === null &&
-      state().pages[pagesKey(fieldsList(row.org_id, row.wg_id))]?.before !== null);
-  if (others.some(unknown)) complete = false;
+  if (others.some((row) => knownTaskFields(state(), row) === null)) complete = false;
   const wanted = uniqueText(query.value);
   const tasks = others
     .filter((row) => {

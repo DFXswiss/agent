@@ -337,8 +337,7 @@ describe('loadHistory', () => {
       );
     const source = await loadHistory(t.context, t.org, t.wg, TASK);
     expect(source.rows.map((row) => row.seq)).toEqual([2, 1]);
-    expect(source.actors).toEqual({ [BOT]: { task_id: TASK } });
-    expect(source.complete).toBe(true);
+    expect(source).toMatchObject({ auditComplete: true, events: 1, eventsComplete: true });
     const events = t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => call.target);
     const query = { kinds: ['task.meta', 'task.fields'], task: TASK };
     expect(events).toEqual([
@@ -351,18 +350,30 @@ describe('loadHistory', () => {
     ]);
   });
 
-  it('stops after the bounded number of pages and says so', async () => {
+  it('stops after the bounded number of pages and says which source was cut', async () => {
     const t = await taskWorld();
     t.client
       .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: 'more' }))
       .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
-    expect((await loadHistory(t.context, t.org, t.wg, TASK)).complete).toBe(false);
+    expect(await loadHistory(t.context, t.org, t.wg, TASK)).toMatchObject({
+      auditComplete: false,
+      eventsComplete: true,
+    });
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(HISTORY_PAGES);
     const u = await taskWorld();
+    const stored = (seq: number) => ({ scope_seq: seq, received_at: null, event: { header: { id: `e${seq}` } } });
+    let page = 0;
     u.client
       .on(`GET /v1/orgs/${u.org}/audit`, () => ({ rows: [] }))
-      .on(`GET /v1/scopes/${u.wg}/events`, () => ({ events: [], next_before: 1 }));
-    expect((await loadHistory(u.context, u.org, u.wg, TASK)).complete).toBe(false);
+      .on(`GET /v1/scopes/${u.wg}/events`, () => {
+        page += 1;
+        return { events: [stored(1000 - page)], next_before: 1000 - page };
+      });
+    expect(await loadHistory(u.context, u.org, u.wg, TASK)).toMatchObject({
+      auditComplete: true,
+      events: EVENT_PAGES,
+      eventsComplete: false,
+    });
     expect(u.client.of(`GET /v1/scopes/${u.wg}/events`)).toHaveLength(EVENT_PAGES);
   });
 

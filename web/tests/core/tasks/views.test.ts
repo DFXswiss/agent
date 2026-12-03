@@ -11,10 +11,12 @@ import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setLog } from '../../../src/core/store/slices/orgs';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { COLLAPSED_MAX } from '../../../src/core/tasks/grouping';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import type { ColumnFilter } from '../../../src/core/tasks/table';
 import {
+  changeView,
   COLUMN_TITLE_MAX,
   columnTitle,
   columnTitles,
@@ -144,12 +146,31 @@ describe('reading the filters', () => {
       github_repo: 'acme/web',
       labels: ['l1', 'l2'],
       fields: [],
+      ranges: [],
       mine: true,
       search: 'invoice',
       title: 'keys',
       notUnique: true,
     });
     expect(parseFilters({ title: 5, not_unique: 'yes' })).toEqual(NO_VIEW_FILTERS);
+  });
+
+  it('reads the ranges of the number, creation and last activity; malformed bounds are left out', () => {
+    expect(
+      parseFilters({
+        number: { min: 3, max: 9 },
+        created: { from: '2026-01-01', to: 'later' },
+        activity: { to: '2026-02-01' },
+      }).ranges,
+    ).toEqual([
+      { column: 'number', kind: 'range', min: '3', max: '9' },
+      { column: 'created', kind: 'range', min: '2026-01-01', max: '' },
+      { column: 'activity', kind: 'range', min: '', max: '2026-02-01' },
+    ]);
+    expect(
+      parseFilters({ number: { min: 1.5, max: 0, from: 2 }, created: 'x', activity: { from: 5, to: '2026-02-30' } })
+        .ranges,
+    ).toEqual([]);
   });
 
   it('reads each custom field filter as a column filter and drops one with nothing usable', () => {
@@ -200,12 +221,20 @@ describe('writing the filters', () => {
       github_repo: 'acme/web',
       labels: ['l1'],
       fields: [text('f1', ' Ref ')],
+      ranges: [
+        { column: 'number', kind: 'range', min: ' 2 ', max: '' },
+        { column: 'created', kind: 'range', min: '2026-01-01', max: '2026-01-31' },
+        { column: 'activity', kind: 'range', min: '', max: '2026-02-01' },
+      ],
       mine: true,
       search: ' invoice ',
       title: ' keys ',
       notUnique: true,
     };
     expect(filtersBody(all)).toEqual({
+      number: { min: 2 },
+      created: { from: '2026-01-01', to: '2026-01-31' },
+      activity: { to: '2026-02-01' },
       orgs: ['o1'],
       workgroups: ['w1'],
       state: 'open',
@@ -238,6 +267,19 @@ describe('writing the filters', () => {
     expect('search' in filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
     expect(filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX) }).search).toHaveLength(SEARCH_MAX);
     expect('search' in filtersBody({ ...all, search: '   ' })).toBe(false);
+    // a range without a well-formed bound, a range of another column or another kind of filter stays out
+    const ranges = (...filters: ColumnFilter[]) => filtersBody({ ...NO_VIEW_FILTERS, ranges: filters });
+    expect(ranges({ column: 'number', kind: 'range', min: '', max: '7' })).toEqual({ number: { max: 7 } });
+    expect(
+      ranges(
+        { column: 'number', kind: 'range', min: '1.5', max: 'x' },
+        // a task number is 1 or more (the contract's view_task_number)
+        { column: 'number', kind: 'range', min: '0', max: '-2' },
+        { column: 'created', kind: 'range', min: 'soon', max: '' },
+        { column: 'title', kind: 'range', min: '1', max: '2' },
+        { column: 'activity', kind: 'text', text: '2026' },
+      ),
+    ).toEqual({});
   });
 
   it('writes each custom field filter that narrows anything', () => {
@@ -458,32 +500,91 @@ describe('loading, saving and deleting', () => {
     const id = await saveView(t.context, t.org, { ...BODY, name: '  Mine ', extra: 1 } as ViewBody);
     expect(await sent(0)).toEqual({ ref: id, body: { ...WRITTEN, name: 'Mine' } });
     // a view without an order of its own writes the default order
-    expect(await saveView(t.context, t.org, { ...BODY, sort: null }, V1)).toBe(V1);
-    expect(await sent(1)).toEqual({ ref: V1, body: { ...WRITTEN, sort: DEFAULT_SORT } });
-    await deleteView(t.context, t.org, { ...BODY, id: V1, author: t.me.id });
-    expect(await sent(2)).toEqual({ ref: V1, body: { ...WRITTEN, deleted: true } });
+    const other = await saveView(t.context, t.org, { ...BODY, sort: null });
+    expect(other).not.toBe(id);
+    expect(await sent(1)).toEqual({ ref: other, body: { ...WRITTEN, sort: DEFAULT_SORT } });
     expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: ' ' }))).toBe('request_invalid');
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
     // the grouping with its collapsed groups (contract keys, each once, at most COLLAPSED_MAX = 200)
     const many = Array.from(
       { length: COLLAPSED_MAX + 5 },
       (_, index) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`,
     );
-    await saveView(t.context, t.org, { ...BODY, groupBy: 'topic', collapsed: ['none', 'none', 'gone', ...many] }, V2);
-    expect(await sent(3)).toEqual({
-      ref: V2,
-      body: { ...WRITTEN, group_by: 'topic', collapsed: ['none', ...many].slice(0, COLLAPSED_MAX) },
+    const body = async (view: ViewBody, index: number) => {
+      await saveView(t.context, t.org, view);
+      return (await sent(index)).body;
+    };
+    expect(await body({ ...BODY, groupBy: 'topic', collapsed: ['none', 'none', 'gone', ...many] }, 2)).toEqual({
+      ...WRITTEN,
+      group_by: 'topic',
+      collapsed: ['none', ...many].slice(0, COLLAPSED_MAX),
     });
-    expect(((await sent(3)).body as { collapsed: string[] }).collapsed).toHaveLength(200);
+    expect(((await sent(2)).body as { collapsed: string[] }).collapsed).toHaveLength(200);
     // no collapsed groups: none written; only keys of the contract count
-    await saveView(t.context, t.org, { ...BODY, groupBy: 'status', collapsed: ['gone'] }, V2);
-    expect(await sent(4)).toEqual({ ref: V2, body: { ...WRITTEN, group_by: 'status' } });
+    expect(await body({ ...BODY, groupBy: 'status', collapsed: ['gone'] }, 3)).toEqual({
+      ...WRITTEN,
+      group_by: 'status',
+    });
     // collapsed groups without a grouping, or a grouping the contract does not know, are not written
-    await saveView(t.context, t.org, { ...BODY, collapsed: ['todo'] }, V2);
-    expect(await sent(5)).toEqual({ ref: V2, body: WRITTEN });
-    await saveView(t.context, t.org, { ...BODY, groupBy: 'field:f1', collapsed: ['todo'] }, V2);
-    expect(await sent(6)).toEqual({ ref: V2, body: WRITTEN });
+    expect(await body({ ...BODY, collapsed: ['todo'] }, 4)).toEqual(WRITTEN);
+    expect(await body({ ...BODY, groupBy: 'field:f1', collapsed: ['todo'] }, 5)).toEqual(WRITTEN);
     // the display names of the columns, only well-formed ones
-    await saveView(t.context, t.org, { ...BODY, titles: { title: ' Name ', assignee: '', nope: 'X' } }, V2);
-    expect(await sent(7)).toEqual({ ref: V2, body: { ...WRITTEN, titles: { title: 'Name' } } });
+    expect(await body({ ...BODY, titles: { title: ' Name ', assignee: '', nope: 'X' } }, 6)).toEqual({
+      ...WRITTEN,
+      titles: { title: 'Name' },
+    });
+  });
+
+  it("changes and deletes the own view over its newest version read from the hub, never the store's older one", async () => {
+    const t = await taskWorld({ member: true });
+    const me = t.me.id;
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 40 }] }));
+    const key = t.world.held.get(me)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    const sent = async (index: number) => {
+      const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!
+        .event as { header: { ref: string } };
+      const body: unknown = JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
+      return { ref: event.header.ref, body };
+    };
+    // the store holds the first version; the hub's newest one is shared and named "Newest"
+    putEvents(t.store, t.org, [entry(t, 1, V1, me, BODY), entry(t, 2, V2, OTHER_USER, { ...BODY, shared: true })]);
+    const targets: string[] = [];
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      targets.push(target);
+      putEvents(t.store, t.org, [entry(t, 30, V1, me, { ...WRITTEN, name: 'Newest', shared: true })]);
+      return { events: [{ scope_seq: 30, received_at: null, event: { header: { ref: V1 } } }], next_before: null };
+    });
+    await changeView(t.context, t.org, V1, (view) => ({ ...view, name: ' Renamed ' }));
+    expect(targets[0]).toContain('kinds=view.profile');
+    expect(await sent(0)).toEqual({ ref: V1, body: { ...WRITTEN, name: 'Renamed', shared: true } });
+    await deleteView(t.context, t.org, { ...BODY, id: V1, author: me });
+    expect(await sent(1)).toEqual({ ref: V1, body: { ...WRITTEN, name: 'Newest', shared: true, deleted: true } });
+    // a view the user does not see, one of another member, a name that is none: refused, nothing sent
+    expect(await rejects(() => changeView(t.context, t.org, V3, (view) => view))).toBe('not_found');
+    expect(await rejects(() => changeView(t.context, t.org, V2, (view) => view))).toBe('forbidden');
+    expect(await rejects(() => changeView(t.context, t.org, V1, (view) => ({ ...view, name: '' })))).toBe(
+      'request_invalid',
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it('refuses a change while the newest version is unknown: the read failed, or it is locked', async () => {
+    const t = await taskWorld({ member: true });
+    putEvents(t.store, t.org, [entry(t, 1, V1, t.me.id, BODY)]);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await rejects(() => changeView(t.context, t.org, V1, (view) => view))).toBe('unavailable');
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.org, [
+      {
+        ...entry(t, 2, V1, t.me.id, null),
+        status: 'locked',
+        code: 'key_missing',
+        body: null,
+      },
+    ]);
+    expect(await rejects(() => changeView(t.context, t.org, V1, (view) => view))).toBe('view_locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 });

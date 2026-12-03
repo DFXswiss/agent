@@ -499,7 +499,10 @@ describe('topics', () => {
       name: 'Invoices',
     });
     expect(t.ingested.at(-1)!.items[0]!.scope_seq).toBe(9);
+    // a rename reads the topic's newest profile first
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     expect(await createTopic(t.context, t.org, 'Renamed', TOPIC)).toBe(TOPIC);
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toContain('kinds=topic.profile');
   });
 
   it('refuses invalid names, missing rights or keys and malformed answers', async () => {
