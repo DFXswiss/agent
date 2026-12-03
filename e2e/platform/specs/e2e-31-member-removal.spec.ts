@@ -119,7 +119,7 @@ test('@E2E-31 @R-5.4 @R-5.6 @R-14.1 @R-P.5 a removed member is refused and canno
   expect(bobView.locked).toEqual([2]);
   // the removed member's browser: after the next sign-in it has no org any more, the new content never shows
   await anonymousBudget(COST.page);
-  await bob.page.goto('/');
+  await bob.page.goto('/app');
   await signIn(bob.page);
   await expect(bob.page).toHaveURL(/\/settings$/, { timeout: 30_000 });
   await expect(bob.page.getByTestId('settings.no-org')).toBeVisible();

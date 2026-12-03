@@ -39,7 +39,8 @@
         "starting",
         "working",
         "operation",
-        "subagents"
+        "subagents",
+        "github_wait"
       ]
     },
     {

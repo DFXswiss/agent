@@ -27,6 +27,8 @@ from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
+from agent_runner.selfcheck.check import ATTRIBUTE as SELF_CHECK
+from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions import readwatch
 from agent_runner.startguard import counts as start_counts
 from agent_runner.store.pool import open_pool
@@ -96,6 +98,11 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_workvm_start_clone_seconds_total": 12.25,
                   "agent_runner_workvm_start_boot_seconds_total": 30.0,
                   "agent_runner_workvm_start_ready_seconds_total": 4.125,
+                  "agent_runner_workvm_step_failures_total": 0,
+                  **{f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
+                     for reason in SELF_CHECK_REASONS},
+                  **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0
+                     for reason in SELF_CHECK_REASONS},
                   **{f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7, "new_vm": 2}.get(reason, 0)
                      for reason in counters.PLACEMENT_REASONS},
                   **{f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7, "full": 1}.get(result, 0)
@@ -140,6 +147,16 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 
 
+def test_a_counter_not_known_yet_is_left_out() -> None:
+    """The stored restarts of the daemon's check of itself are None until it read them: no series rather than a 0
+    that would look like a counter reset."""
+    found = snapshot()
+    unknown = {key: None if "self_restarts" in key else value for key, value in found.device.counters.items()}
+    text = textfile.render(textfile.metrics_of(replace(found, device=replace(found.device, counters=unknown))))
+    assert "agent_runner_device_self_restarts_total" not in text
+    assert 'agent_runner_device_self_check_failures_total{reason="threads"} 0' in text
+
+
 def test_vms_set_aside_are_counted_for_the_alert() -> None:
     """HOT-34: the alert `agent-runner-vm-broken` watches this gauge (VMs set aside after a failed restart)."""
     found = snapshot()
@@ -178,6 +195,8 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_workvm_start_failures_total", "agent_runner_device_start_timeouts_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
+        "agent_runner_workvm_step_failures_total", "agent_runner_device_self_check_failures_total",
+        "agent_runner_device_self_restarts_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
         "agent_runner_vm_disk_used_bytes", "agent_runner_vm_disk_limit_bytes", "agent_runner_vm_uptime_seconds",
@@ -509,7 +528,25 @@ NO_STARTS = {
     "agent_runner_workvm_start_clone_seconds_total": 0.0,
     "agent_runner_workvm_start_boot_seconds_total": 0.0,
     "agent_runner_workvm_start_ready_seconds_total": 0.0,
+    "agent_runner_workvm_step_failures_total": 0,
 }
+
+
+def self_check_values(found: dict[str, int], restarts: dict[str, int] | None) -> dict[str, int | None]:
+    """The refused probes and the restarts of the daemon's check of itself by reason (0 when not counted); the
+    restarts are None (left out) until the check has read them from the store."""
+    return {
+        **{
+            f'agent_runner_device_self_check_failures_total{{reason="{key}"}}': found.get(key, 0)
+            for key in SELF_CHECK_REASONS
+        },
+        **{
+            f'agent_runner_device_self_restarts_total{{reason="{key}"}}': None
+            if restarts is None
+            else restarts.get(key, 0)
+            for key in SELF_CHECK_REASONS
+        },
+    }
 
 
 def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str, int]:
@@ -538,6 +575,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_device_reads_slow_total": 0,
         "agent_runner_device_target_moved_idle_total": 0,
         **NO_STARTS,
+        **self_check_values({}, None),
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
     env = SimpleNamespace(start_failures=2, placements={"room": 4, "new_vm": 1}, room_checks={"full": 1, "room": 4})
@@ -551,7 +589,13 @@ def test_device_counters_read_their_sources() -> None:
     workvms.start_times = StartTimes(
         starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}, failures=2
     )
+    workvms.step_failures = 7
     workvm_service.install(context, workvms)
+    # the daemon's check of itself: refused probes by reason
+    vars(context)[SELF_CHECK] = SimpleNamespace(
+        failures={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 4, "processes": 1},
+        restarts={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 2},
+    )
     for _ in range(3):
         start_counts.count(context)
     # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
@@ -574,6 +618,8 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_workvm_start_clone_seconds_total": 12.346,
         "agent_runner_workvm_start_boot_seconds_total": 30.0,
         "agent_runner_workvm_start_ready_seconds_total": 4.0,
+        "agent_runner_workvm_step_failures_total": 7,
+        **self_check_values({"threads": 4, "processes": 1}, {"threads": 2}),
     }
     assert {counter.name for counter in counters.SESSION_COUNTERS} >= {"agent_runner_session_model_tokens_total"}
     assert (

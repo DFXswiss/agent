@@ -6,6 +6,7 @@
 // missing. The chat renders no audit lines, so the newest choice is the notice line below the chips, read from the task
 // row ("A38 switched on by <name> – from the instruction"); the row follows the live `task` frame. Nothing is shown
 // for a task without modes when nothing can be switched on.
+import '../../../core/i18n/lazy/modes';
 import { useState } from 'react';
 import {
   missingNeeds,

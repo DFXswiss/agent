@@ -131,8 +131,29 @@ describe('taskQueue', () => {
       sessionId: SESSION,
       deviceId: DEVICE,
       state: 'withdrawing',
+      undelivered: null,
     });
     expect(found?.withdrawals).toEqual([{ eventId: 'w1', state: 'too_late', requestedAt: '2026-11-24T10:00:00.000Z' }]);
+  });
+
+  it('reads the undelivered mark with its reason and ignores one it does not know', () => {
+    const since = '2026-11-24T10:10:00.000Z';
+    const found = taskQueue({
+      prompts: [
+        prompt('e1', { scope_seq: 1, undelivered: { since, reason: 'session_working' } }),
+        prompt('e2', { scope_seq: 2, undelivered: { since, reason: 'lost' } }),
+        prompt('e3', { scope_seq: 3, undelivered: { since: 5, reason: 'not_taken' } }),
+        prompt('e4', { scope_seq: 4, undelivered: { since, reason: 5 } }),
+        prompt('e5', { scope_seq: 5, undelivered: 'late' }),
+      ],
+    });
+    expect(found?.prompts.map((row) => [row.eventId, row.undelivered])).toEqual([
+      ['e1', { since, reason: 'session_working' }],
+      ['e2', null],
+      ['e3', null],
+      ['e4', null],
+      ['e5', null],
+    ]);
   });
 
   it('accepts an answer without withdrawals and refuses malformed answers', () => {

@@ -1,10 +1,11 @@
 # ADR-504: Migration IDs instead of sequence numbers - every migration gets a unique, sortable ID when it is created
 
-Status: Proposed (2026-12-02). Once accepted and switched on for a series (section 7, step 2), it supersedes for that
+Status: Accepted (2026-12-03: the owner merged the draft #504 and released the build; the review fixes of #516 came
+with the first build pull request #526). Once switched on for a series (section 7, step 2), it supersedes for that
 series ADR-027 §5 (a later migration takes the next free number) and ADR-386 sections 3 and 4 and the numbering rule of
 section 1; the required check of ADR-386 §1 (without making "up to date before merging" a precondition) and the
 check of ADR-386 §2 stay, the check with changed findings (section 6 below). Series that are not switched on keep
-ADR-027 §5 and ADR-386, with one amendment that applies to every series as soon as the owner accepts section 7,
+ADR-027 §5 and ADR-386, with one amendment that applies to every series from the merge of step (0) of section 9,
 independent of release A and the switch: migrations on develop that no release shipped may be renamed to repair a
 duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
 "Amended by ADR-504 §7".
@@ -115,7 +116,8 @@ parent.
 
 ### 2. The tool to create a migration
 
-`scripts/new-migration <series> <name> [--requires <stem>...]` (series from `.agent/migrations.json`):
+`scripts/new_migration.py <series> <name> --purpose "<one line>" [--requires <stem>...]` (series from
+`.agent/migrations.json`):
 
 - writes `<dir>/<id>_<name>.sql` with a header `-- <id>_<name>: <one line purpose>` and, if given, one line
   `-- requires: <stem>` per requirement;
@@ -155,13 +157,13 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
 - `schema_version.version` becomes `bigint`. This is a step of the loader, not a migration: as a numbered migration
   in release A it would make A ship a migration, and the way back from A would no longer be a plain redeploy
   (section 8); as an ID migration it would only exist after A, and every ID migration created earlier would sort and
-  run before it, into an `integer` column. In its locked transaction, after the numbered pending files and before the
-  first ID migration, the loader runs `ALTER TABLE <schema>.schema_version ALTER COLUMN version TYPE bigint`
-  when the column is still `integer` (hub: the owner role, which owns the table; a fresh hub database gets the table
-  from `0001_hub.sql` as `integer` and is widened in the same run; a hub with nothing pending is widened too, before
-  the run answers `unchanged`). The runner creates the table in code; it creates it as `bigint` and widens an existing
-  one the same way. The `CHECK (version >= 1)` and the name check of the hub stay
-  valid. Spec 02 §6 names the step, and the loader tests cover both paths (existing `integer` table, fresh database).
+  run before it, into an `integer` column. In its locked transaction the loader runs `ALTER TABLE
+  <schema>.schema_version ALTER COLUMN version TYPE bigint` when the column is still `integer`: at the start when the
+  table exists, also when nothing is pending and the run answers `unchanged` (hub: the owner role, which owns the
+  table); a fresh hub database, which gets the table from `0001_hub.sql` as `integer`, before its first ID migration or
+  at the end of the same run. The runner creates the table in code; it creates it as `bigint` and widens an existing
+  one the same way. The `CHECK (version >= 1)` and the name check of the hub stay valid. Spec 02 §6 names the step,
+  and the loader tests cover both paths (existing `integer` table, fresh database).
 
 ### 4. Order check: the histories production can have end with the schema of a fresh database
 
@@ -240,7 +242,7 @@ there the findings become:
 
 - `changed`: a migration of the base is modified, removed or renamed (unchanged rule), except the repair below;
 - `name`: a new file that is not `<id>_<name>.sql`; a new numbered file is a `name` finding too, with the hint to run
-  `scripts/new-migration --convert`;
+  `scripts/new_migration.py --convert`;
 - `duplicate` (the existing kind, new meaning): an ID that any ID series of the base or of the pull request already
   has - compared across all of them, so the uniqueness of section 1 holds also for a file named by hand - or that an
   open pull request with a lower number also adds (the tie-break of section 1; the other pull requests are named in
@@ -285,7 +287,7 @@ files with the same version a release shipped.
 - **References** to the moved stems - also `-- requires:` headers and lines already on develop - are rewritten.
 - A released file is never moved. The check lets exactly such a repair through instead of `changed` (a duplicate on
   the base, only unreleased files moved, references rewritten, the result unique and, for numbers, gapless; the
-  dependency order is stated by the pull request and checked by the review), and `scripts/new-migration --restamp
+  dependency order is stated by the pull request and checked by the review), and `scripts/new_migration.py --restamp
   --repair` makes it. A test or staging database that already applied an old version is recreated.
 
 Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
@@ -312,7 +314,7 @@ IDs keeps the renumbering of ADR-386.
 
 Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches") get a second case: in a
 series named in `.agent/migration-ids.json` of the base, create a migration with the repository's tool where it has
-one (here `scripts/new-migration`), otherwise name it `<UTC timestamp>_<name>.sql`; never edit, rename or remove a
+one (here `scripts/new_migration.py`), otherwise name it `<UTC timestamp>_<name>.sql`; never edit, rename or remove a
 migration of the base, except the repair of a duplicate ID on develop - only unreleased files move - when the platform
 or the uniqueness test names it (`--restamp --repair`, with the later unreleased migrations of the series and the
 references to them);
@@ -335,10 +337,10 @@ when the platform names a duplicate ID or a requirement. In every other series t
      holds at that merge. From then on a new numbered migration in these series is a `name` finding; the open pull
      requests with numbered migrations at that moment (of the ones the owner named, #470, #454 and #478 have merged
      since and #482 carries none) are converted by the keeper on the next base move, or by their session with
-     `scripts/new-migration --convert`. References to the old number in the branch's own lines are rewritten by
+     `scripts/new_migration.py --convert`. References to the old number in the branch's own lines are rewritten by
      the keeper as today. A converted file keeps its bytes, also a header comment that names its old number.
-- Until step 2, numbered migrations keep the rules of ADR-386, with one change that applies as soon as the owner
-  accepts this section, independent of release A and the switch, because the night of #507 showed the gap: the repair
+- Until step 2, numbered migrations keep the rules of ADR-386, with one change that applies from the merge of step
+  (0) of section 9, independent of release A and the switch, because the night of #507 showed the gap: the repair
   rule of section 6 also holds for numbered series, with "number" for "ID" and "gapless" added.
   - **Released.** A migration is released when a hub release (for the hub series) or a runner release (for the
     runner series) shipped it. The record is `released.txt` of section 4, built in step (0) of section 9 for numbered
@@ -383,7 +385,7 @@ when the platform names a duplicate ID or a requirement. In every other series t
 ### 8. Rollout and the way back
 
 - **Release A**: the new loaders (including the widening step), the tool, the order test, the changed check and
-  keeper, the restore by column names, the contract change, and the docs and CONTRIBUTING.md (pull requests 1 to 4 of
+  keeper, the restore by column names, the contract change, and the docs and CONTRIBUTING.md (pull requests 0 to 4 of
   section 9), so the rules are documented before the switch. No migration freeze is needed for it: numbered migrations
   keep merging under ADR-386 until the switch.
   - Way back to the previous release, when A ships no numbered migration the previous release lacks: a plain
@@ -414,7 +416,7 @@ when the platform names a duplicate ID or a requirement. In every other series t
   (`tests/platform/hub/db/test_migrate.py`, `tests/platform/runner/test_store.py`: gap tests become ID tests; the
   count tests via `len(load_migrations())` stay valid).
 - `src/agent_hub/backup/restore.py` and `tables.py`: restore by column names (section 4), with tests.
-- `scripts/new-migration`, `released.txt` per series, `tests/platform/migrations/test_order.py` and the uniqueness
+- `scripts/new_migration.py`, `released.txt` per series, `tests/platform/migrations/test_order.py` and the uniqueness
   test of IDs across series (section 6).
 - `agent_runner.github.migration_numbers` (`.agent/migration-ids.json`, findings of section 6, blob reads),
   `agent_runner.ci.migrations`, `agent_runner.github.keeper_migrations` (conversion and restamp by the tie-break).
@@ -438,14 +440,16 @@ when the platform names a duplicate ID or a requirement. In every other series t
   copies, `CONTRIBUTING.md`, `images/harness/RULES.md`, runbooks `hub-operation.md`, `export-restore.md` (export before
   each migrate) and `local-development-and-tests.md`; ADR-027 §5 and ADR-386 get "Superseded for ID series by ADR-504".
 
-Built in this order, one pull request each: (0) first and on its own, the repair exception for numbered series of
-section 7 (`released.txt` with the numbered files seeded from the release commits so far, harness rules, `changed`
-finding with the interim repair text, the target numbers of a repair in the check, no keeper renumbering of a repair
-branch, the keeper notice and its closing sentence, the notes "Amended by ADR-504 §7" in ADR-027 §5, ADR-386 §1 to
-§4 and ADR-497 step 4b, with tests), because develop can break the same way again any night before the switch;
-(1) loaders, widening, restore by column names, tests; (2) tool, order test; (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md.
-(1) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch) follows its
-deployment.
+Built in this order, one pull request each, as the owner set it on 2026-12-03: (1) the shared file loader of hub
+and runner, the widening to `bigint`, the `requires` checks and `scripts/new_migration.py` with `--convert` and
+`--restamp`, with tests (#526); (3) check, keeper conversion, contract, web, harness rules; (0) the repair exception
+for numbered series of section 7 (`released.txt` with the numbered files seeded from the release commits so far,
+harness rules, `changed` finding with the interim repair text, the target numbers of a repair in the check, no keeper
+renumbering of a repair branch, the keeper notice and its closing sentence, the notes "Amended by ADR-504 §7" in
+ADR-027 §5, ADR-386 §1 to §4 and ADR-497 step 4b, with tests) right after the check it changes, because develop can
+break the same way again any night before the switch; (2) restore by column names, order test; (4) docs and
+CONTRIBUTING.md. (0) to (4) together form release A; the pull request with `.agent/migration-ids.json` (the switch)
+follows its deployment.
 
 ## Consequences
 

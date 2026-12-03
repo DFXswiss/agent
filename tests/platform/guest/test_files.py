@@ -5,6 +5,7 @@ directly. The session user is the test user here; ownership by another session u
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -672,3 +673,161 @@ def test_export_counts_every_entry(ws: Session, control_client: ControlClient, m
         (root / f"ln{index}").symlink_to("/etc")
     monkeypatch.setattr(files, "MAX_ENTRIES", 2)
     assert do_export(control_client, {"dir": "r"}).json() == {"error": "size_exceeded"}
+
+
+# -- import of changes (HOT-52 stage 4) ----------------------------------------------------------------------------
+
+
+def blob_of(data: bytes) -> str:
+    return hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+
+
+def changes_tar(expect: dict[str, str | None], delete: list[str], *members: tuple[str, bytes, bytes | None]) -> bytes:
+    manifest = json.dumps({"expect": expect, "delete": delete}).encode()
+    return tar_bytes(f(files.CHANGES, manifest), *members)
+
+
+def do_changes(client: ControlClient, data: bytes, directory: str = "repos/o/r", replace: str = "true") -> Any:
+    target = f"/v1/sessions/{SID}/files/import?dir={directory}&replace={replace}&changes=true"
+    return client.request("POST", target, raw=data, headers={"Content-Type": "application/x-tar"})
+
+
+def test_an_import_of_changes_writes_and_deletes_only_what_it_names(
+    ws: Session, control_client: ControlClient, quiet_capture: Capture, context: ControlContext
+) -> None:
+    assert (
+        do_import(control_client, tar_bytes(f("a.txt", b"a\n"), f("src/b.py", b"b\n"), f("gone.txt", b"g\n"))).status
+        == 200
+    )
+    root = work(ws) / "repos" / "o" / "r"
+    untouched = (root / "a.txt").stat().st_ino
+    data = changes_tar(
+        {"src/b.py": blob_of(b"b\n"), "src/new/c.py": None, "gone.txt": blob_of(b"g\n")},
+        ["gone.txt"],
+        f("src/b.py", b"b2\n"),
+        f("src/new/c.py", b"c\n"),
+    )
+    reply = do_changes(control_client, data)
+    assert (reply.status, reply.json()) == (200, {"files": 2, "bytes": 5})
+    assert (root / "src" / "b.py").read_bytes() == b"b2\n"
+    assert (root / "src" / "new" / "c.py").read_bytes() == b"c\n"
+    assert not (root / "gone.txt").exists()
+    assert (root / "a.txt").stat().st_ino == untouched  # never opened, never rewritten
+    for path in (root / "src" / "b.py", root / "src" / "new" / "c.py"):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700  # the members carry 0777: git's 100755 (HOT-62)
+        assert path.stat().st_uid == ws.uid
+    assert stat.S_IMODE((root / "src" / "new").stat().st_mode) == 0o700
+    # the import is the scanner's state: nothing is reported, a later edit of the session is
+    scanner = quiet_capture.sessions[SID].scanner
+    assert scanner.scan() == 0
+    (root / "src" / "new" / "c.py").write_bytes(b"c-edited\n")
+    assert scanner.scan() == 1
+
+
+def test_an_import_of_changes_refuses_a_workspace_that_is_not_as_expected(
+    ws: Session, control_client: ControlClient, tmp_path: Path
+) -> None:
+    assert do_import(control_client, tar_bytes(f("a.txt", b"a\n"), f("b.txt", b"b\n"))).status == 200
+    root = work(ws) / "repos" / "o" / "r"
+    cases = [
+        changes_tar({"a.txt": blob_of(b"other\n")}, [], f("a.txt", b"new\n")),  # another content
+        changes_tar({"b.txt": None}, [], f("b.txt", b"new\n")),  # a file where none was expected
+        changes_tar({"a.txt": blob_of(b"a\n"), "b.txt": blob_of(b"x\n")}, ["b.txt"], f("a.txt", b"new\n")),
+    ]
+    for data in cases:
+        reply = do_changes(control_client, data)
+        assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+        assert (root / "a.txt").read_bytes() == b"a\n"
+        assert (root / "b.txt").read_bytes() == b"b\n"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "victim").write_text("stay")
+    (root / "link").symlink_to(outside / "victim")
+    (root / "dir").mkdir()
+    for name in ("link", "dir"):
+        reply = do_changes(control_client, changes_tar({name: blob_of(b"stay")}, [], f(name, b"evil")))
+        assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+    assert (outside / "victim").read_text() == "stay"
+
+
+def test_an_import_of_changes_must_match_its_list(ws: Session, control_client: ControlClient) -> None:
+    assert do_import(control_client, tar_bytes(f("a.txt", b"a\n"))).status == 200
+    a = blob_of(b"a\n")
+    refused = [
+        tar_bytes(f("a.txt", b"x")),  # no list
+        tar_bytes(f(files.CHANGES, b"not json"), f("a.txt", b"x")),
+        tar_bytes(f(files.CHANGES, b'{"expect": {}}')),
+        changes_tar({"a.txt": a}, []),  # a written path without its member
+        changes_tar({}, [], f("a.txt", b"x")),  # a member the list does not name
+        changes_tar({"a.txt": a}, ["a.txt"], f("a.txt", b"x")),  # a deleted path with a member
+        changes_tar({"a.txt": a}, ["b.txt"], f("a.txt", b"x")),  # a deletion without its expectation
+        changes_tar({"a.txt": "nope"}, [], f("a.txt", b"x")),
+        changes_tar({"../a.txt": a}, [], f("a.txt", b"x")),
+        tar_bytes(f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": [["a.txt"]]}).encode())),
+        tar_bytes(f(files.CHANGES, b"[" * 100_000)),  # nested too deep for the parser
+        # the list not first: a file of that name elsewhere in a repository is no list (review 1 of the merge)
+        tar_bytes(f("a.txt", b"x"), f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": []}).encode())),
+    ]
+    for data in refused:
+        reply = do_changes(control_client, data)
+        assert (reply.status, reply.json()) == (400, {"error": "request_invalid"}), data[:80]
+    assert (work(ws) / "repos" / "o" / "r" / "a.txt").read_bytes() == b"a\n"
+    reply = do_changes(control_client, changes_tar({"a.txt": a}, [], f("a.txt", b"x")), replace="false")
+    assert (reply.status, reply.json()) == (400, {"error": "request_invalid"})
+    reply = do_changes(control_client, changes_tar({"a.txt": None}, [], f("a.txt", b"x")), directory="repos/o/none")
+    assert (reply.status, reply.json()) == (404, {"error": "not_found"})
+
+
+def test_an_import_of_changes_without_a_running_capture_updates_the_index(
+    ws: Session, context: ControlContext, quiet_capture: Capture
+) -> None:
+    """A session without capture (suspended): the transient scanner writes the index, so a later start reports
+    nothing of the import."""
+    root = work(ws) / "repos" / "o" / "r"
+    root.mkdir(parents=True)
+    (root / "a.txt").write_bytes(b"a\n")
+    stopped = dataclasses.replace(ws, state="suspended")
+    context.state.save_session(stopped)
+    data = changes_tar({"a.txt": blob_of(b"a\n")}, [], f("a.txt", b"a2\n"))
+    guard = quiet_capture.change_guard(stopped)
+    assert files.import_changes(stopped, "repos/o/r", io.BytesIO(data), guard=guard) == {"files": 1, "bytes": 3}
+    index = json.loads((work(ws).parent / "capture-index.json").read_text())
+    assert index["repos/o/r/a.txt"][2] == hashlib.sha256(b"a2\n").hexdigest()
+
+
+def test_an_unlink_that_meets_a_directory_is_a_state_conflict(tmp_path: Path) -> None:
+    """Review 1 of the merge: a path the session turned into a directory after the check is `state_conflict`, not an
+    error of the guest; the runner then imports the whole tree."""
+    (tmp_path / "d.txt").mkdir()
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(files.FilesError) as raised:
+            files._unlink(fd, "d.txt")
+    finally:
+        os.close(fd)
+    assert raised.value.code == "state_conflict"
+
+
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_a_parent_the_session_replaced_during_the_moves_is_a_state_conflict(tmp_path: Path, kind: str) -> None:
+    """Review 2 of the merge: a parent directory that became a link or a file after the check is `state_conflict`,
+    so the runner imports the whole tree, not `path_invalid` that ends the operation."""
+    tree, target = tmp_path / "tree", tmp_path / "target"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "sub" / "c").write_text("new\n")
+    target.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    if kind == "link":
+        (target / "sub").symlink_to(tmp_path / "elsewhere")
+    else:
+        (target / "sub").write_text("a file now\n")
+    owner = files.Owner(os.getuid(), os.getgid())
+    source, dest = os.open(tree, os.O_RDONLY | os.O_DIRECTORY), os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(files.FilesError) as raised:
+            files._move(source, dest, "sub/c", owner)
+    finally:
+        os.close(source)
+        os.close(dest)
+    assert raised.value.code == "state_conflict"
+    assert list((tmp_path / "elsewhere").iterdir()) == []

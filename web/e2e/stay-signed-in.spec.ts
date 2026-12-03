@@ -112,7 +112,7 @@ test('signed in, a reload, a new tab and a closed and reopened tab open unlocked
   expect(await gestures(authenticator)).toBe(before);
   // a second tab of the same browser (it has no authenticator: a passkey request would fail)
   const second = await context.newPage();
-  await second.goto('/');
+  await second.goto('/app');
   await expectUnlocked(second, done.org);
   // every tab closed, then the site opened again
   await page.close();
@@ -136,7 +136,7 @@ test('a restarted browser with its stored state opens unlocked without the passk
     // the same profile again: a new browser process with the stored IndexedDB, no authenticator
     const second = await chromium.launchPersistentContext(profile, { baseURL: baseURL! });
     const again = second.pages()[0] ?? (await second.newPage());
-    await again.goto('/');
+    await again.goto('/app');
     await expectUnlocked(again, done.org);
     await second.close();
   } finally {

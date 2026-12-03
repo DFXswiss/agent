@@ -27,8 +27,9 @@ Start phases (device counters of 08-monitoring.md section 3, read from `WorkVms.
 (`agent_runner_workvm_starts_total`), of those cloned on demand (`agent_runner_workvm_cold_starts_total`), and the
 summed seconds of each phase (`agent_runner_workvm_start_<phase>_seconds_total`, phases `queue`, `clone`, `boot`,
 `ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean), and the
-starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs). Without the
-daemon's work VMs every value is 0.
+starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs) and the steps of
+the work VM passes that failed unexpectedly (`agent_runner_workvm_step_failures_total`, `WorkVms.step_failures`).
+Without the daemon's work VMs every value is 0.
 """
 
 from __future__ import annotations
@@ -52,8 +53,6 @@ MIB = 1024 * 1024
 GIB = 1024 * MIB
 PROC_ARGV = ("cat", "/proc/meminfo", "/proc/pressure/memory", "/proc/vmstat")
 PROC_LIMIT = 64 * 1024
-MEMORY_TIMEOUT_S = 2.0
-"""The bound of the memory read of one work VM (the guest probe of a workgroup VM has the same 2 s)."""
 SAMPLED_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 RUNNING_STATES = frozenset({"starting", "running"})
 """States in which a work VM runs: only these have host values and a runtime."""
@@ -103,6 +102,12 @@ def start_failures(context: Any, _dropped: int) -> int:
     return _start_times(context).failures
 
 
+def step_failures(context: Any, _dropped: int) -> int:
+    """`agent_runner_workvm_step_failures_total`: steps of the work VM passes that failed (`WorkVms.step_failures`)."""
+    workvms = existing(context)
+    return 0 if workvms is None else workvms.step_failures
+
+
 def start_seconds(phase: str) -> Callable[[Any, int], float]:
     """The reader of `agent_runner_workvm_start_<phase>_seconds_total` (module docstring)."""
 
@@ -114,10 +119,11 @@ def start_seconds(phase: str) -> Callable[[Any, int], float]:
 
 async def read_memory(shell: Any) -> VmMemory | None:
     """Memory inside a running work VM: `/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` printed by one
-    `cat` (`cat` exits 1 when a kernel has no PSI file; the rest still counts), bounded by `MEMORY_TIMEOUT_S`; None
+    `cat` (`cat` exits 1 when a kernel has no PSI file; the rest still counts), bounded by the guest probe's limit
+    `vm.GUEST_TIMEOUT_S` (the read of the memory inside a VM, the same job for a work VM as for a workgroup VM); None
     when the VM does not answer in time or the output has no `MemAvailable`."""
     try:
-        result = await shell(PROC_ARGV, stdin=None, timeout=MEMORY_TIMEOUT_S, limit=PROC_LIMIT)
+        result = await shell(PROC_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=PROC_LIMIT)
     except OSError:
         return None
     if result.returncode not in (0, 1) or result.truncated:

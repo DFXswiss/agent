@@ -40,6 +40,7 @@ ICON_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\.png")
 # (`web/src/ui/screens/*/routes.tsx`, checked by `test_spa_routes_are_the_routes_of_the_web_client`).
 SPA_ROUTES = (
     "/",
+    "/app",
     "/invite",
     "/connect",
     "/login",

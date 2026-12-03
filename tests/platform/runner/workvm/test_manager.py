@@ -1774,15 +1774,21 @@ def test_a_file_system_error_of_one_instance_stops_neither_the_reconciliation_no
             return lima
 
         vms.deps.lima_for = lima_for
-        await WorkVms(vms.deps).reconcile()
+        restarted = WorkVms(vms.deps)
+        await restarted.reconcile()
+        counted.append(restarted.step_failures)
         world.instances["wp-t-wvm-c"] = "Stopped"
         world.slot_of["wp-t-wvm-c"] = 1
-        return await vms.sweep()
+        deleted = await vms.sweep()
+        counted.append(vms.step_failures)
+        return deleted
 
+    counted: list[int] = []
     assert world.run(body) == 1
     assert world.instances == {"wp-t-wvm-a": "Stopped"}
     failed = [line for line in world.logs if "step_failed" in line]
     assert len(failed) == 2
+    assert counted == [1, 1]  # each failed orphan deletion counts (alert agent-runner-workvm-steps-failing)
     for line in failed:
         assert line.startswith("runner.workvm step_failed step=")
         assert "error=PermissionError errno=EACCES at=" in line
@@ -1902,12 +1908,18 @@ def test_too_many_open_files_raises_the_alarm_once_and_names_the_errno(world: Wo
         for _ in range(3):
             assert not await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert not await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        counted.append(vms.step_failures)  # every failed step counts (alert agent-runner-workvm-steps-failing)
         vms.deps.lima_for, vms.deps.shell_for = plain_lima, plain_shell
         for _ in range(vms.alarm.CLEAN_PASSES):  # the alarm ends after clean passes in a row
             assert await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        counted.append(vms.step_failures)
 
+    counted: list[int] = []
     world.run(body)
+    steps = sum("step_failed" in line for line in world.logs)
+    assert counted == [steps, steps]
+    assert steps >= 3
     alerts = [line for line in world.logs if line.startswith("runner.alert pass_")]
     assert [line.split(" at=")[0] for line in alerts] == [
         "runner.alert pass_failing area=workvm pass=slot_pass error=OSError errno=EMFILE",

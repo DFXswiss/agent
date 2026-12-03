@@ -33,6 +33,8 @@ RULE_UIDS = (
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
+    "agent-runner-workvm-steps-failing",
+    "agent-runner-self-check-failed",
     "agent-runner-agent-start-timeout",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
@@ -43,6 +45,7 @@ RULE_UIDS = (
     "agent-runner-guest-memory-high",
     "agent-runner-guest-memory-growing",
     "agent-runner-threads-high",
+    "agent-runner-github-quota-low",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")
