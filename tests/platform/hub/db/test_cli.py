@@ -1,4 +1,5 @@
-"""The CLI of the database area: `register(subparsers)` (ADR-027 section 4) and `python -m agent_hub.db migrate`."""
+"""The CLI of the database area: `register(subparsers)` (ADR-027 section 4), `python -m agent_hub.db migrate` and its
+`--plan [--list]` (ADR-504 section 9)."""
 
 from __future__ import annotations
 

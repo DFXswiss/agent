@@ -2,7 +2,9 @@
 
 Applies on an empty database (the schema before 0001), `unchanged` on re-run, forward migration on top of an applied
 schema, checksum mismatch, refusal of a superuser, of the writer role and of a role that does not own the database,
-the lock timeout, and output of exactly one line without configuration values or database error text.
+the lock timeout, and output of exactly one line without configuration values or database error text. `agent-hub
+migrate --plan` (`run_plan`, ADR-504 section 9): the applied and pending migrations, late ones marked, read-only, with
+the same refusals and the same promise about its output.
 """
 
 from __future__ import annotations
@@ -317,6 +319,7 @@ def test_a_failed_connection_fails_step_owner(hub_db: HubDatabase) -> None:
     # The test server trusts loopback logins, so an unknown role is what makes the connection fail.
     wrong = hub_db.url("t_hub_nobody", "f" * 64)
     assert run_migrate({OWNER_VARIABLE: wrong, WRITER_VARIABLE: hub_db.writer_url}) == ("failed owner", 1)
+    assert run_plan({OWNER_VARIABLE: wrong, WRITER_VARIABLE: hub_db.writer_url}) == (["failed owner"], 1)
 
 
 def test_a_missing_writer_role_fails_step_migrate(hub_db: HubDatabase) -> None:
@@ -386,7 +389,12 @@ def test_output_never_contains_secrets(hub_db: HubDatabase, tmp_path: Path) -> N
         run_migrate(hub_db.migrate_env())[0],
     ]
     assert lines == ["failed migrate", "failed config", f"applied {COUNT}"]
-    for line in lines:
+    planned = [
+        *run_plan(hub_db.migrate_env(), directory=directory, listing=True)[0],
+        *run_plan({**hub_db.migrate_env(), WRITER_VARIABLE: hub_db.owner_url})[0],
+    ]
+    assert planned == [f"plan {COUNT} 1", f"{COUNT + 1:04d}", "failed config"]  # the broken file is only named
+    for line in [*lines, *planned]:
         for secret in hub_db.secret_values():
             assert secret not in line
 
