@@ -101,7 +101,7 @@ MEMORY_COLUMNS = (
     "mem_state",
     "mem_alarms",
 )
-"""Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration `0071_sample_vm_values`): in
+"""Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration `0072_sample_vm_values`): in
 `latest` only when the runner reported them (a device or session sample, an older runner or a VM whose guest did not
 answer has none)."""
 LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)

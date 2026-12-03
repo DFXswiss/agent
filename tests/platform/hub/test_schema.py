@@ -391,7 +391,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
-    # failed starts from a checkpoint (migration 0070_context_start_failures)
+    # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
@@ -601,7 +601,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
         # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it
-        # (migration 0071_sample_vm_values)
+        # (migration 0072_sample_vm_values)
         ("cpus", SI),
         ("guest_mem_total_bytes", BI),
         ("guest_mem_available_bytes", BI),
