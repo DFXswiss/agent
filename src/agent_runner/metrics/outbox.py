@@ -8,10 +8,14 @@
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
   free VM memory budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
   snapshot has it.
-- vm: CPU (guest delta or VZ `%cpu`), host RSS / configured memory, disk file blocks / disk size, hostagent bytes,
-  VZ elapsed time; `reachable` = the guest answered; `state` = the VM state.
+- vm: CPU (guest delta or VZ `%cpu`), host physical footprint (VZ and hostagent) / configured memory, disk file
+  blocks / disk size, hostagent bytes, VZ elapsed time, configured vCPUs (`cpus`); `reachable` = the guest answered;
+  `state` = the VM state, `broken` for a VM set aside after a failed restart (`runner.vm_broken`, HOT-34); memory
+  inside the VM (`guest_mem_*`, the reserve, PSI, `oom_kills`, swap) with its light `mem_state` and `mem_alarms`
+  (`agent_runner.metrics.memory`) once the guest answered.
 - workvm (KOR-29): like a VM, plus `session_id` (the session the work VM belongs to); `uptime_seconds` is the runtime
-  since the work VM was created; `reachable` true, `state` the work VM state.
+  since the work VM was created (null while it does not run); `reachable` true, `state` the work VM state (a stopped
+  work VM is reported too, with its sizes only).
 - session: cgroup CPU delta, `memory.current` / `memory.max`, workspace bytes (no limit), model response / request
   bytes as received / sent, seconds since created; `reachable` = the guest reported it; `state` = the session state.
 
@@ -33,6 +37,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import Snapshot
 from agent_runner.sync.runtime import SyncRuntime
@@ -68,6 +73,32 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
     }
     base.update(values)
     return base
+
+
+def _cpus(cpus: int | None) -> dict[str, int]:
+    """The optional `cpus` of a VM or work VM sample (left out while unknown)."""
+    return {} if cpus is None else {"cpus": cpus}
+
+
+def _memory(judged: Judged | None) -> dict[str, Any]:
+    """The optional memory inside a VM or work VM and its light (left out while not read; 08-monitoring.md section
+    1.1): an unreported part (no PSI, no `oom_kill`) is null."""
+    if judged is None:
+        return {}
+    memory = judged.memory
+    return {
+        "guest_mem_total_bytes": memory.total_bytes,
+        "guest_mem_available_bytes": memory.available_bytes,
+        "mem_reserve_bytes": judged.reserve_bytes,
+        "swap_total_bytes": memory.swap_total_bytes,
+        "mem_psi_some_avg10": memory.psi_some_avg10,
+        "mem_psi_some_avg60": memory.psi_some_avg60,
+        "mem_psi_full_avg10": memory.psi_full_avg10,
+        "mem_psi_full_avg60": memory.psi_full_avg60,
+        "oom_kills": memory.oom_kills,
+        "mem_state": judged.state,
+        "mem_alarms": list(judged.alarms),
+    }
 
 
 def _session(entry: SessionEntry, ts: str) -> Sample:
@@ -126,7 +157,9 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 net_tx_bytes=vm.net_tx_bytes,
                 uptime_seconds=vm.uptime_seconds,
                 reachable=vm.probe_ok is True,
-                state=vm.state,
+                state="broken" if vm.broken else vm.state,
+                **_cpus(vm.cpus),
+                **_memory(vm.memory),
             )
         )
     for entry in snapshot.workvms:
@@ -145,6 +178,8 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 net_tx_bytes=entry.net_tx_bytes,
                 uptime_seconds=entry.uptime_seconds,
                 state=entry.state,
+                **_cpus(entry.cpus),
+                **_memory(entry.memory),
             )
         )
     found.extend(_session(entry, ts) for entry in sessions)
