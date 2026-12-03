@@ -73,6 +73,35 @@
           ]
         }
       }
+    },
+    {
+      "id": "platform-static",
+      "name": "platform-static",
+      "timeout_s": 1800,
+      "workflow": ".github/workflows/platform-static.yml",
+      "job": "static",
+      "executor": {
+        "adapter": "commands",
+        "config": {
+          "steps": [
+            [
+              "python3",
+              "-m",
+              "pip",
+              "install",
+              "-q",
+              "-e",
+              ".[platform,platform-test]"
+            ],
+            [
+              "make",
+              "PYTHON=python3",
+              "platform-lint",
+              "platform-types"
+            ]
+          ]
+        }
+      }
     }
   ],
   "exclusions": [
