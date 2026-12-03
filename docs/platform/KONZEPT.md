@@ -1036,8 +1036,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zwingend ein Fable 5.2 agent bauen, er soll sich dabei ansehen was agent kann und selber entscheiden wir man das am
   besten vermakrtet und präsentiert“
 - **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran. Einzelheiten: Auslegung [A23](#a-23).
-- **Umsetzung:** in Arbeit – Aufgabe auf agent mit Fable 5.2. Die Plattform kennt noch keine Modellwahl je Task; das
-  Modell kam über die Modellvorgabe des Auftraggebers, die Sitzung hat es bestätigt.
+- **Umsetzung:** teils – die Seite ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page));
+  der Weg in die App liegt unter `/app`. Auf Entscheid des Auftraggebers vom 2026-12-03 („mach es mit opus fertig,
+  danach soll wenn der pr merged ist fable es nochmals verbessern“) entstand sie mit Opus 5.5; die Überarbeitung durch
+  einen Agenten mit Fable 5.2 nach dem Merge ist eine eigene Aufgabe und offen. Die Plattform kennt noch keine
+  Modellwahl je Task.
 
 <a id="e-43"></a>
 

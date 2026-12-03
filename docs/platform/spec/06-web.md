@@ -116,7 +116,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 
 | Route | Screen | Right |
 |---|---|---|
-| `/` | public landing page (§2.4a): presents the platform, "Sign in" top right → `/login`; on an unlocked browser "Open app" → the landing org (last used, else first not private) `/o/:org`, without org `/settings` | anon |
+| `/` | public landing page (§2.4a): presents the platform, "Sign in" top right → `/login`; on an unlocked browser "Open app" → where `/app` leads | anon |
+| `/app` | the way into the app: unauthenticated → `/login`; else the landing org (last used, else first not private) → `/o/:org`, without org `/settings` | – |
 | `/invite` (code in fragment `#…`) | invitation (§3.1), with the inviter's personal message of the package; with agent pairing parameters after the code: new account through the user's agent (`11-agent-access.md` §5.2), with the agent's request message (`t`) in the agent block | anon |
 | `/connect` (pairing in fragment `#…`) | confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote | anon → user |
 | `/login` | login and unlock (§3.4) | anon |
@@ -148,6 +149,39 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 
 The fragment of `/invite#<code>` is read once, then removed with `history.replaceState` so it does not remain in
 history; it is never sent to the hub, logged or stored.
+
+Every way into the app that used to name `/` names `/app`: the sign-in without `next`, "to my account" of an
+invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
+of the app's header while unlocked (anonymous: `/`) and the start URL of the installed app (§10.6).
+
+### 2.4a Landing page
+
+The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZEPT.md#a-23)).
+
+- **Look.** In the look of dfx.swiss: navy page (`dfx-navy #0a3055`), a deeper navy footer and bands (`dfx-deep
+  #072440`), panels `dfx-panel #0f3a63`, Inter; the DFX accent red `#f5516c` only for large text (4.0:1 on navy) and
+  marks, a darker red `#d42f4c` under white button text (4.8:1). The page has no app shell: its own sticky header with
+  the DFX logo in white letters and the word "Agent" on the left, anchors to the sections from `md`, and the button top
+  right; its own footer.
+- **Button.** "Sign in" → `/login` (after the sign-in `/app`); on an unlocked browser "Open app" → the landing org, else
+  `/settings` – the target of `/app`. The page never redirects: an unlocked browser stays on it until the button is used.
+  The same button stands in the hero and in the closing band.
+- **Sections, in this order.** Hero (title, lead, three marks: end-to-end encryption, passkey without password, every
+  action logged; "How it works"; access by invitation) · how it works (invitation and passkey, a task per request,
+  decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
+  browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
+  execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
+  devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
+  VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
+  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown.
+- **Footer.** As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
+  Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG. The
+  legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
+  written here.
+- **Drawings.** Own SVG drawings inline (hero: a main agent, its subagents and the checked line of the platform; line
+  icons of the features), decorative (`aria-hidden`); no mark other than DFX's.
+- **Weight.** The page and its texts (area `landing`, `core/i18n/lazy/landing.ts`) are a chunk of their own
+  (`build/chunks.ts`), loaded after the first load, without the screens chunk; nothing of a user is read before sign-in.
 
 ### 2.5 Internationalisation and messages
 
@@ -1567,7 +1601,7 @@ how to compare the build hash with the published one; that execution devices pro
 ### 10.6 Installable app and push notifications
 
 - The website can be installed on a phone and on a desktop (request of 2026-12-02). The build writes
-  `manifest.webmanifest` (name, start URL `/`, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
+  `manifest.webmanifest` (name, start URL `/app` – the way into the app, §2.4 –, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
   (192, 512, a maskable 512 and the 180 px Apple touch icon) and the service worker `sw.js` next to `index.html`; all of
   them are listed in `build-manifest.json`. `index.html` links the manifest and the Apple touch icon and carries the
   meta lines of an installed app. The hub delivers the manifest and the worker revalidated (`no-cache`) and the icons
@@ -1672,7 +1706,10 @@ default workgroup (#334), the start page overview (#335) and the tab "Details" (
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
 and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
-HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
+`npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
+(its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
+and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
@@ -1692,6 +1729,9 @@ stay dark.
 Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
 The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
 Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
+The public landing page (§2.4a) has the `dfx` scale of its own: `navy #0a3055`, `deep #072440`, `panel #0f3a63`,
+`line #1f4c78`, `accent #f5516c` (large text and marks only) and `button #d42f4c` / `button-hover #b92640` under white
+text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
 Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and
