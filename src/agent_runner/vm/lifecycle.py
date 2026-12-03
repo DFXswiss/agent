@@ -587,7 +587,7 @@ class VmManager:
         (`capacity_exhausted`), a resume takes back its own VM closed for new sessions, which it had left with a
         complete checkpoint - a running one with room for itself (`Room.takes_resume`) or for a new task, a stopped one
         restarted (`_stay`). The room is the one measured when the VM was left (`placement.rooms`), not measured
-        again, as in `_size_fallback`. A closed VM without that room never does (it waits, `vm_full`), and a new
+        again (unlike `_size_fallback`). A closed VM without that room never does (it waits, `vm_full`), and a new
         session is refused instead (ADR-364 addendum 1; a closed VM is restarted for no new session). A restarted one
         whose instance turns out to be gone is dropped from `placement.left` and `InstanceLost` raised: the caller
         starts the choice over without it."""

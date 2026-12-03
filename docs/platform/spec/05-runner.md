@@ -585,10 +585,11 @@ there; a stay with room writes no `vm_placed_full`. The sessions that live on th
 stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
 `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
 The state is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once
-the VM is deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
-golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
-gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose this
-device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open point).
+the VM is deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved
+by the golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as
+the gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose
+this device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open
+point).
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
