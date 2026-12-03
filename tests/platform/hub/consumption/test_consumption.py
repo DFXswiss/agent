@@ -292,6 +292,33 @@ def test_the_summary_is_the_sum_of_the_sessions_and_work_vms(scene: Scene) -> No
     assert "truncated" not in body
 
 
+def test_a_stopped_work_vm_adds_no_runtime(watch: Watch) -> None:
+    """The runner samples a stopped work VM for its sizes (13-work-vm.md section 10): those samples are no runtime -
+    neither in the bucket where it stopped, nor in later buckets, nor in `measured_at`, live or folded."""
+    scene = build(watch)
+    stopped = {"uptime_seconds": None, "reachable": False, "net_rx_bytes": None, "net_tx_bytes": None}
+    after_stop = scene.start + timedelta(seconds=60)
+    add_samples(
+        scene, "workvm", WORKVM, after_stop, [(None, None)] * 4, session_id=scene.main, state="stopping", **stopped
+    )
+    for offset, state in ((300, "stopped"), (600, "stopped"), (615, "deleting")):
+        at = scene.start + timedelta(seconds=offset)
+        add_samples(scene, "workvm", WORKVM, at, [(None, None)], session_id=scene.main, state=state, **stopped)
+    scene.roll()
+    expected = {"measured_ms": 60_000, "first_at": format_time(scene.start)}
+    expected["last_at"] = format_time(scene.start + timedelta(seconds=300))
+    rollups = _rows(watch.hub, "SELECT ts, samples FROM hub.metric_rollup WHERE entity_id = %s", WORKVM)
+    assert rollups == [(scene.start, 4)]  # only the running samples, only their bucket
+    # live: the main session's newest raw sample; folded (no raw samples left): the end of the newest bucket
+    for newest in (300, 600):
+        body = scene.body()
+        [workvm] = body["workvms"]
+        assert {key: workvm[key] for key in expected} == expected
+        assert body["total"]["workvm_measured_ms"] == 60_000
+        assert body["measured_at"] == format_time(scene.start + timedelta(seconds=newest))
+        scene.roll(RAW_RETENTION + timedelta(hours=1))
+
+
 def test_the_split_per_model_adds_up_with_the_rest_of_unknown_models(scene: Scene) -> None:
     body = scene.body()
     models = body["models"]

@@ -50,7 +50,7 @@ work VMs alike (`agent_runner.metrics.memory`):
 | swap set up | `SwapTotal` of `/proc/meminfo` (0: none; the images set up none) | `swap_total_bytes` |
 | pressure | `/proc/pressure/memory` (PSI: percent of wall time in which `some` task / all tasks (`full`) waited for memory, over 10 and 60 s); absent on a kernel without PSI | `mem_psi_{some,full}_avg{10,60}` |
 | OOM kills | `oom_kill` of `/proc/vmstat` (processes the kernel ended for lack of memory since boot) | `oom_kills` |
-| reserve | `room.reserve_mib` of `MemTotal` inside the VM (10 %, rounded up to whole MiB: 794 MiB for the 7936 MiB an 8 GiB VM reports): the RAM the placement always keeps free (`05-runner.md` §3.3.1, HOT-50) | `mem_reserve_bytes` |
+| reserve | `metrics.memory.reserve_mib` of `MemTotal` inside the VM (10 %, rounded up to whole MiB: 794 MiB for the 7936 MiB an 8 GiB VM reports): the RAM the placement always keeps free (`05-runner.md` §3.3.1, HOT-50) | `mem_reserve_bytes` |
 | light, alarms | below | `mem_state`, `mem_alarms` |
 
 A workgroup VM's guest reports the values in `GET /v1/metrics` (`03-api.md` §7.1, each only when its source exists); a
@@ -158,6 +158,9 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
   entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples are pruned only
   up to what was folded, none before the first fold (ADR-477 §2 and §7).
+- A work VM that does not run (`stopping`, `stopped`, `deleting`) is sampled for its sizes (`13-work-vm.md` §10); its
+  samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
+  (`rollup.WORKVM_RAN`).
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
   (`usage_counter`, `usage_model_counter` per model, `quota_snapshot`).

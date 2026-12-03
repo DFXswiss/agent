@@ -10,6 +10,8 @@ Per bucket the rollup keeps
 - counters (`net_rx_bytes`, `net_tx_bytes`) and `uptime_seconds`: the value of the newest sample that has one;
 - `reachable`, `state` and `device_id`: the newest sample's value; `samples`: the number of samples.
 
+The samples of a work VM that did not run (`RAN`) are left out: a bucket with only such samples has no rollup.
+
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
@@ -79,6 +81,21 @@ def _aggregates() -> tuple[list[str], list[str]]:
     return columns, values
 
 
+WORKVM_RAN = ("starting", "running")
+"""The states of a work VM sample that are runtime. The runner also samples a stopped work VM (`stopping`, `stopped`,
+`deleting`) for its sizes in the platform overview (13-work-vm.md section 10); those samples stay raw samples and never
+reach a rollup, so they add no measured seconds to a task (ADR-477 section 2), as before they were sent."""
+
+
+def ran(sample: str) -> str:
+    """The raw samples (alias `sample`) that count: every sample but that of a work VM that did not run
+    (`WORKVM_RAN`)."""
+    states = ", ".join(f"'{state}'" for state in WORKVM_RAN)
+    return f"({sample}.entity_kind <> 'workvm' OR {sample}.state IS NULL OR {sample}.state IN ({states}))"
+
+
+RAN = ran("s")
+
 _COLUMNS, _VALUES = _aggregates()
 _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state")
 ROLLUP = (
@@ -92,6 +109,7 @@ ROLLUP = (
     " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1]"
     " FROM touched t JOIN hub.metric_sample s ON s.entity_kind = t.entity_kind AND s.entity_id = t.entity_id"
     " AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
+    f" AND {RAN}"
     " GROUP BY s.entity_kind, s.entity_id, t.bucket"
     f" ON CONFLICT (entity_kind, entity_id, ts) DO UPDATE SET"
     f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _UPDATED)}"
