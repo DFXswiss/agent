@@ -197,6 +197,7 @@ def test_a_failing_cleanup_is_reported_and_a_removal_is_shown(monkeypatch: pytes
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert report["errors"][0]["step"] == "agents"
@@ -213,13 +214,19 @@ def test_a_record_of_another_owner_has_no_body(monkeypatch: pytest.MonkeyPatch) 
     key = bytes(32)
     fields = new_header(id=uuid7(), owner=v.pid("bob"), kind="github", version=1, epoch=1, author=ALICE, ts=v.ts(0))
     record = seal_credential(key, fields, body_json({"token": "x"}), v.identity("alice").sig)
+    served = {"record": record}
     account = SimpleNamespace(
-        call=lambda method, path: {"record": record},
-        author_key=lambda author: v.identity("alice").sig_public(),
+        call=lambda method, path: served,
+        key_of=lambda author: v.identity("alice").sig_public(),
         cred_keys=lambda: {1: key},
         user_id=ALICE,
+        actor=v.pid("bot6"),
     )
     assert credentials.read_record(account, "github") == (record, None)  # type: ignore[arg-type]
+    # a record a former agent of the user wrote has no body either, until the rotation re-signs it (ADR-082 9.14)
+    mine = {**fields, "owner": ALICE, "author": v.pid("bot")}
+    served["record"] = former = seal_credential(key, mine, body_json({"token": "x"}), v.identity("bot").sig)
+    assert credentials.read_record(account, "github") == (former, None)  # type: ignore[arg-type]
 
 
 def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -313,6 +320,7 @@ def test_the_self_add_reports_refusals_and_skips_without_an_org_list(monkeypatch
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], [(v.ORG, PlatformError("hub_unreachable"))]))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert [(item["step"], item["org_id"]) for item in report["errors"]] == [("agent_add", v.ORG)]

@@ -199,6 +199,35 @@ def test_the_session_pairing_claims_through_the_relay_and_works_afterwards(
     assert len(relay_fake.lines) > 2
 
 
+def test_a_session_pairing_journals_the_pairing_it_replaces(orch: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: a first session pairing replaces nobody and journals nothing; one over a stored pairing
+    journals it with `SESSION_REASON` before the old keys go."""
+    user = hub.add_user()
+    first = start(orch, hub)
+    assert handover(orch, approve(hub, user, first))[0] == 0
+    assert not (orch.home / "replacements.jsonl").exists()
+    second = start(orch, hub)
+    code, done = handover(orch, approve(hub, user, second))
+    assert code == 0, done
+    lines = [json.loads(line) for line in (orch.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (first["pairing_id"], second["pairing_id"], session.SESSION_REASON)
+    ]
+    assert json.loads((orch.home / "state.json").read_text())["agent_id"] == second["pairing_id"]
+
+
+def test_an_unsound_journal_stops_the_handover_before_the_claim(orch: Tool, hub: HubFake) -> None:
+    user = hub.add_user()
+    started = start(orch, hub)
+    journal = orch.home / "replacements.jsonl"
+    journal.write_text("")
+    journal.chmod(0o644)
+    code, refused = handover(orch, approve(hub, user, started))
+    assert (code, refused["error"]) == (1, "state_damaged")
+    assert hub.agents[started["pairing_id"]].state != "active"  # never claimed
+    assert (orch.home / "pending.json").exists()
+
+
 def test_a_new_session_pairing_replaces_a_pending_one(orch: Tool, hub: HubFake) -> None:
     first = start(orch, hub)
     second = start(orch, hub)
@@ -330,7 +359,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
     assert tool.run("pair", "--handover", stdin=stdin)[1]["error"] == "invalid_argument"
     # outside session mode
     assert tool.run("pair", "--session", stdin=stdin)[1]["error"] == "invalid_argument"
-    for extra in (["--remote"], ["--message", "hi"]):
+    for extra in (["--remote"], ["--message", "hi"], ["--replace", "--reason", "x"]):
         # options of a pairing on a computer never go with --session
         assert tool.run("pair", "--session", *extra, stdin=stdin)[1]["error"] == "invalid_argument"
     assert tool.run("pair", "--session", "--handover", stdin=stdin)[1]["error"] == "invalid_argument"

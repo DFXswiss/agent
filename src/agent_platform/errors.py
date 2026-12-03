@@ -31,6 +31,12 @@ NEXT: dict[str, str] = {
     ),
     "no_pending_pairing": "No pairing is pending; start one with `agent-platform pair --hub <url> --remote`.",
     "pairing_busy": "Another `agent-platform pair --wait` is running for this pairing; wait for it to finish.",
+    "already_paired": (
+        "This computer already holds a pairing (`agent_id`): keep using it (`agent-platform status`). A new pairing "
+        "replaces that agent and revokes it, so replace it only on purpose: run the same command with `--replace "
+        '--reason "<why>"`; the reason is shown where the new pairing is confirmed and kept in replacements.jsonl of '
+        "the state directory."
+    ),
     "pairing_failed": (
         "Pair again; the confirmation did not match this agent (or the code from the page was wrong). Ask the user "
         "for a new connection; on an account of an agent alone its agent confirms again with "
@@ -255,6 +261,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
+    ),
+    ("hub_refused", "author_not_writer"): (
+        "The newest version of this record was written by an author this account does not accept now, so it does not "
+        "verify and nothing is written over it. Look at the record's entry in `subscriptions list`, `mailbox list`, "
+        "`github accounts` or `credentials list` and run the step it names as `next` (`agent-platform credentials "
+        "rotate --force` re-signs what a replaced agent of this account wrote; a company account is connected again). "
+        "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
+        "does not serve now: list it again later, and remove and add the record only when it stays so."
+    ),
+    ("invalid_argument", "replace_reason"): (
+        '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
+        "`--message` the page shows the reason in front of the message, and both together must fit the 500 characters "
+        "of the request's message: shorten one of them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "

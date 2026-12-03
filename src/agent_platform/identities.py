@@ -14,7 +14,9 @@ open).
   `contracts/credentials/github.json` allows. Only login, display name, source, scopes, whether it holds a signing key,
   the connection time and whether the platform minted the token are printed, never the token or the key seed. A record
   that does not open is `unverifiable` with its code; a company record is `company` with its organization and times
-  (KM-35).
+  (KM-35), and - when a revoked agent wrote its newest version (a new pairing superseded the admin's agent; the
+  devices no longer use it, ADR-082 section 9.14) - with `code` `author_not_writer` and the reconnect into the same
+  record as `next` (`github connect --org --identity`), since only a device can open it.
 - `github primary --identity`: `PUT /v1/github-identities/{id}/primary`; `github remove --identity`:
   `DELETE /v1/github-identities/{id}` (`404` counts as done); for an own record the result says, as `github
   disconnect` does, whether the devices revoke the token at GitHub (a token the platform minted) or where to revoke it.
@@ -34,8 +36,15 @@ open).
   dropped afterwards. One retry after `version_conflict` or `epoch_stale` (another admin wrote meanwhile) with a fresh
   list; when the record's version did not change, the conflict was the epoch and the hub's `detail.expected` names it.
 - `rewrap_own` (`github rewrap`, and after every rotation of `CK`, `credkey`): own non-primary records under an epoch
-  older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the actor); records that do not
-  open are left alone, a concurrent write (`version_conflict`, `epoch_stale`) waits for the next run.
+  older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the actor), opened with the
+  re-signer's rule (`agent_platform.resign`: also a record an agent of the user wrote before its successor replaced it,
+  ADR-082 section 9.14; `github rewrap` itself for every replaced agent of the user, like the automatic steps);
+  records that do not open are left alone, a concurrent write (`version_conflict`, `epoch_stale`) waits for
+  the next run. After a rotation and for the repair (`credkey`, with the re-signer it passes)
+  a record of the current epoch whose newest version such an agent wrote is re-sealed too, and a concurrent write
+  fails the step, so that the replaced agent does not count as handled. `github accounts` names the rotation of `CK`
+  (`resign.REPAIR`) as `next` of a record whose newest version such an agent wrote (`author_not_writer`,
+  `resign.Resigner.hint`).
 - `names`: how the operations of a task show their identity (`task operations`): the login of an own account, the
   organization of a company account, `other` for anything else.
 """
@@ -43,8 +52,10 @@ open).
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any
 
 from agent_platform.account import Account, unverified
@@ -56,11 +67,12 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
+from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
+from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 
 KIND = "github"
 USER, ORG = "user", "org"
@@ -165,19 +177,30 @@ def fetch_identity(account: Account, identity: str) -> dict[str, Any] | None:
         raise
 
 
-def _author_key(account: Account, author: object) -> bytes:
+def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
+    """The key of the user or its own-identity agent (ADR-082 section 9.5) or an entitled device; with `resigner` also
+    of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer` otherwise."""
+    author = header.get("author")
     if isinstance(author, str) and author in (account.user_id, account.actor):
-        return account.key_of(author)  # the user or its own-identity agent (ADR-082 section 9.5)
+        return account.key_of(author)
     found = device_keys(account, author) if isinstance(author, str) else None
-    if found is None:
+    if found is not None:
+        return found[1]
+    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    if key is None:
         raise Unverifiable("author_not_writer")
-    return found[1]
+    return key
 
 
 def open_own(
-    account: Account, identity: str, answer: dict[str, Any], keys: dict[int, bytes]
+    account: Account,
+    identity: str,
+    answer: dict[str, Any],
+    keys: dict[int, bytes],
+    resigner: Resigner | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checked header and body of the own record `identity` (module docstring); `Unverifiable` otherwise."""
+    """The checked header and body of the own record `identity` (module docstring); `Unverifiable` otherwise. Only the
+    re-seal (`rewrap_own`) passes `resigner`."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if (
@@ -189,7 +212,7 @@ def open_own(
         or header.get("kind") != KIND
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header.get("author"))
+    key = _author_key(account, header, resigner)
     try:
         checked = verify_credential(record, key)
         ck = keys.get(int(str(checked["epoch"])))
@@ -216,19 +239,48 @@ def account_of(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _entry(account: Account, meta: Meta, keys: dict[int, bytes]) -> dict[str, Any] | None:
+def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozenset[str]]) -> dict[str, Any]:
+    """A company record whose newest version a revoked agent wrote (superseded by a new pairing or removed by its
+    user, `revoked_agents` over the user's logs): no device uses it any more (the runner's reader rule), and nobody but
+    a device can open it to re-sign it, so the next step is to connect it again into the same record; nothing for any
+    other record or when the record cannot be read."""
+    try:
+        answer = fetch_identity(account, meta.id)
+    except PlatformError:
+        return {}
+    record = answer.get("record") if answer is not None else None
+    header = record.get("header") if isinstance(record, dict) else None
+    author = header.get("author") if isinstance(header, dict) else None
+    if not isinstance(author, str) or author not in revoked():
+        return {}
+    return {
+        "code": "author_not_writer",
+        "next": f"agent-platform github connect --org {meta.owner_id} --identity {meta.id}",
+    }
+
+
+def _entry(
+    account: Account,
+    meta: Meta,
+    keys: dict[int, bytes],
+    resigner: Resigner,
+    revoked: Callable[[], frozenset[str]],
+) -> dict[str, Any] | None:
     """One identity as `github accounts` prints it; None when an own record is gone meanwhile."""
     listed = {"id": meta.id, "owner_kind": meta.owner_kind, "primary": meta.primary}
     times = {"version": meta.version, "epoch": meta.epoch, "updated_at": meta.updated_at}
     if meta.owner_kind == ORG:
-        return {**listed, "status": "company", "org_id": meta.owner_id, "created_at": meta.created_at, **times}
+        company = {**listed, "status": "company", "org_id": meta.owner_id, "created_at": meta.created_at, **times}
+        return {**company, **_company_author(account, meta, revoked)}
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return None
     try:
         _header, body = open_own(account, meta.id, answer, keys)
     except Unverifiable as error:
-        return {**listed, "status": "unverifiable", "code": error.code, **times}
+        # the rotation of `CK` as `next` only when it re-signs this record: a replaced agent wrote it (section 9.14)
+        hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
+        return {**listed, "status": "unverifiable", "code": error.code, **hint, **times}
     return {**listed, "status": "verified", **account_of(body), **times}
 
 
@@ -236,7 +288,9 @@ def github_accounts(account: Account) -> dict[str, Any]:
     """`github accounts` (module docstring)."""
     identities, defaults, enablement = _listed(account)
     keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
-    entries = [_entry(account, meta, keys) for meta in identities]
+    resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    revoked = cache(lambda: revoked_agents([log.state for log in account.user_logs()]))
+    entries = [_entry(account, meta, keys, resigner, revoked) for meta in identities]
     return {
         "identities": [entry for entry in entries if entry is not None],
         "defaults": defaults,
@@ -431,13 +485,24 @@ def store_company(account: Account, org: str, body: dict[str, Any], reconnect: s
 # --- re-sealing under the newest own key ---
 
 
-def _reseal(account: Account, meta: Meta, keys: dict[int, bytes], latest: int) -> bool:
+def _reseal(
+    account: Account, meta: Meta, keys: dict[int, bytes], latest: int, resigner: Resigner, *, strict: bool
+) -> bool:
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return False
+    resigning = False  # a replaced agent of `resigner` wrote it last: only then does a concurrent write fail the step
     try:
         header, body = open_own(account, meta.id, answer, keys)
-    except Unverifiable:
+    except Unverifiable as error:
+        if error.code != "author_not_writer":
+            return False
+        try:
+            header, body = open_own(account, meta.id, answer, keys, resigner)
+        except Unverifiable:
+            return False
+        resigning = True
+    if meta.epoch >= latest and not resigning:  # current and verified as it is: nothing to re-seal
         return False
     version = int(str(header["version"]))
     fields = new_header(
@@ -454,22 +519,39 @@ def _reseal(account: Account, meta: Meta, keys: dict[int, bytes], latest: int) -
     try:
         account.call("PUT", f"/v1/github-identities/{segment(meta.id)}", put)
     except PlatformError as error:
-        if error.fields.get("hub_error") in CONCURRENT:
+        if error.fields.get("hub_error") in CONCURRENT and not (strict and resigning):
             return False
         raise
     return True
 
 
-def rewrap_own(account: Account) -> int:
-    """Own non-primary records under an older `CK` epoch, re-sealed under the newest (module docstring); the count."""
+def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
+    """Own non-primary records under an older `CK` epoch, re-sealed under the newest (module docstring); the count.
+    With `resigner` (after a rotation and for the repair, `credkey`) also a record of the current epoch an agent of
+    `resigner` wrote last, and a concurrent write of such a record fails the step (it runs again) instead of waiting;
+    a concurrent write of any other record skips it, as without `resigner`. A failing record never stops the others:
+    the first failure is raised once every record was tried."""
     identities, _defaults = list_identities(account)
     own = [meta for meta in identities if meta.owner_kind == USER and meta.owner_id == account.user_id]
-    stale = [meta for meta in own if not meta.primary]
-    keys = account.cred_keys() if stale else {}
+    further = [meta for meta in own if not meta.primary]
+    keys = account.cred_keys() if further else {}
     if not keys:
         return 0
-    latest = max(keys)
-    return sum(1 for meta in stale if meta.epoch < latest and _reseal(account, meta, keys, latest))
+    latest, strict = max(keys), resigner is not None
+    # `github rewrap` itself: every replaced agent of the user, as the automatic steps (ADR-082 §9.14)
+    chosen = resigner if resigner is not None else Resigner(account)
+    count = 0
+    failure: PlatformError | None = None
+    for meta in further:
+        if not (strict or meta.epoch < latest):
+            continue
+        try:
+            count += _reseal(account, meta, keys, latest, chosen, strict=strict)
+        except PlatformError as error:
+            failure = failure or error
+    if failure is not None:
+        raise failure
+    return count
 
 
 # --- the connect of a company account (`github connect --org`) ---

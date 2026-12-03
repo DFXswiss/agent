@@ -39,6 +39,8 @@ KIND = "session"
 NAME = "Main orchestrator"
 NEXT_WAITING = "The runner registers the pairing; the user approves it on the session's page."
 MAX_CT = 4096
+SESSION_REASON = "pair --session: the main orchestrator of a session, confirmed on the session's page"
+"""The reason journaled when a session pairing replaces a state (ADR-082 section 9.14): the page confirms it."""
 
 
 def _input(text: str, keys: set[str]) -> dict[str, Any]:
@@ -124,7 +126,9 @@ def _restore(home: Home, pending: Mapping[str, Any]) -> Pairing:
     try:
         agent = home.load_keys(str(pending["pairing_id"]), pending.get("key_store"), home.pending_key_file)
         label = pending["label"]
-        pairing = Pairing(home, str(pending["hub"]), str(label["name"]), str(label["host"]), remote=True)
+        pairing = Pairing(
+            home, str(pending["hub"]), str(label["name"]), str(label["host"]), remote=True, reason=SESSION_REASON
+        )
         pairing.pairing_id = _uuid(pending["pairing_id"])
         pairing.hub_key = {"id": str(pending["hub_key"]["id"]), "public_key": _key(pending["hub_key"]["public_key"])}
         pairing.config_root = _key(pending["platform_root_key"])
@@ -145,6 +149,7 @@ def handover(home: Home, text: str) -> dict[str, Any]:
     pending = home.load_pending()
     if pending is None or pending.get("kind") != KIND:
         raise PlatformError("no_pending_pairing")
+    home.check_journal()  # before the claim: the state it stores owes a line (ADR-082 section 9.14)
     pairing = _restore(home, pending)
     try:
         if pairing.pairing_id != pairing_id:

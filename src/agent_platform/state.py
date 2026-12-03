@@ -16,6 +16,11 @@ A pending pairing from another computer (ADR-067, `agent_platform.remote`) keeps
 private keys in the keychain item `agent-platform` / `<pairing id>` where available, else in `pending.key` (`0600`);
 the paired state above stays untouched until the pairing completes.
 
+`replacements.jsonl` (`0600`, ADR-082 section 9.14) keeps one line per pairing that replaced the state of this
+computer, and per state deleted after `key_revoked`: when, the agent replaced, the new agent (null after
+`key_revoked`) and the reason given with `--replace --reason`. A new pairing and `delete` never remove it; it is
+checked like the other files.
+
 The keychain is written with `security -i` and the command on standard input, so the private key never appears on a
 command line.
 """
@@ -30,17 +35,23 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from agent_platform.errors import PlatformError
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_runner.crypto.keys import Identity, ed25519_seed, x25519_private_raw
 
 STATE_FILE = "state.json"
 KEY_FILE = "agent.key"
 PENDING_FILE = "pending.json"
 PENDING_KEY_FILE = "pending.key"
+REPLACEMENTS_FILE = "replacements.jsonl"
+PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
+"""The journaled reason of a pairing that replaces one stored here meanwhile (`Home.replace_state`)."""
+REVOKED_REASON = "revoked at the hub (key_revoked): its state and keys were deleted on this computer"
+"""The journaled reason of a revoked state deleted after `key_revoked` (`Home.revoked_state`)."""
 KEYCHAIN_SERVICE = "agent-platform"
 DEFAULT_SECURITY = "/usr/bin/security"
 SECURITY_TIMEOUT_S = 30.0
@@ -242,6 +253,97 @@ class Home:
         for path in (self.pending_key_file, self.pending_file):
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
+
+    # --- replacements.jsonl (ADR-082 section 9.14) ---
+
+    @property
+    def replacements_file(self) -> Path:
+        return self.path / REPLACEMENTS_FILE
+
+    def stored_agent(self) -> str | None:
+        """The agent of the state stored here (None when nothing is paired or the state is unsound)."""
+        try:
+            agent = self.load().get("agent_id")
+        except PlatformError:
+            return None
+        return agent if isinstance(agent, str) else None
+
+    def replace_state(self, agent_id: str, reason: str | None, replacing: str | None = None) -> None:
+        """Right before the state of the new pairing `agent_id` is stored (ADR-082 section 9.14). Nothing paired here:
+        nothing to do. Otherwise the replacement is journaled first (`note_replacement`) and only then are the previous
+        private keys deleted, so no failure after it loses the line. A pairing started without `--replace` finds a
+        stored pairing here only when another one completed on this computer while it waited (a parallel `pair` or
+        `register`): the person has confirmed it in the browser by then and the hub has replaced the stored agent
+        already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`. Nothing paired
+        here any more although the pairing started with a reason while agent `replacing` was stored here, and the
+        newest line is the one `revoked_state` wrote for that agent without a new agent (a command met `key_revoked`
+        after the person confirmed): the reason is journaled all the same, once, naming that agent. Any other pairing
+        that finds nothing paired - a first one, one of a session, one started after the agent went - journals
+        nothing, since it replaced nobody here."""
+        try:
+            previous = self.load()
+        except PlatformError as error:
+            if error.code == "not_paired":
+                if reason is not None and replacing is not None and self._revoked_without_successor() == replacing:
+                    self.note_replacement({"agent_id": replacing}, agent_id, reason)
+                return
+            previous = {}  # damaged: its keys cannot be named
+        self.note_replacement(previous, agent_id, PARALLEL_REASON if reason is None else reason)
+        if previous:
+            self.delete(str(previous.get("agent_id")), previous.get("key_store"))
+
+    def revoked_state(self, previous: Mapping[str, Any]) -> None:
+        """After `key_revoked` (ADR-082 section 9.14): the state and its keys go, and every such deletion is journaled
+        first - the keys of the revoked agent are deleted on this computer, as by a replacement here. The line names no
+        new agent and `REVOKED_REASON`: the hub revokes the stored agent when the person confirms a new pairing, before
+        that pairing stores its state, but also on a Disconnect, so only the pairing that then stores its state here
+        names itself and its reason (`replace_state`). The journal is the record of what happened on this computer;
+        what is re-signed follows the logs and the hub alone (`resign`), so a Disconnect journaled here re-signs
+        nothing."""
+        self.note_replacement(previous, None, REVOKED_REASON)
+        self.delete(str(previous.get("agent_id")), previous.get("key_store"))
+
+    def check_journal(self) -> None:
+        """`state_damaged` when `replacements.jsonl` exists but is unsound (another mode or owner, a symlink): checked
+        before a step at the hub that cannot be undone - a pairing's start, its claim, `agents confirm` - so no pairing
+        goes through and then fails to store its state for the line it owes (`replace_state`)."""
+        with contextlib.suppress(FileNotFoundError):
+            _check(self.replacements_file, directory=False)
+
+    def _journal_lines(self) -> list[str]:
+        """The lines of `replacements.jsonl` (none without the directory or the file); the file is checked like every
+        file of the state directory (`0600`, owned by the user, no symlink; `state_damaged` otherwise)."""
+        if not self.check_dir():
+            return []
+        try:
+            return self._read(self.replacements_file).splitlines()
+        except FileNotFoundError:
+            return []
+
+    def _revoked_without_successor(self) -> str | None:
+        """The agent of the newest line of `replacements.jsonl` when `revoked_state` wrote it without a new agent;
+        otherwise (no journal, a line that does not parse, a line with a new agent) None."""
+        lines = self._journal_lines()
+        try:
+            entry = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            return None
+        if not isinstance(entry, dict) or entry.get("agent_id") is not None:
+            return None
+        replaced = entry.get("replaced")
+        return replaced if isinstance(replaced, str) else None
+
+    def note_replacement(self, previous: Mapping[str, Any], agent_id: str | None, reason: str) -> None:
+        """One line in `replacements.jsonl` (`0600`; `delete` never removes it): the replaced agent (null for a damaged
+        state), the new one and the reason. An existing file is checked first and never followed as a symlink."""
+        entry = {"at": format_time(datetime.now(UTC)), "replaced": previous.get("agent_id"), "agent_id": agent_id}
+        self.ensure_dir()
+        with contextlib.suppress(FileNotFoundError):
+            _check(self.replacements_file, directory=False)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+        descriptor = os.open(self.replacements_file, flags, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({**entry, "reason": reason}, sort_keys=True) + "\n")
 
     def delete(self, agent_id: str | None, where: object) -> None:
         """Remove the state and the private keys (after `key_revoked`, or before a new pairing)."""

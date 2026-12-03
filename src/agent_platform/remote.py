@@ -9,7 +9,9 @@ The agent cannot reach a listener on the user's computer, so the pairing runs in
    `invite_link`, listed in `secret_fields` (the invitation code is meant for the user alone). The pending pairing is
    kept in `pending.json` (`0600`) with its private keys in the keychain item `agent-platform` / `<pairing id>` where
    available, else in `pending.key` (`0600`). A second pending pairing is refused (`pairing_pending`) unless
-   `--replace-pending` deletes the first. An existing paired state stays until a new pairing completes.
+   `--replace-pending` deletes the first. An existing paired state refuses the start (`already_paired`) unless
+   `--replace --reason` (`pairing.guard_existing`, ADR-082 section 9.14); it stays until a new pairing completes, and
+   the reason is kept in `pending.json` for the journal of the replacement.
 2. `pair --wait [--return-code <code>] [--timeout <s>]` (`wait`): works on the pending pairing (`no_pending_pairing`
    when there is none; a lock on `pending.lock` keeps a second `--wait` out: `pairing_busy`). It polls
    `GET /v1/agent-pairings/{id}` every `POLL_S` for at most `--timeout` seconds (default 120, at most 600) and returns
@@ -18,7 +20,10 @@ The agent cannot reach a listener on the user's computer, so the pairing runs in
    (`GET /v1/agent/handover`), opens it with its key and checks the return code **before** it claims or stores
    anything: a hub that forged the handover does not know the code the page derived from the browser's secret. One
    mismatch or a handover that does not open ends the pairing (`pairing_failed`). Then it claims, opens and checks the
-   identity like the loopback pairing, stores the state (replacing a previous one) and returns like `pair`.
+   identity like the loopback pairing, stores the state (replacing a previous one) and returns like `pair`. A pairing
+   started without `--replace` that finds a paired state here (another pairing completed meanwhile) has been confirmed
+   by the person and has replaced that agent at the hub already: it is stored and journaled with
+   `state.PARALLEL_REASON` (`Home.replace_state`, ADR-082 section 9.14).
 
 A malformed `--return-code` is `invalid_argument` and keeps the pairing (no attempt is used); a return code given
 while the pairing is still open waits for the confirmation like a plain `--wait` and returns `"state":"waiting"` at
@@ -106,18 +111,26 @@ def _begin(home: Home, pairing: Pairing, replace: bool, extra: Mapping[str, Any]
             "expires_at": pairing.expires_at,
             "label": {"name": pairing.name, "host": pairing.host},
             "key_store": where,
+            "replacing": pairing.replacing,  # the agent stored here at the start (`Home.replace_state`)
             **extra,
         }
     )
 
 
 def start_pair(
-    home: Home, *, hub: str, name: str, host: str, replace: bool, message: str | None = None
+    home: Home,
+    *,
+    hub: str,
+    name: str,
+    host: str,
+    replace: bool,
+    message: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """`pair --remote` (module comment, step 1)."""
-    pairing = Pairing(home, hub, name, host, remote=True, message=message)
+    pairing = Pairing(home, hub, name, host, remote=True, message=message, reason=reason)
     with _locked(home):
-        _begin(home, pairing, replace, {"kind": "pair"})
+        _begin(home, pairing, replace, {"kind": "pair", "reason": reason})
     return {
         "state": "waiting",
         "hub": pairing.origin,
@@ -129,7 +142,15 @@ def start_pair(
 
 
 def start_register(
-    home: Home, *, invite: str, display_name: str, name: str, host: str, replace: bool, message: str | None = None
+    home: Home,
+    *,
+    invite: str,
+    display_name: str,
+    name: str,
+    host: str,
+    replace: bool,
+    message: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """`register --remote` (module comment, step 1): the invitation link with the pairing, marked secret."""
     origin, code = parse_invite(invite)
@@ -141,10 +162,11 @@ def start_register(
     )
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
-    pairing = Pairing(home, origin, name, host, remote=True, message=message)
+    pairing = Pairing(home, origin, name, host, remote=True, message=message, reason=reason)
     scope = lookup.get("scope") if isinstance(lookup.get("scope"), str) else None
     with _locked(home):
-        _begin(home, pairing, replace, {"kind": "register", "display_name": member, "scope": scope})
+        extra = {"kind": "register", "display_name": member, "scope": scope, "reason": reason}
+        _begin(home, pairing, replace, extra)
     link = f"{origin}/invite#{invite_format.format_code(code)}&{pairing.remote_fragment()}&u={quote(member, safe='')}"
     return {
         "state": "waiting",
@@ -236,6 +258,7 @@ def wait(home: Home, *, return_code: str | None, timeout: int) -> dict[str, Any]
             raise PlatformError("invalid_argument") from None
     if home.load_pending() is None:
         raise PlatformError("no_pending_pairing")
+    home.check_journal()  # before the claim: the state it stores owes a line (ADR-082 section 9.14)
     with _locked(home):
         pending = home.load_pending()
         if pending is None:  # finished by another `--wait` meanwhile

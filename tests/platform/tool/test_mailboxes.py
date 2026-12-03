@@ -9,7 +9,11 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import credentials, creds, devicereq
+from agent_platform import credentials, creds, devicereq, mailboxes
+from agent_platform.account import Account
+from agent_platform.errors import PlatformError
+from agent_platform.resign import Resigner
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -129,6 +133,45 @@ def test_add_seals_a_new_mailbox_and_list_shows_it_without_the_password(
     many = [arg for _ in range(51) for arg in ("--wg", uuid7())]
     assert run_add(tool, *many, name="x")[1]["reason"] == "wg"
     assert len(state_of(hub).records) == 2
+
+
+def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14 (`resign_replaced`; what it re-signs is in `realhub/test_replaced_agent_realhub.py`): the
+    primary mailbox is the rotation's, a record that verifies is not written, one that does not open with the
+    re-signer's rule - a foreign author, a wrong key - or is gone is left as it is; other failures are the caller's."""
+    add(hub, account.id, sealed(hub, account, body(name="primary")))
+    add(hub, account.id, sealed(hub, account, body(name="own")))
+    add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
+    listed = tool.run("mailbox", "list")[1]["mailboxes"]
+    # a foreign author: unverifiable, no repair named (the rotation does not re-sign it)
+    assert [item.get("next") for item in listed if item.get("code") == "author_not_writer"] == [None]
+    assert [item.get("next") for item in listed if item.get("code") == "decrypt_failed"] == [None]
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        assert mailboxes.resign_replaced(opened, Resigner(opened)) == 0
+        assert state_of(hub).puts == []
+        state_of(hub).raw_list = {"mailboxes": [{"id": uuid7(), "primary": False, "use": None}]}
+        assert mailboxes.resign_replaced(opened, Resigner(opened)) == 0  # gone between the list and its read
+        state_of(hub).raw_list = None
+        # a record the rule re-signs (the stub stands for a replaced agent's key) that the hub refuses to store: the
+        # step fails and runs again, never "left"
+        monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
+        state_of(hub).refuse_put = True
+        with pytest.raises(PlatformError) as refused:
+            mailboxes.resign_replaced(opened, Resigner(opened))
+        assert refused.value.fields["hub_error"] == "forbidden"
+
+        def unreachable(*_args: object) -> object:
+            raise PlatformError("hub_unreachable")
+
+        monkeypatch.setattr(mailboxes, "fetch", unreachable)
+        with pytest.raises(PlatformError, match="hub_unreachable"):
+            mailboxes.resign_replaced(opened, Resigner(opened))
+    finally:
+        opened.close()
 
 
 def test_add_retries_a_concurrent_write_once(tool: Tool, hub: HubFake, account: User) -> None:
