@@ -1,6 +1,8 @@
 # ADR-085: Browser as a platform operation – a temporary browser VM, controlled tools, a kept action record and a live picture encrypted end to end
 
 Status: Accepted (2026-11-25)
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is no longer read-only by rule, so "watch
+only" of the live picture no longer rests on it; it stays a decision of its own (below).
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no
@@ -142,7 +144,9 @@ Status: Accepted (2026-11-25)
   make a frame without `WK_e`; the viewer drops a frame whose `seq` is not newer than the last or whose `browser` is
   not the newest open browser session, and shows the age of an old frame. A holder of `WK_e` working with the hub
   could make a frame; accepted (the record is signed).
-- Watch only: the live view has no input path (like the terminal, §6 point 7).
+- Watch only: the live view has no input path - the session drives its browser through the platform tools, whose
+  every action is recorded (the action record above); input from the viewer would act beside that record. This is a
+  rule of the browser, not of the terminal (the terminal's ban was removed by E-52).
 
 ### 7. Agent access (E-04) and the web
 - Web: the chat card of `browser.state` ("Browser open – watch live", countdown while starting); a tab **Browser** in

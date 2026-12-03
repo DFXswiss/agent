@@ -1,9 +1,8 @@
-"""The golden of an own device only on demand (rule of HOT-50: when something needs a VM, one is made; ADR-074,
-ADR-308; 05-runner.md section 3.2).
+"""The golden of an own device only on demand (rule of HOT-50: when something needs a VM, one is made; ADR-074;
+05-runner.md section 3.2).
 
-An own device (kind `org`) builds no golden and keeps no warm VM as long as nobody starts a VM session there: its
-owner may only want local sessions (tmux, ADR-308), which need neither - a Mac of 32 GB kept a pool VM of 8 GiB and a
-golden of 20 GiB for nothing. A platform device keeps building at once (`maintain`) and keeps its pool (ADR-009
+An own device (kind `org`) builds no golden and keeps no warm VM as long as nobody starts a VM session there: it may
+never get one - a Mac of 32 GB kept a pool VM of 8 GiB and a golden of 20 GiB for nothing. A platform device keeps building at once (`maintain`) and keeps its pool (ADR-009
 addendum).
 
 - The demand is the marker `<runner home>/golden-wanted` (0600, `vm.demand`). The runner writes it when a session needs

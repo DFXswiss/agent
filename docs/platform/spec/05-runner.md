@@ -670,8 +670,8 @@ still builds its first golden, ADR-074 amendment KOR-67) reports `vm_slots_free 
 places nothing on it until the golden is ready.
 
 **Own devices build on demand** (rule of HOT-50: a VM when one is needed; `agent_runner/vm/on_demand.py`). An own
-device (kind `org`) builds no golden and keeps no warm VM until a VM session needs one: its owner may only run local
-sessions (§18), which need neither. Its maintenance run builds and renews the golden only while the marker
+device (kind `org`) builds no golden and keeps no warm VM until a VM session needs one: it may never get one. Its
+maintenance run builds and renews the golden only while the marker
 `<runner home>/golden-wanted` exists (else the golden state `on_demand`); the runner writes the marker when a session
 needs a new VM and no golden is ready (`capacity_exhausted` `golden` as above) and starts `agent-runner image build` at
 once. Until then the device reports its real room, so the hub may place the VM session that is the demand; while the
