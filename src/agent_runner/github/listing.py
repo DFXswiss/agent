@@ -9,16 +9,20 @@ Pre-check (`check`, no connection needed, refuses only an operation without acti
 (`acting_user`) and the identity the resolution picks now (`identity.resolve`; its data, so the registration names
 it); none when nothing resolves or the hub cannot be asked.
 
-Executor (`execute`, no GitHub request):
+Executor (`execute`; its only GitHub requests are the account checks of keyed records, `GET /user` once per record
+version, FIX-03):
 
 - `acting_user`, `current` (the identity of the pre-check, null when none);
 - `identities`: every identity the device knows that the acting user may use (`identity.usable`) and that opens with
   a valid login (`credentials.acting`): the user's own primary record, the records named by the session's and task's
-  choice and by the workgroup's and organization's default, and every cached identity record; the acting user's own
-  records and the task organization's company records are listed at the hub first when none of them is cached
-  (`identities.known`). `source` says why it is usable (`own`, `task_org`, `operator`), `signing` whether the body
-  holds a signing key. In a private organization this is the user's own records only, and a company record only
-  where it is enabled for the session's workgroup (`identity.usable`, ADR-113);
+  choice and by the workgroup's and organization's default, and every cached identity record. The records of the
+  acting user, the task organization and the operator organization (`identity.signer_owners`) are listed at the hub
+  on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only while nothing of it was
+  cached, so a record added later (a company account connected with a signing key) stayed missing until the owner's
+  `credentials` hint reached the device. `source` says why it is usable (`own`, `task_org`, `operator`), `signing`
+  whether its commits are signed: the body holds a signing key, or a record of the same GitHub account that the user
+  may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a private organization this
+  is the user's own records only (`identity.usable`, ADR-113);
 - `co_authors`: every author of a delivered prompt of the task stored on this device (`acting.instructors`; the task
   owner through the prompt that created the task) whose own primary identity is no copy of the operator's account
   (`people.account`: login and account ID only, never the token), with its login.
@@ -58,7 +62,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     return PrecheckResult(data=found.data())
 
 
-def _entry(found: Identity, source: str, body: dict[str, Any]) -> dict[str, Any] | None:
+def _entry(found: Identity, source: str, body: dict[str, Any], accounts: set[int]) -> dict[str, Any] | None:
     named = people.login_of(body)
     if named is None or not identity.valid_token(body):
         return None
@@ -68,24 +72,25 @@ def _entry(found: Identity, source: str, body: dict[str, Any]) -> dict[str, Any]
         "owner_kind": found.owner_kind,
         "owner_id": found.owner,
         "primary": found.primary,
-        "signing": isinstance(body.get("signing_key"), dict),
+        # FIX-03: commits of the identity are signed - its own key, or a key of its GitHub account (FIX-02)
+        "signing": isinstance(body.get("signing_key"), dict) or named[0] in accounts,
         "source": source,
     }
 
 
-async def _own_primary(ctx: OperationContext) -> dict[str, Any] | None:
+async def _own_primary(ctx: OperationContext, accounts: set[int]) -> dict[str, Any] | None:
     found = await identity.primary(ctx.context, ctx.operation)
     if found is None:
         return None
     try:
         async with acting.opened(ctx.context, ctx.operation, "github") as body:
             meta = Identity(found.identity_id, found.owner, identities.USER, True, found.version, {})
-            return _entry(meta, identity.OWN, body)
+            return _entry(meta, identity.OWN, body, accounts)
     except (CredentialUnavailable, HubRefusal):
         return None
 
 
-async def _named(ctx: OperationContext, user: str, identity_id: str) -> dict[str, Any] | None:
+async def _named(ctx: OperationContext, user: str, identity_id: str, accounts: set[int]) -> dict[str, Any] | None:
     session = ctx.session
     try:
         found = await identities.meta(ctx.context, identity_id)
@@ -96,7 +101,7 @@ async def _named(ctx: OperationContext, user: str, identity_id: str) -> dict[str
         if source is None:
             return None
         async with acting.opened_identity(ctx.context, ctx.operation, found) as body:
-            return _entry(found, source, body)
+            return _entry(found, source, body, accounts)
     except (CredentialUnavailable, HubRefusal, RecordRefused):
         return None
 
@@ -106,8 +111,16 @@ async def execute(ctx: OperationContext) -> dict[str, Any]:
     if user is None:
         raise OperationFailed("github_not_connected", message=acting.NO_ACTOR)
     current = ctx.data.get("github_identity")
-    for owner in (user, session.org_id):
-        await identities.known(ctx.context, owner)  # listed at the hub when nothing of the owner is cached
+    book = await identity.loaded(ctx.context)
+    # FIX-03: every owner's list is read at the hub on each call, so a record added since the cache was filled is
+    # listed at once (before, an owner with anything cached was never listed again until its `credentials` hint)
+    accounts: set[int] = set()
+    for item in await identity.keyed(ctx.context, ctx.operation, session, book, listed=True):
+        try:  # a key signs only for the account its token is at GitHub (`commit.account_signer`)
+            await identity.check_account(ctx.context, ctx.operation, item.data(user), item.found.version)
+        except CheckFailed:
+            continue
+        accounts.add(item.account)
     async with store_session(ctx.context.pool) as conn:
         picked = await selection.choices(conn, session)
         wg_default, org_default = await selection.defaults(conn, session.org_id, session.wg_id)
@@ -115,13 +128,13 @@ async def execute(ctx: OperationContext) -> dict[str, Any]:
         humans = await acting.instructors(conn, session.task_id)
     named = [] if picked is None else [picked.session, picked.task]
     listed: list[dict[str, Any]] = []
-    own = await _own_primary(ctx)
+    own = await _own_primary(ctx, accounts)
     if own is not None:
         listed.append(own)
     for identity_id in (*named, wg_default, org_default, *known):
         if identity_id is None or any(item["id"] == identity_id for item in listed):
             continue
-        entry = await _named(ctx, user, identity_id)
+        entry = await _named(ctx, user, identity_id, accounts)
         if entry is not None:
             listed.append(entry)
     co_authors = []

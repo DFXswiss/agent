@@ -80,7 +80,7 @@ def test_the_budget_hook_denies_subagents_on_dfx_hardware(bill: Bill) -> None:
 @pytest.mark.parametrize("start_credit", ["0"])
 def test_the_device_state_section(bill: Bill) -> None:
     state = bill.meter.state(bill.device)["billing"]
-    assert state == {"api": 1, "active": False, "orgs": {bill.org: {"exhausted": False}}}
+    assert state == {"api": 2, "active": False, "orgs": {bill.org: {"exhausted": False}}}
     bill.add_prices()
     state = bill.meter.state(bill.device)["billing"]
-    assert state == {"api": 1, "active": True, "orgs": {bill.org: {"exhausted": True}}}
+    assert state == {"api": 2, "active": True, "orgs": {bill.org: {"exhausted": True}}}

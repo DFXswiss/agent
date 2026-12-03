@@ -55,6 +55,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from agent_guest import contract_version
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lima import SHARED_PREFIX, Lima, LimaError
 
@@ -174,6 +175,9 @@ class Source:
     template: Path
     versions: Mapping[str, Any]
     guest_version: str
+    guest_changes: tuple[str, ...]
+    """The names of the guest's contract changes (`agent_guest.contract_version`, ADR-491); none for a tree of the
+    former rule, whose version stands in `__init__.py`."""
 
     @property
     def claude_version(self) -> str:
@@ -193,30 +197,38 @@ def load_source(template: Path | None = None, *, root: Path | None = None) -> So
     """Read and check the build input; `template` (GOLDEN_TEMPLATE) defaults to `<root>/images/golden.yaml`.
 
     The tree is the template's `images/..` directory, so a configured template brings its own provisioning
-    files and pins.
+    files and pins. The guest version is derived from the tree's `src/agent_guest/contract_changes/`
+    (`agent_guest.contract_version`, ADR-491); a tree of the former rule without that directory has it in the line
+    `__version__ = "..."` of `src/agent_guest/__init__.py` and no named changes.
     """
     path = template if template is not None else (root or default_root()) / "images" / "golden.yaml"
     tree = path.resolve().parent.parent
+    ledger = tree / "src" / "agent_guest" / "contract_changes"
     try:
         versions = json.loads((tree / "images" / "versions.json").read_text(encoding="utf-8"))
         init = (tree / "src" / "agent_guest" / "__init__.py").read_text(encoding="utf-8")
+        if ledger.is_dir():
+            guest_changes = contract_version.changes(ledger)
+            guest: str | None = contract_version.version(ledger)
+        else:
+            match = _GUEST_VERSION_RE.search(init)
+            guest_changes, guest = (), None if match is None else match.group(1)
     except (OSError, ValueError):
         raise RunnerError("golden_source_missing") from None
-    match = _GUEST_VERSION_RE.search(init)
     claude = versions.get("claude_code") if isinstance(versions, dict) else None
     digest = versions.get("ubuntu_image_digest") if isinstance(versions, dict) else None
     if (
         not path.is_file()
         or not (tree / "images" / "provision" / "install.sh").is_file()
         or not (tree / "contracts").is_dir()
-        or match is None
+        or guest is None
         or not isinstance(claude, str)
         or not isinstance(digest, str)
         or not _VERSION_PART_RE.fullmatch(claude)
-        or not _VERSION_PART_RE.fullmatch(match.group(1))
+        or not _VERSION_PART_RE.fullmatch(guest)
     ):
         raise RunnerError("golden_source_missing")
-    return Source(root=tree, template=path, versions=versions, guest_version=match.group(1))
+    return Source(root=tree, template=path, versions=versions, guest_version=guest, guest_changes=guest_changes)
 
 
 def _bundle_members(source: Source) -> list[tuple[str, Path]]:
@@ -513,9 +525,16 @@ class Builder:
             build_name = self.lima.name(f"golden-build-{self.token_hex(4)}")
             final_name = self.lima.name(f"golden-{version}")
             conn.execute(
-                "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state)"
-                " VALUES (%s, %s, %s, %s, %s, 'building')",
-                (version, build_name, source.claude_version, source.guest_version, source.image_digest),
+                "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, guest_changes,"
+                " image_digest, state) VALUES (%s, %s, %s, %s, %s, %s, 'building')",
+                (
+                    version,
+                    build_name,
+                    source.claude_version,
+                    source.guest_version,
+                    list(source.guest_changes),
+                    source.image_digest,
+                ),
             )
             self.announce("image.build", {"version": version, "lima_name": build_name, "state": "building"})
             current = build_name
@@ -769,9 +788,17 @@ class Builder:
             conn.execute("DELETE FROM runner.golden WHERE version = %s", (version,))
             conn.execute("UPDATE runner.golden SET state = 'retired' WHERE state = 'ready'")
             conn.execute(
-                "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
-                " state) VALUES (%s, %s, %s, %s, %s, %s, 'ready')",
-                (version, lima_name, source.claude_version, source.guest_version, source.image_digest, built_at),
+                "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, guest_changes,"
+                " image_digest, built_at, state) VALUES (%s, %s, %s, %s, %s, %s, %s, 'ready')",
+                (
+                    version,
+                    lima_name,
+                    source.claude_version,
+                    source.guest_version,
+                    list(source.guest_changes),
+                    source.image_digest,
+                    built_at,
+                ),
             )
         self.announce("image.adopt", {"version": version, "lima_name": lima_name, "state": "ready"})
         return Golden(

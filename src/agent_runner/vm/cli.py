@@ -8,6 +8,7 @@
 | `image adopt LIMA_NAME` | register a stopped shared golden cache `cache-golden-<sha12>` as the ready golden |
 | `pool status` | pool VMs, refill state and capacity (`cli_pool.py`, VM-02) |
 | `vm replace VM_ID` | replace a workgroup VM by a fresh one: checkpoint, stop, rebuild (`cli_replace.py`, HOT-38) |
+| `vm cordon VM_ID` / `vm uncordon VM_ID` | close a workgroup VM for new sessions, or open it again (`cli_cordon.py`) |
 
 `--tag` replaces `<claude>-<guest>-<yyyymmdd>` in the instance name, so `AGENT_RUNNER_VM_PREFIX=cache-` and
 `--tag <sha12>` build the shared cache `cache-golden-<sha12>` of `tools/wp/golden-cache.sh` (ADR-027 section 7).
@@ -40,7 +41,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.store.cluster import start_store, stop_if_unused, store_exists, store_user
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import cli_pool, cli_replace, golden, lima
+from agent_runner.vm import cli_cordon, cli_pool, cli_replace, golden, lima
 
 EXIT_OK = 0
 IMAGE_LOG = "image.log"
@@ -70,7 +71,7 @@ def register(subparsers: Any) -> None:
     adopt.add_argument("lima_name")
     adopt.set_defaults(handler=cmd_adopt)
     cli_pool.register(subparsers)
-    cli_replace.register(subparsers)
+    cli_cordon.register(cli_replace.register(subparsers))
 
 
 def make_lima(config: Config, env: Any) -> lima.Lima:
