@@ -13,6 +13,7 @@ reviewed with the unification; they may change but not disappear.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -111,11 +112,18 @@ def git(*args: str, root: Path = REPO_ROOT) -> str:
     return done.stdout
 
 
+def base_ref(root: Path = REPO_ROOT) -> str:
+    """`origin/develop`, or for this checkout the base commit of a local A38 run (`A38_BASE_SHA`, set by `agent a38
+    run`): its clone of a Git bundle has no `origin/develop`."""
+    found = os.environ.get("A38_BASE_SHA") if root == REPO_ROOT else None
+    return found or BASE_REF
+
+
 def merge_base(root: Path = REPO_ROOT) -> str:
     """The agent base: the merge base with `origin/develop`. On the united history `agent_origin` finds the agent side
     of the comparison and only the branch's own changes count, so legacy commits that reach `develop` through their
     own pull requests are its reviewed state (HOT-17; a fixed agent base counted them against every package)."""
-    return git("merge-base", BASE_REF, "HEAD", root=root).strip()
+    return git("merge-base", base_ref(root), "HEAD", root=root).strip()
 
 
 def core_base(root: Path = REPO_ROOT, ref: str = CORE_BASE) -> str:
@@ -607,3 +615,15 @@ def test_legacy_pytest_run_skips_the_platform_suites() -> None:
     )
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     assert "tests/platform" not in done.stdout
+
+
+def test_the_base_of_a_local_a38_run_counts_for_this_checkout_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("A38_BASE_SHA", raising=False)
+    assert base_ref() == BASE_REF
+    monkeypatch.setenv("A38_BASE_SHA", "a" * 40)
+    assert base_ref() == "a" * 40
+    assert base_ref(tmp_path) == BASE_REF
+    monkeypatch.setenv("A38_BASE_SHA", "")
+    assert base_ref() == BASE_REF

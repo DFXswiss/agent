@@ -1,0 +1,33 @@
+# Platform consistency suites of every pull request to develop: the top-level tests of tests/platform, the contracts
+# and the monitoring assets (`make platform-consistency`), without a database or a VM. It is the required A38 job
+# `platform-consistency` of .github/a38.json, so every local CI report (`agent a38 run`) runs it on the head it
+# reports. tests/platform/develop-red.args leaves out the tests develop fails today; that list may only shrink
+# (tests/platform/test_develop_red.py).
+name: platform-consistency
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  consistency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # test_legacy_untouched and test_develop_red compare with origin/develop.
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python3 -m pip install -q -e ".[platform,platform-test,hub]"
+      - run: npm ci --prefix contracts --no-audit --no-fund
+      - run: make PYTHON=python3 platform-consistency
