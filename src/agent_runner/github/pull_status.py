@@ -37,9 +37,12 @@ request, the count, the way the identity was chosen and the codes - never a repo
 
 **Migration numbers** (HOT-54, ADR-386 section 2): an open pull request whose base declares `.agent/migrations.json`
 gets `migrations` (`migration_numbers.body_of`): `blocked` when merging it would leave the base with a migration number
-twice, a gap or a changed migration, with the findings and the number each file has to take, its new migrations, and
-the other pull requests of this request on the same base that take one of its numbers (a hint). The reads use the same
-identity and its response cache; a read that fails leaves `migrations` out for that pull request (never the request).
+twice, a gap or a changed migration - in a series with IDs (ADR-504 section 6) an ID twice, also against a pull request
+of this request with a lower number (`migration_numbers.against`), a numbered new file or a requirement that does not
+hold -, with the findings and the number or ID each file has to take, its new migrations, and the other pull requests
+of this request on the same base that take one of its numbers or IDs (a hint). The reads use the same identity; the
+texts of new migrations with IDs are read once per request (streamed, `migration_numbers.read_blob`), all else through
+its response cache; a read that fails leaves `migrations` out for that pull request (never the request).
 """
 
 from __future__ import annotations
@@ -268,7 +271,10 @@ async def _migrations(client: GitHubClient, states: list[Any]) -> None:
             and other["repo"].lower() == item["repo"].lower()
             and other["base_ref"] == item["base_ref"]
         ]
-        item["migrations"] = migration_numbers.body_of(assessment, migration_numbers.overlaps(assessment, others))
+        item["migrations"] = migration_numbers.body_of(
+            migration_numbers.against(item["number"], assessment, others),
+            migration_numbers.overlaps(assessment, others),
+        )
 
 
 async def _read(flow: Flow, request: Request, found: identity.Resolved, allowed: WorkgroupSettings) -> list[Any]:

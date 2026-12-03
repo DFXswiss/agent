@@ -14,11 +14,12 @@
 //   own account or a company account – null when the device did not name one;
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`);
-// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2) when the device sent one: blocked
-//   ("not mergeable") with the findings and the number each file has to take, else its new migrations, and the other
-//   pull requests that take one of its numbers as a hint; null for a closed or merged one and without a check.
+// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2, ADR-504 section 6) when the device
+//   sent one: blocked ("not mergeable") with the findings and the number or suggested ID each file has to take, else
+//   its new migrations and the late ones among them, and the other pull requests that take one of its numbers or IDs
+//   as a hint; null for a closed or merged one and without a check.
 import { httpsUrl } from '../operations/view';
-import type { MigrationCheck, PullCode } from './checks';
+import type { MigrationCheck, MigrationCode, PullCode } from './checks';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
 
@@ -68,8 +69,26 @@ export function displayOf(ref: PullRef, status: PullStatus | null): PullDisplay 
   };
 }
 
-/** A migration number as the files spell it (four digits). */
+/** A migration number as the files spell it (four digits); an ID as it is (14 digits). */
 export const migrationNumber = (version: number): string => String(version).padStart(4, '0');
+
+/** The first ID (ADR-504 section 1): a version from here on is an ID, below it a number. */
+export const MIGRATION_FIRST_ID = 10_000_000_000_000;
+
+/** The text key of a migration finding: in a series with IDs `name` and `duplicate` carry a suggested ID in `free`
+ * and have texts of their own (ADR-504 section 6). */
+export function findingKey(code: MigrationCode, free: number | null): string {
+  const id = free !== null && free >= MIGRATION_FIRST_ID && (code === 'name' || code === 'duplicate');
+  return `pulls.migrations.finding.${code}${id ? '_id' : ''}`;
+}
+
+/** The text key of an overlap: two pull requests with the same ID follow the tie-break of ADR-504 section 1. */
+export const overlapKey = (version: number): string =>
+  version >= MIGRATION_FIRST_ID ? 'pulls.migrations.overlap_id' : 'pulls.migrations.overlap';
+
+/** The new IDs of a check that existing databases apply after newer migrations (`late`). */
+export const lateVersions = (check: MigrationCheck): string[] =>
+  check.added.filter((item) => item.late === true).map((item) => `${item.series} ${migrationNumber(item.version)}`);
 
 /** Whether "Fix conflicts" is offered (module comment). */
 export const canFix = (display: PullDisplay, writer: boolean): boolean =>

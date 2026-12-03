@@ -23,7 +23,7 @@ import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
 import type { MigrationCheck } from '../../core/pulls/checks';
-import { canFix, migrationNumber } from '../../core/pulls/view';
+import { canFix, findingKey, lateVersions, migrationNumber, overlapKey } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { useI18n } from '../i18n';
@@ -77,6 +77,7 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
   const { t } = useI18n();
   if (!check.blocked && check.added.length === 0) return null;
   const numbers = check.added.map((item) => `${item.series} ${migrationNumber(item.version)}`).join(', ');
+  const late = lateVersions(check);
   return (
     <div
       className="flex flex-col gap-1 text-sm"
@@ -88,13 +89,18 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
       ) : (
         <span className="text-gray-700">{t('pulls.migrations.ok', { numbers })}</span>
       )}
+      {late.length > 0 ? (
+        <p className="text-amber-900" data-testid="pulls.migrations.late">
+          {t('pulls.migrations.late', { versions: late.join(', ') })}
+        </p>
+      ) : null}
       {check.findings.map((item) => (
         <p
-          key={`${item.series}/${item.file}`}
+          key={`${item.series}/${item.code}/${item.file}`}
           className="break-words text-red-800"
           data-testid="pulls.migrations.finding"
         >
-          {t(`pulls.migrations.finding.${item.code}`, {
+          {t(findingKey(item.code, item.free), {
             series: item.series,
             file: item.file,
             free: item.free === null ? '' : migrationNumber(item.free),
@@ -107,7 +113,7 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
           className="text-amber-900"
           data-testid="pulls.migrations.overlap"
         >
-          {t('pulls.migrations.overlap', {
+          {t(overlapKey(item.version), {
             number: String(item.number),
             series: item.series,
             version: migrationNumber(item.version),

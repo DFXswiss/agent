@@ -365,6 +365,52 @@ describe('row variants', () => {
     expect(within(item(refs[2]!)).queryByTestId('pulls.migrations')).toBeNull();
   });
 
+  it('shows the migration check of a series with IDs: findings, late IDs and shared IDs (ADR-504)', async () => {
+    const refs = [1, 2].map((number) => ({ repo: 'o/r', number }));
+    const id = 20261203101530;
+    const blocked = {
+      blocked: true,
+      findings: [
+        { series: 'runner', code: 'name', file: '0049_quota.sql', free: id + 1 },
+        { series: 'runner', code: 'duplicate', file: `${id}_twice.sql`, free: id + 2 },
+        { series: 'hub', code: 'requires', file: `${id + 5}_x.sql`, free: null },
+      ],
+      added: [{ series: 'hub', version: id + 5 }],
+      overlaps: [],
+    };
+    const late = {
+      blocked: false,
+      findings: [],
+      added: [
+        { series: 'runner', version: id + 7 },
+        { series: 'hub', version: id - 1, late: true },
+      ],
+      overlaps: [{ number: 2, series: 'hub', version: id + 7 }],
+    };
+    await rows([
+      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
+      [refs[1]!, ready(refs[1]!, { migrations: late })],
+    ]);
+    const findings = within(item(refs[0]!)).getAllByTestId('pulls.migrations.finding');
+    expect(findings[0]).toHaveTextContent(
+      `runner: 0049_quota.sql is not named <id>_<name>.sql; a numbered migration is converted with scripts/new_migration.py --convert, for example to ${id + 1}.`,
+    );
+    expect(findings[1]).toHaveTextContent(
+      `runner: the ID of ${id}_twice.sql is used twice; restamp it with scripts/new_migration.py --restamp, for example to ${id + 2}.`,
+    );
+    expect(findings[2]).toHaveTextContent(
+      `hub: a requirement of ${id + 5}_x.sql does not hold: a -- requires: line is malformed or names no older migration of the series, or the file is no UTF-8 text of at most 1 MiB.`,
+    );
+    expect(within(item(refs[0]!)).queryByTestId('pulls.migrations.late')).toBeNull();
+    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
+    expect(within(second).getByTestId('pulls.migrations.late')).toHaveTextContent(
+      `Existing databases apply hub ${id - 1} after newer migrations.`,
+    );
+    expect(within(second).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
+      `#2 adds the ID ${id + 7} (hub) as well – the pull request with the lower number keeps it, the other one restamps.`,
+    );
+  });
+
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
     await rows([[A, { status: 'failed', code: 'github_not_connected' }]]);
     const row = item(A);

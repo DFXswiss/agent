@@ -14,12 +14,14 @@
     page; HOT-54);
   - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha or branch>` (`contents: read`): a file of `files`
     base64-encoded, else the listing of a directory of `directories` (`[{name, path, type: "file"}]`), else `404`;
+  - `GET /repos/{owner}/{repo}/git/blobs/{sha}` (`contents: read`): the content of `blobs` base64-encoded with its
+    `size`, else `404` (ADR-504 section 6);
   - `GET /repos/{owner}/{repo}/tarball/{sha}` (`contents: read`): `302` to `<origin>/codeload/{owner}/{repo}/
     legacy.tar.gz/{sha}`, which answers the archive of `archives` without any credential (a request that carries
     one is `400`);
   - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`.
 
-`faults` lists one-shot answers by route key (`token`, `pulls`, `contents`, `tarball`, `statuses`, or a path):
+`faults` lists one-shot answers by route key (`token`, `pulls`, `contents`, `blobs`, `tarball`, `statuses`, or a path):
 `(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
 is journaled as `(method, path)`.
 """
@@ -40,6 +42,7 @@ PULLS = re.compile(REPO + r"/pulls")
 PULL_FILES = re.compile(REPO + r"/pulls/(\d+)/files")
 CONTENTS = re.compile(REPO + r"/contents/(.+)")
 TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40})")
+BLOBS = re.compile(REPO + r"/git/blobs/([0-9a-f]{40})")
 STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40})")
 CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40})")
 NOT_ACCESSIBLE = {"message": "Resource not accessible by integration"}
@@ -79,6 +82,8 @@ class CiGitHub:
     """`(repo, ref, path) -> file names` of a directory."""
     pull_files: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
     """`(repo, number) -> [file objects]` of `GET .../pulls/{number}/files`."""
+    blobs: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    """`(repo, blob sha) -> content`."""
     archives: dict[tuple[str, str], bytes] = field(default_factory=dict)
     """`(repo, sha) -> tar.gz`."""
     statuses: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
@@ -191,6 +196,13 @@ class CiGitHub:
         self.tokens[token] = number
         return self._json(201, {"token": token, "expires_at": self.expires_at, "permissions": installation.permissions})
 
+    def _blob(self, repo: str, sha: str) -> Answer:
+        blob = self.blobs.get((repo, sha))
+        if blob is None:
+            return self._json(404, NOT_FOUND)
+        encoded = base64.b64encode(blob).decode()
+        return self._json(200, {"sha": sha, "size": len(blob), "encoding": "base64", "content": encoded})
+
     def _repo_route(  # noqa: PLR0911 - one return per route and answer
         self, method: str, path: str, lowered: dict[str, str], query: str, body: bytes
     ) -> Answer | None:
@@ -198,6 +210,7 @@ class CiGitHub:
             ("GET", PULLS, "pulls", "pull_requests", "read"),
             ("GET", PULL_FILES, "files", "pull_requests", "read"),
             ("GET", CONTENTS, "contents", "contents", "read"),
+            ("GET", BLOBS, "blobs", "contents", "read"),
             ("GET", TARBALL, "tarball", "contents", "read"),
             ("POST", STATUSES, "statuses", "statuses", "write"),
         ]
@@ -227,6 +240,8 @@ class CiGitHub:
                     return self._json(200, listing)
                 encoded = base64.b64encode(content).decode()
                 return self._json(200, {"type": "file", "encoding": "base64", "content": encoded})
+            if key == "blobs":
+                return self._blob(repo, match.group(2))
             if key == "tarball":
                 if (repo, match.group(2)) not in self.archives:
                     return self._json(404, NOT_FOUND)

@@ -52,12 +52,13 @@ FOUND_KEYS = frozenset(
 )
 MISSING_KEYS = frozenset({"repo", "number", "found", "code"})
 MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean")
-MIGRATION_CODES = ("changed", "name", "taken", "duplicate", "gap")
+MIGRATION_CODES = ("changed", "name", "taken", "duplicate", "gap", "requires")
 MIGRATION_KEYS = frozenset({"blocked", "findings", "added", "overlaps"})
 MIGRATION_LIST_MAX = 20
 SERIES_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 FILE_MAX = 255
-VERSION_MAX = 9999
+VERSION_MAX = 99_999_999_999_999
+"""A number (`0001`-`9999`) or an ID (`YYYYMMDDHHMMSS`, ADR-504)."""
 
 
 def _number(value: object) -> bool:
@@ -88,9 +89,10 @@ def _finding(item: object) -> bool:
 def _added(item: object) -> bool:
     return (
         isinstance(item, dict)
-        and set(item) == {"series", "version"}
+        and set(item) - {"late"} == {"series", "version"}
         and _match(item["series"], SERIES_RE)
         and _version(item["version"])
+        and item.get("late", True) is True
     )
 
 

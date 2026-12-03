@@ -11,7 +11,16 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import { canFix, displayOf, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
+import {
+  canFix,
+  displayOf,
+  findingKey,
+  lateVersions,
+  levelCurrent,
+  MIGRATION_FIRST_ID,
+  migrationNumber,
+  overlapKey,
+} from '../../../src/core/pulls/view';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -96,6 +105,30 @@ describe('displayOf', () => {
     expect(displayOf(REF, ready({ migrations, state: 'closed', merged: true }))).toMatchObject({ migrations: null });
     expect(migrationNumber(49)).toBe('0049');
     expect(migrationNumber(12345)).toBe('12345');
+  });
+
+  it('names the texts of findings and overlaps with IDs and the late IDs (ADR-504)', () => {
+    const id = 20261203101530;
+    expect(findingKey('name', 50)).toBe('pulls.migrations.finding.name');
+    expect(findingKey('name', id)).toBe('pulls.migrations.finding.name_id');
+    expect(findingKey('duplicate', id)).toBe('pulls.migrations.finding.duplicate_id');
+    expect(findingKey('duplicate', 50)).toBe('pulls.migrations.finding.duplicate');
+    expect(findingKey('changed', null)).toBe('pulls.migrations.finding.changed');
+    expect(findingKey('requires', null)).toBe('pulls.migrations.finding.requires');
+    expect(findingKey('taken', id)).toBe('pulls.migrations.finding.taken');
+    expect(overlapKey(49)).toBe('pulls.migrations.overlap');
+    expect(overlapKey(MIGRATION_FIRST_ID)).toBe('pulls.migrations.overlap_id');
+    expect(migrationNumber(id)).toBe(String(id));
+    const check = {
+      blocked: false,
+      findings: [],
+      added: [
+        { series: 'runner', version: id },
+        { series: 'hub', version: id + 1, late: true as const },
+      ],
+      overlaps: [],
+    };
+    expect(lateVersions(check)).toEqual([`hub ${id + 1}`]);
   });
 
   it('takes the conflict from mergeable alone and shows closed and merged pull requests by their state', () => {

@@ -6,6 +6,7 @@ import {
   isMigrationCheck,
   isPullState,
   MIGRATION_CODES,
+  MIGRATION_VERSION_MAX,
   PULL_CODES,
   PULLS_MAX,
   validPullRequest,
@@ -120,6 +121,19 @@ describe('github.pull_status', () => {
     for (const code of MIGRATION_CODES) {
       expect(isMigrationCheck({ ...check, findings: [{ ...finding, code, free: null }] })).toBe(true);
     }
+    // ADR-504: IDs, the finding `requires` and the optional `late`
+    const id = 20261203101530;
+    const withIds = {
+      blocked: true,
+      findings: [{ series: 'hub', code: 'requires', file: `${id}_x.sql`, free: null }],
+      added: [
+        { series: 'hub', version: id, late: true },
+        { series: 'runner', version: id + 1 },
+      ],
+      overlaps: [{ number: 7, series: 'runner', version: MIGRATION_VERSION_MAX }],
+    };
+    expect(isPullState({ ...found, migrations: withIds })).toBe(true);
+    expect(MIGRATION_CODES).toContain('requires');
     for (const bad of [
       null,
       { ...check, extra: 1 },
@@ -134,7 +148,11 @@ describe('github.pull_status', () => {
       { ...check, findings: [{ ...finding, file: 'x'.repeat(256) }] },
       { ...check, findings: [{ ...finding, free: 0 }] },
       { ...check, findings: [{ ...finding, extra: 1 }] },
-      { ...check, added: [{ ...added, version: 10000 }] },
+      { ...check, added: [{ ...added, version: MIGRATION_VERSION_MAX + 1 }] },
+      { ...check, added: [{ ...added, late: false }] },
+      { ...check, added: [{ ...added, late: 'yes' }] },
+      { ...check, added: [{ ...added, more: true }] },
+      { ...check, overlaps: [{ ...overlap, version: MIGRATION_VERSION_MAX + 1 }] },
       { ...check, added: [{ series: 'runner' }] },
       { ...check, added: [{ ...added, series: 1 }] },
       { ...check, overlaps: [{ ...overlap, number: 0 }] },

@@ -30,26 +30,30 @@ const MERGEABLE_STATE_RE = /^[a-z_]{1,32}$/;
 /** A GitHub login (`contracts/ops/objects.json` `github_login`). */
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 
-/** Codes of a migration finding (HOT-54, `contracts/requests/objects.json` `migration_check`). */
-export const MIGRATION_CODES = ['changed', 'name', 'taken', 'duplicate', 'gap'] as const;
+/** Codes of a migration finding (HOT-54, ADR-504, `contracts/requests/objects.json` `migration_check`). */
+export const MIGRATION_CODES = ['changed', 'name', 'taken', 'duplicate', 'gap', 'requires'] as const;
 export type MigrationCode = (typeof MIGRATION_CODES)[number];
 const SERIES_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 /** Findings, new migrations and overlaps a migration check lists at most each. */
 const MIGRATION_LIST_MAX = 20;
+/** The largest version: a number `0001`-`9999` or an ID `YYYYMMDDHHMMSS` (ADR-504). */
+export const MIGRATION_VERSION_MAX = 99_999_999_999_999;
 
-/** The migration numbers of an open pull request against its base (HOT-54); only when the base declares series. */
+/** The migration numbers and IDs of an open pull request against its base (HOT-54, ADR-504); only when the base
+ * declares series. */
 export interface MigrationCheck {
-  /** Merging would leave a number twice, a gap or a changed migration on the base. */
+  /** Merging would leave a number or ID twice, a gap, a changed migration or a broken requirement on the base. */
   readonly blocked: boolean;
   readonly findings: readonly {
     readonly series: string;
     readonly code: MigrationCode;
     readonly file: string;
-    /** The number the file has to take (null for `changed`). */
+    /** The number the file has to take, or a suggested ID (null for `changed` and `requires`). */
     readonly free: number | null;
   }[];
-  readonly added: readonly { readonly series: string; readonly version: number }[];
-  /** Other pull requests on the same base that take one of these numbers (a hint). */
+  /** `late`: an ID below the highest ID of its series on the base (present only when true). */
+  readonly added: readonly { readonly series: string; readonly version: number; readonly late?: true }[];
+  /** Other pull requests on the same base that take one of these numbers or IDs (a hint). */
   readonly overlaps: readonly { readonly number: number; readonly series: string; readonly version: number }[];
 }
 
@@ -127,7 +131,7 @@ function isPullList(value: unknown): value is PullTarget[] {
 }
 
 const isSeries = (value: unknown): value is string => matches(value, SERIES_RE);
-const isVersion = (value: unknown): value is number => isInt(value, 0, 9999);
+const isVersion = (value: unknown): value is number => isInt(value, 0, MIGRATION_VERSION_MAX);
 
 const isList = (value: unknown, item: (entry: unknown) => boolean): boolean =>
   Array.isArray(value) && value.length <= MIGRATION_LIST_MAX && value.every(item);
@@ -143,7 +147,11 @@ const isFinding = (value: unknown): boolean =>
   (value.free === null || isInt(value.free, 1, Number.MAX_SAFE_INTEGER));
 
 const isAdded = (value: unknown): boolean =>
-  isRecord(value) && keysAre(value, ['series', 'version']) && isSeries(value.series) && isVersion(value.version);
+  isRecord(value) &&
+  keysAre(value, ['series', 'version'], ['late']) &&
+  isSeries(value.series) &&
+  isVersion(value.version) &&
+  (value.late === undefined || value.late === true);
 
 const isOverlap = (value: unknown): boolean =>
   isRecord(value) &&
