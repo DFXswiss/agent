@@ -1,0 +1,74 @@
+# ADR-552: Tests of public repositories run on GitHub Actions
+
+Status: Accepted (2026-12-03)
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
+- Deviates from DESIGN.md: no
+- Summary: For a pull request in a public repository the platform starts no work VM for tests or A38. The runner refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` (`params_invalid`) for a repository the task fetched as public, with one message that says what to do instead; the session rules say the same; the A38 guard of a public repository that opts in with `public_ci_on_github` needs no author local-CI report, while its GitHub checks stay required. Private repositories keep their tests in the work VMs. The rule holds for every organization.
+
+The owner, 2026-12-03 (in the words of the person who passed it on): "Bei öffentlichen Repos laufen Tests und
+CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform. Alles andere
+wäre reine Verschwendung unserer Rechenleistung. Für private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner
+dort Minuten kosten." (Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+GitHub runs the workflows of a public repository on its own hosted runners without charge. Sessions nevertheless ran the
+tests of pull requests in public repositories in work VMs of the platform: `test.run`, and the A38 local CI report
+(`agent a38 run`, ADR-080, `docs/a38.md`), which for a public repository repeats the same jobs its GitHub workflows run.
+Every such run takes a work VM from the shared capacity (E-35, E-36) for a result GitHub delivers anyway. For a private
+repository GitHub's runners cost minutes, so there the work VM stays the place for tests.
+
+## Decision
+
+### 1. Where the rule is enforced
+
+1. **`test.run`** (pre-check `workvm/op_prechecks.py`, `workvm/public_ci.py`): before any work VM is obtained, a run
+   is refused `repo_not_allowed` when its command or working directory names `repos/<owner>/<name>` or
+   `bundles/<owner>/<name>` of a repository the task fetched as public, or when it names none while every repository
+   the task fetched is public (then it can only be for them, for example in a clone outside `/workspace`).
+2. **A38 in the work VM** (`WorkVms.call`): a `workvm_exec` whose command runs the A38 local CI report
+   (`agent a38 run`, also `python -m agent_cli.a38 run`) is the tool error `params_invalid` before any VM is used or
+   started, by the same rule, and also when it passes `--public`. Every other command stays allowed: building, trying
+   things out and debugging a single test of a public repository are not refused.
+3. **Visibility**: the pre-checks of `github.checkout` and `github.bundle` already read `GET /repos/{repo}`; they now
+   keep `public` (GitHub's `private` is `false`) in the operation's pre-check data. The newest such operation of the
+   task that succeeded decides. A repository the task never fetched through the platform, or fetched before this
+   change, counts as not public: the rule never blocks a private repository by mistake.
+4. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
+   the pull request with `github.get_checks`, name that result as evidence; A38 needs no local CI report there.
+
+The refusal reuses the existing codes (`repo_not_allowed` for the operation, `params_invalid` for the tool), so no
+contract, hub or web change is needed: both already carry a message.
+
+### 2. The session rules
+
+`images/harness/RULES.md` gets the section "Tests of a public repository run on GitHub Actions": no `test.run` and no
+`agent a38 run` for a public repository, the checks of the pull request are the evidence (a review verdict names the
+check run as evidence of kind `url` or `note`), held runs of a pull request from a fork wait for the repository's
+approval, and the work VM stays allowed for everything else. The description of `test.run` and of the local CI report
+say that they are for private repositories.
+
+### 3. A38
+
+A38 requires an author local-CI report also on a public repository (`docs/a38.md`); a session could no longer produce
+one. The trusted `.github/pr-guard.json` of a public repository therefore may set `"public_ci_on_github": true`. The
+guard then waives the author-report gate of a public target with the reason `public repository`
+(`a38_guard.PUBLIC_WAIVER`), like the markdown-only and guard-docs waivers:
+
+- the repository's GitHub checks stay required for Ready (the waiver never holds Ready through red CI);
+- the review gate is unchanged, and held runs of a fork pull request are approved only after it passed;
+- a deployment environment is never released through this waiver (an environment may hold secrets);
+- only the trusted default-branch file counts, so the key takes effect once it is merged; until then today's A38
+  rules apply. Without the key, or for a private target, the gate is unchanged.
+
+The key is opt-in, so every adopter that has not set it keeps its gate, and no existing configuration changes meaning.
+This repository sets it.
+
+## Consequences
+
+- No work VM runs tests or A38 for a public repository; the capacity stays for private repositories and sessions.
+- A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
+  repository whose Actions are off gets no test evidence until they are on.
+- A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the
+  message explains it, and `workvm_exec` stays available.

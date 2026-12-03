@@ -17,6 +17,7 @@
     "davidleomayAI",
     "Daniel-DFX"
   ],
+  "public_ci_on_github": true,
   "workflow_approval": {
     "enabled": true,
     "workflows": [

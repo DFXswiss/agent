@@ -21,6 +21,9 @@
   declaration is `standard`, shown as "No resource declaration - standard 4 CPU / 8 GiB." An invalid declaration is
   `params_invalid` naming the file and line, a declaration the device cannot give `params_invalid` (`limit_exceeded`
   of the operations) naming the largest size. A guest before `guest_features.RESOURCES` gets no `resources`.
+- **public repositories** (ADR-552, `public_ci`): a `workvm_exec` of the A38 local CI report (`agent a38 run`) for a
+  public repository is the tool error `params_invalid` with `public_ci.MESSAGE` before any VM is used or started: its
+  checks run on GitHub Actions. Every other command stays allowed.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
@@ -105,7 +108,7 @@ from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, jobs, records, resources, sync
+from agent_runner.workvm import firewall, jobs, public_ci, records, resources, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -2214,6 +2217,7 @@ class WorkVms:
         need: Need | None = None
         choice: Choice | None = None
         if tool == "workvm_exec":  # the size comes from the script the command runs (ADR-390)
+            await self._public_a38(session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
             need = await self._declared(env, session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
             try:
                 choice = self.size_for(need)
@@ -2263,6 +2267,16 @@ class WorkVms:
         finally:
             self.calls -= Counter({found.id: 1})  # drops the entry at zero
         return await self._for_guest(session, result)
+
+    async def _public_a38(self, session: LocalSession, command: str, cwd: str) -> None:
+        """An A38 local CI report of a public repository is refused before any VM is used (`public_ci`, ADR-552)."""
+        if not public_ci.is_a38_run(command):
+            return
+        async with self.deps.db.connection() as conn:
+            refused = await public_ci.refusal(conn, session.task_id, command, cwd, a38=True)
+        if refused is not None:
+            self.deps.log(f"runner.workvm public_ci_refused session_id={session.id} tool=workvm_exec")
+            raise CallFailed("params_invalid", refused)
 
     def _claim(self, workvm_id: str) -> str | None:
         """The `enlarged` mark of the VM for the job of this call, unless another call's job claimed it (`claimed`)."""
