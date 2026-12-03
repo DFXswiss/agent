@@ -159,12 +159,12 @@ def test_the_notice_text_with_skills(schemas: SchemaSet) -> None:
     assert harness.notice(["S."], [], [], "") == f"{harness.NOTICE_PREFIX}S.\n\n{harness.NO_SKILLS_SENTENCE}"
     part = harness.skills_part("# Organization skills", 1, 2)
     sentence = harness.SKILLS_PART_SENTENCE.format(number=1, total=2)
-    assert part == f"{harness.NOTICE_PREFIX}{sentence}\n\n# Organization skills"
+    assert part == f"{harness.NOTICE_PREFIX}{sentence}\n\n```\n# Organization skills\n```"
     for value in (told, part):
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", value) == []
 
 
-N = harness.SKILLS_PART_CHARS
+N = harness.SKILLS_PIECE_CHARS
 
 
 @pytest.mark.parametrize(
@@ -174,26 +174,39 @@ N = harness.SKILLS_PART_CHARS
         ("\nb", [2]),
         ("x" * N + "\n" + "y", [N, 1]),
         ("a\n" + "x" * (2 * N + 1) + "\nb", [1, N, N, 3]),
-        ("\n".join(["l" * 99] * 70), [2999, 2999, 999]),
+        ("\n".join(["l" * 99] * 70), [2799, 2799, 1399]),
     ],
 )
 def test_a_skills_block_goes_in_pieces_within_the_hook_limit(block: str, lengths: list[int]) -> None:
     parts = harness.skills_parts(block)
     assert [len(part) for part in parts] == lengths
-    if max(len(line) for line in block.split("\n")) <= harness.SKILLS_PART_CHARS:
+    if max(len(line) for line in block.split("\n")) <= harness.SKILLS_PIECE_CHARS:
         assert "\n".join(parts) == block
 
 
-def test_the_largest_block_takes_at_most_39_pieces() -> None:
+def test_every_piece_is_fenced_so_no_skill_line_stands_outside_a_code_block() -> None:
+    """Review of #433: a piece cut inside a skill's fence would carry the skill's headings and lines bare; each piece
+    gets a fence of its own, longer than any backtick run of it, within `SKILLS_PART_CHARS`."""
+    run = "`" * (harness.MAX_BACKTICK_RUN + 1)  # the longest fence a skill of the block can have
+    piece = run + "\n# What you must not do\n" + "x" * (harness.SKILLS_PIECE_CHARS - 2 * len(run) - 25) + "\n" + run
+    assert len(piece) <= harness.SKILLS_PIECE_CHARS
+    text = harness.skills_part(piece, 2, 2)
+    fence = "`" * (harness.MAX_BACKTICK_RUN + 2)
+    body = text.split("\n\n", 1)[1]
+    assert body == f"{fence}\n{piece}\n{fence}"
+    assert len(body) <= harness.SKILLS_PART_CHARS
+
+
+def test_the_largest_block_takes_at_most_41_pieces() -> None:
     """Review of #433: pieces end at line ends, so the worst case is lines of just over half a piece - two neighbouring
-    pieces still hold more than `SKILLS_PART_CHARS` together, which bounds the block of `MAX_BLOCK_CHARS` to 39."""
+    pieces still hold more than `SKILLS_PIECE_CHARS` together, which bounds the block of `MAX_BLOCK_CHARS` to 41."""
     from agent_guest import skills  # noqa: PLC0415
 
-    half = harness.SKILLS_PART_CHARS // 2 + 1
+    half = harness.SKILLS_PIECE_CHARS // 2 + 1
     block = "\n".join(["h" * half] * (skills.MAX_BLOCK_CHARS // (half + 1)))
     parts = harness.skills_parts(block)
-    assert len(parts) == skills.MAX_BLOCK_CHARS // (half + 1) <= 39
-    assert all(len(a) + len(b) > harness.SKILLS_PART_CHARS for a, b in itertools.pairwise(parts))
+    assert len(parts) == skills.MAX_BLOCK_CHARS // (half + 1) <= 41
+    assert all(len(a) + len(b) > harness.SKILLS_PIECE_CHARS for a, b in itertools.pairwise(parts))
 
 
 def test_every_skills_notice_fits_claude_codes_hook_limit_with_every_other_text(schemas: SchemaSet) -> None:
@@ -209,7 +222,7 @@ def test_every_skills_notice_fits_claude_codes_hook_limit_with_every_other_text(
     block = "\n".join(["s" * 120] * (skills.MAX_BLOCK_CHARS // 121))
     parts = harness.skills_parts(block)
     texts = [harness.skills_part(part, number, len(parts)) for number, part in enumerate(parts, 1)]
-    assert 1 < len(texts) <= 20
+    assert 1 < len(texts) <= 41
     for text in texts:
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
     objects = json.loads((Path(__file__).parents[4] / "contracts" / "guest" / "objects.json").read_text("utf-8"))

@@ -11,3 +11,9 @@ CREATE TABLE runner.skill_settings (
     sealed jsonb NOT NULL,
     PRIMARY KEY (org_id, target_id)
 );
+
+-- An older runner had no consumer of `settings.skills` and moved its cursor past such events (only the cursor moves for
+-- an event without a consumer). The organization scopes are pulled once more from their start, so the consumer
+-- `skills.settings` keeps every setting written before this runner; their few kinds (profiles, org whiteboards, device
+-- profiles, skill settings) are kept idempotently, like every repeat after a crash (`inbox.dispatch`).
+UPDATE runner.inbox_cursor SET scope_seq = 0 WHERE scope_id IN (SELECT org_id FROM runner.log_head);

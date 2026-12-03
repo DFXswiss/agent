@@ -34,7 +34,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      (`runner.skill_settings`, filled by the inbox consumer `skills.settings`, which also takes the events this device
      cannot open, `Consumer.unopened`; migration `0066_skill_settings`) and opens it only into memory. A stored event
      that does not open on this device or a body outside the contract fails (`settings_unreadable`): it may have
-     named a source. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
+     named a source; a body that opens to no object at all reaches the consumer through `unopened` as well, instead
+     of being refused by the inbox. Runner migration `0066_skill_settings` pulls the organization scopes once more
+     from their start, so a runner that comes after the hub keeps the settings an older runner skipped. The consumer therefore keeps an event whose body is outside the contract as well (and audits it,
      `settings_invalid`), so an older setting never stays in force behind it - the web and the agent tool show that
      event as the invalid newest setting, and a newest event whose key the reader lacks as unreadable, never an older
      setting instead; only an event without a valid target (`ref`, the organization or one of its workgroups in the
@@ -113,8 +115,11 @@ organization the team's skills, the same for everybody, pinned and visible.
      its last piece. The chat and the audit row of a start therefore name the set the model works with, and a skill
      an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
      handed over in notices replaces the one of the instructions. The 56 Ki characters of the block bound what every
-     conversation carries in its system prompt (at most 39 pieces on a resume: a piece ends at a line end, so two neighbouring pieces always hold more than
-     3 000 characters together). After an automatic compaction of a
+     conversation carries in its system prompt (at most 41 pieces on a resume: a piece ends at a line end, so two
+     neighbouring pieces always hold more than its text bound of 2 866 characters together). Every piece stands in a
+     fence of its own (`harness.skills_part`), longer than any backtick run of it, so a piece cut inside the fence of a
+     skill never carries that skill's headings or lines bare; a `SKILL.md` with a backtick run over 64 is refused
+     (`skill_invalid`), which bounds both fences. After an automatic compaction of a
      resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
      earlier block - a remaining limit of the harness text until follow-up 7 (below). Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
      ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
@@ -190,7 +195,8 @@ commands and MCP servers.
 - A task owner without a GitHub connection that reaches the source cannot start sessions in such an organization; the
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
 - Roll-out: hub first (failure reason, audit action, notification kind, the device pull of `settings.skills` of
-  every epoch), then runners, then the goldens.
+  every epoch), then runners, then the goldens; a device whose runner follows later replays its organization scopes
+  once (migration `0066_skill_settings`), so no setting saved meanwhile is lost.
 - After a rotation of the organization's key, a newly assigned device fails the organization's starts
   (`settings_unreadable`) until an admin saves the skill source again; the admins are notified by the first failure.
   The device pull's rule that a device gets no event of an epoch before its first held one (05-runner.md section

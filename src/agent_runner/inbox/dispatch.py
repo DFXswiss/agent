@@ -10,8 +10,9 @@ writes and the cursor commit together (at-least-once; a consumer must tolerate a
 commit). A consumer that raises rolls the transaction back: the cursor stays and the scope is retried at the next
 pull, later events of that scope wait (strict order per scope).
 
-An event that passed E1-E5 but is sealed with an epoch this device holds no key of and will never get (`key_missing`)
-is skipped, unless a consumer of its kind names `unopened`: that handle then gets it with `opened` False and an empty
+An event that passed E1-E5 but is sealed with an epoch this device holds no key of and will never get (`key_missing`),
+or whose body opens to something other than an object (else refused `header_invalid`), is skipped, unless a consumer
+of its kind names `unopened`: that handle then gets it with `opened` False and an empty
 `body` (the header and the sealed form are verified), so a setting the device cannot read is known as unreadable
 instead of missing (the skill sources, ADR-433 section 1).
 """

@@ -203,8 +203,9 @@ def test_a_missing_key_refreshes_the_wraps_once_then_skips(rig: Rig) -> None:
 
 
 def test_a_consumer_that_names_unopened_gets_the_events_this_device_cannot_open(rig: Rig) -> None:
-    """ADR-433 section 1: an event of an epoch this device holds no key of reaches a consumer that names `unopened`,
-    with its verified header and sealed form and no body; a consumer of the same kind without it never sees it."""
+    """ADR-433 section 1: an event of an epoch this device holds no key of, or whose body is no object, reaches a
+    consumer that names `unopened`, with its verified header and sealed form and no body; a consumer of the same kind
+    without it never sees it."""
 
     async def body() -> None:
         world, spec = one_org()
@@ -212,6 +213,7 @@ def test_a_consumer_that_names_unopened_gets_the_events_this_device_cannot_open(
         old = prompt(spec, label="old", epoch=3)  # an epoch this device never held
         world.add_event(wg, 1, old)
         world.add_event(wg, 2, prompt(spec, label="held"))
+        world.add_event(wg, 3, prompt(spec, label="list", body=["not", "an", "object"]))  # opens, but no object
         async with rig.env(world) as env:
             recorder, other = Recorder(), Recorder()
             unopened: list[VerifiedEvent] = []
@@ -223,15 +225,17 @@ def test_a_consumer_that_names_unopened_gets_the_events_this_device_cannot_open(
             consumer = Consumer("test.unopened", frozenset({"prompt"}), other.handle, unopened=take)
             inbox = Inbox(env.context, [recorder.consumer, consumer])
             env.context.inbox = inbox
-            assert await inbox.pull_all() == 2
+            assert await inbox.pull_all() == 3
             assert [e.event_id for e in recorder.seen] == [pid("event/a/held")]
             assert [e.event_id for e in other.seen] == [pid("event/a/held")]
             assert [(e.event_id, e.scope_seq, e.opened, dict(e.body)) for e in unopened] == [
-                (pid("event/a/old"), 1, False, {})
+                (pid("event/a/old"), 1, False, {}),
+                (pid("event/a/list"), 3, False, {}),
             ]
             assert unopened[0].sealed == old
             assert recorder.seen[0].opened
-            assert await cursors(env) == {wg: 2}
+            assert await rejections(env) == []  # the body that is no object went to `unopened`, not refused
+            assert await cursors(env) == {wg: 3}
             assert f"runner.inbox key_missing scope={wg} seq=1 epoch=3" in env.log()
 
     asyncio.run(body())

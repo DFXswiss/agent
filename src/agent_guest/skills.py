@@ -21,7 +21,8 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
 name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
-`MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` and a set whose harness block (`harness.skills_block`
+`MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` or whose `SKILL.md` holds a backtick run longer
+than `harness.MAX_BACKTICK_RUN`, and a set whose harness block (`harness.skills_block`
 of the `SKILL.md` texts) is over `MAX_BLOCK_CHARS`; the contract already bounds the counts and the path characters. The
 runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so a set the guest
 would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
@@ -50,8 +51,8 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
 MAX_BLOCK_CHARS = 56 * 1024
 """The harness block of a set: it is in the system prompt of every conversation of the organization (about 14 000
-tokens at most), and a resumed conversation gets it in at most 39 notice pieces (`harness.skills_parts`: two
-neighbouring pieces hold more than `harness.SKILLS_PART_CHARS` together)."""
+tokens at most), and a resumed conversation gets it in at most 41 notice pieces (`harness.skills_parts`: two
+neighbouring pieces hold more than `harness.SKILLS_PIECE_CHARS` together)."""
 SKILL_FILE = "SKILL.md"
 DIRECTORY = "skills"
 DIR_MODE = 0o755
@@ -97,9 +98,11 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
         if text is None:
             raise ValueError("skill")
         try:
-            text.decode("utf-8")
+            decoded = text.decode("utf-8")
         except UnicodeDecodeError:
             raise ValueError("skill") from None
+        if harness.longest_backtick_run(decoded) > harness.MAX_BACKTICK_RUN:
+            raise ValueError("skill")  # its fence, and the fence of a notice piece, stay within known bounds
         found.append((name, files))
     if len(block(found)) > MAX_BLOCK_CHARS:
         raise ValueError("size")

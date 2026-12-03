@@ -152,6 +152,14 @@ def test_a_set_whose_harness_block_is_too_long_is_refused() -> None:
     assert skills.block([]) == ""
 
 
+def test_a_skill_with_an_overlong_backtick_run_is_refused() -> None:
+    """Review of #433: the fences of the block and of a notice piece stay within known bounds."""
+    longest = b"`" * harness.MAX_BACKTICK_RUN
+    assert skills.check([skill(files={"SKILL.md": b"---\nname: r\n---\n" + longest})])
+    with pytest.raises(ValueError, match="skill"):
+        skills.check([skill(files={"SKILL.md": b"---\nname: r\n---\n" + longest + b"`"})])
+
+
 def test_texts_are_the_skill_files_in_order() -> None:
     decoded = skills.check([skill("b", {"SKILL.md": "Bé".encode(), "x.md": b"\xff"}), skill("a", {"SKILL.md": b"A"})])
     assert skills.texts(decoded) == [("b", "Bé"), ("a", "A")]

@@ -1586,7 +1586,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Organization skills (ADR-433, rule E-54): the inbox consumer `skills.settings` keeps the newest verified
   `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0066_skill_settings`; an event
   without a valid `ref` is refused like every inbound check, one whose body is outside the contract is audited the same
-  way and kept, so the start fails `settings_unreadable` instead of using an older setting). The request amender `skills.org` (`on_resume`) runs at
+  way and kept, so the start fails `settings_unreadable` instead of using an older setting; the migration pulls the
+  organization scopes once more from their start, for the settings an older runner skipped). The request amender `skills.org` (`on_resume`) runs at
   every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
   nothing is added); the guest must have the change `ADR-433-skills`; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
   with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories

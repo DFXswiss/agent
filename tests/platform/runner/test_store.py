@@ -607,6 +607,25 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
     assert rows == [(2, "wrap", None)]
 
 
+def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
+    """`0066_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
+    no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0066_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    org, wg = uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO runner.log_head VALUES (%s, 0, 'hash')", (org,))
+        conn.execute("INSERT INTO runner.inbox_cursor VALUES (%s, 41), (%s, 17)", (org, wg))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = dict(conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall())
+    assert rows == {org: 0, wg: 17}
+
+
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:
     migrate(runner_dsn)
     org, wg, wg2, session, task = uid(), uid(), uid(), uid(), uid()

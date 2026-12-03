@@ -345,7 +345,8 @@ class Inbox:
         except CryptoError as refused:
             return _Rejected(refused.code)
         if not isinstance(body, dict):
-            return _Rejected("header_invalid")
+            # a consumer that names `unopened` keeps it as it came (it may stand for a setting, ADR-433 section 1)
+            return self._unopened(item, header, org=org, scope=scope) or _Rejected("header_invalid")
         return VerifiedEvent(
             org_id=org,
             scope=scope,
@@ -358,8 +359,8 @@ class Inbox:
         )
 
     def _unopened(self, item: _Item, header: dict[str, object], *, org: str, scope: str) -> VerifiedEvent | None:
-        """An event of an epoch this device holds no key of: None (only the cursor moves), unless a consumer of its kind
-        names `unopened` (`dispatch`) - then the event with its verified header and sealed form and no body."""
+        """An event of an epoch this device holds no key of, or whose body is no object: None, unless a consumer of its
+        kind names `unopened` (`dispatch`) - then the event with its verified header and sealed form and no body."""
         if not any(consumer.unopened is not None for consumer in self.consumers_of(str(header["kind"]))):
             return None
         return VerifiedEvent(

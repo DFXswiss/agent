@@ -94,13 +94,22 @@ SKILLS_CHANGED_SENTENCE = (
 NO_SKILLS_SENTENCE = (
     f"This session has no organization skills: no `{SKILLS_HEADING}` block of your instructions applies any more."
 )
-SKILLS_PART_SENTENCE = "Organization skills, part {number} of {total} of the block that replaces the earlier one:"
+SKILLS_PART_SENTENCE = (
+    "Organization skills, part {number} of {total} of the block that replaces the earlier one (the text inside the"
+    " fence below; the block is these texts of all parts, joined in order):"
+)
+MAX_BACKTICK_RUN = 64
+"""The longest backtick run a `SKILL.md` may hold (`skills.check`): the fence of a skill in the block is at most one
+longer, and the fence of a notice piece (``skills_part``) at most two."""
 SKILLS_PART_CHARS = 3000
 """A piece of a skills block in one session notice: Claude Code (2.1.89 and later) adds at most 10 000 characters of a
 hook's ``additionalContext`` to the conversation, and the other texts of the same answer share them - the sender line
 (at most 2048), the draft pull request notice (``hook_addons/draft_pr.MAX_TEXT``, 4096), the waiting instruction and
 a ping notice (``hooks.py`` joins them). So a piece leaves room for all of them (ADR-433 section 4, reviews of #433;
 ``tests/platform/guest/sessions/test_notice.py`` sums the bounds)."""
+SKILLS_PIECE_CHARS = SKILLS_PART_CHARS - 2 * (MAX_BACKTICK_RUN + 2 + 1)
+"""The text of a piece (``skills_parts``): its two fence lines of at most ``MAX_BACKTICK_RUN + 2`` backticks and their
+line ends keep the fenced piece within ``SKILLS_PART_CHARS``."""
 GITHUB_CONNECTED = "- GitHub of the task owner: connected as {login}"
 GITHUB_NOT_CONNECTED = (
     "- GitHub of the task owner: not connected. If the task needs GitHub, request the GitHub operation anyway; the"
@@ -287,8 +296,7 @@ def _session_block(facts: SessionFacts) -> list[str]:
 
 def fenced(text: str) -> list[str]:
     """``text`` as one code block whose fence is longer than any backtick run of it (at least three)."""
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
-    fence = "`" * max(3, longest + 1)
+    fence = "`" * max(3, longest_backtick_run(text) + 1)
     return [fence, text.strip("\n"), fence]
 
 
@@ -364,21 +372,26 @@ def notice(
     return text
 
 
+def longest_backtick_run(text: str) -> int:
+    """The length of the longest run of backticks in ``text`` (0 without one)."""
+    return max((len(run) for run in re.findall(r"`+", text)), default=0)
+
+
 def skills_parts(block: str) -> list[str]:
-    """``block`` in pieces of at most ``SKILLS_PART_CHARS`` characters, cut at line ends (a longer line is cut
+    """``block`` in pieces of at most ``SKILLS_PIECE_CHARS`` characters, cut at line ends (a longer line is cut
     within); the pieces joined by line ends are the block again when no line is longer."""
     parts: list[str] = []
     current: str | None = None
     for whole in block.split("\n"):
         rest = whole
-        while len(rest) > SKILLS_PART_CHARS:
+        while len(rest) > SKILLS_PIECE_CHARS:
             if current is not None:
                 parts.append(current)
                 current = None
-            parts.append(rest[:SKILLS_PART_CHARS])
-            rest = rest[SKILLS_PART_CHARS:]
+            parts.append(rest[:SKILLS_PIECE_CHARS])
+            rest = rest[SKILLS_PIECE_CHARS:]
         joined = rest if current is None else current + "\n" + rest
-        if current is not None and len(joined) > SKILLS_PART_CHARS:
+        if current is not None and len(joined) > SKILLS_PIECE_CHARS:
             parts.append(current)
             joined = rest
         current = joined
@@ -388,8 +401,12 @@ def skills_parts(block: str) -> list[str]:
 
 
 def skills_part(part: str, number: int, total: int) -> str:
-    """The session notice that hands over piece ``number`` of ``total`` of a skills block (``notice``)."""
-    return f"{NOTICE_PREFIX}{SKILLS_PART_SENTENCE.format(number=number, total=total)}\n\n{part}"
+    """The session notice that hands over piece ``number`` of ``total`` of a skills block (``notice``): the piece in a
+    fence of its own, longer than any backtick run of it, so no line of a skill - also one cut off from the fence of its
+    skill in an earlier piece - stands outside a code block (at most ``SKILLS_PART_CHARS`` with the fence lines)."""
+    fence = "`" * max(3, longest_backtick_run(part) + 1)
+    sentence = SKILLS_PART_SENTENCE.format(number=number, total=total)
+    return f"{NOTICE_PREFIX}{sentence}\n\n{fence}\n{part}\n{fence}"
 
 
 def context_markdown(

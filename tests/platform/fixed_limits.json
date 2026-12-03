@@ -93,6 +93,7 @@
    "MAX_CHARGES": "rate"
   },
   "src/agent_guest/harness.py": {
+   "MAX_BACKTICK_RUN": "size",
    "MAX_CONTEXT_CHARS": "size",
    "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
