@@ -66,7 +66,8 @@ person's name from the member directory, an agent account marked "by agent", a d
 new. A sealed value the reader cannot open (a key it no longer holds) shows as "locked", never as empty.
 
 Web: a tab "History" on the task page. Agent tool: `agent-platform task history --task <id>` (the same entries as JSON:
-`{at, actor_id, actor_kind, by_agent, field, old, new, source}`).
+`{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}`; `actor` is the name of the person,
+`field_id` the custom field's ID where the entry concerns one).
 
 ### 2. Custom fields per topic
 
@@ -99,6 +100,11 @@ exactly like `topic.profile`. The body is the full set:
   without a value is absent. The newest verified `task.fields` of a task wins; writers send the full set every time.
   The values belong to the task, not to the topic: moving a task to another topic keeps them (shown under "fields of
   another topic").
+- **Concurrent writers.** The hub has no conditional write for sealed events, so the clients narrow the race: right
+  before a write they read the newest event of the task (`task.fields`) or of the ref (`topic.fields`, `label.profile`,
+  `view.profile`) again and apply only the user's change to it – a value, a label added or removed, a field or option
+  added, renamed or archived, merged by ID so that every stored ID stays – and one client writes one task at a time.
+  Two writes in the same instant can still overwrite each other; the history shows both.
 - **Unique text** (`unique: true`, for keys like `SEC-NNN`): the hub cannot compare sealed values, so the client checks
   before it writes: it scans every task of the topic in the workgroups it reads (hub filter `topic`, bounded scan of
   ADR-086, without a cut-off) and refuses a value another task of the topic holds (case-insensitive, trimmed). Two
@@ -110,8 +116,8 @@ exactly like `topic.profile`. The body is the full set:
 Web: the task page shows the fields of the task's topic with "Edit" per field; "Capture task" shows them once a topic
 is chosen; the topic's fields are defined in a dialog "Fields of this topic". Agent tool: `topic field list --org
 --topic`, `topic field add --org --topic --name --type [--min --max --option ... --unique]`, `topic field edit --org
---topic --field <id|name> [--name --min --max --add-option --rename-option ID=LABEL --archive-option --archive
---unarchive]`, and `task edit --field "<name>=<value>"` (repeatable; an empty value clears the field) and `task
+--topic --field <id|name> [--name --min --max --add-option --rename-option ID=LABEL --archive-option
+--unarchive-option --archive --unarchive --unique --not-unique]`, and `task edit --field "<name>=<value>"` (repeatable; an empty value clears the field) and `task
 capture --field`.
 
 ### 3. Labels
@@ -128,7 +134,8 @@ Agent tool: `label list --org`, `label create --org --name [--color]`, `label ed
 A link is plaintext metadata – two task IDs and a code – so it is a **hub table**, which shows it on both tasks without
 a scan. Migration `0074_task_links` creates `hub.task_link (id uuid, org_id, from_task_id, to_task_id, kind, created_by,
 created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique index on the unordered pair and the kind
-(`task_link_pair`, so a pair holds each kind once in either direction), an index on `from_task_id` and a check
+(`task_link_pair`, so a pair holds each kind once in either direction), indexes on `from_task_id` and `to_task_id`
+(`task_link_from`, `task_link_to`) and a check
 `from_task_id <> to_task_id`. "Is blocked by" is the other side of `blocks`, "is duplicated by" the other side of
 `duplicates`; `relates` reads the same from both sides.
 
@@ -149,7 +156,10 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique in
 - `GET /v1/tasks/{task}/links` (`task:read`) answers `{links: [{link_id, from_task_id, to_task_id, kind, created_by,
   created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads, newest first like every list.
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
-  direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`).
+  direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`). The row on a
+  task names the other task's ID also to a reader of this task who cannot read the other one: a task ID is an opaque
+  UUID that names no content (ADR-046), the audit rows are the hub's record and stay whole, and the clients show such
+  an entry as "a task you cannot read" without the ID.
 - `relates` reads the same from both sides, so the reverse pair of an existing `relates` link is the same link
   (`409 conflict`). A task holds at most 1000 links; a new link to or from a task that has them is
   `413 quota_exceeded` (`detail.quota.scope` `task`), so `GET /v1/tasks/{task}/links` is never cut (ADR-086).
