@@ -1,6 +1,6 @@
 # Agent – visuelles Handbuch
 
-Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten. «Vorher» ist `develop` bei `0287a3af`, «Nachher» der Stand von [PR #299](https://github.com/DFXswiss/agent/pull/299). Nachher trägt auf Desktop ein weisser, 64 Pixel hoher Balken über die ganze Fensterbreite das DFX-Logo und die Benachrichtigungen. Die Seiteninhalte beginnen darunter.
+Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten. «Vorher» ist `develop` bei `446f5433`, «Nachher» der Stand von [PR #299](https://github.com/DFXswiss/agent/pull/299). Nachher trägt auf Desktop ein weisser, 64 Pixel hoher Balken über die ganze Fensterbreite das DFX-Logo und die Benachrichtigungen. Die Seiteninhalte beginnen darunter.
 
 ## Anmeldung
 
