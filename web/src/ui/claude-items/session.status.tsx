@@ -1,13 +1,15 @@
 // Claude Code item `session.status` (06-web.md section 5.2): the platform's session rows in Claude Code's manner. A
 // failed session is `●` and its reason in Claude Code's red (a local session that was not taken over with its own
-// text, ADR-308); suspended, ended, a closed task and every other state are dim `✻` lines, as Claude Code shows its
-// own status lines; a `waiting` event is the waiting card (`parts/Waiting.tsx`). The detailed transcript (Ctrl+O)
-// puts the time above it.
+// text, ADR-308), and the cause of a failed start the runner names (`failureCause` of the chat's row) a `⎿` line below
+// it in red, as Claude Code writes the error of a call; suspended, ended, a closed task and every other state are dim
+// `✻` lines, as Claude Code shows its own status lines; a `waiting` event is the waiting card (`parts/Waiting.tsx`).
+// The detailed transcript (Ctrl+O) puts the time above it.
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
+import { failureCause } from '../chat-items/session.status';
 import { useI18n } from '../i18n';
-import { Bullet, ClaudeLine, Meta } from '../task-tabs/terminal/look';
+import { Branch, Bullet, ClaudeLine, Meta } from '../task-tabs/terminal/look';
 import { CLAUDE } from '../task-tabs/terminal/theme';
 import { ClaudeWaiting } from './parts/Waiting';
 
@@ -24,7 +26,9 @@ function Status({ item }: ChatItemProps) {
   const local = details?.local === 'not_adopted';
   const cause = local && typeof details?.cause === 'string' ? details.cause : 'unknown';
   const meta = <Meta at={at} who={null} />;
-  if (state === 'failed')
+  if (state === 'failed') {
+    // the cause of a failed start; a local session that was not taken over names its own in the line above
+    const started = local ? null : failureCause(body, t);
     return (
       <div data-testid="chat.status" data-state={state} data-source={source}>
         {meta}
@@ -35,8 +39,14 @@ function Status({ item }: ChatItemProps) {
               : t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title })}
           </span>
         </Bullet>
+        {started !== null && (
+          <Branch color={CLAUDE.error} testId="chat.status.cause">
+            {started}
+          </Branch>
+        )}
       </div>
     );
+  }
   return (
     <div data-testid="chat.status" data-state={state} data-source={source}>
       {meta}

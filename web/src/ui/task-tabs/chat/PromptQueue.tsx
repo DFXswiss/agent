@@ -10,7 +10,8 @@
 //
 // The tab "Claude Code" (`look="claude"`, ADR-105 addendum of 2026-12-02) draws each waiting prompt as Claude Code
 // draws a queued message: `❯ text` dimmed on the prompt bar and below it `⎿  Queued · <sender> · <state>` with
-// "Withdraw" as a text button; no heading (its count is the section's label) and no frame.
+// "Withdraw" as a text button, and the hub's mark of a prompt that has not reached the AI for its fixed period as a
+// line below in Claude Code's warning colour; no heading (its count is the section's label) and no frame.
 import '../../../core/i18n/lazy/queue';
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type QueueWatch, watchQueue, withdrawPrompt } from '../../../core/chat/queue';
@@ -139,6 +140,11 @@ function ClaudeQueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
           </>
         )}
       </Branch>
+      {prompt.undelivered !== null && (
+        <Branch first={false} color={CLAUDE.warning} role="status" testId="chat.queue.undelivered">
+          <span data-reason={prompt.undelivered.reason}>{t(`queue.undelivered.${prompt.undelivered.reason}`)}</span>
+        </Branch>
+      )}
       {failure?.event === prompt.eventId && (
         <Branch first={false} color={CLAUDE.error} role="alert" testId="chat.queue.error">
           <span data-code={failure.code}>

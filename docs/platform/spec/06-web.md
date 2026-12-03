@@ -804,8 +804,9 @@ the look of Claude Code started locally.
   - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
     the working directory (`countdown`);
   - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
-    as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw"), and in the
-    conversation once it was delivered;
+    as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's
+    `undelivered` mark of section 5.2 as a line below in the warning colour), and in the conversation once it was
+    delivered;
   - an answer: `●` and its Markdown in Claude Code's manner;
   - a run of reading, searching, shell and MCP calls and hook decisions of one session: one dim line "Read 1 file,
     searched for 2 patterns, called platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the
@@ -830,7 +831,7 @@ the look of Claude Code started locally.
   - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
     session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
     end of an operation as `● … finished: Done`, a session failure and a guest error as `●` and the text in Claude Code's
-    red or warning colour, work VM states and session transitions as dim `✻` lines, the waiting card and the model access
+    red or warning colour (the cause of a failed start, as the chat's status row gives it, a red `⎿` line below), work VM states and session transitions as dim `✻` lines, the waiting card and the model access
     card as a `●` notice in the warning colour with their controls. Controls and boxes reused from the chat (the
     connect controls, the log of a job or test run) are drawn as lines inside the tab (`CLAUDE_LINES`): no frame, no
     fill, no rounding, a control in Claude Code's permission blue.

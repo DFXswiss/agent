@@ -179,9 +179,9 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   | the model of an answer, a subagent's place | the same dim line ("Opus 5.5", "Subagent 1.2"); a subagent's items are indented by two columns per level |
   | hook decisions other than a denial, routine summaries | dim `⎿` lines of the detailed transcript (a denial: Claude Code's own "1 action not run · permission denied" below its run) |
   | platform events (operations, checkout finished, work VM jobs and states, test runs, browser, Mac) | the forms Claude Code gives its own: a tool call `● Type(subject)` with `⎿` lines, "● … finished: Done" as Claude Code reports a finished background task, dim `✻` status lines |
-  | instructions of other people waiting | Claude Code's queued messages above the input: `❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw" |
+  | instructions of other people waiting | Claude Code's queued messages above the input: `❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's mark of a prompt that has not reached the AI for its fixed period as a line below in the warning colour |
   | waiting for a person (GitHub), missing model access | `●` notices in Claude Code's warning colour with their controls below `⎿` |
-  | session failed, guest errors | `●` and the text in Claude Code's red or warning colour, as it shows an API error |
+  | session failed, guest errors | `●` and the text in Claude Code's red or warning colour, as it shows an API error; the cause of a failed start the runner names a red `⎿` line below it, as Claude Code writes the error of a call |
 
 - **Forms only the platform has** (Claude Code offers nothing to copy) take the simplest form a user of Claude Code
   reads without explanation: a tool call for an action with a result, a notification line for the end of one, a `✻`

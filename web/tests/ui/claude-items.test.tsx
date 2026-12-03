@@ -845,6 +845,12 @@ describe('prompts, sessions and the frame of the tab', () => {
         event(t, 'session.status', { state: 'suspended' }),
         event(t, 'session.status', { state: 'starting' }),
         event(t, 'session.status', { state: 'failed', details: { local: 'not_adopted', cause: 'timeout' } }),
+        event(t, 'session.status', {
+          state: 'failed',
+          reason: 'sandbox_failed',
+          details: { guest_error: 'quota_exceeded', guest_status: 409, step: 'create_session' },
+        }),
+        event(t, 'session.status', { state: 'failed', reason: 'oom' }),
         {
           ...event(t, 'session.output', null),
           status: 'unverifiable',
@@ -857,10 +863,17 @@ describe('prompts, sessions and the frame of the tab', () => {
     expect(screen.getByTestId('chat.prompt.withdrawal')).toHaveTextContent('Withdrawn');
     expect(screen.getByTestId('chat.output.truncated')).toBeInTheDocument();
     const states = screen.getAllByTestId('chat.status');
-    expect(states.map((state) => state.dataset.state)).toEqual(['suspended', 'starting', 'failed']);
+    expect(states.map((state) => state.dataset.state)).toEqual(['suspended', 'starting', 'failed', 'failed', 'failed']);
     expect(states[0]).toHaveTextContent('✻ Session suspended');
     expect(states[1]).toHaveTextContent('✻ Session state: starting');
     expect(states[2]).toHaveTextContent('timeout');
+    // the cause of a failed start the runner names: a red `⎿` line below the failure, as the chat's row gives it; a
+    // local session that was not taken over and a failure without details have none
+    expect(within(states[2]!).queryByTestId('chat.status.cause')).toBeNull();
+    const cause = within(states[3]!).getByTestId('chat.status.cause');
+    expect(cause).toHaveTextContent(/^⎿.*HTTP 409 quota_exceeded/);
+    expect(cause.style.color).toBe(rgb(CLAUDE.error));
+    expect(within(states[4]!).queryByTestId('chat.status.cause')).toBeNull();
     expect(items('unverifiable')[0]).toHaveTextContent('signature_invalid');
     // the header of a local session without model or version; an earlier start that failed says so
     const headers = screen.getAllByTestId('claude.header');
@@ -904,7 +917,13 @@ describe('prompts, sessions and the frame of the tab', () => {
       state,
     });
     t.client.on(`GET /v1/tasks/${TASK}/queue`, () => ({
-      prompts: [queued(mine, t.me.id), queued(theirs, 'someone')],
+      prompts: [
+        queued(mine, t.me.id),
+        {
+          ...queued(theirs, 'someone'),
+          undelivered: { since: '2026-11-21T12:05:06.000Z', reason: 'device_offline' },
+        },
+      ],
       withdrawals: [],
     }));
     t.client.on(`POST /v1/tasks/${TASK}/prompts/${mine.header!.id as string}/withdraw`, () => {
@@ -915,6 +934,15 @@ describe('prompts, sessions and the frame of the tab', () => {
     expect(rows.map((row) => within(row).getByTestId('chat.queue.text').textContent)).toEqual(['❯ Mine', '❯ Theirs']);
     expect(protocol().queryByText('Mine')).toBeNull();
     expect(within(rows[1]!).queryByTestId('chat.queue.withdraw')).toBeNull();
+    // a prompt that has not reached the AI for the hub's fixed period says so and why, in the warning colour
+    expect(within(rows[0]!).queryByTestId('chat.queue.undelivered')).toBeNull();
+    const undelivered = within(rows[1]!).getByTestId('chat.queue.undelivered');
+    expect(undelivered).toHaveAttribute('role', 'status');
+    expect(undelivered.style.color).toBe(rgb(CLAUDE.warning));
+    expect(undelivered).toHaveTextContent(
+      "Not delivered to the AI for over 5 minutes: the session's device is offline.",
+    );
+    expect(undelivered.querySelector('[data-reason]')).toHaveAttribute('data-reason', 'device_offline');
     fireEvent.click(within(rows[0]!).getByTestId('chat.queue.withdraw'));
     const error = await screen.findByTestId('chat.queue.error');
     expect(error).toHaveAttribute('role', 'alert');
