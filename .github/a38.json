@@ -91,7 +91,7 @@
               "install",
               "-q",
               "-e",
-              ".[platform,platform-test]"
+              ".[platform,platform-test,login]"
             ],
             [
               "make",
