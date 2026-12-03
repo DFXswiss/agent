@@ -153,10 +153,6 @@ def test_restamp_moves_the_migration_and_the_later_ones_of_the_branch(
     (runner / f"{ID + 1}_mine.sql").write_text("SELECT 3;\n", encoding="utf-8")
     (runner / f"{ID + 2}_builds_on_mine.sql").write_text(f"-- requires: {ID + 1}_mine\nSELECT 4;\n", encoding="utf-8")
     base = _base({"runner/m": {"0001_base.sql", f"{ID}_merged.sql"}})
-    assert _run(repo, ["--restamp", str(runner / f"{ID + 1}_mine.sql")], now=NOW, base=base) == 1
-    # the requirement names the old stem: the caller updates references; restamp refuses a series that would break
-    assert "the series would break the rule requires" in capsys.readouterr().err
-    (runner / f"{ID + 2}_builds_on_mine.sql").write_text("SELECT 4;\n", encoding="utf-8")
     assert _run(repo, ["--restamp", str(runner / f"{ID + 1}_mine.sql")], now=NOW, base=base) == 0
     assert _names(repo, "runner/m") == [
         "0001_base.sql",
@@ -165,7 +161,32 @@ def test_restamp_moves_the_migration_and_the_later_ones_of_the_branch(
         f"{ID + 3}_mine.sql",
         f"{ID + 4}_builds_on_mine.sql",
     ]
-    assert capsys.readouterr().out.splitlines()[0] == f"runner/m/{ID + 1}_mine.sql -> runner/m/{ID + 3}_mine.sql"
+    # the requirement between the moved files follows the move; the file that is not moved keeps its bytes
+    assert (runner / f"{ID + 4}_builds_on_mine.sql").read_text(encoding="utf-8") == (
+        f"-- requires: {ID + 3}_mine\nSELECT 4;\n"
+    )
+    assert (runner / f"{ID + 3}_mine.sql").read_text(encoding="utf-8") == "SELECT 3;\n"
+    assert capsys.readouterr().out.splitlines() == [
+        f"runner/m/{ID + 1}_mine.sql -> runner/m/{ID + 3}_mine.sql",
+        f"runner/m/{ID + 2}_builds_on_mine.sql -> runner/m/{ID + 4}_builds_on_mine.sql",
+    ]
+
+
+def test_rewrite_requirements_touches_only_moved_stems() -> None:
+    text = "-- x: y\n-- requires: 0001_a\n  --requires:   20261203101530_b\nSELECT 1;\n"
+    assert TOOL.rewrite_requirements(text, {"20261203101530_b": "20261203101540_b"}) == (
+        "-- x: y\n-- requires: 0001_a\n  --requires:   20261203101540_b\nSELECT 1;\n"
+    )
+
+
+def test_convert_keeps_bytes_even_with_a_requirement(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A conversion keeps the bytes (ADR-504 section 2); a requirement on a converted sibling cannot follow and refuses.
+    runner = repo / "runner" / "m"
+    (runner / "0002_a.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    (runner / "0003_b.sql").write_text("-- requires: 0002_a\nSELECT 2;\n", encoding="utf-8")
+    assert _run(repo, ["--convert", str(runner / "0002_a.sql"), str(runner / "0003_b.sql")]) == 1
+    assert capsys.readouterr().err == "new_migration: the series would break the rule requires: 20261203101531_b\n"
+    assert _names(repo, "runner/m") == ["0001_base.sql", "0002_a.sql", "0003_b.sql"]
 
 
 def test_restamp_refuses_a_numbered_migration_and_a_file_of_the_base(

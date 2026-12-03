@@ -23,12 +23,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from agent_hub.clock import Clock, system_clock
 from agent_runner.store.migration_files import (
     FILE_RE,
     FIRST_ID,
@@ -42,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DECLARATION = ".agent/migrations.json"
 DEFAULT_BASE = "origin/develop"
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
+REQUIRES_LINE = re.compile(r"^([ \t]*--[ \t]*requires:[ \t]*)(\S+)", re.MULTILINE)
 
 BaseFiles = Callable[[Path, str, str], set[str]]
 """`(root, base, directory)` -> the file names of `directory` on the base."""
@@ -97,11 +100,12 @@ def _series_of(path: Path, dirs: dict[str, Path]) -> tuple[str, Path]:
     raise ToolError(f"{path.name} is not in the directory of a declared series")
 
 
-def _check(directory: Path, renames: dict[str, str]) -> None:
-    """The series after the renames still follows the file rules (no duplicate, gap or bad requirement)."""
+def _check(directory: Path, renames: dict[str, str], contents: dict[str, bytes]) -> None:
+    """The series after the renames (and new contents) still follows the file rules (no duplicate, gap or bad
+    requirement)."""
     files = []
     for path in sorted(directory.glob("*.sql")):
-        files.append(read_file(renames.get(path.name, path.name), path.read_bytes()))
+        files.append(read_file(renames.get(path.name, path.name), contents.get(path.name, path.read_bytes())))
     try:
         check_series(files)
     except MigrationFileError as error:
@@ -150,11 +154,28 @@ def _own_files(root: Path, paths: Sequence[Path], base: str, base_files: BaseFil
     return series, directory, [Path(path) for path in paths]
 
 
-def _rename(root: Path, directory: Path, moves: list[tuple[Path, str]]) -> list[tuple[str, str]]:
-    _check(directory, {path.name: new for path, new in moves})
+def rewrite_requirements(text: str, stems: dict[str, str]) -> str:
+    """`text` with every `-- requires: <old stem>` line naming the new stem of a moved migration."""
+    return REQUIRES_LINE.sub(lambda match: match[1] + stems.get(match[2], match[2]), text)
+
+
+def _rename(
+    root: Path, directory: Path, moves: list[tuple[Path, str]], *, rewrite_requires: bool
+) -> list[tuple[str, str]]:
+    """Rename the files; with `rewrite_requires` also the `-- requires:` lines of the moved files that name a moved
+    stem (a restamp of unmerged files may change their bytes, a conversion must not)."""
+    stems = {path.name.removesuffix(".sql"): new.removesuffix(".sql") for path, new in moves}
+    contents: dict[str, bytes] = {}
+    if rewrite_requires:
+        for path, _new in moves:
+            text = path.read_text(encoding="utf-8")
+            contents[path.name] = rewrite_requirements(text, stems).encode("utf-8")
+    _check(directory, {path.name: new for path, new in moves}, contents)
     done = []
     for path, new in moves:
         target = directory / new
+        if path.name in contents:
+            path.write_bytes(contents[path.name])
         path.rename(target)
         done.append((str(path.relative_to(root)), str(target.relative_to(root))))
     return done
@@ -174,7 +195,7 @@ def convert(
     parsed.sort()
     ids = next_ids(len(parsed), now, series_dirs(root))
     moves = [(path, f"{stem_of(new, name)}.sql") for new, (_version, name, path) in zip(ids, parsed, strict=True)]
-    return _rename(root, directory, moves)
+    return _rename(root, directory, moves, rewrite_requires=False)
 
 
 def restamp(root: Path, path: Path, base: str, base_files: BaseFiles, now: datetime) -> list[tuple[str, str]]:
@@ -192,7 +213,7 @@ def restamp(root: Path, path: Path, base: str, base_files: BaseFiles, now: datet
     later.sort()
     ids = next_ids(len(later), now, series_dirs(root))
     moves = [(other, f"{stem_of(new, name)}.sql") for new, (_version, name, other) in zip(ids, later, strict=True)]
-    return _rename(root, directory, moves)
+    return _rename(root, directory, moves, rewrite_requires=True)
 
 
 def main(
@@ -200,7 +221,7 @@ def main(
     *,
     root: Path = REPO_ROOT,
     base_files: BaseFiles = git_base_files,
-    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    now: Clock = system_clock,
 ) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("target", nargs="*", help="<series> <name> of a new migration")

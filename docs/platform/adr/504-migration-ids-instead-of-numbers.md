@@ -156,13 +156,13 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
 - `schema_version.version` becomes `bigint`. This is a step of the loader, not a migration: as a numbered migration
   in release A it would make A ship a migration, and the way back from A would no longer be a plain redeploy
   (section 8); as an ID migration it would only exist after A, and every ID migration created earlier would sort and
-  run before it, into an `integer` column. In its locked transaction, after the numbered pending files and before the
-  first ID migration, the loader runs `ALTER TABLE <schema>.schema_version ALTER COLUMN version TYPE bigint`
-  when the column is still `integer` (hub: the owner role, which owns the table; a fresh hub database gets the table
-  from `0001_hub.sql` as `integer` and is widened in the same run; a hub with nothing pending is widened too, before
-  the run answers `unchanged`). The runner creates the table in code; it creates it as `bigint` and widens an existing
-  one the same way. The `CHECK (version >= 1)` and the name check of the hub stay
-  valid. Spec 02 §6 names the step, and the loader tests cover both paths (existing `integer` table, fresh database).
+  run before it, into an `integer` column. In its locked transaction the loader runs `ALTER TABLE
+  <schema>.schema_version ALTER COLUMN version TYPE bigint` when the column is still `integer`: at the start when the
+  table exists, also when nothing is pending and the run answers `unchanged` (hub: the owner role, which owns the
+  table); a fresh hub database, which gets the table from `0001_hub.sql` as `integer`, before its first ID migration or
+  at the end of the same run. The runner creates the table in code; it creates it as `bigint` and widens an existing
+  one the same way. The `CHECK (version >= 1)` and the name check of the hub stay valid. Spec 02 §6 names the step,
+  and the loader tests cover both paths (existing `integer` table, fresh database).
 
 ### 4. Order check: the histories production can have end with the schema of a fresh database
 
