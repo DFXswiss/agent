@@ -167,13 +167,14 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   `/settings` – the target of `/app`. The page never redirects: an unlocked browser stays on it until the button is used.
   The same button stands in the hero and in the closing band.
 - **Sections, in this order.** Hero (title, lead, three marks: end-to-end encryption, passkey without password, every
-  action logged; "How it works"; access by invitation) · how it works (invitation and passkey, a task per request,
+  action logged; the button and "How it works") · how it works (invitation and passkey, a task per request,
   decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
   browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
   execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
   devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
   VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
-  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown.
+  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown; each piece
+  of information is shown once (§12.3b: access by invitation only in the closing band).
 - **Footer.** As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG. The
   legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is

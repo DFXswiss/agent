@@ -81,7 +81,8 @@ test('an unlocked browser gets "Open app", which leads into its organization', a
 });
 
 test('the ways into the app stay: /app and the not-found page lead to the sign-in', async ({ page }) => {
-  await page.goto('/app');
+  // the hub serves `/app` as a route of the app, not as an unknown path
+  expect((await page.goto('/app'))?.status()).toBe(200);
   await expect(page).toHaveURL(/\/login$/);
   await page.goto('/no/such/page');
   await page.getByTestId('notfound.home').click();

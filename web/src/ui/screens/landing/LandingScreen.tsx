@@ -105,7 +105,6 @@ function Hero() {
             {t('landing.hero.how')}
           </a>
         </div>
-        <p className="text-sm text-gray-300">{t('landing.hero.invite')}</p>
       </div>
       <div className="flex justify-center lg:justify-end">
         <HeroArt />
