@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives import serialization
 
-from agent_platform import devicereq, terminal
+from agent_platform import devicereq, terminal, vnc
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
@@ -85,6 +85,8 @@ class Device:
             async def recv(self) -> Any:
                 if not self.outgoing:
                     await asyncio.sleep(3600)
+                while len(self.outgoing) == 1 and not device.received:
+                    await asyncio.sleep(0.01)  # the server's side ends only after the client's line came through
                 return self.outgoing.pop(0)
 
             async def send(self, record: bytes) -> None:
@@ -100,8 +102,8 @@ class Device:
 
 
 class Ssh:
-    """The person's `ssh` started by the tool: it connects to the port, sends its version, reads the server's and
-    leaves; `files` keeps what it found in its key and known-hosts files."""
+    """The person's `ssh` started by the tool: it connects to the port, sends its version and reads what the server
+    sends until the server's side ends; `files` keeps what it found in its key and known-hosts files."""
 
     def __init__(self, status: int = 0, *, hangs: bool = False) -> None:
         self.status = status
@@ -122,9 +124,12 @@ class Ssh:
         port = int(argv[argv.index("-p") + 1])
 
         def talk() -> None:
-            with socket.create_connection((terminal.HOST, port), timeout=5) as made:
+            with socket.create_connection((vnc.HOST, port), timeout=5) as made:
                 made.sendall(b"SSH-2.0-OpenSSH_9.6 client\r\n")
-                self.seen.append(made.recv(100))
+                received = b""
+                while chunk := made.recv(100):  # until the server's side ended (the device's close)
+                    received += chunk
+                self.seen.append(received)
 
         threading.Thread(target=talk, daemon=True).start()
         return self
@@ -216,7 +221,7 @@ def _bridge(connect: Any, start: Any, **options: Any) -> terminal.Joined:
 
 def _connecting(port: int) -> None:
     async def go() -> None:
-        reader, writer = await asyncio.open_connection(terminal.HOST, port)
+        reader, writer = await asyncio.open_connection(vnc.HOST, port)
         TALKS.append((reader, writer))
 
     TASKS.append(asyncio.ensure_future(go()))
@@ -268,7 +273,7 @@ def test_only_the_first_local_connection_is_taken(hub: HubFake) -> None:
     def two(port: int) -> None:
         async def go() -> None:
             first, again = await asyncio.gather(
-                asyncio.open_connection(terminal.HOST, port), asyncio.open_connection(terminal.HOST, port)
+                asyncio.open_connection(vnc.HOST, port), asyncio.open_connection(vnc.HOST, port)
             )
             TALKS.append(first)
             try:

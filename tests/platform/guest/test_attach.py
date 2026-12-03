@@ -6,7 +6,9 @@ host key, the configuration of one `sshd -i` with exactly one key and the forced
 from __future__ import annotations
 
 import os
+import runpy
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -223,3 +225,15 @@ def test_main_refuses_everything_else(monkeypatch: pytest.MonkeyPatch, capsys: p
     assert attach.main(["run", "nope", "write"]) == attach.USAGE
     assert "refused (request)" in capsys.readouterr().err
     assert attach.main(["sshd", SESSION, "write", "ssh-rsa x"]) == attach.USAGE
+
+
+def test_the_module_runs_as_the_helpers_program(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`agent-guest-attach.sh` runs `python3 -m agent_guest.attach`: its exit status is the one of `main`."""
+    monkeypatch.setattr("sys.argv", ["attach.py", "shell"])
+    monkeypatch.delitem(sys.modules, "agent_guest.attach")  # run afresh as `__main__`, as the helper does
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_module("agent_guest.attach", run_name="__main__")
+    assert ended.value.code == attach.USAGE
+    assert "usage:" in capsys.readouterr().err

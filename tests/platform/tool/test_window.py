@@ -315,6 +315,64 @@ def test_install_ends_nothing_when_the_old_server_does_not_end(
     assert window.window_install(signed_in(tool), mac.make(), None, None)["ended"] == []
     assert mac.calls == [[TMUX, "-S", str(mac.private / window.OLD_SERVER), "kill-server"]]
     assert "Ended the local sessions" not in mac.text()
+    # no old server file, or no tmux at all: nothing to end, nothing run
+    for present in ({TMUX}, {str(mac.private / window.OLD_SERVER)}):
+        mac.calls.clear()
+        mac.present = present
+        assert window.window_install(signed_in(tool), mac.make(), None, None)["ended"] == []
+        assert mac.calls == []
+
+
+def test_new_looks_a_lost_task_up_before_it_sends_it_again(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-484: one task ID for every try; after a lost answer the window asks for the task first, so a retry never
+    starts a second task (and a second session)."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    real = tasks.task_create
+    sent: list[str] = []
+    plan = ["lost", "away", "lost", "send"]
+
+    def create(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        step = plan.pop(0)
+        if step == "send":
+            return real(account_, wg_, text, **options)
+        if step == "lost":  # the hub stored it, its answer did not come back
+            real(account_, wg_, text, **options)
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", create)
+    mac = Mac(tmp_path, tty=False, present=set())
+    created = window.window_new(signed_in(tool), mac.make(), wg)
+    assert created["task_id"] == sent[0]
+    assert sent == [sent[0]]  # found after the first lost answer: never sent again
+    assert mac.text().count("agent.dfx.swiss is not reachable (network or hub).") == 1
+    # the hub away at the lookup too: sent again under the same ID until it answers
+    plan[:] = ["away", "away", "send"]
+    sent.clear()
+    lookups = iter([PlatformError("hub_unreachable"), None])
+    real_answer = tasks.task_answer
+
+    def answer(account_: Any, task: str) -> dict[str, Any]:
+        found = next(lookups, None)
+        if isinstance(found, BaseException):
+            raise found
+        return real_answer(account_, task)
+
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    again = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert len(set(sent)) == 1
+    assert again["task_id"] == sent[0]
+
+    # any other refusal is the person's to see
+    def refuse(*_args: Any, **_options: Any) -> dict[str, Any]:
+        raise PlatformError("hub_refused")
+
+    monkeypatch.setattr(tasks, "task_create", refuse)
+    with pytest.raises(PlatformError) as refused:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert refused.value.code == "hub_refused"
 
 
 # --- a new task ---
@@ -755,6 +813,11 @@ def test_task_create_takes_a_given_task_id(tool: Tool, hub: HubFake, account: Us
     assert tasks.task_create(signed_in(tool), wg, "Given", task=task)["task_id"] == task
     with pytest.raises(PlatformError):
         tasks.task_create(signed_in(tool), wg, "Given", task="x")
+    # without a text (the window's start, E-54) only with a title and never an analysis
+    for options in ({}, {"title": "T", "analysis": {"scope": "wg"}}):
+        with pytest.raises(PlatformError) as refused:
+            tasks.task_create(signed_in(tool), wg, None, **options)  # type: ignore[arg-type]
+        assert refused.value.code == "invalid_argument"
 
 
 # --- a real tmux ---

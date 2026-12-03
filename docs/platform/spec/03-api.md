@@ -202,7 +202,8 @@ session, and every prompt that starts a new main session moves `todo` to `inProg
 as for a prompt (state `scheduling`/`starting`, `inProgress`, no `captured` in the audit); Claude Code starts without a
 first prompt and waits in `prompt_delivering` for the person of the window, which the watchdog never takes for a
 stalled delivery while no prompt of the queue is routed to it; `start` with a prompt, an analysis or for the hosted
-orchestrator is `400 request_invalid` at `/start`. `GET /v1/workgroups/{wg}/tasks`
+orchestrator is `400 request_invalid` at `/start`; a repetition with `start` of a task without a main session (a
+captured one) is `409 id_conflict`. `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`). Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
 

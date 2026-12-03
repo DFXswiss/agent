@@ -31,7 +31,9 @@ Decision for [E-54](../KONZEPT.md#e-54). (Numbered after its pull request, `adr/
    `GET /v1/sessions/{session}/terminal/{request}`; the device joins `GET /v1/device/terminal/{request}` and, once
    paired, starts in the VM `agent-guest-attach.sh sshd SESSION ACCESS KEY` over the VM's `limactl shell` and joins its
    standard input and output with the tunnel. The hub's relay is the one of the VNC tunnels (`agent_hub.vnc.relay`,
-   generalized for the pairing text and the audit names); the records are those of `agent_runner.vnc.tunnel`.
+   generalized for the pairing text and the audit names); the records are those of `agent_runner.vnc.tunnel`; the
+   tool's local end is the one of the VNC viewer (`agent_platform.vnc.join`, generalized for the starter and the
+   check of the pairing message), with its time limits.
 2. **The VM side: one `sshd -i` per connection, a forced command.** `agent_guest.attach` writes a private directory
    below `/run/agent-guest/attach` with an `sshd_config` and the one allowed key (`restrict,pty,command=...`) and runs
    `sshd -i`: public key only, only `root` and only with the forced command (`PermitRootLogin forced-commands-only`,
@@ -70,7 +72,9 @@ Decision for [E-54](../KONZEPT.md#e-54). (Numbered after its pull request, `adr/
 8. **Lifetime.** A `terminal.attach` request lives 12 hours (hub `TTL_BY_KIND`, runner `EXPIRY_BY_KIND`); then the
    window connects again by itself, as after sleep or a lost network. `Ctrl-b d` detaches and ends the window; when
    the session's pane ends, the window waits for the task's next session.
-9. **The window** (`agent_platform.window`): `window new` (no question), `window open` (attach loop, one line while
+9. **The window** (`agent_platform.window`): `window new` (no question; one task ID for every try, looked up after a
+   lost answer before it is sent again, as in ADR-484, so a retry never starts a second session; a repeated
+   `POST /v1/tasks` with `start` answers only a task that has its main session, else `id_conflict`), `window open` (attach loop, one line while
    Claude Code starts, the situation in words while there is none), `window log` (the text log, unchanged),
    `window install` (no tmux is installed any more: the computer only needs `ssh`). The two panes of ADR-484, the tmux
    server of the windows, `window input` and `window list` are gone. Feature `terminal` of the runner: the window asks

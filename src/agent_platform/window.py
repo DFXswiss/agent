@@ -328,8 +328,28 @@ def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]
     """A new task whose main session starts without a first prompt, then its window (module docstring)."""
     _org, chosen = choose_workgroup(account, local, None, wg)
     title = TITLE.format(when=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
-    created = tasks.task_create(account, chosen, None, title=title)
+    created = _create(account, local, chosen, title)
     return {**created, **window_open(account, local, str(created["task_id"]))}
+
+
+def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
+    """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
+    up before it sends it again, so a retry never starts a second task with a second session (ADR-484)."""
+    task = uuid7()
+    told = False
+    while True:
+        try:
+            return tasks.task_create(account, wg, None, title=title, task=task)
+        except PlatformError as error:
+            if error.code != "hub_unreachable":
+                raise
+            if not told:
+                local.say(f"{problem(error)}\n")
+                told = True
+        local.sleep(RETRY_S)
+        with contextlib.suppress(PlatformError):  # not there, or the hub is still away: it is sent again
+            tasks.task_answer(account, task)
+            return {"task_id": task}
 
 
 # --- the window ---

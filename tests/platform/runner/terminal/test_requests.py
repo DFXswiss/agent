@@ -27,6 +27,7 @@ from agent_runner.subagents import guest_features
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
 from agent_runner.vm import records as vm_records
+from agent_runner.vnc import requests as vnc_requests
 from agent_runner.vnc.tunnel import Tunnel, new_key
 
 from ..vnc.kit import CLOSED, FakeFlow, HubEnd, ProgramSocket
@@ -291,7 +292,7 @@ def test_an_unreachable_hub_and_a_broken_record_are_named() -> None:
 
 def test_the_requests_time_running_out_is_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     wire = Wire()
-    flow = Flow(dict(BODY), seconds=terminal.MARGIN_SECONDS + 0.3)
+    flow = Flow(dict(BODY), seconds=vnc_requests.MARGIN_SECONDS + 0.3)
     monkeypatch.setattr(terminal, "END_WAIT", 0.5)
 
     async def stay() -> None:

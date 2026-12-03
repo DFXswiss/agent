@@ -43,22 +43,20 @@ from agent_platform.devicereq import TERMINAL_KIND, Keys, finish, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
+from agent_platform.vnc import ACCEPT_SECONDS, HOST, PAIR_SECONDS, join
+from agent_platform.vnc import DEFAULT_WAIT_S as WAIT_S
 from agent_platform.wsclient import HandshakeFailed
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
-from agent_runner.vnc.tunnel import CLIENT, Connect, SocketClosed, Tunnel, close_writer, splice
+from agent_runner.vnc.tunnel import CLIENT, Connect, SocketClosed, Tunnel
 
 FEATURE = "terminal"
 STEPS = frozenset({"terminal", "done", "failed"})
 ENDED = frozenset({"done", "failed"})
-HOST = "127.0.0.1"
 ALIAS = "session.agent.dfx.swiss"
 """The name `ssh` knows the VM by (its host key is filed under it)."""
-WAIT_S = 60
 END_WAIT_S = 10
 """How long the window waits for the device's final answer after a connection ended, before it goes on."""
-ACCEPT_SECONDS = 30.0
-PAIR_SECONDS = 120.0
 GONE = 3
 """The exit status of the forced command when the session's pane is not there (any more) (`agent_guest.attach`)."""
 SSH = "/usr/bin/ssh"
@@ -136,52 +134,28 @@ async def bridge(
     pair_seconds: float = PAIR_SECONDS,
 ) -> Joined:
     """Listen on the loopback, start `ssh` on the port (`start`) and join its connection with the tunnel (module
-    docstring, 3): `not_opened` (ssh did not connect in time), `unpaired` (the device did not join), `refused` (no
-    access named), or the end of `splice`."""
-    accepted: asyncio.Queue[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = asyncio.Queue()
-    taken: list[bool] = []
-
-    async def arrive(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if accepted.empty() and not taken:
-            accepted.put_nowait((reader, writer))
-            return
-        await close_writer(writer)  # one connection per request
-
-    server = await asyncio.start_server(arrive, HOST, 0)
-    start(int(server.sockets[0].getsockname()[1]))
+    docstring, 3; the local end of the VNC tunnels, `agent_platform.vnc.join`): `not_opened` (ssh did not connect in
+    time), `unpaired` (the device did not join), `refused` (no access named, or the hub refused this end), or the end
+    of `splice` with the access."""
     try:
-        reader, writer = await asyncio.wait_for(accepted.get(), accept_seconds)
-    except TimeoutError:
-        return Joined("not_opened")
-    finally:
-        server.close()
-    taken.append(True)
-    try:
-        async with connect(url, dict(headers)) as socket:
-            return await _paired(socket, reader, writer, Tunnel(key, request_id, CLIENT), pair_seconds)
+        reason, access = await join(
+            url,
+            headers,
+            Tunnel(key, request_id, CLIENT),
+            start,
+            access_of,
+            mismatch="refused",
+            connect=connect,
+            accept_seconds=accept_seconds,
+            pair_seconds=pair_seconds,
+        )
     except HandshakeFailed:
         return Joined("refused")  # the hub refused this end: no right on the session's task, or it ended
     except SocketClosed:
         return Joined("socket_closed")  # the hub closed the tunnel before the pairing (the request expired)
     except (OSError, TimeoutError):
         return Joined("unreachable")
-    finally:
-        await close_writer(writer)
-
-
-async def _paired(
-    socket: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tunnel: Tunnel, pair_seconds: float
-) -> Joined:
-    """The hub's pairing message, then `ssh`'s connection joined with the tunnel: `unpaired` (the device did not
-    join in time), `refused` (no access named) or the end of `splice` with the access."""
-    try:
-        message = await asyncio.wait_for(socket.recv(), pair_seconds)
-    except TimeoutError:
-        return Joined("unpaired")
-    access = access_of(message)
-    if access is None:
-        return Joined("refused")
-    return Joined(await splice(reader, writer, socket, tunnel), access)
+    return Joined(reason, access)
 
 
 def device_features(account: Account, device: str) -> frozenset[str]:

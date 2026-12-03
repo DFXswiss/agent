@@ -124,6 +124,21 @@ def test_a_repeated_capture_answers_the_task(desk: Desk) -> None:
     assert again.json()["session"] is None
     other = desk.create(writer, task, events=events, json_extra={"urgency": "urgent"})
     assert (other.status_code, other.json()) == (409, {"error": "id_conflict"})
+    # the same capture repeated with `start` would answer without the session it asks for
+    started = desk.create(writer, task, events=events, json_extra={"urgency": "low", "start": True})
+    assert (started.status_code, started.json()) == (409, {"error": "id_conflict"})
+
+
+def test_a_repeated_start_answers_the_task_with_its_session(desk: Desk) -> None:
+    writer = desk.scene.writer
+    task = new_id()
+    events = [_meta(desk, writer, task)]
+    first = desk.create(writer, task, events=events, json_extra={"start": True})
+    assert first.status_code == 200, first.text
+    again = desk.create(writer, task, events=events, json_extra={"start": True})
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["session"]["session_id"] == first.json()["session"]["session_id"]
 
 
 @pytest.mark.parametrize(

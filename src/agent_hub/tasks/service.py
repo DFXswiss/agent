@@ -158,6 +158,8 @@ class Given:
     ticket: Ticket = field(default_factory=Ticket)
     orchestrator: bool = False
     """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
+    start: bool = False
+    """The request named `start: true` (KONZEPT E-54): the task it repeats has its main session."""
 
 
 def _replayed_create(
@@ -199,6 +201,8 @@ def _replayed_create(
             raise hub_error(error) from None
         results.append({"id": event["header"]["id"], "scope_id": stored[1], "scope_seq": stored[2], "replayed": True})
     first = _first_main(connection, task_id)
+    if given.start and first is None:
+        raise HubError("id_conflict")  # a captured task repeated with `start`: its answer would name no session
     return {
         "task": rows.task_json(connection, task_id),
         "session": None if first is None else _session_answer(connection, first),
@@ -322,6 +326,7 @@ def create_task(
         analysis=None if analysis is None else dict(analysis),
         ticket=fields_given,
         orchestrator=orchestrator,
+        start=start,
     )
     actor = Actor("user", user)
     if start and (len(events) != 1 or analysis is not None or orchestrator):

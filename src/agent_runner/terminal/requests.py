@@ -37,7 +37,6 @@ import asyncio
 import contextlib
 import json
 import os
-import re
 import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -54,7 +53,8 @@ from agent_runner.subagents import guest_features
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.terminal import attached
 from agent_runner.vm import records as vm_records
-from agent_runner.vnc.requests import WsSocket, first_done
+from agent_runner.vnc.requests import MARGIN_SECONDS, PAIR_SECONDS, UUID_RE, WsSocket, first_done
+from agent_runner.vnc.screen import ANSWER_LIMIT
 from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, TunnelBroken, new_key, splice
 
 KIND = "terminal.attach"
@@ -68,11 +68,7 @@ WAKE_SECONDS = 180.0
 POLL_SECONDS = 1.0
 GUEST = guest_features.Change("ADR-544")
 """The guest change that brings the helper and its sudo rule: an older golden has no terminal to offer."""
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-PAIR_SECONDS = 120.0
 HOST_KEY_SECONDS = 20.0
-ANSWER_LIMIT = 4096
-MARGIN_SECONDS = 5.0
 END_WAIT = 5.0
 CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "closed"}
 """Why `splice` ended, as the final response names it."""
