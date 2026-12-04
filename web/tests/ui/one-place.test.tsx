@@ -1,0 +1,249 @@
+// U-WEB-one-place (rule E-57, ADR-642, REVIEW.md "Every view in one place"): every view of a thing in the web client
+// exists in exactly one place; elsewhere at most a link to it. This check keeps the navigation tree and the rule:
+// - every route is a page of exactly one navigation entry (its place in the tree), or one of the named pages outside
+//   the main navigation;
+// - every navigation entry names a known category, every category of the menu has pages, every settings section is on
+//   one page and every such page has its route;
+// - every view below is rendered by its one module only (`VIEWS`); a view component rendered by several modules is
+//   named with the reason in `SHARED` (the same place at another scope, or a building block that shows nothing of its
+//   own) – a new second rendering fails here until it is removed or named;
+// - a link to the one place of a view comes only from the places listed in `LINKS`.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { matchPath } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { CATEGORIES } from '../../src/ui/categories';
+import { navEntries } from '../../src/ui/nav';
+import { settingsSections } from '../../src/ui/registries/settings-sections';
+import { screenRoutes } from '../../src/ui/router';
+import { SETTINGS_PAGES } from '../../src/ui/settings/pages';
+import { WEB_DIR } from '../helpers';
+
+/** The pages outside the main navigation, each with how it is reached. */
+const OUTSIDE: Readonly<Record<string, string>> = {
+  '/': 'the public landing page',
+  '/app': 'the way into the app',
+  '/login': 'the sign-in',
+  '/recover': 'the recovery',
+  '/invite': 'the link of an invitation',
+  '/connect': 'the link of a pairing',
+  '/security': 'the security page, linked in the footer and in "More"',
+  '*': 'the not-found page',
+  '/notifications': 'the bell of the header and the bottom bar',
+  '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
+  '/o/:org/s/:session': 'a session, below its task',
+  '/support/:org/:wg': 'a released workgroup, below the support page',
+  '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/platform/invites': 'the header link of inviters',
+  '/platform/fleet': 'the header link of platform admins',
+};
+
+/** Each view and the one module that renders it. */
+const VIEWS: Readonly<Record<string, string>> = {
+  SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
+  AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
+  PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+};
+
+/** View components rendered by several modules, with why that is one place. */
+const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  TaskTable: {
+    modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
+    reason: 'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`)',
+  },
+  TreeList: {
+    modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/UnassignedScreen.tsx'],
+    reason: 'the monitoring and its subpage of the entries it does not list – one navigation entry (`nested`)',
+  },
+  AttentionGroup: {
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
+    reason:
+      'the list of a group of open tasks: on Home by its situation (HOT-53), on "All tasks" the filter by the ' +
+      "hub's three groups (ADR-108) – two classifications, each shown once",
+  },
+  AuditView: {
+    modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
+    reason: 'the audit of the organization and, on the task page, the rows of that task only',
+  },
+  LinkList: {
+    modules: ['src/ui/screens/pulls/PullsScreen.tsx', 'src/ui/task-tabs/pulls/PullsTab.tsx'],
+    reason: 'the pull requests of a workgroup and, on the task page, those of that task only',
+  },
+  Board: {
+    modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
+    reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
+  },
+  PeopleUsage: {
+    modules: ['src/ui/settings/sections/billing/index.tsx', 'src/ui/task-tabs/charges/ChargesTab.tsx'],
+    reason: 'the consumption per person of the organization and of one task – different data',
+  },
+  InviteList: {
+    modules: ['src/ui/screens/members/OpenInvites.tsx', 'src/ui/screens/platform-invites/PlatformInvitesScreen.tsx'],
+    reason: "the organization's invitations and the platform invitations – different data",
+  },
+  Timeline: {
+    modules: [
+      'src/ui/screens/session/SessionScreen.tsx',
+      'src/ui/screens/support/SupportScreen.tsx',
+      'src/ui/task-tabs/chat/ChatTab.tsx',
+      'src/ui/task-tabs/terminal/TerminalTab.tsx',
+    ],
+    reason:
+      'the conversation of one session (session page), of a released task for support persons, and of the task ' +
+      'in the two looks the owner chose as tabs of their own (Chat and Claude Code, E-43, ADR-105)',
+  },
+  ModelAccessCard: {
+    modules: ['src/ui/task-tabs/chat/ChatTab.tsx', 'src/ui/task-tabs/terminal/TerminalTab.tsx'],
+    reason: 'a notice of the conversation in its two looks (E-43)',
+  },
+  AttachmentList: {
+    modules: ['src/ui/composer/Composer.tsx', 'src/ui/task-tabs/chat/ChatComposer.tsx'],
+    reason: 'the files a composer is about to send – a part of each composer',
+  },
+  Chart: {
+    modules: ['src/ui/screens/monitoring/EntityCharts.tsx', 'src/ui/subscriptions/FreePreview.tsx'],
+    reason: 'the chart building block (it shows the series it is given)',
+  },
+  WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
+};
+
+/** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names. */
+const VIEW_NAME = /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab)$/;
+
+/** The one places a link may lead to from elsewhere, and the modules that may link there. */
+const LINKS: Readonly<Record<string, readonly string[]>> = {
+  '/subscriptions': [
+    'src/ui/screens/home/HomeScreen.tsx',
+    'src/ui/settings/sections/model-quotas/index.tsx',
+    'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  ],
+  '/subscriptions/usage': ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+  '/subscriptions/manage': [
+    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
+  ],
+  '/subscriptions/access': ['src/ui/screens/home/Actions.tsx', 'src/ui/task-tabs/chat/ModelAccessCard.tsx'],
+  '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
+  '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+};
+
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    return statSync(full).isDirectory() ? sources(full) : /\.tsx$/.test(name) ? [full] : [];
+  });
+}
+
+/** The code of a module without its comments (they name routes and components in prose). */
+const code = (text: string): string =>
+  text
+    .replace(/\{?\/\*[\s\S]*?\*\/\}?/g, '')
+    .split('\n')
+    .filter((line) => !/^\s*\/\//.test(line))
+    .join('\n');
+
+const FILES = sources(join(WEB_DIR, 'src/ui')).map((full) => ({
+  path: relative(WEB_DIR, full).split('\\').join('/'),
+  text: code(readFileSync(full, 'utf8')),
+}));
+
+/** The modules that render `<name`. */
+const renderers = (name: string): string[] =>
+  FILES.filter((file) => new RegExp(`<${name}[\\s/>]`).test(file.text))
+    .map((file) => file.path)
+    .sort();
+
+const patterns = (entry: { readonly to: string; readonly also?: readonly string[] }) => [
+  entry.to,
+  ...(entry.also ?? []),
+];
+
+describe('the navigation tree', () => {
+  it('gives every route exactly one place: one navigation entry, or a named page outside the main navigation', () => {
+    const entries = navEntries();
+    const places = screenRoutes().map((route) => {
+      const path = route.path!;
+      const owners = entries.filter(
+        (entry) => patterns(entry).includes(path) || (entry.nested === true && path.startsWith(`${entry.to}/`)),
+      );
+      return { path, owners: owners.map((entry) => entry.id), outside: Object.hasOwn(OUTSIDE, path) };
+    });
+    const wrong = places.filter((place) => place.owners.length + (place.outside ? 1 : 0) !== 1);
+    expect(wrong).toEqual([]);
+    // every page outside the main navigation is a route
+    expect(Object.keys(OUTSIDE).filter((path) => !places.some((place) => place.path === path))).toEqual([]);
+  });
+
+  it('names known categories only, and every category of the menu has pages', () => {
+    const ids = CATEGORIES.map((category) => category.id);
+    const entries = navEntries();
+    expect(entries.filter((entry) => entry.category !== undefined && !ids.includes(entry.category))).toEqual([]);
+    for (const category of CATEGORIES)
+      expect(
+        entries.some((entry) => entry.category === category.id),
+        category.id,
+      ).toBe(true);
+    // a category and an entry never share an id (the main navigation lists both)
+    expect(ids.filter((id) => entries.some((entry) => entry.id === id))).toEqual([]);
+  });
+
+  it('puts every settings section on one page and gives every page its route and its entry', () => {
+    const sections = settingsSections();
+    const routes = screenRoutes().map((route) => route.path);
+    const entries = navEntries();
+    for (const [page, path] of Object.entries(SETTINGS_PAGES)) {
+      expect(
+        sections.some((section) => section.page === page),
+        page,
+      ).toBe(true);
+      expect(routes, page).toContain(path);
+      expect(entries.some((entry) => entry.to === path)).toBe(true);
+    }
+  });
+});
+
+describe('every view in one place', () => {
+  it('renders each view in its one module only', () => {
+    expect(Object.entries(VIEWS).filter(([name, module]) => renderers(name).join() !== module)).toEqual([]);
+  });
+
+  it('names every view component rendered by several modules, with the reason', () => {
+    const exported = new Set(
+      FILES.flatMap((file) =>
+        [...file.text.matchAll(/export (?:function|const) ([A-Z][A-Za-z0-9]*)/g)].map((m) => m[1]!),
+      ),
+    );
+    const several = [...exported].filter((name) => VIEW_NAME.test(name) && renderers(name).length > 1).sort();
+    expect(several).toEqual(Object.keys(SHARED).sort());
+    for (const [name, shared] of Object.entries(SHARED))
+      if (shared.modules.length > 0) expect(renderers(name), name).toEqual([...shared.modules].sort());
+  });
+
+  it('links to the one place of a view only from the listed places', () => {
+    const found: Record<string, string[]> = {};
+    for (const file of FILES) {
+      if (/\/screens\/[^/]+\/routes\.tsx$/.test(file.path)) continue;
+      for (const match of file.text.matchAll(/(["'`])(\/[^"'`\s]*|[^"'`\s]*\?tab=[a-z]+[^"'`\s]*)\1/g)) {
+        const literal = match[2]!.replace(/\$\{[^}]*\}/g, ':p');
+        const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
+        const path = literal.split(/[?#]/)[0]!;
+        const target =
+          tab !== undefined
+            ? `?tab=${tab}`
+            : Object.keys(LINKS).find((place) => !place.startsWith('?') && matchPath(place, path) !== null);
+        if (target === undefined || !Object.hasOwn(LINKS, target)) continue;
+        found[target] = [...new Set([...(found[target] ?? []), file.path])].sort();
+      }
+    }
+    expect(found).toEqual(
+      Object.fromEntries(Object.entries(LINKS).map(([target, from]) => [target, [...from].sort()])),
+    );
+  });
+});

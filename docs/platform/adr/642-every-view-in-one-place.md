@@ -1,0 +1,169 @@
+# ADR-642: Every view of the web app in one place, pages in categories and subcategories
+
+Status: Accepted (2026-12-04)
+
+- [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57)
+- Deviates from DESIGN.md: no
+- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; six second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
+
+The owner, 2026-12-04 (quoted in full in [E-57](../KONZEPT.md#e-57)): "grundsätzlich soll eine Sache immer nur einmal
+dargestellt werden … alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen … keine
+Funktion verändern, nur die Darstellung verändern, auch nicht das Design verändern". (Numbered after its pull request,
+`adr/README.md`.)
+
+## Context
+
+The main navigation listed thirteen entries side by side, and the page `/settings` held sixteen sections of four
+different kinds: the account itself, its preferences, connections to other services, the AI subscriptions with the
+model access, and the credit of the organization. Several things were shown in more than one place: the overview of the
+subscriptions on the page "My subscriptions", as a card on Home and again as a card in the settings section "Model
+access and quotas"; the windows of the own subscription in two settings sections; the usage per person through DFX
+access on "Credit and usage" and on "Who used how much"; the charges of a task on its tabs "Consumption" and "Costs";
+the form "Add subscription" on two pages; the pull requests of a task on its tabs "Details" and "Pull requests".
+[06-web.md §12.3b](../spec/06-web.md#123b-one-presentation-per-piece-of-information) forbade a second rendering on one
+page only and expressly allowed one on another page.
+
+## Decision
+
+### 1. The rule
+
+Every view of a thing – an overview, a list, a figure, a form – exists in exactly one place of the web app. Elsewhere
+the app shows at most a link to that place ("Go to your AI subscriptions"); a link may carry the one figure of the
+place it leads to as its label (the credit in the header, the total of a task's charges on its tab "Details"). A page
+holds only what belongs together; everything else is a category with subcategories, and a subcategory may have
+subcategories of its own. [REVIEW.md](../../../REVIEW.md) ("Every view in one place") makes a break of the rule a review
+defect.
+
+Not a second rendering: the heading of a page that names its object (the title and state of a task above its tabs);
+the same view of another scope at the place of that scope (the audit of the organization and the audit rows of one
+task on the task page; the pull requests of a workgroup and of one task; the board of a task); a building block that
+shows only what it is given (`WindowedList`, `Chart`).
+
+### 2. The navigation tree
+
+The main navigation (sidebar from `lg`, row from `md`, the bottom bar and "More" on a phone) lists the top level. A
+category is one item that leads to its first visible page and is the current item on each of its pages; on each page of
+a category its pages are a bar above the screen (`shell/CategoryNav.tsx`, in the look of the light tab bar of the task
+page). Each page names its category in its navigation entry (`NavEntry.category`, `also` for the pages of the same
+place at a smaller scope); the categories are `ui/categories.ts`.
+
+```
+Start                                   /o/:org                     situation of the open tasks, composer
+Tasks                                   (category `work`)
+  ├─ All tasks                          /o/:org/tasks
+  │    └─ the tasks of one workgroup     /o/:org/w/:wg
+  │         └─ a task with its tabs      /o/:org/t/:task  ─ a session  /o/:org/s/:session
+  ├─ Pull requests                      /o/:org/pulls, /o/:org/w/:wg/pulls
+  └─ Whiteboards                        /o/:org/whiteboard, /o/:org/w/:wg/whiteboard
+Orchestrator                            /orchestrator
+AI subscriptions ("KI-Abos")            (category `ai`)
+  ├─ Overview                           /subscriptions
+  ├─ Who used how much                  /subscriptions/usage
+  ├─ Manage subscriptions               /subscriptions/manage       Claude subscriptions: add, log in, use, remove
+  └─ Model access                       /subscriptions/access       model access, credentials, model access and quotas
+Community                               /community
+Organization                            (category `org`)
+  ├─ Members                            /o/:org/members
+  ├─ Workgroups                         /o/:org/workgroups
+  │    └─ the settings of a workgroup    /o/:org/w/:wg/settings
+  ├─ Devices                            /o/:org/devices
+  ├─ GitHub accounts                    /o/:org/github
+  └─ Credit and usage                   /o/:org/billing
+Monitoring and audit                    (category `watch`)
+  ├─ Monitoring                         /o/:org/monitoring
+  │    └─ entries not assigned           /o/:org/monitoring/unassigned
+  └─ Audit                              /o/:org/audit
+Support (support persons)               /support ─ /support/:org/:wg ─ /support/:org/:wg/:task
+Header: Notifications                   /notifications
+Header: Account                         (category `account`, reached from the header and "More")
+  ├─ Account and security               /settings                   account ID, passkeys and recovery, connected agents, sign out
+  ├─ Preferences                        /settings/preferences       personal rules, push notifications, language
+  └─ Connections                        /settings/connections       GitHub, mailboxes
+Header: Platform (platform roles)       /platform/invites, /platform/fleet
+Public                                  /, /login, /recover, /invite, /connect, /security
+```
+
+On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
+other items of the top level, the settings and the security page.
+
+### 3. Second renderings removed (6)
+
+| # | View | Was shown in | Now shown in | In its former place |
+|---|---|---|---|---|
+| 1 | The subscriptions with what is left (card "My subscriptions") | Home (`/o/:org`) | `/subscriptions` | the link "Go to your AI subscriptions" |
+| 2 | The same card | settings section "Model access and quotas" (`/settings#model-quotas`) | `/subscriptions` | the link "Go to your AI subscriptions" |
+| 3 | The windows of the own subscription | "Model access and quotas" and the settings section "My own subscription" (`/settings#quotas`) | `/subscriptions` (the own subscription is a row there, its windows on the third level) | removed; `/settings#quotas` leads to `/subscriptions` |
+| 4 | The usage through DFX access per person | "Who used how much" (`/subscriptions/usage`) | "Credit and usage" (`/o/:org/billing`) | its heading, sentence and the link |
+| 5 | The charges of a task (total and per session) | task tab "Consumption" | task tab "Costs" | removed from the summary and the rows |
+| 6 | The forms "Add a subscription" and "Add several" | `/subscriptions` and the settings section "Claude subscriptions" | "Manage subscriptions" (`/subscriptions/manage`) | the link "Add subscription" |
+
+Also removed, as a list of a task shown twice on one page: the pull requests on the task tab "Details" (now the link
+to the tab "Pull requests", where they are listed with "Paste a pull-request address"). The settings section "My
+subscriptions", a link only, is gone with the settings it stood in; `/settings#subscriptions` leads to
+`/subscriptions`.
+
+The code that only these renderings used is removed with them: the card `SubscriptionsCard` and the card's branches of
+`ProviderList`, the section `quotas` with the store slice `quotas` and `loadQuotas` (`GET /v1/me/quotas`, which no view
+reads any more; the hub keeps the route for the agent tool), the read of the organization's billing on "Who used how
+much".
+
+### 4. Views moved
+
+| View | Was | Is |
+|---|---|---|
+| Credit and usage | `/settings#billing` | `/o/:org/billing` (Organization) |
+| Claude subscriptions (manage) | `/settings#subscription-logins` | `/subscriptions/manage` (AI subscriptions) |
+| Model access, Credentials, Model access and quotas | `/settings#model`, `#credentials`, `#model-quotas` | `/subscriptions/access` (AI subscriptions) |
+| Personal rules, Push notifications, Language | `/settings` | `/settings/preferences` (Account) |
+| GitHub, Mailboxes | `/settings` | `/settings/connections` (Account) |
+| Account, Passkeys and recovery, Connected agents, Sign out | `/settings` | `/settings` (Account and security) |
+| Members, Workgroups, Devices, GitHub accounts | each its own item of the main navigation | pages of "Organization" |
+| Monitoring, Audit | each its own item | pages of "Monitoring and audit" |
+| All tasks, Pull requests, Whiteboards | each its own item | pages of "Tasks" |
+| My subscriptions, Who used how much | the item "Subscriptions" | pages of "AI subscriptions" |
+
+Each settings section names its page (`SettingsSection.page`, `ui/settings/pages.ts`); `SettingsScreen` shows the
+sections of one page as before, each under its heading. The links of the app lead to the new places: the credit of the
+header and "Who used how much" to `/o/:org/billing`, "Connect" of Home to `/settings/connections`, the model access of
+Home and of the chat to `/subscriptions/access`, the own subscription's login to `/subscriptions/access#credentials`,
+the third level of a further subscription to `/subscriptions/manage`.
+
+### 5. Old addresses
+
+Every route that existed keeps working. The former anchors of the settings lead to the page of their section:
+`/settings#<section>` redirects to that page with the anchor (`/settings#billing` to `/o/<active org>/billing`,
+`/settings#credentials` to `/subscriptions/access#credentials`, …), the removed sections to the one place of what they
+showed (`#quotas`, `#subscriptions` to `/subscriptions`), and a section of `/settings` itself or an unknown anchor
+stays (`/settings#settings-passkeys` of the agent tool). On `/o/:org/billing` the choice of the organization in place
+also opens that page of the chosen one.
+
+### 6. Kept, with the reason
+
+- Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind, unpairing) and shows the
+  capacity check by which a device starts new VMs, with its rule; Monitoring shows the measured time series of devices,
+  VMs and sessions with their charts. Different things of the same devices.
+- The platform overview of devices and VMs (`/platform/fleet`): every device of the platform for platform admins – a
+  different scope than an organization's monitoring.
+- Home and "All tasks": Home lists the open tasks by situation (HOT-53, the user's next step); "All tasks" is the table
+  of every task with its filters, and its filter by the hub's three groups (ADR-108) – each classification once.
+- "Needs a decision" on Home lists the subscriptions that wait for their owner (2026-12-01) as requests, each linking to
+  its login on the overview.
+- The tabs "Chat" and "Claude Code" draw the conversation of a task in the two looks the owner chose
+  ([E-43](../KONZEPT.md#e-43), ADR-105); removing either would remove a function.
+- The tab "Details" shows the total of the charges and what the task consumed at one glance, each as the link to its
+  tab.
+
+### 7. The check
+
+`web/tests/ui/one-place.test.tsx` checks that every route has exactly one place in the tree (a navigation entry, or one
+of the named pages outside the main navigation), that every category has pages and every settings section a page with
+its route, that every listed view is rendered by its one module, that every view component rendered by several modules
+is named with its reason, and that a link to the one place of a view comes only from the listed places. A new view or
+link is added to the check in the same change.
+
+## Consequences
+
+- The main navigation has eight items instead of thirteen; the settings are three pages of their own.
+- A change that adds a second rendering of a view fails the check and is a review defect.
+- [06-web.md](../spec/06-web.md) §2.4, §12.1 and §12.3b state the tree and the rule; the exception of §12.3b ("another
+  page may show the same information in its own context") is withdrawn.

@@ -1,7 +1,7 @@
 // U-WEB-ui-testrun (ADR-080): the chat item `test.run` in every state, the log viewer behind "Open log" (pages,
 // jump to end, truncated note, download, failures, close), "Open full log" of a `workvm.run` with a log, the operation
-// card of `test.run` ("Tests: 3 failed – open log") and the test runs and stopped / implicitly starting VM of the
-// session's work VM panel.
+// card of `test.run` ("Tests: 3 failed – open log") and the stopped / implicitly starting VM of the session's work VM
+// panel (its runs and test runs are the chat items of the session only, ADR-642).
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHUNK_BYTES } from '../../src/core/crypto/runlog';
@@ -17,7 +17,7 @@ import { OperationCard } from '../../src/ui/chat-items/operation/Card';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
-import { PANEL_TESTS, WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
+import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
@@ -435,49 +435,6 @@ describe('work VM panel with test runs', () => {
     mount(w.t, [{ path: '/s', element: <WorkvmPanel wg={w.t.wg} task={TASK} session={MAIN} /> }], '/s');
     await waitFor(() => expect(w.t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(1));
   }
-
-  it('lists the newest test runs and the jobs with their logs', async () => {
-    const w = await logWorld();
-    const built = await buildLog(w, ascii(100));
-    await panel(w);
-    const runs = Array.from({ length: PANEL_TESTS + 2 }, (_, index) =>
-      verified(
-        w.t,
-        'test.run',
-        testRun({
-          run_id: `tr-${String(index).padStart(12, '0')}`,
-          started_at: new Date(START + index * 1000).toISOString(),
-          log: index === PANEL_TESTS + 1 ? built.source.log : null,
-        }),
-        { session: MAIN },
-      ),
-    );
-    act(() =>
-      putEvents(w.t.store, w.t.wg, [
-        ...runs,
-        verified(w.t, 'workvm.run', job({ log: built.source.log }), { session: MAIN }),
-        verified(w.t, 'workvm.run', job({ job_id: 'j-00000000000b' }), { session: MAIN }),
-      ]),
-    );
-    const tests = screen.getByTestId('workvm.panel.tests');
-    expect(within(tests).getByText(`Test runs (${PANEL_TESTS + 2})`)).toBeInTheDocument();
-    const items = within(tests).getAllByTestId('chat.test.run');
-    expect(items).toHaveLength(PANEL_TESTS);
-    expect(items[0]).toHaveAttribute('data-run', `tr-${String(PANEL_TESTS + 1).padStart(12, '0')}`);
-    expect(within(items[0]!).getByTestId('log.open')).toBeInTheDocument();
-    expect(within(items[1]!).queryByTestId('log.open')).toBeNull();
-    const jobs = screen.getByTestId('workvm.panel.runs') as HTMLDetailsElement;
-    // the job list exists only while open (ADR-086 section 1)
-    act(() => {
-      jobs.open = true;
-      jobs.dispatchEvent(new Event('toggle'));
-    });
-    expect(within(jobs).getAllByTestId('log.open')).toHaveLength(1);
-    fireEvent.click(within(items[0]!).getByTestId('log.open'));
-    await waitFor(() => expect(screen.getByTestId('log.viewer')).toHaveAttribute('data-status', 'failed'));
-    // the manifest names run REF, the event another run: refused
-    expect(screen.getByTestId('log.failed')).toHaveAttribute('data-code', 'header_invalid');
-  });
 
   it('shows a stopped VM and counts down from an implicit start', async () => {
     const w = await logWorld();

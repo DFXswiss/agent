@@ -1,13 +1,14 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
+import { formerTarget, isSettingsPage, pagePath } from '../../src/ui/settings/pages';
 import { section } from '../../src/ui/settings/sections/language';
 import { HubFailure, ORIGIN } from '../core/account/hub';
 import { renderApp } from './harness';
 
-async function settingsPage() {
-  const harness = await renderApp('/settings', {}, async (made) => {
+async function settingsPage(path = '/settings') {
+  const harness = await renderApp(path, {}, async (made) => {
     const registration = await register(made.app.anon, made.auth, made.hub.addInvite());
     await made.app.begin(await signIn({ anon: made.app.anon, credentials: made.auth, origin: ORIGIN }));
     await made.app.unlock(registration.identity);
@@ -18,11 +19,11 @@ async function settingsPage() {
 
 describe('settings', () => {
   it('registers the language section', () => {
-    expect(section).toMatchObject({ id: 'language', titleKey: 'settings.language.title' });
+    expect(section).toMatchObject({ id: 'language', page: 'preferences', titleKey: 'settings.language.title' });
   });
 
   it('saves the language and switches the interface', async () => {
-    const harness = await settingsPage();
+    const harness = await settingsPage('/settings/preferences');
     fireEvent.change(screen.getByTestId('settings.language.select'), { target: { value: 'de' } });
     expect(await screen.findByTestId('settings.language.saved')).toHaveTextContent('Gespeichert');
     expect(document.documentElement.lang).toBe('de');
@@ -30,10 +31,80 @@ describe('settings', () => {
   });
 
   it('reports a refused save', async () => {
-    const harness = await settingsPage();
+    const harness = await settingsPage('/settings/preferences');
     harness.hub.override.set('PUT /v1/me/settings', new HubFailure(503, 'unavailable'));
     fireEvent.change(screen.getByTestId('settings.language.select'), { target: { value: 'de' } });
     expect(await screen.findByTestId('settings.language.error')).toHaveTextContent('Service unavailable');
+  });
+
+  it('shows the pages of the category "Account" with their sub-navigation (ADR-642)', async () => {
+    const harness = await settingsPage();
+    expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'account');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Account and security');
+    expect(screen.getByTestId('settings.passkeys')).toBeVisible();
+    expect(screen.queryByTestId('settings.language')).toBeNull();
+    const sub = screen.getByTestId('shell.subnav');
+    expect(sub).toHaveAttribute('data-category', 'account');
+    expect([...sub.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
+      '/settings',
+      '/settings/preferences',
+      '/settings/connections',
+    ]);
+    expect(screen.getByTestId('shell.subnav.settings')).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByTestId('shell.subnav.settings-connections'));
+    expect(await screen.findByTestId('settings.github')).toBeVisible();
+    expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'connections');
+    expect(screen.queryByTestId('settings.sign-out')).toBeNull();
+    expect(harness.router.state.location.pathname).toBe('/settings/connections');
+  });
+
+  it('leads every former address /settings#<section> to the new place of that section (ADR-642)', async () => {
+    const harness = await settingsPage();
+    // this account has no organization yet: the credit of an organization has no page, the address stays
+    expect(harness.app.store.getState().session.activeOrg).toBeNull();
+    const cases: readonly (readonly [string, string, string])[] = [
+      ['language', '/settings/preferences', '#language'],
+      ['personal-rules', '/settings/preferences', '#personal-rules'],
+      ['push', '/settings/preferences', '#push'],
+      ['github', '/settings/connections', '#github'],
+      ['mailboxes', '/settings/connections', '#mailboxes'],
+      ['model', '/subscriptions/access', '#model'],
+      ['credentials', '/subscriptions/access', '#credentials'],
+      ['model-quotas', '/subscriptions/access', '#model-quotas'],
+      ['subscription-logins', '/subscriptions/manage', '#subscription-logins'],
+      ['billing', '/settings', '#billing'],
+      // the removed sections lead to the one place of what they showed
+      ['quotas', '/subscriptions', ''],
+      ['subscriptions', '/subscriptions', ''],
+      // a section of this page and an unknown anchor stay
+      ['passkeys', '/settings', '#passkeys'],
+      ['settings-passkeys', '/settings', '#settings-passkeys'],
+    ];
+    for (const [id, path, hash] of cases) {
+      await act(async () => harness.router.navigate(`/settings#${id}`));
+      await waitFor(() => expect(harness.router.state.location.pathname).toBe(path));
+      expect(harness.router.state.location.hash).toBe(hash);
+    }
+  });
+
+  it('leads the former address of the credit to the page of the active organization', () => {
+    const sections = [
+      { id: 'billing', page: 'billing' as const },
+      { id: 'language', page: 'preferences' as const },
+      { id: 'passkeys', page: 'account' as const },
+    ];
+    expect(formerTarget('billing', sections, 'o 1')).toBe('/o/o%201/billing#billing');
+    expect(formerTarget('billing', sections, null)).toBeNull();
+    expect(formerTarget('language', sections, null)).toBe('/settings/preferences#language');
+    expect(formerTarget('passkeys', sections, 'o1')).toBeNull();
+    expect(formerTarget('unknown', sections, 'o1')).toBeNull();
+    expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions');
+    expect(pagePath('billing', 'o1')).toBe('/o/o1/billing');
+    expect(pagePath('billing', null)).toBeNull();
+    expect(pagePath('access', null)).toBe('/subscriptions/access');
+    expect(isSettingsPage('manage')).toBe(true);
+    expect(isSettingsPage('toString')).toBe(false);
+    expect(isSettingsPage(3)).toBe(false);
   });
 
   it('signs out to the sign-in page', async () => {

@@ -1,30 +1,45 @@
-// `/settings` (06-web.md sections 2.4, 3.6, 8): the frame with the discovered sections
-// (`settings/sections/<area>/index.tsx`, ADR-027 section 4: passkeys, recovery code, model access, credentials, GitHub,
-// quotas come from later packages) and "Sign out" (`POST /v1/session/end`, IndexedDB session entries deleted, memory
-// cleared, section 2.6). Push of this browser is switched off first (`pushSignOut`): its subscription is deleted at the
-// hub while the session still exists, so no notifications of the account reach a browser that signed out.
+// One page of the settings registry (ADR-642, `settings/pages.ts`): the discovered sections
+// (`settings/sections/<area>/index.tsx`, ADR-027 section 4) of that page, each under its heading as before.
+// `/settings` (06-web.md sections 2.4, 3.6, 8; the page "Account and security") also has "Sign out"
+// (`POST /v1/session/end`, IndexedDB session entries deleted, memory cleared, section 2.6): push of this browser is
+// switched off first (`pushSignOut`), its subscription is deleted at the hub while the session still exists, so no
+// notifications of the account reach a browser that signed out. A former address `/settings#<section>` of a section
+// that is on another page now leads there (`formerTarget`).
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { settingsSections, type SettingsSection } from '../registries/settings-sections';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
+import { formerTarget, PAGE_TITLES, type SettingsPage } from './pages';
 
-export function SettingsScreen({ sections = settingsSections() }: { readonly sections?: readonly SettingsSection[] }) {
+export function SettingsScreen({
+  page = 'account',
+  sections = settingsSections(),
+}: {
+  readonly page?: SettingsPage;
+  readonly sections?: readonly SettingsSection[];
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const navigate = useNavigate();
+  const { hash } = useLocation();
+  const org = useStore((state) => state.session.activeOrg, app.store);
   const [leaving, setLeaving] = useState(false);
+  const former = page === 'account' && hash.length > 1 ? formerTarget(hash.slice(1), sections, org) : null;
+  if (former !== null) return <Navigate to={former} replace />;
+  const shown = sections.filter((section) => section.page === page);
   const signOut = async () => {
     setLeaving(true);
     await signOutHere(app);
     navigate('/login', { replace: true });
   };
   return (
-    <main className="mx-auto flex max-w-2xl flex-col gap-6 p-6" data-testid="settings.page">
-      <h1 className="text-2xl font-semibold">{t('settings.title')}</h1>
-      {app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
-      {sections.map(({ id, titleKey, Component }) => (
+    <main className="mx-auto flex max-w-2xl flex-col gap-6 p-6" data-testid="settings.page" data-page={page}>
+      <h1 className="text-2xl font-semibold">{t(PAGE_TITLES[page])}</h1>
+      {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
+      {shown.map(({ id, titleKey, Component }) => (
         <section
           key={id}
           className="flex flex-col gap-3"
@@ -37,15 +52,30 @@ export function SettingsScreen({ sections = settingsSections() }: { readonly sec
           <Component />
         </section>
       ))}
-      <button
-        type="button"
-        className="min-h-11 self-start rounded border border-gray-400 px-4"
-        onClick={() => void signOut()}
-        disabled={leaving}
-        data-testid="settings.sign-out"
-      >
-        {t('settings.sign-out')}
-      </button>
+      {page === 'account' && (
+        <button
+          type="button"
+          className="min-h-11 self-start rounded border border-gray-400 px-4"
+          onClick={() => void signOut()}
+          disabled={leaving}
+          data-testid="settings.sign-out"
+        >
+          {t('settings.sign-out')}
+        </button>
+      )}
     </main>
   );
 }
+
+/** The page "Account and security" (`/settings`); the export the lazy routes load. */
+export const AccountPage = () => <SettingsScreen page="account" />;
+/** The page "Preferences" (`/settings/preferences`). */
+export const PreferencesPage = () => <SettingsScreen page="preferences" />;
+/** The page "Connections" (`/settings/connections`). */
+export const ConnectionsPage = () => <SettingsScreen page="connections" />;
+/** The page "Manage subscriptions" of the category "AI subscriptions" (`/subscriptions/manage`). */
+export const ManagePage = () => <SettingsScreen page="manage" />;
+/** The page "Model access" of the category "AI subscriptions" (`/subscriptions/access`). */
+export const AccessPage = () => <SettingsScreen page="access" />;
+/** The page "Credit and usage" of the category "Organization" (`/o/:org/billing`). */
+export const BillingPage = () => <SettingsScreen page="billing" />;

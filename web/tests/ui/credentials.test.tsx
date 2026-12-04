@@ -2,7 +2,7 @@
 // jsdom (06-web.md sections 5.2, 8.2, 11 job 5): every state of the forms, the device-request flows with sealed device
 // responses (Claude login relay and automation, credential and mailbox checks), the list with delete, and that no
 // token, key or password reaches the DOM.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -11,13 +11,11 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
 import { setProfile } from '../../src/core/store/slices/me';
-import { setQuotas } from '../../src/core/store/slices/quotas';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import { putTasks } from '../../src/core/store/slices/tasks';
 import { putUsage, type SessionUsage } from '../../src/core/store/slices/usage';
 import { section as credentialsSection, CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { section as modelSection, ModelSection } from '../../src/ui/settings/sections/model';
-import { section as quotasSection, QuotasSection } from '../../src/ui/settings/sections/quotas';
 import { CredentialRotationToasts, headerItem, TOAST_MS } from '../../src/ui/shell/header/credentials';
 import { UsageSlot } from '../../src/ui/task-tabs/chat/UsageSlot';
 import { UsageStrip } from '../../src/ui/task-tabs/chat/usage-strip';
@@ -141,10 +139,14 @@ function noSecrets() {
 }
 
 describe('registration', () => {
-  it('registers the three sections in order', () => {
-    expect(modelSection).toMatchObject({ id: 'model', order: 60, titleKey: 'model.title' });
-    expect(credentialsSection).toMatchObject({ id: 'credentials', order: 62, titleKey: 'credentials.title' });
-    expect(quotasSection).toMatchObject({ id: 'quotas', order: 64, titleKey: 'model.quotas.title' });
+  it('registers the two sections in order, on the page "Model access" (ADR-642)', () => {
+    expect(modelSection).toMatchObject({ id: 'model', page: 'access', order: 60, titleKey: 'model.title' });
+    expect(credentialsSection).toMatchObject({
+      id: 'credentials',
+      page: 'access',
+      order: 62,
+      titleKey: 'credentials.title',
+    });
     expect(headerItem).toMatchObject({ id: 'credentials', order: 91 });
   });
 });
@@ -590,78 +592,6 @@ describe('model access', () => {
     expect(screen.getByTestId('model.model')).toHaveValue('claude-sonnet-4-5');
     fireEvent.click(screen.getByTestId('model.access.auto'));
     expect(screen.getByTestId('model.model')).toHaveValue('');
-  });
-});
-
-describe('quotas', () => {
-  it('shows bars of what is left with reset times, "not available" without rows, failures and reloads', async () => {
-    // before the 5-hour reset (a window whose reset has passed is free again)
-    vi.useFakeTimers({ now: Date.parse('2026-11-21T12:30:00.000Z'), toFake: ['Date'] });
-    const t = await world();
-    let answer: () => unknown = () => ({
-      quotas: [
-        {
-          window: 'five_hour',
-          used_percent: 42,
-          resets_at: '2026-11-21T15:00:00.000Z',
-          severity: null,
-          fetched_at: '2026-11-21T12:00:00.000Z',
-          device_id: t.device.id,
-        },
-        {
-          window: 'weekly:claude-opus-4-1',
-          used_percent: 120,
-          resets_at: null,
-          severity: 'warning',
-          fetched_at: '2026-11-21T12:00:00.000Z',
-          device_id: t.device.id,
-        },
-      ],
-    });
-    t.client.on('GET /v1/me/quotas', () => answer());
-    mount(t, [{ path: '/settings', element: <QuotasSection /> }], '/settings');
-    expect(screen.getByTestId('quotas.loading')).toBeVisible();
-    expect(await screen.findByTestId('quotas.bar.five_hour.free')).toHaveTextContent('58% free');
-    expect(screen.getByTestId('quotas.bar.five_hour.meter')).toHaveAttribute('value', '0.58');
-    expect(screen.getByTestId('quotas.bar.five_hour')).toHaveTextContent('5 hours');
-    expect(screen.getByTestId('quotas.bar.five_hour.reset')).toHaveTextContent(/^Resets /);
-    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1')).toHaveTextContent('Week, claude-opus-4-1');
-    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.reset')).toHaveTextContent('Reset time unknown');
-    // 120 % used: nothing left
-    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.meter')).toHaveAttribute('value', '0');
-    expect(screen.getByTestId('quotas.bar.weekly:claude-opus-4-1.free')).toHaveTextContent('0% free');
-    answer = () => {
-      throw new HubError('unavailable', 503);
-    };
-    fireEvent.click(screen.getByTestId('quotas.reload'));
-    expect(await screen.findByTestId('quotas.load-failed')).toHaveAttribute('data-code', 'unavailable');
-    answer = () => ({ quotas: [] });
-    fireEvent.click(screen.getByTestId('quotas.reload'));
-    expect(await screen.findByTestId('quotas.unavailable')).toBeVisible();
-    expect(screen.queryByTestId('quotas.load-failed')).toBeNull();
-    act(() => setQuotas(t.store, []));
-    // KOR-40: a subscription that refuses the read is "not readable", not "not available"
-    act(() => setQuotas(t.store, [], Date.parse('2026-11-21T12:00:00.000Z')));
-    expect(screen.getByTestId('quotas.unreadable')).toHaveTextContent('Quotas cannot be read');
-    expect(screen.queryByTestId('quotas.unavailable')).toBeNull();
-  });
-
-  it('sets nothing when a read fails after the section was left', async () => {
-    const t = await credWorld();
-    let refuse: (error: Error) => void = () => undefined;
-    t.client.on(
-      'GET /v1/me/quotas',
-      () =>
-        new Promise((_resolve, reject) => {
-          refuse = reject;
-        }),
-    );
-    const { router } = mount(t, [{ path: '/settings', element: <QuotasSection /> }], '/settings');
-    await waitFor(() => expect(t.client.of('GET /v1/me/quotas')).toHaveLength(1));
-    await act(() => router.navigate('/elsewhere'));
-    expect(screen.queryByTestId('quotas.section')).toBeNull();
-    await act(async () => refuse(new HubError('unavailable', 503)));
-    expect(screen.queryByTestId('quotas.load-failed')).toBeNull();
   });
 });
 

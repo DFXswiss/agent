@@ -1,0 +1,65 @@
+// The pages the sections of the settings registry are shown on (ADR-642, rule E-57: every view in one place, a page
+// holds only what belongs together). The account's own sections are the category "Account" (`/settings` and its
+// pages); the sections about AI subscriptions and model access are pages of the category "AI subscriptions"; the
+// organization's credit is a page of the category "Organization". Each section names its page
+// (`SettingsSection.page`); `SettingsScreen` shows the sections of one page.
+//
+// The former addresses `/settings#<section>` (links in mails, bookmarks, the app's own links before ADR-642) lead to
+// the page of that section (`formerTarget`); the sections that were removed as second renderings lead to the one place
+// of what they showed (`REMOVED`).
+
+export const SETTINGS_PAGES = {
+  account: '/settings',
+  preferences: '/settings/preferences',
+  connections: '/settings/connections',
+  manage: '/subscriptions/manage',
+  access: '/subscriptions/access',
+  billing: '/o/:org/billing',
+} as const;
+
+export type SettingsPage = keyof typeof SETTINGS_PAGES;
+
+export const isSettingsPage = (value: unknown): value is SettingsPage =>
+  typeof value === 'string' && Object.hasOwn(SETTINGS_PAGES, value);
+
+/** The heading of each page (first-load texts). */
+export const PAGE_TITLES: Readonly<Record<SettingsPage, string>> = {
+  account: 'shell.page.account',
+  preferences: 'shell.page.preferences',
+  connections: 'shell.page.connections',
+  manage: 'shell.page.manage',
+  access: 'shell.page.access',
+  billing: 'billing.title',
+};
+
+/** The removed sections and the one place of what they showed: "My own subscription" and the link "My subscriptions"
+ *  (the own subscription is a row of the overview `/subscriptions`). */
+export const REMOVED: Readonly<Record<string, string>> = {
+  quotas: '/subscriptions',
+  subscriptions: '/subscriptions',
+};
+
+/** The path of `page`, with `org` for a page of an organization (null without one). */
+export function pagePath(page: SettingsPage, org: string | null): string | null {
+  const path: string = SETTINGS_PAGES[page];
+  if (!path.includes(':org')) return path;
+  return org === null ? null : path.replace(':org', encodeURIComponent(org));
+}
+
+/**
+ * Where the former address `/settings#<id>` leads: the page of the section `id` (with the anchor), the one place of a
+ * removed section, or null when the section is on `/settings` itself, unknown, or its page needs an org and there is
+ * none.
+ */
+export function formerTarget(
+  id: string,
+  sections: readonly { readonly id: string; readonly page: SettingsPage }[],
+  org: string | null,
+): string | null {
+  const removed = REMOVED[id];
+  if (removed !== undefined) return removed;
+  const page = sections.find((section) => section.id === id)?.page;
+  if (page === undefined || page === 'account') return null;
+  const path = pagePath(page, org);
+  return path === null ? null : `${path}#${id}`;
+}

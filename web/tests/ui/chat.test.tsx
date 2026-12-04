@@ -458,7 +458,7 @@ describe('chat timeline and items', () => {
     });
     const card = screen.getByTestId('chat.model-access');
     expect(card).toHaveTextContent('Connect your Claude subscription');
-    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/settings');
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent('Connect Claude subscription');
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');

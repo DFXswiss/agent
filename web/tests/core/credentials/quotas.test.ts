@@ -1,16 +1,8 @@
-// U-WEB-credentials (WEB-10): quota bars from `GET /v1/me/quotas` (newest read per window, ordered 5 h, week, per
-// model) and the per-task usage totals of the usage strip (tokens, cost with basis, context share of the main session).
+// U-WEB-credentials (WEB-10): quota bars (newest read per window, ordered 5 h, week, per model) and the per-task usage
+// totals of the usage strip (tokens, cost with basis, context share of the main session).
 import { describe, expect, it } from 'vitest';
-import {
-  barShare,
-  freePercent,
-  loadQuotas,
-  orderedWindows,
-  quotaBar,
-  quotaBars,
-} from '../../../src/core/credentials/quotas';
+import { freePercent, orderedWindows, quotaBar, quotaBars } from '../../../src/core/credentials/quotas';
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
-import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import {
   isSessionUsage,
@@ -19,7 +11,6 @@ import {
   type SessionUsage,
   taskUsage,
 } from '../../../src/core/store/slices/usage';
-import { credWorld } from './world';
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   window: 'five_hour',
@@ -78,10 +69,6 @@ describe('quota bars', () => {
       ['weekly:a-model', 42.5],
       ['weekly:b-model', 42.5],
     ]);
-    // what is left, for the meter: before the reset
-    const before = Date.parse('2026-11-21T14:00:00.000Z');
-    expect(barShare(bars[0]!, before)).toBe(0.5);
-    expect(barShare({ ...bars[0]!, usedPercent: 140 }, before)).toBe(0);
   });
 
   it('shows what is left: 100 % less the used share, at least 0 %, free again once the reset has passed', () => {
@@ -100,31 +87,6 @@ describe('quota bars', () => {
     expect(
       orderedWindows(windows(['weekly:b', 'weekly:a', 'seven_day', 'weekly:a', 'five_hour'])).map((w) => w.window),
     ).toEqual(['five_hour', 'seven_day', 'weekly:a', 'weekly:a', 'weekly:b']);
-  });
-
-  it('loads into the slice, refuses malformed answers, writes nothing after a sign-out', async () => {
-    const t = await credWorld();
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: [row()] }));
-    expect(await loadQuotas(t.context)).toHaveLength(1);
-    expect(t.store.getState().quotas.bars).toHaveLength(1);
-    expect(t.store.getState().quotas.unreadableSince).toBeNull();
-    // KOR-40: the subscription refused the read (a setup token): since when, a malformed marker counts as none
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: [], unreadable: { since: '2026-11-21T12:00:00.000Z' } }));
-    await loadQuotas(t.context);
-    expect(t.store.getState().quotas.unreadableSince).toBe(Date.parse('2026-11-21T12:00:00.000Z'));
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: [], unreadable: { since: 'never' } }));
-    await loadQuotas(t.context);
-    expect(t.store.getState().quotas.unreadableSince).toBeNull();
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: 'x' }));
-    await expect(loadQuotas(t.context)).rejects.toBeInstanceOf(HubError);
-    t.client.on('GET /v1/me/quotas', () => null);
-    await expect(loadQuotas(t.context)).rejects.toBeInstanceOf(HubError);
-    t.client.on('GET /v1/me/quotas', () => {
-      t.store.reset();
-      return { quotas: [] };
-    });
-    await loadQuotas(t.context);
-    expect(t.store.getState().quotas.bars).toBeNull();
   });
 });
 

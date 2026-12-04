@@ -1,34 +1,34 @@
 // Bottom navigation below `md` (06-web.md section 12.1): Home, Orchestrator (ADR-320), Tasks, Notifications and More,
-// reachable with the thumb (Monitoring and Subscriptions are under More). Tasks opens the task overview of the active org (all readable workgroups, KOR-32).
-// More opens a sheet with every other navigation entry (discovered, ADR-027 section 4), the settings and the security
-// page; an entry's badge shows there and as a dot on More. Shown only with an active org (signed in).
+// reachable with the thumb. Tasks opens the task overview of the active org (all readable workgroups, KOR-32), the
+// first page of the category "Tasks" (ADR-642). More opens a sheet with every other item of the main navigation (the
+// top level of the navigation tree, `useMenuLinks`: AI subscriptions, Community, Organization, Monitoring, …), the
+// settings and the security page; an item's badge shows there and as a dot on More. Shown only with an active org
+// (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { type NavEntry, navEntries, useNavState } from '../nav';
+import { type NavEntry, navEntries } from '../nav';
 import { useAppEnv } from '../shell/context';
-import { NavBadge, navTarget } from '../shell/Nav';
+import { NavBadge, useMenuLinks } from '../shell/Nav';
 import { Sheet } from './Sheet';
 
-/** Entries of the bar itself; the rest of the discovered entries go to "More". */
-export const BAR_IDS = ['home', 'orchestrator', 'tasks'];
+/** Items of the bar itself (the category "Tasks" is the bar's Tasks); the rest of the main navigation goes to "More". */
+export const BAR_IDS = ['home', 'orchestrator', 'work'];
 
 const ITEM =
   'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-gray-600 ' +
   'aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
 
 function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: string; onClose: () => void }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
-  const { visible, badges } = useNavState(entries, app.store);
   const links = [
-    ...visible
-      .filter((entry) => !BAR_IDS.includes(entry.id))
-      .map((entry) => ({ id: entry.id, to: navTarget(entry, org)!, label: t(entry.labelKey) })),
-    { id: 'settings', to: '/settings', label: t('shell.settings') },
-    { id: 'security', to: '/security', label: t('security.nav') },
+    ...useMenuLinks(entries, org)
+      .filter((link) => !BAR_IDS.includes(link.id))
+      .map((link) => ({ id: link.id, to: link.to, label: link.label, count: link.count })),
+    { id: 'settings', to: '/settings', label: t('shell.settings'), count: 0 },
+    { id: 'security', to: '/security', label: t('security.nav'), count: 0 },
   ];
   return (
     <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
@@ -42,7 +42,7 @@ function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: st
               data-testid={`shell.more.${link.id}`}
             >
               {link.label}
-              <NavBadge count={badges.get(link.id) ?? 0} testId={`shell.more.${link.id}.badge`} />
+              <NavBadge count={link.count} testId={`shell.more.${link.id}.badge`} />
             </NavLink>
           </li>
         ))}
@@ -64,9 +64,9 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
   const { t } = useI18n();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const [more, setMore] = useState(false);
-  const { visible, badges } = useNavState(entries, app.store);
+  const links = useMenuLinks(entries, org);
   if (org === null) return null;
-  const dot = visible.some((entry) => !BAR_IDS.includes(entry.id) && badges.get(entry.id)! > 0);
+  const dot = links.some((link) => !BAR_IDS.includes(link.id) && link.count > 0);
   const base = `/o/${encodeURIComponent(org)}`;
   // the badge of a bar entry comes from its discovered entry (Home's count of decisions, KOR-39)
   const badge = (id: string) => entries.find((entry) => entry.id === id)?.Badge;

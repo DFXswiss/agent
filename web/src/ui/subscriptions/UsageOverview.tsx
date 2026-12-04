@@ -5,12 +5,11 @@
 // span the user chooses. The share of the quota is always marked as estimated (the provider measures per
 // subscription only). The owner sees every person on their subscriptions; on another person's subscription the user
 // sees their own row only. People are named by the names of the active organization (an agent as "Agent of …"),
-// oneself as "you". Below, the usage through DFX access per person is taken from the organization's billing (ADR-083)
-// with a link to the settings section "Credit and usage". Numbers only, no content. The tables scroll sideways on a
-// phone; the page itself never does.
+// oneself as "you". Below, what the usage through DFX access is, with the link to the page "Credit and usage" of the
+// organization, where it is shown per person (ADR-083, ADR-642). Numbers only, no content. The tables scroll sideways on
+// a phone; the page itself never does.
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { loadOrgBilling, type OrgBilling } from '../../core/billing/billing';
 import { requestErrorCode } from '../../core/requests/client';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { selectDirectory } from '../../core/tasks/directory';
@@ -31,7 +30,6 @@ import { useStore } from '../hooks/useStore';
 import { personName } from '../names/names';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
-import { PeopleUsage } from '../task-tabs/people';
 import { percent, useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 import '../../core/i18n/lazy/subusage';
@@ -216,36 +214,25 @@ function SubscriptionBlock({
   );
 }
 
+/** The usage through DFX access: one place only, "Credit and usage" of the organization (rule E-57, ADR-642) – here
+ *  the sentence what it is and the link to it (until ADR-642 its table per person was repeated here). */
 function DfxAccess({ org }: { readonly org: string | null }) {
-  const { app } = useAppEnv();
   const { t } = useTexts();
-  const [billing, setBilling] = useState<{ org: string; value: OrgBilling } | null>(null);
-  useEffect(() => {
-    if (org === null) return;
-    let live = true;
-    // the billing of an older hub or a refused read leaves the link only
-    loadOrgBilling(app.tasks, org).then(
-      (value) => live && setBilling({ org, value }),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org]);
-  const people = billing !== null && billing.org === org ? billing.value.people : null;
   return (
     <section className="flex flex-col gap-1" data-testid="subusage.dfx">
       <h2 className="font-semibold">{t('subusage.dfx.title')}</h2>
       <p className="text-sm text-gray-700">{t('subusage.dfx.intro')}</p>
-      {org === null && <p className="text-sm text-gray-700">{t('subusage.dfx.none')}</p>}
-      {org !== null && people !== null && <PeopleUsage org={org} rows={people} testId="subusage.dfx.people" />}
-      <Link
-        className="flex min-h-11 items-center self-start underline"
-        to="/settings#billing"
-        data-testid="subusage.dfx.link"
-      >
-        {t('subusage.dfx.link')}
-      </Link>
+      {org === null ? (
+        <p className="text-sm text-gray-700">{t('subusage.dfx.none')}</p>
+      ) : (
+        <Link
+          className="flex min-h-11 items-center self-start underline"
+          to={`/o/${encodeURIComponent(org)}/billing`}
+          data-testid="subusage.dfx.link"
+        >
+          {t('subusage.dfx.link')}
+        </Link>
+      )}
     </section>
   );
 }

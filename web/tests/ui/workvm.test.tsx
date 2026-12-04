@@ -2,7 +2,7 @@
 // work VMs, ticking while one is created) and every branch of the chat items `workvm.run` and `workvm.state`, rendered
 // on their own, and the session's work VM panel (`WorkvmPanel`: none, starting with countdown, running, deleted, runs).
 // The chat timeline with these items is covered by `chat.test.tsx`.
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
@@ -319,7 +319,7 @@ describe('work VM panel of the session', () => {
     expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('releases its work VM');
   });
 
-  it('shows the deleted VM with its reason and the runs newest first with their output', async () => {
+  it('shows the deleted VM with its reason; the runs are the chat items of the session only (ADR-642)', async () => {
     const t = await panel('de');
     put(
       t,
@@ -345,41 +345,8 @@ describe('work VM panel of the session', () => {
     expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'deleted');
     expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('Arbeits-VM gelöscht (inaktiv)');
     expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Laufzeit 30 min');
-    const runs = screen.getByTestId('workvm.panel.runs') as HTMLDetailsElement;
-    expect(within(runs).getByText('Läufe (2)')).toBeInTheDocument();
-    // the list exists only while open (a session may have run thousands of commands)
-    expect(within(runs).queryAllByTestId('chat.workvm.run')).toHaveLength(0);
-    act(() => {
-      runs.open = true;
-      runs.dispatchEvent(new Event('toggle'));
-    });
-    const items = within(runs).getAllByTestId('chat.workvm.run');
-    expect(items.map((item) => item.getAttribute('data-job'))).toEqual(['j-00000000000b', 'j-0123456789ab']);
-    expect(items[1]).toHaveAttribute('data-state', 'exited');
-    expect(within(items[1]!).getByTestId('chat.workvm.run.text').textContent).toBe('line 1\n');
-    // a run ends while the list is open: its row shows the new state, the other row stays
-    put(
-      t,
-      verified(
-        t,
-        'workvm.run',
-        job({
-          job_id: 'j-00000000000b',
-          command: 'npm ci',
-          started_at: '2026-11-21T12:01:00.000Z',
-          state: 'exited',
-          exit_code: 0,
-          ended_at: '2026-11-21T12:01:02.000Z',
-          duration_ms: 2000,
-        }),
-        { session: MAIN },
-      ),
-    );
-    const after = within(runs).getAllByTestId('chat.workvm.run');
-    expect(after.map((item) => [item.getAttribute('data-job'), item.getAttribute('data-state')])).toEqual([
-      ['j-00000000000b', 'exited'],
-      ['j-0123456789ab', 'exited'],
-    ]);
+    expect(screen.queryByTestId('workvm.panel.runs')).toBeNull();
+    expect(screen.queryAllByTestId('chat.workvm.run')).toHaveLength(0);
   });
 
   it('shows a deletion without a reason', async () => {

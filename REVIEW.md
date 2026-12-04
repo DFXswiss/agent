@@ -34,11 +34,23 @@ Quality judges the diff against these files, read at the base revision. Logic ju
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says. A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it. Zero defects means no such violation remains.
 
-## One presentation per page (web client)
+## Every view in one place (web client)
 
-A change to a page of the web client that shows the same information twice on that page is a defect: a second
-rendering of the same data, such as a card list and a table of the same rows. The rule is
-[06-web.md section 12.3b](docs/platform/spec/06-web.md#123b-one-presentation-per-piece-of-information).
+This is a hard rule of the owner ([KONZEPT E-57](docs/platform/KONZEPT.md#e-57)). Every view of a thing in the web
+client exists in exactly one place of the app. A view is an overview, a list, a figure or a form. Elsewhere the app
+shows at most a link to that place, such as "Go to your AI subscriptions". Each of these is a defect:
+
+- A change renders a view of a thing in a second place: a second route, page, settings section, card, tab or panel
+  that shows the same data. This holds across pages, not only on one page.
+- A change renders the same information twice on one page, such as a card list and a table of the same rows
+  ([06-web.md section 12.3b](docs/platform/spec/06-web.md#123b-one-presentation-per-piece-of-information)).
+- A change puts things on one page that do not belong together instead of giving them their category or subcategory
+  in the navigation tree ([ADR-642](docs/platform/adr/642-every-view-in-one-place.md)).
+- A change moves or removes a route and the old address does not lead to the new place.
+- A change adds a view or a link to a view and does not add it to the check `web/tests/ui/one-place.test.tsx` in the
+  same change. The check lists every view with its one place and every allowed link.
+
+A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
 ## Text only (E-46)
 

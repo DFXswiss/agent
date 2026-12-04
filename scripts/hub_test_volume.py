@@ -805,7 +805,6 @@ class Seeder:
                 "chat:test.run",
                 "chat:browser.state",
                 "chat:mac.state",
-                "list:session.workvm.runs",
             )
             self.unseedable.update(
                 dict.fromkeys(ids, (f"the hub refuses workvm.* events of the session's device ({error.code})"))
