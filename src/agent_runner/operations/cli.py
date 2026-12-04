@@ -12,7 +12,7 @@ marker stays set either way; the next daemon start removes it, `resume` removes 
 
     runner.operations.resume removed=yes|no
 
-Refused: `store_unavailable` (no runner store on this device, or it does not answer).
+Refused: `store_unavailable` (no runner store on this device, or it does not start).
 """
 
 from __future__ import annotations
@@ -57,26 +57,22 @@ def _seconds(text: str) -> int:
 
 
 def _connect(dsn: str | None) -> psycopg.Connection[Any]:
+    """The runner store of this device (`vm.cli.existing_store` opened and migrated it); `store_unavailable` when the
+    device has none."""
     if dsn is None:
         raise RunnerError("store_unavailable")
-    try:
-        return psycopg.connect(dsn, autocommit=True)
-    except psycopg.Error:
-        raise RunnerError("store_unavailable") from None
+    return psycopg.connect(dsn, autocommit=True)
 
 
 def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     started = time.monotonic()
     with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
-        try:
-            drain.begin(conn, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        drain.begin(conn, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        running = drain.executing(conn)
+        while running and time.monotonic() - started < args.wait:
+            time.sleep(POLL_S)
             running = drain.executing(conn)
-            while running and time.monotonic() - started < args.wait:
-                time.sleep(POLL_S)
-                running = drain.executing(conn)
-        except psycopg.Error:
-            raise RunnerError("store_unavailable") from None
     waited = int(time.monotonic() - started)
     if not running:
         ctx.out.fact("operations.drain", {"state": "drained", "executing": 0, "waited_s": waited})
@@ -93,9 +89,6 @@ def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
 def cmd_resume(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
-        try:
-            removed = drain.end(conn)
-        except psycopg.Error:
-            raise RunnerError("store_unavailable") from None
+        removed = drain.end(conn)
     ctx.out.fact("operations.resume", {"removed": removed})
     return EXIT_OK

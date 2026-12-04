@@ -169,7 +169,6 @@ def test_without_a_usable_store_both_commands_are_refused(command: Any, runner_d
     for action in ("drain", "resume"):
         assert command(action, dsn=runner_dsn, exists=False) == (1, "", error)  # no store on this device
         assert command(action, dsn="postgresql://127.0.0.1:1/none?connect_timeout=1") == (1, "", error)
-        assert command(action, dsn=runner_dsn) == (1, "", error)  # a store without the runner's tables
 
 
 @pytest.mark.parametrize("wait", ["-1", "abc", "3601"])
