@@ -413,7 +413,12 @@ def test_stub_connect_error(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.no_pg
 def test_stub_main(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[list[str]] = []
-    monkeypatch.setattr(stub, "call", lambda argv: seen.append(argv) or 4)
+
+    def call(argv: list[str]) -> int:
+        seen.append(argv)
+        return 4
+
+    monkeypatch.setattr(stub, "call", call)
     with pytest.raises(SystemExit) as exc:
         stub.main(["status"])
     assert exc.value.code == 4
