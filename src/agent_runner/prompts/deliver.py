@@ -8,13 +8,18 @@
   verified prompt event (`verify.check_route`) and recorded as a `prompt_delivery` row (`queue.route`). A prompt the
   device has not pulled yet triggers one inbox pull; when the scope's cursor passed its `scope_seq` and it is still
   missing, the inbox refused it, and so is the routing (`prompt_unverified`). The hub's `delivered_prompt_event_ids`
-  are adopted first (`queue.adopt_delivered`): after a store wipe they are never delivered again.
+  are adopted first (`queue.adopt_delivered`): after a store wipe they are never delivered again. A routing that
+  cannot take effect yet is never silent (a session waiting in `prompt_delivering` for it must have a reason in the
+  log): `route_elsewhere` (the row stays with another session - `holder`, `holder_state`, `row_state`) and
+  `route_waiting` (the event is not pulled yet: its scope's `cursor` is below `seq`), each once per prompt, session
+  and daemon; the routing comes again with every reconcile (30 s) and takes effect as soon as it can.
 - **Order** (`advance`): per session one lock and strictly the `scope_seq` order of the open rows; the next prompt
   waits until the previous one is accepted or ended (`refused`/`failed`). A head prompt waits up to `HOLD_S` for an
   earlier stored prompt of its task that is not routed yet (a lost hint), so it is not overtaken. A routed prompt
   older than one the task already handed to a guest is stale and refused (`prompt_stale`); a prompt of a final row
   is never delivered again - except the interrupted instruction of a lost session, routed to its successor named in
-  the device state's `failovers` (ADR-087 section 3.4, `queue.route`) -; a write never reopens a final row (the
+  the device state's `failovers` (ADR-087 section 3.4, `queue.route`), and a prompt whose delivery `failed` in a
+  session that ended, routed to the hub's next attempt (`queue.MOVABLE`) -; a write never reopens a final row (the
   journal may end a row at any time).
 - **Queue of the hub** (ADR-083 section 3, `prompt_queue` of the device state, `hub_queue.py`): `via_agent` (also
   from the `prompt` hint) is kept with the routed rows in the routing's transaction (`queue.mark_via_agent`); every
@@ -224,6 +229,8 @@ class Deliverer:
         self.delays: dict[str, float] = {}
         self.stops: set[str] = set()
         self.refused: set[tuple[str, str]] = set()
+        self.noted: set[tuple[str, str, str]] = set()
+        """`(kind, event, session)` of the routings said once: `elsewhere` and `missing` (`_note`)."""
         self.interrupted: dict[str, float] = {}
         """Per session the device time of the last interrupt this daemon carried out (`control`, `interrupts`)."""
 
@@ -301,8 +308,33 @@ class Deliverer:
             await self.reject(conn, refused.code, routing.event_id, routing.session_id)
             return "refused"
         failover = failover_of(self.env.desired, routing.session_id)
-        return await queue.route(
+        found = await queue.route(
             conn, prompt, routing.session_id, failover_from=None if failover is None else failover.from_session
+        )
+        if found == "elsewhere":
+            await self._elsewhere(conn, routing)
+        return found
+
+    def _note(self, kind: str, routing: Routing) -> bool:
+        """True the first time this daemon notes `kind` for the routing's prompt and session (one log line each)."""
+        key = (kind, routing.event_id, routing.session_id)
+        if key in self.noted:
+            return False
+        self.noted.add(key)
+        return True
+
+    async def _elsewhere(self, conn: AsyncConnection[Any], routing: Routing) -> None:
+        """The hub routes a prompt to a session while its row stays with another one: said once (module docstring,
+        "Routing") with the holder, the holder's state here and the row's state. The routing comes again with every
+        reconcile and moves the row as soon as `queue.route` allows it."""
+        if not self._note("elsewhere", routing):
+            return
+        row = await queue.delivery(conn, routing.event_id)
+        assert row is not None  # `queue.route` wrote or kept it in this transaction
+        holder = await records.get(conn, row.session_id)
+        self.line(
+            f"route_elsewhere session_id={routing.session_id} event_id={routing.event_id} holder={row.session_id}"
+            f" holder_state={'unknown' if holder is None else holder.state} row_state={row.state}"
         )
 
     async def _route_all(self, routings: list[Routing], via_agent: frozenset[str]) -> list[Routing]:
@@ -321,12 +353,19 @@ class Deliverer:
             await asyncio.wait_for(self.env.refresh_profiles(), REFRESH_TIMEOUT_S)
 
     async def _unverified(self, missing: list[Routing]) -> None:
-        """Routings of events the inbox passed without storing (refused or unreadable): refused, audited."""
+        """Routings of events the inbox passed without storing (refused or unreadable): refused, audited. One the inbox
+        has not reached yet (its scope waits, for example for a key: `runner.inbox key_waiting`) is said once and
+        routed again with the next reconcile."""
         async with self.env.transaction() as conn:
             cursors = await load_cursors(conn, sorted({routing.scope_id for routing in missing}))
             for routing in missing:
                 if cursors[routing.scope_id] >= routing.scope_seq:
                     await self.reject(conn, UNVERIFIED, routing.event_id, routing.session_id)
+                elif self._note("missing", routing):
+                    self.line(
+                        f"route_waiting session_id={routing.session_id} event_id={routing.event_id}"
+                        f" scope={routing.scope_id} seq={routing.scope_seq} cursor={cursors[routing.scope_id]}"
+                    )
 
     async def route(self, routings: list[Routing], via_agent: frozenset[str] = frozenset()) -> None:
         missing = await self._route_all(routings, via_agent)
@@ -599,9 +638,16 @@ class Deliverer:
                     await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN)
                     await self.reject(conn, refused.code, head.event_id, session.id)
                     return
-            # the journal may have ended the row (accepted, failed) since it was read: never reopen a final row
+            # the journal may have ended the row (accepted, failed) since it was read: never reopen a final row; and a
+            # row the hub routed to another session meanwhile (a long resume of this one) is no longer this one's
             handed = await queue.set_state(
-                conn, head.event_id, "registered", expected=queue.OPEN, channel="prompt", attempt=True
+                conn,
+                head.event_id,
+                "registered",
+                expected=queue.OPEN,
+                channel="prompt",
+                attempt=True,
+                session_id=session.id,
             )
             line = await speaker.for_prompt(conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent)
         if not handed:

@@ -20,10 +20,15 @@
   * `withdrawn`: its author took it back while it was still `pending` (ADR-083 section 3, `withdraw`).
 
   `accepted`, `refused`, `failed` and `withdrawn` are final: such a prompt is never delivered again, also not when the
-  hub routes it once more. `via_agent` keeps the hub's report that the prompt came through its author's agent (the
+  hub routes it once more - except the two moves to another session below (a `failed` row of an ended session, an
+  `accepted` row of a lost one). `via_agent` keeps the hub's report that the prompt came through its author's agent (the
   qualifier of the sender line, `speaker.py`); once set it stays. A row of an open state whose session ended
   (`stopped`, `failed`, or unknown locally) is moved to the session the hub routes it to next (a new main session of
-  the task, 03-api.md section 4.6.3); the guest registry of the ended session can no longer accept it.
+  the task, 03-api.md section 4.6.3); the guest registry of the ended session can no longer accept it. So is a
+  `failed` row of an ended session (`MOVABLE`): the guest could not get the prompt into the TUI, so it was never
+  delivered, the hub does not count it, and the hub's next attempt after that start failure (`delivery_failed`,
+  ADR-371) takes it over - before, the row stayed with the failed session and the attempt waited in
+  `prompt_delivering` for an instruction that never came (2026-12-04). Within one session a `failed` row stays final.
   One exception to finality (ADR-087 sections 3.4 and 3.7): the interrupted instruction of a session lost with a
   failed device (or with this device's restart) is repeated to its successor. When the hub routes a prompt whose row
   is `accepted` for session L to a session S that the device state lists in `failovers` with `from_session` = L, the
@@ -53,6 +58,9 @@ from psycopg.types.json import Jsonb
 
 OPEN = ("pending", "registered", "typed")
 FINAL = frozenset({"accepted", "refused", "failed", "withdrawn"})
+MOVABLE = (*OPEN, "failed")
+"""Row states that move to the session the hub routes the prompt to next once their session ended (`route`): the open
+ones and `failed` - the guest could not get it into the TUI, so it was never delivered (module docstring)."""
 STATES = frozenset({*OPEN, *FINAL})
 ENDED_SESSION = ("stopped", "failed")
 
@@ -241,8 +249,9 @@ async def route(
     conn: AsyncConnection[Any], prompt: StoredPrompt, session_id: str, *, failover_from: str | None = None
 ) -> str:
     """Record that the hub routes `prompt` to `session_id`: the row's state afterwards (`pending` for a new row, one
-    moved from an ended session, or an `accepted` row of `failover_from` - the lost session `session_id` continues,
-    module docstring -, `withdrawn` for a new row of a prompt withdrawn before, else the existing state)."""
+    moved from an ended session - open or `failed`, `MOVABLE` -, or an `accepted` row of `failover_from` - the lost
+    session `session_id` continues, module docstring -, `withdrawn` for a new row of a prompt withdrawn before, else
+    the existing state), or `elsewhere` when the row stays with another session."""
     await conn.execute(
         "INSERT INTO runner.prompt_delivery (event_id, session_id, task_id, scope_seq, state)"
         " VALUES (%s, %s, %s, %s, CASE WHEN EXISTS (SELECT 1 FROM runner.prompt_withdrawal w WHERE w.event_id = %s)"
@@ -259,7 +268,7 @@ async def route(
             prompt.task_id,
             prompt.scope_seq,
             prompt.event_id,
-            list(OPEN),
+            list(MOVABLE),
             list(ENDED_SESSION),
             failover_from,
         ),
@@ -288,8 +297,11 @@ async def set_state(
     expected: Iterable[str] | None = None,
     channel: str | None = None,
     attempt: bool = False,
+    session_id: str | None = None,
 ) -> bool:
-    """Move a row to `state` (only from `expected` when given); True when a row changed."""
+    """Move a row to `state` (only from `expected` when given, only while it belongs to `session_id` when given: a row
+    the hub routed to another session meanwhile, `route`, is not that session's to hand over); True when a row
+    changed."""
     if state not in STATES:
         raise ValueError(f"unknown prompt delivery state: {state!r}")
     sql = "UPDATE runner.prompt_delivery SET state = %s, updated_at = now()"
@@ -304,6 +316,9 @@ async def set_state(
     if expected is not None:
         sql += " AND state = ANY(%s)"
         params.append(list(expected))
+    if session_id is not None:
+        sql += " AND session_id = %s"
+        params.append(session_id)
     cur = await conn.execute(sql, params)
     return cur.rowcount == 1
 

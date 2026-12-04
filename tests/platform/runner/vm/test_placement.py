@@ -538,6 +538,30 @@ def test_the_pool_follows_the_current_size(harness: Harness) -> None:
     assert ("vm.pool_resized", {"vm_id": old, "cpus": 4, "memory_mib": 8192}) in harness.logs
 
 
+def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harness) -> None:
+    """2026-12-04: a start's step `vm` took 11 minutes (`path=clone`). Every choice of a workgroup - with the clone or
+    restart it ends in - runs under the workgroup's lock, so a start waits behind the others of its workgroup; the
+    placement line names that wait (`wg_wait_ms`) from `WG_WAIT_NOTED_S` on, a short one is left out (tests above)."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        real = manager.env.clock
+        asked: list[None] = []
+
+        def clock() -> float:
+            asked.append(None)  # the first read is the placement's ask; from the next one on 2.5 s later
+            return real() + (0.0 if len(asked) == 1 else 2.5)
+
+        manager.env.clock = clock
+        return await manager.ensure_vm(ORG, WG_A, session_id=first)
+
+    harness.run(body)
+    waited = placements(harness)[-1]["wg_wait_ms"]
+    assert isinstance(waited, int) and waited >= 2500
+
+
 def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
     """No running VM with room, no stopped VM and no ready golden: refused (the hub places the next attempt)."""
     harness.settings = settings(pool_size=0)
