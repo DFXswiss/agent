@@ -35,7 +35,7 @@ def failovers(desk: Desk, session: str) -> list[dict[str, Any]]:
 
 def restore_object(desk: Desk, session: str) -> str | None:
     [(found,)] = desk.rows("SELECT restore_object::text FROM hub.session WHERE id = %s", session)
-    return found
+    return None if found is None else str(found)
 
 
 def interrupted(desk: Desk) -> tuple[str, str, str]:
