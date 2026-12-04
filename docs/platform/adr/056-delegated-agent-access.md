@@ -98,8 +98,9 @@ inside the registration (§6).
   the same rights and no filter on body or query (`agent_hub/agents/scope.py`). Equality is the default: a browser
   route added later is open to agents without any change. The only exceptions are the WebAuthn ceremonies themselves
   (`POST /v1/passkeys/register/begin|finish`, `POST /v1/me/recovery/begin`), which need an authenticator, and the
-  confirmation of a main orchestrator (`POST /v1/me/agents`), whose essence is the user's passkey approval (§4a); a
-  test checks every registered route against this rule. An agent replaces the recovery code with its signed request (the
+  confirmation of a main orchestrator (`POST /v1/me/agents`), whose essence is the user's passkey approval (§4a), and
+  the client end of a VNC tunnel (`GET /v1/vnc/{request}`), because only the person takes over a screen (E-39,
+  ADR-106); a test checks every registered route against this rule. An agent replaces the recovery code with its signed request (the
   proof a browser gives with a passkey assertion), and where the web client needs a passkey gesture (adding a passkey)
   the agent tool opens the page in the user's browser and waits.
 - The orchestrator acts **only through the platform's controlled interfaces** (the agent tool and the hub API, each

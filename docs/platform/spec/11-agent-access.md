@@ -267,10 +267,12 @@ connected with a passkey may do. The pipeline admits an `active` agent on **ever
 classes `browser` and `agent` (and on anonymous routes), with the user's rights and without any filter on body or
 query. Equality is the default for routes added later; rule [E-49](../KONZEPT.md#e-49) makes it binding for rights and
 attribution too, also for an agent with its own identity (§5.6). Exceptions (one list, each with its reason; only what needs
-the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
-passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
-`POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
-`PUT /v1/me/bundles/recovery` and its signed request as the proof). `POST /v1/me/agents` is admitted and decided by
+the user's authenticator or the person): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish`
+(creating a passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser
+instead), `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
+`PUT /v1/me/bundles/recovery` and its signed request as the proof), `GET /v1/vnc/{request}` (the client end of a VNC
+tunnel: only the person takes over a screen, never an agent, also not the hosted orchestrator's; E-39, ADR-106).
+`POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval to replace the main orchestrator, idea 34 and ADR-056 §4a; the agent tool's `pair` opens the pairing
 page in the user's browser), the agent of an account without a passkey confirms its successor itself (§5.5 step 5) –
@@ -494,7 +496,7 @@ The end-to-end scenarios of the agent access are E2E-49 and E2E-50 (`07-testing.
 are other scenarios). Everything else below is part of this package.
 
 Hub: resolver, route parity (every registered user route admits an active agent, the exception list exactly the
-WebAuthn ceremonies and `POST /v1/me/agents`), an agent cannot confirm a pairing, a second pairing replaces the
+WebAuthn ceremonies and the client end of a VNC tunnel; `POST /v1/me/agents` is decided by its handler), an agent cannot confirm a pairing, a second pairing replaces the
 first (revoked in the same transaction, `replaces` set, never two `confirmed`/`active` rows, also under concurrent
 confirmations), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture
 binding, claim with and without the right secret, revocation, audit `agent_id` and hash compatibility, orphan

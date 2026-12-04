@@ -5,9 +5,10 @@
 | `GET /v1/vnc/{request}` (WebSocket) | `owner`: the user of an active `vnc.open` root of the user's own identity |
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the device of an active `vnc.open` root |
 
-The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
-of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user is closed with
-a policy violation before anything is relayed: only the person takes over a screen, never an agent (E-39). The work
+The upgrade passes the signature gate like `GET /v1/device/ws`; the client end admits no agent key, also not the
+hosted orchestrator's (`agent_hub.agents.scope.EXCEPTIONS`). A request that is unknown, of another user or device, of
+another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user is closed with a
+policy violation before anything is relayed: only the person takes over a screen, never an agent (E-39). The work
 happens in `agent_hub.vnc.relay`.
 """
 

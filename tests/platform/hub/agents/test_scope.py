@@ -1,8 +1,9 @@
 """U-HUB-agents (route parity, 11-agent-access.md section 6, ADR-056 section 4): an active agent is admitted on every
 route a browser session of its user is admitted to - checked against every route the app registers, so a route added
-later is covered without a change here - except exactly the WebAuthn ceremonies; the confirmation of the main
-orchestrator is admitted and decided by its handler (KOR-62: an agent of an account without a passkey confirms itself,
-one of an account with a passkey gets `403 forbidden`, concept idea 34); a confirmed agent may only claim.
+later is covered without a change here - except exactly the WebAuthn ceremonies and the client end of a VNC tunnel
+(E-39); the confirmation of the main orchestrator is admitted and decided by its handler (KOR-62: an agent of an
+account without a passkey confirms itself, one of an account with a passkey gets `403 forbidden`, concept idea 34); a
+confirmed agent may only claim.
 Through the real pipeline an agent gets the same answer as a browser session of a user in the same situation."""
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ WEBAUTHN = {
     ("POST", "/v1/passkeys/register/finish"),
     ("POST", "/v1/me/recovery/begin"),
 }
-EXCEPTED = WEBAUTHN
+VNC_CLIENT = ("GET", "/v1/vnc/{request}")  # E-39: only the person takes over a screen
+EXCEPTED = WEBAUTHN | {VNC_CLIENT}
 BROWSER_CLASSES = {"browser", "anon_or_browser", "anon"}
 NO_CONTRACT = {"contract": False}
 
@@ -64,7 +66,7 @@ def admitted(spec: RouteSpec, who: Principal, method: str, path: str | None) -> 
     return True
 
 
-def test_the_exceptions_are_exactly_the_webauthn_ceremonies(hub: HubHarness) -> None:
+def test_the_exceptions_are_exactly_the_webauthn_ceremonies_and_the_vnc_client_end(hub: HubHarness) -> None:
     assert set(scope.EXCEPTIONS) == EXCEPTED
     registered = {(method, path): spec.auth for method, path, spec in routes(hub)}
     for key in EXCEPTED:
@@ -72,6 +74,21 @@ def test_the_exceptions_are_exactly_the_webauthn_ceremonies(hub: HubHarness) -> 
         assert scope.EXCEPTIONS[key]  # every exception names its reason
     # KOR-62: the confirmation of a main orchestrator is no exception any more; its handler decides
     assert ("POST", "/v1/me/agents") not in scope.EXCEPTIONS
+
+
+def test_no_agent_opens_the_client_end_of_a_vnc_tunnel() -> None:
+    """E-39: the client end of a VNC tunnel stays closed to every agent, also to the hosted orchestrator's, whose reads
+    are otherwise open; a browser session of the user still passes."""
+    method, path = VNC_CLIENT
+    for orchestrator in (False, True):
+        assert not scope.agent_allowed(method, path, "browser", "active", orchestrator=orchestrator)
+        assert not scope.agent_allowed("HEAD", path, "browser", "active", orchestrator=orchestrator)
+    # the hosted orchestrator still reads everything else
+    assert scope.agent_allowed("GET", "/v1/me", "browser", "active", orchestrator=True)
+    spec = RouteSpec(auth="browser", rights=("owner",), read_resource=None, max_body=0, streaming=True)
+    session = Principal(kind="session", key_id="session." + "0" * 32, principal_id=uuid.uuid4(), actor_kind="user")
+    assert admitted(spec, session, method, path)
+    assert not admitted(spec, principal("active"), method, path)
 
 
 def test_every_route_a_browser_passes_admits_an_active_agent(hub: HubHarness) -> None:

@@ -1,7 +1,8 @@
 """U-HUB-vnc (routes): `GET /v1/vnc/{request}` and `GET /v1/device/vnc/{request}` on a real uvicorn server with
 `websockets` clients (ADR-106 section 3): the owner's own identity and the addressed device are paired and their
-records relayed unchanged; another user, a request the user's agent sent, another device, another kind, a follow-up,
-a closed or unknown request are refused before anything is relayed; the audit rows carry no content."""
+records relayed unchanged; another user, the user's agent key, a request the user's agent sent, another device,
+another kind, a follow-up, a closed or unknown request are refused before anything is relayed; the audit rows carry no
+content."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, World
@@ -132,3 +134,16 @@ def test_only_the_owners_own_identity_and_the_addressed_device_join(hub: HubHarn
     _refused(live, _user_key(writer), f"/v1/vnc/{request_id}")  # closed
     _refused(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
     assert _audit(hub, request_id) == []
+
+
+def test_the_owners_agent_key_never_holds_the_client_end(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """E-39: the active agent of the request's owner is refused at the client end before anything is relayed, so the
+    person's own session still pairs with the device afterwards."""
+    writer, device = desk.scene.writer, desk.scene.device
+    request_id = _open(desk, writer)
+    agent = stored_agent(hub, uuid.UUID(writer.id), state="active")
+    _refused(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, _user_key(writer), f"/v1/vnc/{request_id}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
