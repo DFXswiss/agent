@@ -881,7 +881,8 @@ def test_a_malformed_receive_time_is_none() -> None:
     assert mailcode.arrival([7, (b'1 (INTERNALDATE "26-Foo-2026 12:00:00 +0000" BODY[] {1}', b"x"), b")"]) is None
     assert mailcode.arrival([(b"1 (BODY[] {1}", b"x"), b")"]) is None
     when = mailcode.arrival([(b'1 (INTERNALDATE "26-Nov-2026 12:00:00 +0000" BODY[] {1}', b"x")])
-    assert when is not None and when.timestamp() == RECEIVED
+    assert when is not None
+    assert when.timestamp() == RECEIVED
 
 
 @pytest.mark.parametrize(
