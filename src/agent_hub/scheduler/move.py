@@ -63,8 +63,9 @@ MOVE_SECONDS = 180
 (20 minutes for `requested`): that bound ends a start that hangs on any device; this one only hands a session that
 has not begun to start to a device with room, which is cheap and safe much earlier."""
 WORK_VM_SECONDS = 300
-"""A work VM of the task that reported within this time counts as running: as `SESSION_GRACE` of
-`agent_hub.monitoring.read`, five samples of 60 s."""
+"""A work VM of the task that reported within this time counts as running: five of its 60 s samples. Not the 15
+minutes of `SESSION_GRACE` (`agent_hub.monitoring.read`), which keeps an ended session visible in the overview; here
+a short liveness window is wanted, after which a work VM that stopped reporting no longer ties the session."""
 INTERVAL_SECONDS = 15.0
 """The interval of the job `scheduler.move` (`agent_hub.scheduler.jobs`): also the window of the log line."""
 RECONCILE_HINT = "reconcile"
@@ -188,12 +189,16 @@ def handle(connection: Connection, session_id: UUID, now: datetime, online: int)
 
 
 def _planned(connection: Connection, found: list[Waiting], now: datetime, online: int) -> dict[UUID, str]:
-    """Without locks: what `decide` answers for each waiting session (the candidates read once per workgroup, the
-    owner's credential wraps once per owner and workgroup)."""
+    """Without locks: what `decide` answers for each waiting session that holds a prompt (the candidates read once per
+    workgroup, the owner's credential wraps once per owner and workgroup)."""
     per_wg: dict[UUID, list[Candidate]] = {}
     per_owner: dict[tuple[UUID, UUID], list[Candidate]] = {}
     answers: dict[UUID, str] = {}
+    pending = prompts.routing(connection, sorted({str(item.task_id) for item in found})) if found else {}
     for item in found:
+        if not pending[str(item.session_id)].pending:
+            answers[item.session_id] = STAYS_SKIPPED  # nothing for the next attempt to take (`handle`)
+            continue
         if item.wg_id not in per_wg:
             per_wg[item.wg_id] = load.candidates(connection, item.wg_id, now, online)
         key = (item.wg_id, item.owner_id)

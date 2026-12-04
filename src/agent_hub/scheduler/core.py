@@ -16,12 +16,12 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   after the device **refused** a session of the workgroup (`Candidate.refused`, KOR-14, ADR-049): the runner measured
   its VMs full (HOT-32), so the session goes to a device with a free slot. Such a device with a running VM is level 4
   (`LAST_RESORT`): asked again only when no other device can take the session. Otherwise the device is skipped.
-- A **full** device (ADR-075 addendum 11; `Fit.full`: the capacity warning `Capacity.low` and no free slot after the pending sessions' new
-  VMs and no ready pool VM) cannot serve one more session it would have to start a VM for, and a VM there runs on a
-  host that is out of room: every VM of the workgroup there with room counts only as `LAST_RESORT` (after a refusal
-  only a running one, as above; the estimate stays that of its own level, `Fit.base`), so any device with room goes
-  first (DFX queue of 2026-12-04: a device with 0 of 28 slots free and 101 sessions kept getting the workgroup's
-  sessions while a device with 36 free slots was there). A full device on which a session of the workgroup failed
+- A **full** device (ADR-075 addendum 11; `Fit.full`: the capacity warning `Capacity.low` and no free slot after
+  the pending sessions' new VMs and no ready pool VM) cannot serve one more session it would have to start a VM for,
+  and a VM there runs on a host that is out of room: every VM of the workgroup there with room counts only as
+  `LAST_RESORT` (after a refusal only a running one, as above; the estimate stays that of its own level, `Fit.base`),
+  so any device with room goes first (DFX queue of 2026-12-04: a device with 0 of 28 slots free and 101 sessions kept
+  getting the workgroup's sessions while a device with 36 free slots was there). A full device on which a session of the workgroup failed
   during its start for a cause of the platform within `load.START_FAILED_SECONDS`, with no session of the workgroup
   working there since (`Candidate.start_failed`: a start the hub's watchdog ended `stalled`, a guest that answered 503
   `sandbox_failed`, ...), takes no session of the workgroup at all: the session goes to another device or waits with
@@ -298,11 +298,9 @@ class Candidate:
         # a new VM takes a ready pool VM (no further slot) or a free slot
         if self.pinned_vm is None and slots + capacity.pool_ready > 0 and capacity.disk_ok:
             return Fit(3, True, slots, pending_new)
-        if left[RUNNING] > 0:
-            # refused, no free slot: its running VM was measured full; asked again only when no device can do better
-            # (its VMs may have room again: the refusal ends with the next session placed there)
-            return Fit(LAST_RESORT, False, slots, pending_new)
-        return Fit(0, False, slots, pending_new)
+        # refused, no free slot: its running VM was measured full; asked again only when no device can do better (its
+        # VMs may have room again: the refusal ends with the next session placed there); else not at all
+        return Fit(LAST_RESORT if left[RUNNING] > 0 else 0, False, slots, pending_new)
 
     def _full_fit(self, left: Mapping[str, int], slots: int, pending_new: int) -> Fit:
         """The fit on a full device (module docstring): none after a start failure there, else the first VM of the

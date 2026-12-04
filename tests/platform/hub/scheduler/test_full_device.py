@@ -363,6 +363,27 @@ def test_a_start_without_a_first_prompt_stays(desk: Desk) -> None:
     _wait(desk, move.MOVE_SECONDS)
     assert _run(desk) == 0
     assert _mains(desk, task) == [("requested", device.id)]
+    # read again under the locks, the same answer
+    session = desk.rows("SELECT id FROM hub.session WHERE task_id = %s", task)[0][0]
+    ctx = desk.hub.app.state.hub
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert move.handle(connection, UUID(str(session)), ctx.clock(), 60).reason == move.STAYS_SKIPPED
+
+
+def test_two_sessions_on_the_full_device_both_move(desk: Desk) -> None:
+    """The candidates are read once per workgroup and owner for every waiting session of a run."""
+    device, other = desk.scene.device, desk.scene.other_device
+    desk.offline(other)
+    desk.online(device)
+    desk.vm(device, "running")
+    first, _ = desk.started()
+    second, _ = desk.started()
+    desk.online(device, FULL)
+    desk.online(other)
+    _wait(desk, move.MOVE_SECONDS)
+    assert _run(desk) == 2
+    for task in (first, second):
+        assert _mains(desk, task) == [("failed/capacity_exhausted", device.id), ("requested", other.id)]
 
 
 def test_a_task_another_writer_holds_is_taken_at_the_next_run(desk: Desk) -> None:
