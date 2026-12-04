@@ -13,11 +13,15 @@ import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { nameKey } from '../../src/core/subscriptions/summary';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { SUMMARY } from '../core/subscriptions/answer';
 import { actor } from '../core/log/world';
 import { mount } from './chat-world';
+
+// the chart of the course (uPlot needs a browser; drawn in the browser specs): its data are not what this test reads
+vi.mock('../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 
 /** A file of the repository by its path from the root. */
 const fixture = (path: string): unknown =>
@@ -53,9 +57,14 @@ const SHOWN = (
 const NOW = Date.parse(ANSWER.at);
 const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 'record');
 
+/** The records of the hub's fixture (`test_subscription_summary.py`): a1 the primary one, a2 for the pool, a3 for an
+ *  organization and named `seat-a` (the token file "Seat-A" is that record), a4 measure only. */
+const PRIMARY = '0193002d-0000-7000-8000-0000000000a1';
+const SEAT_A = '0193002d-0000-7000-8000-0000000000a3';
+
 /** The list and the records of the fixture's keys, as the browser finds them: a record the hub's answer names
  *  `unloaded` is refused now, one it names `unverifiable` is written by somebody who may not, one of "View only" is
- *  measured only; every other one serves the pool. */
+ *  measured only, a3 is used by an organization; every other one serves the pool. */
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
@@ -63,7 +72,7 @@ async function world(): Promise<CredWorld> {
     subscriptions: RECORDS.map((found) => ({
       id: found.key,
       owner_id: t.me.id,
-      primary: false,
+      primary: found.key === PRIMARY,
       version: 1,
       epoch: 1,
       created_at: ANSWER.at,
@@ -80,14 +89,25 @@ async function world(): Promise<CredWorld> {
       });
       continue;
     }
-    const use = found.category === 'view' ? { pool: false, orgs: [] } : { pool: true, orgs: [] };
+    const use =
+      found.category === 'view'
+        ? { pool: false, orgs: [] }
+        : found.key === SEAT_A
+          ? { pool: false, orgs: [t.org] }
+          : { pool: true, orgs: [] };
+    // the own subscription has no name of its own: the page names it "own sessions"
+    const name = found.key === PRIMARY ? {} : { name: found.key === SEAT_A ? 'seat-a' : `Seat ${index + 1}` };
     const record = await storedRecord(
       t,
       KIND,
-      { ...SUBSCRIPTION, name: `Seat ${index + 1}`, use },
-      { id: found.key, ...(found.verdict === 'unverifiable' && { author: stranger }) },
+      { ...SUBSCRIPTION, ...name, use },
+      {
+        id: found.key,
+        ...(found.key === PRIMARY && { author: t.device }),
+        ...(found.verdict === 'unverifiable' && { author: stranger }),
+      },
     );
-    t.client.on(route, () => ({ owner_id: t.me.id, primary: false, record }));
+    t.client.on(route, () => ({ owner_id: t.me.id, primary: found.key === PRIMARY, record }));
   }
   t.client.on(SUMMARY, () => ANSWER);
   return t;
@@ -165,5 +185,10 @@ describe('the page shows the figures of the hub as they are', () => {
         .map((found) => found.key)
         .join(','),
     );
+    // the key of the name `seat-a` (as `name_key` of the hub): the token file "Seat-A" is that record
+    expect(query.get('names')!.split(',')).toContain(`${SEAT_A}:${await nameKey('seat-a')}`);
+    // the own subscription is named as the page names it
+    const own = screen.getAllByTestId('subscriptions.account').find((line) => line.dataset.key === PRIMARY)!;
+    expect(within(own).getByTestId('subscriptions.account.toggle')).toHaveTextContent('own sessions');
   });
 });
