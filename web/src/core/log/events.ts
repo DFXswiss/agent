@@ -269,7 +269,7 @@ function eventAuthor(
     };
   }
   if (found === null || excluded.has(found.id)) fail('author_not_writer');
-  if (found.platformSeq !== null && current.principals.get(found.id)?.platformSeq !== found.platformSeq) {
+  if (found.platformSeq !== null && current.principals.get(found.id)!.platformSeq !== found.platformSeq) {
     fail('author_not_writer');
   }
   return found;
