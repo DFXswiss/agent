@@ -579,6 +579,25 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
     assert account.beyond_epochs() == set()
 
 
+def test_the_epochs_above_the_bound_are_kept_before_the_rotation_is_sent() -> None:
+    records = {"personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 7, 900)}
+    posted: list[Json] = []
+    deleted: list[str] = []
+    account = rotating_account(records, posted, deleted)
+    served = account.call
+
+    def unreachable(method: str, path: str, body: object | None = None) -> Json:
+        if (method, path) == ("POST", "/v1/me/credentials/rotate"):
+            raise PlatformError("hub_unreachable")
+        return served(method, path, body)
+
+    account.call = unreachable  # type: ignore[method-assign]
+    with pytest.raises(PlatformError):
+        credkey.rotate_credentials(account, force=True)
+    # whether or not the hub took the rotation, epoch 7 stays above the bound
+    assert account.state["beyond_epochs"] == [7]
+
+
 def test_the_rotation_waits_while_an_epoch_is_unjudged(monkeypatch: pytest.MonkeyPatch) -> None:
     records = {"personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 7, 900)}
     posted: list[Json] = []

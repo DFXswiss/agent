@@ -387,10 +387,10 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
             ts=ts,
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
     if split.beyond:
-        # the new epoch raises the bound: these epochs stay above it, so no further step re-signs under them
+        # kept before the new epoch raises the bound: these epochs stay above it, so no further step re-signs under them
         account.remember_beyond(split.beyond)
+    account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
     account.refresh_wraps()
     remember_handled(account, _every(groups))
     return {
