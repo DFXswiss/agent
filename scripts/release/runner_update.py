@@ -187,9 +187,12 @@ def load_conf(path: Path) -> Conf:
     """`KEY=VALUE` lines (`CONF_LINE`, `#` comments); `RELEASE_BASE` and `PYTHON` are required, the rest has
     `DEFAULTS`."""
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as handle:  # no newline translation: a CR stays as a shell sees it
+            text = handle.read()
     except OSError:
         raise Red("conf_missing") from None
+    except UnicodeDecodeError:
+        raise Red("conf_invalid") from None
     values = dict(DEFAULTS)
     for raw in text.split("\n"):
         if CONTROL.search(raw):
@@ -660,7 +663,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
     except Red as red:
         system.out(f"release.red phase={args.phase} reason={red.reason} exit={red.code}")
         return red.code
-    except Exception as exc:  # noqa: BLE001 - a fault of script or device; during a switch the state is unknown
+    except Exception as exc:  # a fault of the script or the device: during a switch the state is not known
         code = EXIT_BROKEN if switching else EXIT_RED
         system.out(f"release.red phase={args.phase} reason=unexpected_{type(exc).__name__} exit={code}")
         return code

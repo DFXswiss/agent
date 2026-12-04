@@ -126,7 +126,12 @@ class FakeDevice:
 
     def system(self) -> Any:
         return ru.System(
-            run=self.run, clock=self.clock, sleep=self.sleep, free_gib=lambda _p: self.free, out=self.out, lock=self.lock
+            run=self.run,
+            clock=self.clock,
+            sleep=self.sleep,
+            free_gib=lambda _p: self.free,
+            out=self.out,
+            lock=self.lock,
         )
 
     def lock(self) -> None:
@@ -550,6 +555,10 @@ def test_the_configuration_reads_as_a_shell_reads_it(device: FakeDevice) -> None
     )
     conf.write_text('RELEASE_BASE=/x\nPYTHON=p\nIMAGES="golden workvm"\n', encoding="utf-8")
     assert ru.load_conf(conf).images == ["golden", "workvm"]
+    conf.write_bytes(b"RELEASE_BASE=/x\xff\nPYTHON=p\n")  # not UTF-8
+    with pytest.raises(ru.Red) as invalid:
+        ru.load_conf(conf)
+    assert invalid.value.reason == "conf_invalid"
 
 
 def test_the_health_check_ends_in_time_for_the_way_back_before_the_drain_expires(device: FakeDevice) -> None:
