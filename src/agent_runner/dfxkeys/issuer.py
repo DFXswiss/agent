@@ -52,8 +52,10 @@ knows none of the items and lists no requests).
 - **Room of the day**: the limit of a new key and every raise of a limit count against
   `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500 USD) per UTC day of this issuer, kept in `sync_state`
   `dfx_key_granted` (`<day> <micro-USD>`), so a restart does not reset it. The cap above bounds the room of one poll,
-  which the next poll grants again on top of the spend; this sum bounds what all keys of this issuer together may
-  spend per day, whatever the hub lists (each platform device with the management key is an issuer with its own sum).
+  which the next poll grants again on top of the spend; this sum bounds the room granted to all keys of this issuer
+  together per day, whatever the hub lists, so their spend up to a day is at most the room granted up to that day
+  (room of an earlier day left unspent may be spent later; each platform device with the management key is an issuer
+  with its own sum).
   A new key counts its limit with its row; a raise counts before the change, only above the highest limit this
   daemon counted for the key (a key never spends more than its highest limit, so a lower limit and a repeated raise
   count nothing). When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where
