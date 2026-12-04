@@ -178,7 +178,9 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   connector for `MAC_MDM_COMMAND`; the APNs MDM push certificate (through the vendor, renewed yearly); the ADE profile
   of `EnrollmentSettings.profile()`; a Remote Management/Screen Sharing profile (macOS lets only an MDM switch Screen
   Sharing on remotely); the agent package signed with a Developer ID Installer certificate (Apple Developer Program).
-- A KVM over IP per box (e.g. PiKVM on HDMI/USB) only if the live test shows that Setup Assistant still needs a click.
+- A KVM over IP per box (e.g. PiKVM on HDMI/USB), so the operator can read the new host key's fingerprint on the box
+  after every erase (§6) and click Setup Assistant where the live test shows a click is still needed; without one,
+  someone reads it at the box itself.
 - Always: Apple Configurator (`cfgutil`, free) and `macvdmtool` on the controller for the emergency path.
 - Licence: macOS on Apple hardware, one user at a time per box (exclusivity).
 
