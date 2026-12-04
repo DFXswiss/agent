@@ -233,7 +233,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-github-quota-low` (HOT-52, ADR-370) | `min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit) and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time())) < 0.2` (warning; only while the window GitHub last named has not ended - the gauges change only with the next answer; the branch keeper already waits then, the devices dashboard's panel "GitHub quota" shows who used it) | 0m |
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
-first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.
+first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed. While the
+event loop runs, the lines are written by a thread of their own (`logstamp.Background`); when more than 100 000 writes
+wait for a slow stream, the excess is dropped and counted in `runner.log dropped count=<n>`.
 
 Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
 a preferred VM without room because something live ties it there or its move found no VM, with the reason `stay=`;
