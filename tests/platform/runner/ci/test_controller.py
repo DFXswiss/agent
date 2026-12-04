@@ -223,6 +223,35 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert not any(REPO in line or "pytest" in line for line in logs)
 
 
+def test_the_controller_names_its_app_to_the_runner_on_every_tick(tmp_path: Path) -> None:
+    """Spec 16 section 18.1 step 7: the slug is read at GitHub once (again after a failure) and named to the runner on
+    every tick, which keeps it in memory only; a runner that is away or refuses is asked again on the next tick."""
+    control, link, _github, _clock, logs = _controller(tmp_path)
+    _tick(control, poll=False)
+    assert link.ops("app") == []  # without the read of the slug nothing is named
+    answers: list[str | GitHubUnavailable] = [GitHubUnavailable("unreachable"), "example-agent-ci"]
+
+    async def app_slug() -> str:
+        answer = answers.pop(0)
+        if isinstance(answer, GitHubUnavailable):
+            raise answer
+        return answer
+
+    control.app = app_slug
+    _tick(control, poll=False)
+    assert link.ops("app") == []
+    assert "ci.github_failed call=app error=unreachable" in logs
+    assert control.metrics.github["app"] == 1
+    _tick(control, poll=False)
+    _tick(control, poll=False)
+    assert link.ops("app") == [{"slug": "example-agent-ci"}] * 2
+    assert answers == []  # read at GitHub once
+    link.fail["app"] = [LinkDown("x"), LinkRefused("unknown_op")]
+    for _ in range(3):
+        _tick(control, poll=False)
+    assert len(link.ops("app")) == 5
+
+
 def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
     github.open = [Pull(9, SHA, "develop")]

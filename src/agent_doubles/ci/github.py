@@ -7,6 +7,7 @@
   is not checked here (the controller's tests verify it with the public key); an unknown installation is `404`, a bad
   JWT `401 A JSON web token could not be decoded`. Answers `201 {token, expires_at, permissions}` with the
   installation's permissions.
+- `GET /app`: the same app JWT (`401` otherwise); answers `200 {id, slug, client_id}` with `slug`.
 - The repository routes need an installation token of an installation that holds the repository (`404` otherwise)
   and the permission (`403 Resource not accessible by integration` otherwise):
   - `GET /repos/{owner}/{repo}/pulls` (`pull_requests: read`): the open pull requests (`pulls`), as given;
@@ -73,6 +74,8 @@ class CiGitHub:
     codes: dict[str, dict[str, Any]] = field(default_factory=dict)
     """One-time codes of created apps -> the app (`create_app`)."""
     app: dict[str, Any] | None = None
+    slug: str = "agent-ci"
+    """The app's slug (`GET /app`; `create_app` sets it)."""
     origin: str = "https://api.github.test"
     """The double's own origin (API and codeload)."""
     pulls: dict[str, list[Any]] = field(default_factory=dict)
@@ -137,6 +140,7 @@ class CiGitHub:
         """GitHub creates the app of `manifest` in `owner` and hands out a one-time code."""
         code = f"code{len(self.codes) + 1:04d}x"
         slug = str(manifest["name"]).lower().replace(" ", "-")
+        self.slug = slug
         self.app = {"id": 4242, "slug": slug, "client_id": "Iv23-created", "owner": owner, "manifest": manifest}
         self.codes[code] = self.app
         return code
@@ -174,10 +178,12 @@ class CiGitHub:
         if method == "GET" and (match := ORG.fullmatch(path)):
             ident = self.orgs.get(match.group(1).lower())
             return self._json(404, NOT_FOUND) if ident is None else self._json(200, {"id": ident})
-        if method == "GET" and path == "/app/installations":
+        if method == "GET" and path in ("/app", "/app/installations"):
             claims = self._claims(lowered.get("authorization", ""))
             if claims is None or claims.get("iss") != self.client_id:
                 return self._json(401, {"message": "A JSON web token could not be decoded"})
+            if path == "/app":
+                return self._json(200, {"id": 4242, "slug": self.slug, "client_id": self.client_id})
             return self._json(
                 200, [{"id": ident, "account": {"login": item.account}} for ident, item in self.installations.items()]
             )

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -181,9 +182,9 @@ async def gated_on(r: R10, tmp_path: Path, app: str | None = APP, criteria: dict
     r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
     (home / "ci").mkdir(parents=True, exist_ok=True)
     area: dict[str, Any] = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
-    if app is not None:
-        area["checks_app"] = app
     (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+    # the running CI area with the app its controller named (`ci.tasks.AREA_ATTRIBUTE`), or one it named none to
+    r.ok.env.context.ci_area = SimpleNamespace(app_login=None if app is None else f"{app}[bot]")
     return await r.session()
 
 
@@ -318,10 +319,11 @@ def test_the_criterion_of_green_checks_reads_the_state_of_the_merge_gate(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_the_merge_gate_refuses_while_the_device_names_no_checks_app(
+def test_the_merge_gate_refuses_while_the_controller_named_no_app(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """Without `checks_app` in `area.json` no status can be told apart from one any account posted: nothing merges."""
+    """While the CI controller has named no app to the running area (or no area runs), no status can be told apart from
+    one any account posted: nothing merges."""
     github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
     for number, context in enumerate(("agent/unit", "agent/lint")):
@@ -331,7 +333,10 @@ def test_the_merge_gate_refuses_while_the_device_names_no_checks_app(
         sid = await gated_on(r, tmp_path, app=None)
         gated = await r.run(sid, "github.merge", merge(head))
         assert refused(gated) == "rights_denied"
-        assert "does not name the app" in message(gated)
+        assert "has not named the app" in message(gated)
+        r.ok.env.context.ci_area = None  # the area does not run
+        stopped = await r.run(sid, "github.merge", merge(head), key="stopped")
+        assert "has not named the app" in message(stopped)
         assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)

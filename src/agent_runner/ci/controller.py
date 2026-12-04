@@ -25,7 +25,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    `.agent/migrations.json` gets the status `agent/migrations` - also one refused in step 2, since this reads names
    and runs nothing.
 
-Every `TICK_S` seconds (`advance`), for every check:
+Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
+read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
@@ -63,7 +64,7 @@ import secrets
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -270,6 +271,9 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    app: Callable[[], Awaitable[str]] | None = None
+    """Reads the app's slug at GitHub (`AppGitHub.app_slug`) for `announce` (None: the runner gets no app named)."""
+    slug: str | None = None
 
     @property
     def pulls(self) -> Pulls:
@@ -439,8 +443,26 @@ class Controller:
 
     # -- checks ----------------------------------------------------------------------------------------------------
 
+    async def announce(self) -> None:
+        """Name the app to the runner (`app`): the merge gate counts only the statuses of `<slug>[bot]`. The slug is
+        read at GitHub once; the runner keeps it in memory only, so it is named again on every tick."""
+        if self.app is None:
+            return
+        if self.slug is None:
+            try:
+                self.slug = await self.app()
+            except GitHubUnavailable as error:
+                self.metrics.github["app"] += 1
+                self.log(f"ci.github_failed call=app error={error.kind}")
+                return
+        try:
+            await self.link.call("app", slug=self.slug)
+        except (LinkDown, LinkRefused):
+            return  # the runner is away or refuses: the gate refuses until a later tick names the app
+
     async def advance(self) -> None:
-        """Start queued checks while there is capacity, read the running ones, post the statuses."""
+        """Name the app, start queued checks while there is capacity, read the running ones, post the statuses."""
+        await self.announce()
         fits: dict[str, bool] = {}
         for head in list(self.heads.values()):
             for run in head.runs:
@@ -678,7 +700,7 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any
         return 2
 
     github = AppGitHub(config, config.key_file.read_bytes)
-    controller = Controller(config, RunnerLink(config.socket), github, line)
+    controller = Controller(config, RunnerLink(config.socket), github, line, app=github.app_slug)
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 
     async def service() -> None:

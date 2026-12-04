@@ -1369,7 +1369,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
-   first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check. A restart of the runner ends every check; the controller marks it `error`
+   first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
+   A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back,
+   it runs anew. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued", `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
@@ -1378,23 +1380,23 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    base's file). No line of the output goes to GitHub. A status GitHub did not take is posted again on the next tick
    (10 s).
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
-   of repositories, default empty), and key `checks_app` (the slug of the app "agent CI"). Settings in a file on a
-   device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in
-   [KONZEPT part D](../KONZEPT.md#d-offen). For a gated repository
+   of repositories, default empty). The app's account is no setting: the controller reads the app's slug at GitHub
+   once (`GET /app` with the app's JWT) and names it to the runner on every tick (op `app` of the CI area), which
+   keeps `<slug>[bot]` in memory only (`Area.app_login`). For a gated repository
    `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
    account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
    defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
    criterion `checks_green`, which then reads the same state - and, for every check that `.agent/ci.json` on the base
    branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
-   `agent/<name>` that the app's account `<checks_app>[bot]` created `success` under the digest of that file (step 6;
+   `agent/<name>` that the app's account `<slug>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
    another account posts - for example a workflow of the pull request - never counts, also when it is newer, and
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
    without a digest. `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read. A base without a
-   valid definition, or a device without a valid `checks_app` (a value that is not a slug counts as none), is a
-   refusal. Otherwise `rights_denied`, whatever the workgroup's
+   valid definition, or a runner whose CI area the controller has named no app to yet (also right after a restart of
+   the runner, until the next tick), is a refusal. Otherwise `rights_denied`, whatever the workgroup's
    criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.

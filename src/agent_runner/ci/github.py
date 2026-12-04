@@ -6,6 +6,8 @@ skew, `exp` 9 minutes ahead, `iss` the app's client ID) and `AppGitHub` exchange
 repository's installation (`POST /app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The
 JWT and the tokens are never written anywhere and never leave the controller.
 
+- `app`: `GET /app` with the app JWT -> the app's slug (`app_slug`), which the controller names to the runner for
+  the merge gate;
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft)`;
 - `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
   (`read_definition`; the controller asks for the base branch of the pull request);
@@ -153,15 +155,34 @@ class AppGitHub:
             cache=self.cache,
         )
 
+    def _jwt(self) -> str:
+        try:  # client_id is set: the controller runs only when `ready`
+            return app_jwt(str(self.config.client_id), self.read_key(), self.wall())
+        except (OSError, ValueError, TypeError):
+            raise GitHubUnavailable("key_invalid") from None
+
+    async def app_slug(self) -> str:
+        """The slug of the app (`GET /app` with the app JWT): the merge gate counts the statuses of `<slug>[bot]`
+        (module docstring, `app`)."""
+        from agent_runner.ci.setup import SLUG  # noqa: PLC0415 - setup imports this module
+
+        jwt = self._jwt()
+        try:
+            async with self._client(jwt) as client:
+                answer = await client.request("GET", "/app")
+        except GitHubError as error:
+            raise GitHubUnavailable(error.kind) from None
+        slug = answer.data.get("slug") if isinstance(answer.data, dict) else None
+        if not isinstance(slug, str) or SLUG.fullmatch(slug) is None:
+            raise GitHubUnavailable("invalid_response")
+        return slug
+
     async def token(self, installation_id: int) -> str:
         """An installation token (module docstring)."""
         cached = self.tokens.get(installation_id)
         if cached is not None and cached[1] - TOKEN_MARGIN_S > self.wall():
             return cached[0]
-        try:  # client_id is set: the controller runs only when `ready`
-            jwt = app_jwt(str(self.config.client_id), self.read_key(), self.wall())
-        except (OSError, ValueError, TypeError):
-            raise GitHubUnavailable("key_invalid") from None
+        jwt = self._jwt()
         async with self._client(jwt) as client:
             answer = await client.request("POST", f"/app/installations/{installation_id}/access_tokens")
         data = answer.data

@@ -343,15 +343,15 @@ GATE_UNDEFINED = (
     " .agent/ci.json; define them there first."
 )
 GATE_NO_APP = (
-    "This repository's merges need green checks of agent CI, and this device does not name the app that posts them"
-    " (checks_app of the CI area); ask the operator."
+    "This repository's merges need green checks of agent CI, and the CI controller of this device has not named the"
+    " app that posts them yet; try again shortly or ask the operator."
 )
 
 
 @dataclass(frozen=True)
 class Gate:
     """The merge gate of agent CI for one repository: `login` is the account whose statuses count (`<slug>[bot]` of
-    the app "agent CI", `ci.tasks.checks_login`), None when the device names none."""
+    the app "agent CI" the controller named, `ci.tasks.checks_login`), None while it has named none."""
 
     login: str | None
 
@@ -364,7 +364,7 @@ def gate_of(context: Any, repo: str) -> Gate | None:
     home = getattr(getattr(context, "config", None), "home", None)
     if not isinstance(home, Path) or not gated(home, repo):
         return None
-    return Gate(checks_login(home))
+    return Gate(checks_login(context))
 
 
 DIRECT_PUSH = (

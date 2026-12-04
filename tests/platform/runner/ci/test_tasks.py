@@ -51,24 +51,25 @@ def test_settings(home: Path) -> None:
         _write(home, bad)
         assert tasks.settings(home) is None
         assert not tasks.gated(home, "example-org/example-repo")
-        assert tasks.checks_login(home) is None
     _write(home, {"socket": "/run/ci.sock", "gid": 20})
     assert tasks.settings(home) == tasks.AreaSettings(Path("/run/ci.sock"), 20)
     assert not tasks.gated(home, "example-org/example-repo")  # the gate is off by default
-    assert tasks.checks_login(home) is None
     gate = ["Example-Org/Example-Repo"]
-    area = {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": gate, "checks_app": "ex-ci"}
-    _write(home, area)
+    _write(home, {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": gate})
     assert tasks.settings(home) == tasks.AreaSettings(
-        Path("/run/ci.sock"), 20, Path("/var/spool"), ("example-org/example-repo",), "ex-ci"
+        Path("/run/ci.sock"), 20, Path("/var/spool"), ("example-org/example-repo",)
     )
     assert tasks.gated(home, "example-org/EXAMPLE-repo")
     assert not tasks.gated(home, "example-org/other")
-    assert tasks.checks_login(home) == "ex-ci[bot]"
-    for unfit in (5, "Agent CI", "ex-ci[bot]"):  # not a slug: the gate stays on and names no app
-        _write(home, {**area, "checks_app": unfit})
-        assert tasks.gated(home, "example-org/example-repo")
-        assert tasks.checks_login(home) is None
+
+
+def test_the_login_the_gate_counts_is_the_one_the_controller_named() -> None:
+    """No device setting names the app: the gate counts `<slug>[bot]` of the running area (`Area.app_login`), none
+    while no area runs or the controller has named none."""
+    assert tasks.checks_login(SimpleNamespace()) is None
+    assert tasks.checks_login(SimpleNamespace(ci_area=None)) is None
+    assert tasks.checks_login(SimpleNamespace(ci_area=SimpleNamespace(app_login=None))) is None
+    assert tasks.checks_login(SimpleNamespace(ci_area=SimpleNamespace(app_login="ex-ci[bot]"))) == "ex-ci[bot]"
 
 
 def _context(home: Path) -> Any:
@@ -138,8 +139,11 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         )
         with pytest.raises(LinkRefused, match="internal"):  # the stand-in work VMs cannot answer
             await link.call("capacity", size="standard")
+        await link.call("app", slug="ex-ci")
+        assert tasks.checks_login(context) == "ex-ci[bot]"  # the merge gate reads the running area
         context.stopping.set()
         await running
+        assert tasks.checks_login(context) is None
 
     asyncio.run(main())
     assert enqueued
