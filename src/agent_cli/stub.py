@@ -1,15 +1,52 @@
-"""Stdlib-only client for the loopback CLI bridge. No store, no git, no tmux."""
+"""Stdlib-only client for the loopback CLI bridge. No store, no git, no tmux.
+
+The bridge token never leaves this process: the client answers the nonce the bridge sends on each connection with
+``request_proof`` over that nonce and the request argv.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import socket
 import sys
+from pathlib import Path
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7846
 MAX_REQUEST_BYTES = 1_048_576
+TOKEN_FILE_NAME = "cli-bridge.token"
+TOKEN_ENV = "AGENT_CLI_BRIDGE_TOKEN"
+
+
+def token_path() -> Path:
+    """The bridge token file of this user's ``$AGENT_HOME`` (default ``~/.local/share/agent``)."""
+    override = os.environ.get("AGENT_HOME", "")
+    agent_home = Path(override).expanduser() if override else Path.home() / ".local" / "share" / "agent"
+    return agent_home / TOKEN_FILE_NAME
+
+
+def read_token() -> str:
+    """The bridge token from ``AGENT_CLI_BRIDGE_TOKEN``, else from the token file."""
+    configured = os.environ.get(TOKEN_ENV, "").strip()
+    if configured:
+        return configured
+    path = token_path()
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"cli-bridge: cannot read the bridge token {path}; set {TOKEN_ENV}") from exc
+    if text == "":
+        raise SystemExit(f"cli-bridge: the bridge token {path} is empty; set {TOKEN_ENV}")
+    return text
+
+
+def request_proof(token: str, nonce: str, argv: object) -> str:
+    """HMAC-SHA256 under ``token`` of the connection nonce and the JSON form of ``argv``, as hex."""
+    message = nonce.encode("utf-8") + b"\n" + json.dumps(argv, separators=(",", ":")).encode("ascii")
+    return hmac.new(token.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
 def parse_endpoint(raw: str) -> tuple[str, int]:
@@ -36,28 +73,7 @@ def call(argv: list[str], *, endpoint: str | None = None) -> int:
         host, port = DEFAULT_HOST, DEFAULT_PORT
     else:
         host, port = parse_endpoint(raw)
-    sock = None
-    try:
-        sock = socket.create_connection((host, port), timeout=30)
-        sock.sendall((json.dumps({"argv": argv}) + "\n").encode("utf-8"))
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            piece = sock.recv(4096)
-            if not piece:
-                break
-            chunks.append(piece)
-            total += len(piece)
-            if total > MAX_REQUEST_BYTES:
-                raise SystemExit("cli-bridge response too large")
-            if b"\n" in piece:
-                break
-        payload = json.loads(b"".join(chunks).split(b"\n", 1)[0].decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SystemExit("cli-bridge: invalid response") from exc
-    finally:
-        if sock is not None:
-            sock.close()
+    payload = _exchange(host, port, read_token(), argv)
     if not isinstance(payload, dict):
         raise SystemExit("cli-bridge: invalid response")
     stdout = payload.get("stdout")
@@ -74,6 +90,44 @@ def call(argv: list[str], *, endpoint: str | None = None) -> int:
     if not isinstance(code, int):
         return 2
     return code
+
+
+def _exchange(host: str, port: int, token: str, argv: list[str]) -> object:
+    """Read the bridge nonce, send ``argv`` with its proof, and return the decoded answer line."""
+    sock = None
+    try:
+        sock = socket.create_connection((host, port), timeout=30)
+        challenge = _read_line(sock)
+        nonce = challenge.get("nonce") if isinstance(challenge, dict) else None
+        if not isinstance(nonce, str) or nonce == "":
+            raise SystemExit("cli-bridge: invalid response")
+        request = {"proof": request_proof(token, nonce, argv), "argv": argv}
+        sock.sendall((json.dumps(request) + "\n").encode("utf-8"))
+        answer = _read_line(sock)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SystemExit("cli-bridge: invalid response") from exc
+    finally:
+        if sock is not None:
+            sock.close()
+    return answer
+
+
+def _read_line(sock: socket.socket) -> object:
+    """Decode the next JSON line the bridge sends."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        piece = sock.recv(4096)
+        if not piece:
+            break
+        chunks.append(piece)
+        total += len(piece)
+        if total > MAX_REQUEST_BYTES:
+            raise SystemExit("cli-bridge response too large")
+        if b"\n" in piece:
+            break
+    line: object = json.loads(b"".join(chunks).split(b"\n", 1)[0].decode("utf-8"))
+    return line
 
 
 def main(argv: list[str] | None = None) -> None:
