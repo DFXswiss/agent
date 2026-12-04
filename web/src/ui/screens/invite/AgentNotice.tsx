@@ -6,6 +6,7 @@
 // For an agent on another computer (ADR-067 section 6) the notice shows the warning of section 4.2 and asks for the
 // agent code before the passkey is created: the screens keep their passkey buttons disabled until it matches.
 import type { PairingLink } from '../../../core/agents/link';
+import '../../../core/i18n/lazy/invite';
 import { useI18n } from '../../i18n';
 import { AgentCodeField, RemoteWarning, type useAgentCode } from '../connect/AgentCode';
 import { RequesterMessage } from '../connect/RequesterMessage';

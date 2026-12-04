@@ -1,6 +1,7 @@
 // The on-screen keyboard (06-web.md section 12.1: the composer stays above it). Phones shrink the visual viewport, not
 // the layout viewport, when the keyboard opens; the part of the layout viewport below the visual one is covered. The
-// shell hides the bottom navigation and pads the page by that much, and a focused composer scrolls itself into view.
+// shell hides the bottom navigation and pads the page by that much, and a focused composer scrolls itself into view,
+// also when the page above it changes while the keyboard is open.
 import { type RefObject, useEffect, useSyncExternalStore } from 'react';
 
 /** Below this many CSS pixels the difference is browser chrome (address bar), not a keyboard. */
@@ -43,5 +44,12 @@ export function useAboveKeyboard(box: RefObject<HTMLElement | null>, scope: View
     if (inset > 0 && element !== null && element.contains(document.activeElement)) {
       element.scrollIntoView({ block: 'nearest' });
     }
+    if (inset <= 0 || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      const current = box.current;
+      if (current !== null && current.contains(document.activeElement)) current.scrollIntoView({ block: 'nearest' });
+    });
+    observer.observe(document.body);
+    return () => observer.disconnect();
   }, [box, inset]);
 }

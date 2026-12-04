@@ -3,6 +3,7 @@
 // goes on – no retyping, no skip, no dialog. `children` sit between the code and the button (e.g. "Remember this
 // browser"). Used by the registration without PRF, the settings ("Create recovery code") and the recovery.
 import { type ReactNode, useState } from 'react';
+import '../../../core/i18n/lazy/invite';
 import { useI18n } from '../../i18n';
 
 export const FILE_NAME = 'agent-recovery-code.txt';

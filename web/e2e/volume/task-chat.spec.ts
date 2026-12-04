@@ -19,6 +19,7 @@ const KINDS = [
   'session.error',
   'session.file',
   'session.hook',
+  'session.input',
   'session.output',
   'session.status',
   'session.tool',
@@ -26,6 +27,7 @@ const KINDS = [
   'workvm.run',
   'workvm.state',
 ] as const;
+const CURRENT_KINDS = KINDS.filter((kind) => kind !== 'session.input');
 
 export const COVERS = [
   'route:/o/:org/t/:task',
@@ -62,6 +64,24 @@ const chatView = (task: string, id: string, also: readonly string[] = []) => ({
   primary: (page: import('@playwright/test').Page) => page.getByTestId('chat.composer.prompt'),
   also,
 });
+
+/** Opens a rendered file group and proves that its windowed list contains real rows. */
+async function showFiles(page: import('@playwright/test').Page): Promise<boolean> {
+  const group = page.getByTestId('chat.files.toggle').first();
+  const grouped = await group.waitFor({ timeout: 15_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!grouped) return false;
+  if ((await group.getAttribute('aria-expanded').catch(() => null)) !== 'true') {
+    await group.click({ timeout: 10_000 }).catch(() => undefined);
+  }
+  await expect
+    .poll(() => isShown(page, 'list:chat.files'), { timeout: 15_000 })
+    .toBe(true)
+    .catch(() => undefined);
+  return isShown(page, 'list:chat.files');
+}
 
 // the scaling check compares the two measurements above it: the file runs in one worker, in order
 test.describe.configure({ mode: 'serial' });
@@ -109,36 +129,65 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
       .first()
       .waitFor({ timeout: 15_000 })
       .catch(() => undefined);
-    for (const kind of KINDS) {
+    for (const kind of CURRENT_KINDS) {
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
     }
     // a file group lists its files when opened; on slow devices the group may render a moment after the first
     // window and the list may expand a moment after the click, so wait for both instead of checking once
-    const group = page.getByTestId('chat.files.toggle').first();
-    const grouped = await group.waitFor({ timeout: 15_000 }).then(
-      () => true,
-      () => false,
-    );
-    if (grouped) await group.click({ timeout: 10_000 }).catch(() => undefined);
-    await expect
-      .poll(() => isShown(page, 'list:chat.files'), { timeout: 15_000 })
-      .toBe(true)
-      .catch(() => undefined);
-    if (await isShown(page, 'list:chat.files')) shown.push('list:chat.files');
+    if (await showFiles(page)) shown.push('list:chat.files');
     if ((await page.getByTestId('chat.item.subagent').count()) > 0) shown.push('chat:subagent');
     ownTime = Date.now() - waited;
   }
   const big = await measureHere(volume, info, since + ownTime, view);
   // a kind not in the newest window must appear once the window moved to earlier rows
   if (big.elements >= 0) {
-    for (const kind of KINDS) {
+    for (const kind of CURRENT_KINDS) {
       if (shown.includes(`chat:${kind}`)) continue;
       const count = await page.locator(`[data-testid="chat.item"][data-kind="${kind}"]`).count();
       if (count > 0) shown.push(`chat:${kind}`);
     }
+    // `measureHere` has already captured usable latency and scaling. This coverage-only expansion runs afterwards
+    // because moving to the earlier window can reveal the real file group that was absent from the initial window.
+    if (!shown.includes('list:chat.files') && (await showFiles(page))) shown.push('list:chat.files');
   }
   record(big, shown);
+
+  // Keep the 1 000 / 10 000 current-route comparison above independent. A fresh view measures the native history
+  // controls from the unlock through paging and rendering, then applies the same DOM, heap, long-task and scroll
+  // budgets. The event API pages by scope_seq while the timeline orders by event time, so authentic historical local
+  // input is reached at the earlier edge of the loaded page.
+  const historySince = await volume.open(view.path);
+  const historyPage = volume.page;
+  const historicalText = /^Session input \d+: continue$/;
+  const historicalInput = historyPage
+    .locator('[data-testid="chat.item"][data-kind="session.input"]')
+    .getByTestId('chat.prompt.text')
+    .filter({ hasText: historicalText })
+    .first();
+  await expect
+    .poll(
+      async () => {
+        if (await historicalInput.isVisible().catch(() => false)) return true;
+        const earlier = historyPage
+          .locator(
+            'button[data-testid="chat.earlier"]:not([disabled]), button[data-testid="chat.load-more"]:not([disabled])',
+          )
+          .first();
+        if (await earlier.isVisible().catch(() => false)) await earlier.click();
+        return historicalInput.isVisible().catch(() => false);
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  await expect(historicalInput).toHaveText(historicalText);
+  await measureHere(volume, info, historySince, {
+    id: 'chat:session.input',
+    ready: () => historicalInput,
+    primary: () => historyPage.getByTestId('chat.composer.prompt'),
+  });
+  shown.push('chat:session.input');
+
   const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent', 'list:chat.files'].filter(
     (id) => !shown.includes(id) && !(id in UNSEEDABLE),
   );

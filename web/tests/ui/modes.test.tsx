@@ -17,6 +17,7 @@ import { mount, TASK } from './chat-world';
 const ADA = '0190f000-0000-7000-8000-0000000000c1';
 const ORIGIN = '0190f000-0000-7000-8000-0000000000c2';
 const STRANGER = '0190f000-0000-7000-8000-0000000000c3';
+const NUMBERLESS = '0190f000-0000-7000-8000-0000000000c4';
 
 const entry = (name: string, en: string, de: string, needs: string[] = []) => ({
   name,
@@ -64,7 +65,7 @@ function Page({ store, writer }: { readonly store: Store; readonly writer: boole
 }
 
 describe('the working modes of a new task', () => {
-  async function composer(catalogue: unknown) {
+  async function composer(catalogue: unknown, start = false) {
     const t = await taskWorld();
     if (catalogue !== null) t.client.on('GET /v1/modes', () => catalogue);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
@@ -73,7 +74,23 @@ describe('the working modes of a new task', () => {
       session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
       events: [],
     }));
-    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/', 'de');
+    const element = start ? (
+      <div className="dw-start-composer">
+        <Composer
+          org={t.org}
+          wg={t.wg}
+          context={(placement) => <div data-testid="home.context">{placement}</div>}
+          bar={
+            <button type="button" data-testid="analysis.open">
+              Optimieren
+            </button>
+          }
+        />
+      </div>
+    ) : (
+      <Composer org={t.org} wg={t.wg} />
+    );
+    mount(t, [{ path: '/', element }], '/', 'de');
     return t;
   }
 
@@ -106,7 +123,7 @@ describe('the working modes of a new task', () => {
     expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ modes: ['merge_lane', 'a38'] });
   });
 
-  it('prepares the task again when the choice changed after a failed send', async () => {
+  it('reuses the prepared task when a nonempty choice is unchanged after a failed send', async () => {
     const t = await composer(CATALOGUE);
     let posts = 0;
     t.client.on('POST /v1/tasks', (body) => {
@@ -119,14 +136,41 @@ describe('the working modes of a new task', () => {
       };
     });
     const checks = await screen.findAllByTestId('composer.mode.check');
+    fireEvent.click(checks[0]!);
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue' } });
     fireEvent.click(screen.getByTestId('composer.send'));
     await screen.findByTestId('composer.error');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    const [first, second] = t.client.of('POST /v1/tasks').map((call) => call.body as Record<string, unknown>);
+    expect(first!.modes).toEqual(['a38']);
+    expect(second!.modes).toEqual(['a38']);
+    expect(second!.task_id).toBe(first!.task_id);
+  });
+
+  it('prepares a new task when an equal-length mode choice changed after a failed send', async () => {
+    const t = await composer(CATALOGUE);
+    let posts = 0;
+    t.client.on('POST /v1/tasks', (body) => {
+      posts += 1;
+      if (posts === 1) throw new HubError('unavailable', 503);
+      return {
+        task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+        session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
+        events: [],
+      };
+    });
+    const checks = await screen.findAllByTestId('composer.mode.check');
+    fireEvent.click(checks[0]!);
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('composer.error');
+    fireEvent.click(checks[0]!);
     fireEvent.click(checks[2]!);
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
     const [first, second] = t.client.of('POST /v1/tasks').map((call) => call.body as Record<string, unknown>);
-    expect(first).not.toHaveProperty('modes');
+    expect(first!.modes).toEqual(['a38']);
     expect(second!.modes).toEqual(['test']);
     expect(second!.task_id).not.toBe(first!.task_id);
   });
@@ -140,6 +184,25 @@ describe('the working modes of a new task', () => {
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('modes');
   });
+
+  it('keeps one functional mode choice in the Start layout', async () => {
+    const t = await composer(CATALOGUE, true);
+    const modes = await screen.findByTestId('composer.modes');
+    expect(screen.getAllByTestId('composer.modes')).toHaveLength(1);
+    expect(screen.getAllByTestId('composer.prompt')).toHaveLength(1);
+    expect(screen.getAllByTestId('composer.send')).toHaveLength(1);
+    const context = screen.getByTestId('home.context');
+    const bar = screen.getByTestId('composer.bar');
+    expect(context.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(bar.compareDocumentPosition(modes) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(bar).toContainElement(screen.getByTestId('analysis.open'));
+    expect(bar).toContainElement(screen.getByTestId('composer.send'));
+    fireEvent.click(screen.getAllByTestId('composer.mode.check')[0]!);
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue das Feature' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ modes: ['a38'] });
+  });
 });
 
 describe('the working modes of a task', () => {
@@ -147,7 +210,11 @@ describe('the working modes of a task', () => {
     const t = await taskWorld();
     t.client.on('GET /v1/modes', () => CATALOGUE);
     const row = taskRow(t, modes === undefined ? {} : { modes }) as TaskRow;
-    putTasks(t.store, [row, taskRow(t, { task_id: ORIGIN, number: 7 }) as TaskRow]);
+    putTasks(t.store, [
+      row,
+      taskRow(t, { task_id: ORIGIN, number: 7 }) as TaskRow,
+      taskRow(t, { task_id: NUMBERLESS }) as TaskRow,
+    ]);
     const element = <Page store={t.store} writer={options.writer ?? true} />;
     mount(t, [{ path: '/o/:org/t/:task', element }], `/o/${t.org}/t/${TASK}`, options.locale ?? 'en');
     return { t, row };
@@ -160,6 +227,8 @@ describe('the working modes of a task', () => {
         mode('test', { way: 'inherited', origin_task: ORIGIN, changed_at: '2026-11-26T11:00:00.000Z' }),
         mode('merge_lane', { way: 'sentence', chosen_by: STRANGER }),
         mode('gone', { way: 'inherited', origin_task: STRANGER }),
+        mode('numberless', { way: 'inherited', origin_task: NUMBERLESS }),
+        mode('unplaced', { way: 'inherited', origin_task: null }),
         mode('other', { way: 'tool' }),
       ],
       { writer: false, locale: 'de' },
@@ -171,6 +240,8 @@ describe('the working modes of a task', () => {
       ['Testmodus', 'Eingeschaltet von Ada – weitergegeben von Task #7'],
       ['Merge-Spur', 'Eingeschaltet von jemandem – aus der Anweisung'],
       ['gone', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
+      ['numberless', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
+      ['unplaced', 'Eingeschaltet von Ada – weitergegeben von einer anderen Task'],
       ['other', 'Eingeschaltet von Ada – mit dem Agentenwerkzeug'],
     ]);
     expect(screen.getByTestId('task.modes.notice')).toHaveTextContent(

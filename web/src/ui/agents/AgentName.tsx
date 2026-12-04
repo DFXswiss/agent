@@ -54,19 +54,33 @@ export interface AgentNameIds {
 }
 
 /** `<name> #<number>` of the task's main agent (no handle from a hub that sends no number). */
-export function AgentName({ row, ids, className }: { row: TaskRow; ids: AgentNameIds; className?: string }) {
+export function AgentName({
+  row,
+  ids,
+  className,
+  dedupeAutomaticAgainst,
+}: {
+  row: TaskRow;
+  ids: AgentNameIds;
+  className?: string;
+  /** A verified card title whose byte-identical automatic name is already shown; the handle remains. */
+  readonly dedupeAutomaticAgainst?: string | undefined;
+}) {
   const label = useAgentLabel(row);
   const text = useLabelText();
   const number = taskNumber(row);
+  const duplicate = label.status === 'automatic' && label.text === dedupeAutomaticAgainst;
   return (
     <span className={`inline-flex flex-wrap items-baseline gap-x-1 ${className ?? ''}`} data-testid={ids.root}>
-      <span
-        className={label.status === 'given' || label.status === 'automatic' ? '' : 'text-gray-500'}
-        data-testid={ids.name}
-        data-status={label.status}
-      >
-        {text(label)}
-      </span>
+      {!duplicate && (
+        <span
+          className={label.status === 'given' || label.status === 'automatic' ? '' : 'text-gray-500'}
+          data-testid={ids.name}
+          data-status={label.status}
+        >
+          {text(label)}
+        </span>
+      )}
       {number !== null && (
         <span className="text-gray-600 tabular-nums" data-testid={ids.handle}>
           {mainHandle(number)}

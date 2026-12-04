@@ -21,6 +21,9 @@ test('header:bell', async ({ volume }, info) => {
     primary: (page) => page.getByTestId('bell.link'),
   });
   const page = volume.page;
+  const mobile = info.project.name.endsWith('-mobile');
+  if (mobile) await page.getByTestId('shell.bottom.more').click();
+  const shell = () => page.getByTestId(mobile ? 'shell.more' : 'shell.sidebar');
   await measureHere(volume, info, Date.now(), {
     id: 'header:platform-invites',
     primary: () => page.getByTestId('shell.platform-invites'),
@@ -31,16 +34,16 @@ test('header:bell', async ({ volume }, info) => {
     primary: () => page.getByTestId('shell.platform-fleet'),
   });
   // the credential toasts, the credit badge (only while billing is active) and the joined notice have no control of
-  // their own: the header around them stays usable
+  // their own: the sidebar around them stays usable
   for (const id of ['header:billing', 'header:joined'])
     await measureHere(volume, info, Date.now(), {
       id,
-      ready: () => page.getByTestId('shell.header'),
+      ready: shell,
       primary: () => page.getByTestId('shell.settings'),
     });
   await measureHere(volume, info, Date.now(), {
     id: 'header:credentials',
-    ready: () => page.getByTestId('shell.header'),
+    ready: shell,
     primary: () => page.getByTestId('shell.settings'),
   });
   const since = Date.now();

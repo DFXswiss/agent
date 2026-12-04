@@ -12,6 +12,7 @@ import { APP_START } from '../login/StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { signIn } from '../../../core/account/login';
 import { credentialBytes } from '../../../core/account/passkeys';
+import '../../../core/i18n/lazy/invite';
 import {
   beginRecovery,
   finishRecovery,

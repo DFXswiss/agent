@@ -3,6 +3,7 @@
 // opening renames a default workgroup still called "Default" once; a private org and its default workgroup are named
 // "Privat <own name>" and follow a new own name.
 import { describe, expect, it } from 'vitest';
+import { ensureOwnNameOnce } from '../../../src/core/account/own-name';
 import { openCheckedEvent } from '../../../src/core/log/events';
 import { ORG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -15,9 +16,12 @@ import {
   renameOrg,
   selectOwnNames,
 } from '../../../src/core/org/orgname';
+import { EventReader } from '../../../src/core/store/reader';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { PROFILE_KINDS, selectDirectory } from '../../../src/core/tasks/directory';
+import { pullOnce, pullOnceAtGeneration } from '../../../src/core/tasks/pull';
 import type { Actor } from '../log/world';
-import { type OrgWorld, orgWorld } from './world';
+import { type OrgWorld, orgWorld, resetSignIn } from './world';
 
 /** ada (founder, admin), bob (member), cy (a second admin), in a team org or a private one; the hub answers profile
  * pulls with empty pages. */
@@ -198,12 +202,39 @@ function ownNames(w: OrgWorld, user: string, ...display: string[]): void {
   ]);
 }
 
+/** One verified own display name in another org, from which `ensureOwnName` may copy it. */
+function otherOwnName(w: OrgWorld, name: string): void {
+  seq += 1;
+  putEvents(w.store, 'other', [
+    {
+      org: 'other',
+      scopeId: 'other',
+      scopeSeq: seq,
+      receivedAt: null,
+      event: {},
+      status: 'verified',
+      code: null,
+      header: { kind: 'member.profile', author: w.me.id, ref: w.me.id, id: `other-${seq}` },
+      body: { display_name: name },
+    },
+  ]);
+}
+
+/** Makes the world's task context read its own successfully written events like the application does. */
+function ingestWrites(w: OrgWorld): void {
+  const reader = new EventReader(w.store, { trigger: async () => true });
+  w.context.ingest.mockImplementation((org, scope, items) => reader.ingest(org, scope, items));
+}
+
 describe('ensureNames', () => {
   it("names a default workgroup still called Default like the org, once per admin's sign-in", async () => {
     const { w, a } = await setup();
     names(w, 'Example', 'Default');
-    expect(await ensureNamesOnce(w.context, w.org)).toBe('renamed');
+    const first = ensureNamesOnce(w.context, w.org);
+    expect(ensureNamesOnce(w.context, w.org)).toBe(first);
+    expect(await first).toBe('renamed');
     expect(await ensureNamesOnce(w.context, w.org)).toBeNull();
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBeNull();
     expect(await sent(w, a.bob)).toEqual([{ kind: 'wg.profile', wg: w.world.defaultWg, body: { name: 'Example' } }]);
   });
 
@@ -249,6 +280,14 @@ describe('ensureNames', () => {
     expect(await sent(w, a.bob)).toEqual([{ kind: 'org.profile', wg: '', body: { name: 'Privat Ada' } }]);
   });
 
+  it('uses no possibly stale founder name in the independent default-workgroup fallback', async () => {
+    const { w, a } = await setup('ada', true);
+    names(w, 'Private', 'Default');
+    ownNames(w, w.me.id, 'Old Ada');
+    expect(await ensureNames(w.context, w.org, 'default-workgroup')).toBe('renamed');
+    expect(await sent(w, a.bob)).toEqual([{ kind: 'wg.profile', wg: w.world.defaultWg, body: { name: 'Private' } }]);
+  });
+
   it('keeps other names and the name of an unnamed org, and leaves members alone', async () => {
     const unnamed = await setup();
     names(unnamed.w, 'Example', null);
@@ -266,6 +305,7 @@ describe('ensureNames', () => {
     names(member.w, 'Private', 'Default');
     ownNames(member.w, member.w.me.id, 'Bob');
     expect(await ensureNames(member.w.context, member.w.org)).toBe('not-admin');
+    expect(await ensureNames(member.w.context, member.w.org, 'default-workgroup')).toBe('not-admin');
     expect(member.w.client.of('POST /v1/events')).toHaveLength(0);
   });
 
@@ -278,7 +318,210 @@ describe('ensureNames', () => {
     expect(await ensureNamesOnce(w.context, w.org)).toBeNull();
     expect(w.client.of('POST /v1/events')).toHaveLength(0);
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null }));
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBe('renamed');
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBeNull();
     expect(await ensureNamesOnce(w.context, w.org)).toBe('renamed');
     expect(await ensureNamesOnce(w.context, 'unverified')).toBeNull();
+  });
+
+  it.each(['all', 'default-workgroup'] as const)(
+    'runs the %s attempt again for the same user and store in a new generation',
+    async (mode) => {
+      const { w } = await setup('ada', true);
+      names(w, 'Private', 'Default');
+      if (mode === 'all') ownNames(w, w.me.id, 'Ada');
+      expect(await ensureNamesOnce(w.context, w.org, mode)).toBe('renamed');
+      expect(await ensureNamesOnce(w.context, w.org, mode)).toBeNull();
+
+      resetSignIn(w);
+      names(w, 'Private', 'Default');
+      if (mode === 'all') ownNames(w, w.me.id, 'Ada');
+      expect(await ensureNamesOnce(w.context, w.org, mode)).toBe('renamed');
+      expect(await ensureNamesOnce(w.context, w.org, mode)).toBeNull();
+      expect(w.client.of('POST /v1/events')).toHaveLength(2);
+    },
+  );
+
+  it('abandons an old naming plan after its profile pull completes in a new sign-in', async () => {
+    const { w, a } = await setup();
+    names(w, 'Example', 'Default');
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    w.client.on(
+      `GET /v1/scopes/${w.org}/events`,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+          opened();
+        }),
+    );
+
+    const old = ensureNamesOnce(w.context, w.org);
+    await started;
+    const ingestsBeforeReset = w.context.ingest.mock.calls.length;
+    resetSignIn(w, a.bob);
+    release({ events: [], next_after: null });
+
+    expect(await old).toBeNull();
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingestsBeforeReset);
+  });
+
+  it('refuses a shared ordinary profile pull after a new sign-in', async () => {
+    const { w, a } = await setup();
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    let reads = 0;
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+      reads += 1;
+      if (reads > 1) return { events: [], next_before: null, head: 1 };
+      return new Promise((resolve) => {
+        release = resolve;
+        opened();
+      });
+    });
+
+    const generation = w.store.generation;
+    const query = { kinds: PROFILE_KINDS, pages: 2 };
+    const ordinary = pullOnce(w.context, w.org, w.org, query);
+    await started;
+    const named = pullOnceAtGeneration(w.context, generation, w.org, w.org, query);
+    const ordinaryRefusal = expect(ordinary).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
+    const namedRefusal = expect(named).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
+    const ingestsBeforeReset = w.context.ingest.mock.calls.length;
+
+    resetSignIn(w, a.bob);
+    release({ events: [{ scope_seq: 1, event: {} }], next_before: 1, head: 1 });
+
+    await Promise.all([ordinaryRefusal, namedRefusal]);
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingestsBeforeReset);
+    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(1);
+    expect(w.store.getState().me.userId).toBe(a.bob.id);
+    await expect(pullOnce(w.context, w.org, w.org, query)).resolves.toBe(0);
+    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(2);
+  });
+
+  it('keeps own-name failure retryable while independently naming the default workgroup', async () => {
+    const { w } = await setup('ada', true);
+    names(w, 'Private', 'Default');
+    otherOwnName(w, 'Ada');
+    ingestWrites(w);
+    let request = 0;
+    let scopeSeq = 10_000;
+    w.client.on('POST /v1/events', (raw) => {
+      request += 1;
+      if (request === 1) throw new HubError('unavailable', 503);
+      const body = raw as { events: readonly { event: unknown }[] };
+      return {
+        results: body.events.map(() => ({ scope_id: w.org, scope_seq: scopeSeq++, replayed: false })),
+      };
+    });
+
+    expect(await ensureOwnNameOnce(w.context, w.org, [w.org, 'other'])).toBe('failed');
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBe('renamed');
+    let directory = selectDirectory(w.org)(w.store.getState());
+    expect([directory.orgName, directory.workgroups.get(w.world.defaultWg)]).toEqual(['Private', 'Private']);
+
+    expect(await ensureOwnNameOnce(w.context, w.org, [w.org, 'other'])).toBe('written');
+    expect(await ensureNamesOnce(w.context, w.org)).toBe('renamed');
+    directory = selectDirectory(w.org)(w.store.getState());
+    expect([directory.orgName, directory.workgroups.get(w.world.defaultWg)]).toEqual(['Privat Ada', 'Privat Ada']);
+
+    expect(await ensureOwnNameOnce(w.context, w.org, [w.org, 'other'])).toBeNull();
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBeNull();
+    expect(await ensureNamesOnce(w.context, w.org)).toBeNull();
+    expect(w.client.of('POST /v1/events')).toHaveLength(4);
+  });
+
+  it.each(['fallback-first', 'full-first'] as const)(
+    'serializes a %s naming attempt with the other mode and keeps the repaired names',
+    async (order) => {
+      const { w } = await setup('ada', true);
+      names(w, 'Private', 'Default');
+      ingestWrites(w);
+      if (order === 'full-first') ownNames(w, w.me.id, 'Ada');
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let requested!: () => void;
+      const firstRequested = new Promise<void>((resolve) => {
+        requested = resolve;
+      });
+      let firstRequest = true;
+      let scopeSeq = 20_000;
+      w.client.on('POST /v1/events', async (raw) => {
+        if (firstRequest) {
+          firstRequest = false;
+          requested();
+          await held;
+        }
+        const body = raw as { events: readonly { event: unknown }[] };
+        return {
+          results: body.events.map(() => ({ scope_id: w.org, scope_seq: scopeSeq++, replayed: false })),
+        };
+      });
+
+      const first = ensureNamesOnce(w.context, w.org, order === 'fallback-first' ? 'default-workgroup' : 'all');
+      await firstRequested;
+      if (order === 'fallback-first') ownNames(w, w.me.id, 'Ada');
+      const second = ensureNamesOnce(w.context, w.org, order === 'fallback-first' ? 'all' : 'default-workgroup');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(w.client.of('POST /v1/events')).toHaveLength(1);
+      release();
+      await expect(Promise.all([first, second])).resolves.toEqual(
+        order === 'fallback-first' ? ['renamed', 'renamed'] : ['renamed', null],
+      );
+
+      const directory = selectDirectory(w.org)(w.store.getState());
+      expect([directory.orgName, directory.workgroups.get(w.world.defaultWg)]).toEqual(['Privat Ada', 'Privat Ada']);
+      expect(w.client.of('POST /v1/events')).toHaveLength(order === 'fallback-first' ? 2 : 1);
+    },
+  );
+
+  it('keeps a queued fallback in its old generation and accepts a normal new attempt', async () => {
+    const { w } = await setup('ada', true);
+    names(w, 'Private', 'Default');
+    ownNames(w, w.me.id, 'Ada');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requested!: () => void;
+    const firstRequested = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    let first = true;
+    let scopeSeq = 30_000;
+    w.client.on('POST /v1/events', async (raw) => {
+      if (first) {
+        first = false;
+        requested();
+        await held;
+      }
+      const body = raw as { events: readonly { event: unknown }[] };
+      return { results: body.events.map(() => ({ scope_id: w.org, scope_seq: scopeSeq++ })) };
+    });
+
+    const full = ensureNamesOnce(w.context, w.org, 'all');
+    await firstRequested;
+    const fallback = ensureNamesOnce(w.context, w.org, 'default-workgroup');
+    const ingestsBeforeReset = w.context.ingest.mock.calls.length;
+    resetSignIn(w);
+    names(w, 'Example', 'Default');
+    release();
+
+    await expect(Promise.all([full, fallback])).resolves.toEqual([null, null]);
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingestsBeforeReset);
+    expect(w.client.of('POST /v1/events')).toHaveLength(1);
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBe('renamed');
+    expect(await ensureNamesOnce(w.context, w.org, 'default-workgroup')).toBeNull();
+    expect(w.client.of('POST /v1/events')).toHaveLength(2);
   });
 });

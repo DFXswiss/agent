@@ -4,6 +4,7 @@ import { formatCode, generateCode } from '../src/core/crypto/invite';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { cancelNext } from './helpers/cancel.ts';
+import { NARROW } from './helpers/layout-checks.ts';
 import { onboard, ORG_PATH } from './helpers/onboard.ts';
 import { platformInvite } from './helpers/platform.ts';
 
@@ -40,6 +41,49 @@ test('a new customer registers with a passkey and lands in the private organizat
   for (const secret of [invite.code, invite.code.replace(/-/g, '')]) expect(traffic).not.toContain(secret);
   expect(traffic).not.toContain('/v1/me/bundles/recovery');
   expect(traffic).not.toContain('/v1/me/recovery/begin');
+});
+
+test('the active organization shell changes at both responsive boundaries without reloading', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await addAuthenticator(page);
+  const done = await onboard(page, { origin: baseURL!, code: false });
+  const header = page.getByTestId('shell.header');
+  const nav = page.getByTestId('shell.nav');
+  const bottom = page.getByTestId('shell.bottom');
+  await expect(header).toBeVisible();
+  await expect(header.getByTestId('org-switcher')).toBeVisible();
+  await expect(header.getByTestId('bell.link')).toBeVisible();
+  await expect(nav).toBeVisible();
+  await expect(nav.getByTestId('shell.nav.home')).toBeVisible();
+  await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(bottom).toHaveCount(0);
+
+  let navigations = 0;
+  const countNavigation = (frame: ReturnType<typeof page.mainFrame>) => {
+    if (frame === page.mainFrame()) navigations += 1;
+  };
+  page.on('framenavigated', countNavigation);
+  await page.setViewportSize({ width: 767, height: 800 });
+  await expect(page.getByTestId('shell.header')).toBeVisible();
+  await expect(page.getByTestId('shell.nav')).toHaveCount(0);
+  await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(bottom).toHaveCount(1);
+  await expect(bottom).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(page.getByTestId('shell.header')).toHaveCount(0);
+  const sidebar = page.getByTestId('shell.sidebar');
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.getByTestId('shell.nav')).toBeVisible();
+  await expect(page.getByTestId('shell.nav')).toHaveCount(1);
+  await expect(bottom).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
+  expect(navigations).toBe(0);
+  page.off('framenavigated', countNavigation);
 });
 
 test('the same invitation cannot be used twice', async ({ page, baseURL }) => {
@@ -144,6 +188,46 @@ test('a failed organization creation is retried with the same request', async ({
   await expect(page).toHaveURL(ORG_PATH);
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);
+});
+
+test('organization creation stays reachable in the phone header after invitation setup fails', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize(NARROW);
+  await addAuthenticator(page);
+  let fail = true;
+  await page.route('**/v1/orgs', async (route) => {
+    if (fail) {
+      fail = false;
+      await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    } else {
+      await route.continue();
+    }
+  });
+  const invite = await platformInvite(baseURL!);
+  await page.goto(`/invite#${invite.code}`);
+  await page.getByTestId('invite.display-name').fill('Grace');
+  await page.getByTestId('invite.create-passkey').click();
+  await page.getByTestId('invite.unlock').click();
+  await expect(page.getByTestId('invite.accept-failed')).toBeVisible();
+
+  const header = page.getByTestId('shell.header');
+  const switcher = header.getByTestId('org-switcher');
+  await expect(switcher).toBeVisible();
+  await expect(page.getByTestId('shell.bottom.more')).toHaveCount(0);
+  await switcher.getByTestId('org-switcher.current').click();
+  const create = switcher.getByTestId('org-switcher.create.open');
+  await expect(create).toBeVisible();
+  await expect(create).toBeEnabled();
+  const box = await create.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(NARROW.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(NARROW.height);
+  await create.click();
+  await expect(page.getByTestId('org-switcher.create')).toBeVisible();
 });
 
 test('a passkey without PRF is refused with the hint; nothing remains and the same link works with another', async ({

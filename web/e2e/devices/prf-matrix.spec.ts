@@ -38,8 +38,13 @@ const AUTHENTICATORS: readonly { name: string; options: Partial<AuthenticatorOpt
   { name: 'security key (usb) with PRF', options: { transport: 'usb' } },
 ];
 
-async function signOut(page: Page): Promise<void> {
+async function openSettings(page: Page): Promise<void> {
+  if (page.viewportSize()!.width < 768) await page.getByTestId('shell.bottom.more').click();
   await page.getByTestId('shell.settings').click();
+}
+
+async function signOut(page: Page): Promise<void> {
+  await openSettings(page);
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
 }
@@ -130,7 +135,7 @@ for (const profile of PROFILES) {
         const done = await onboard(page, { origin: baseURL!, ...(prf ? {} : { retry }) });
         expect(await first.credentials()).toHaveLength(1);
         // the passkey list records that the credential delivered PRF output at registration
-        await page.getByTestId('shell.settings').click();
+        await openSettings(page);
         await expect(page.getByTestId('passkeys.item')).toHaveAttribute('data-prf', 'true');
         // without PRF: the existing account signs in from an authenticator without PRF
         if (!prf) first = await withoutPrf(page, first);

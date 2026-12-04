@@ -13,8 +13,8 @@
 //
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
 // reads titles and owners with one selector), it is memoized with `sameTaskItem`, and the time formats are created
-// once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`) and
-// the state badge the task's attention record and main session (one selector each). The
+// once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`), and
+// the state badge combines the item's attention record with one selector for the main session. The
 // situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's title and owner and passes
 // `children` (the attention line, the actions, the agent tree); the row is then not one link but the same columns
 // followed by them, without the ticket status and the state badge (the card shows its one state in the attention line,
@@ -26,6 +26,7 @@ import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
 import { formatBytes, formatDuration } from '../../../core/monitoring/units';
+import { overviewOf, type AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
@@ -85,12 +86,15 @@ export function durationLabel(locale: string, ms: number): string {
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
 
+export const taskHref = (item: TaskItemData): string =>
+  `/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`;
+
 /**
  * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
  * market prices, tokens, the comparison value (never money charged), CPU core time, memory peak and runtime of the
  * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them.
  */
-function RowFigures({ row }: { readonly row: TaskRow }) {
+export function RowFigures({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
   const figures = rowFigures(row.consumption);
   if (figures === null) return null;
@@ -121,6 +125,8 @@ export interface TaskItemData {
   /** The name of the row's workgroup, shown in lists of several workgroups. */
   readonly workgroup: string | null;
   readonly now: number;
+  /** An already verified attention record when one is present in the signed-in store; never fetched for a card. */
+  readonly attention: AttentionRow | null;
   /** The shown name of the task's person (ADR-107), null or absent: nobody. */
   readonly assignee?: string | null;
   /** The name of the task's topic (ADR-107), null or absent: none. */
@@ -141,6 +147,7 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.owner === b.owner &&
   a.workgroup === b.workgroup &&
   a.now === b.now &&
+  a.attention === b.attention &&
   a.assignee === b.assignee &&
   a.topic === b.topic &&
   a.overview === b.overview &&
@@ -160,58 +167,144 @@ export const ROW_AGENT: AgentNameIds = {
   handle: 'tasks.row.agent.handle',
 };
 
-/**
- * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
- * ticket status and the state badge: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
- */
-function Columns({
-  item,
-  agentIds = ROW_AGENT,
-  card = false,
-}: {
-  readonly item: TaskItemData;
-  readonly agentIds?: AgentNameIds;
-  readonly card?: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null, figures = false } = item;
-  const activity = parseTime(row.last_activity_at);
-  // the words of the start page: the task's record where the browser holds it, else what the list's overview filter
-  // says of it, with the main session's state (the same word as the card, 06-web.md section 4.0)
+/** The verified title, or the same neutral loading/unverifiable text used by every task presentation. */
+export function TaskTitle({ title, testId = 'tasks.row.title' }: { readonly title: Title; readonly testId?: string }) {
+  const { t } = useI18n();
+  return (
+    <span className="font-medium" data-testid={testId} data-status={title.status}>
+      {title.status === 'verified' && title.text}
+      {title.status === 'missing' && <span className="text-gray-500">{t('tasks.title.loading')}</span>}
+      {title.status === 'unverifiable' && (
+        <span className="text-gray-500">{t('tasks.title.unverifiable', { code: title.code })}</span>
+      )}
+    </span>
+  );
+}
+
+/** The agent state the row badge used to show, including an overview hint that overrides a contradictory record. */
+export function useTaskAgent(item: TaskItemData): AgentState {
   const { app } = useAppEnv();
-  const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
+  const { row, attention, overview = null } = item;
   const main = row.main_session_id;
   const session = useStore(
     (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
     app.store,
   );
-  const agent = agentState({ attention: record ?? overviewHint(overview, row), task: row, session });
+  const syntheticHint = overview !== null && (attention === null || overviewOf(attention) !== overview);
+  return agentState({
+    attention: syntheticHint ? overviewHint(overview, row) : attention,
+    task: row,
+    session: syntheticHint ? null : session,
+  });
+}
+
+/** The agent state from the real attention/session data, or from the authoritative overview that listed the row. */
+export function TaskState({
+  item,
+  testId = 'tasks.row.state',
+}: {
+  readonly item: TaskItemData;
+  readonly testId?: string;
+}) {
+  const { t } = useI18n();
+  const state = useTaskAgent(item);
+  return (
+    <span
+      className={`self-start rounded px-2 text-xs ${BADGE[state] ?? 'bg-gray-100 text-gray-800'}`}
+      data-testid={testId}
+      data-state={item.row.state}
+      data-agent={state}
+    >
+      {t(`attention.state.${state}`)}
+    </span>
+  );
+}
+
+/** Absolute and relative last activity, shared by rows, cards and previews. */
+export function TaskActivity({
+  item,
+  testId = 'tasks.row.activity',
+}: {
+  readonly item: TaskItemData;
+  readonly testId?: string;
+}) {
+  const { locale } = useI18n();
+  const activity = parseTime(item.row.last_activity_at);
+  return (
+    <span className="text-xs text-gray-600">
+      <time dateTime={item.row.last_activity_at} data-testid={testId}>
+        {formatEventTime(activity, { locale, timeZone: localTimeZone(), now: item.now })}
+      </time>{' '}
+      <span>({relativeLabel(locale, item.now - activity)})</span>
+    </span>
+  );
+}
+
+/** Agent, modes and captured-task fields shared by the linked row and the overview's selectable row/card. */
+export function TaskDetails({
+  item,
+  agentIds = ROW_AGENT,
+  card = false,
+  dedupeAutomaticAgentName = false,
+}: {
+  readonly item: TaskItemData;
+  readonly agentIds?: AgentNameIds;
+  /** A situation card has its own state line and leaves out the person's ticket status. */
+  readonly card?: boolean;
+  /** The situation card already presents a matching automatic agent name as its task title. */
+  readonly dedupeAutomaticAgentName?: boolean;
+}) {
+  const { t } = useI18n();
+  const { row, title, assignee = null, topic = null } = item;
+  return (
+    <>
+      <AgentName
+        row={row}
+        ids={agentIds}
+        className="text-sm text-gray-700"
+        dedupeAutomaticAgainst={dedupeAutomaticAgentName && title.status === 'verified' ? title.text : undefined}
+      />
+      <ModeChips row={row} testId="tasks.row.modes" />
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
+        {!card && <StatusBadge row={row} testId="tasks.row.status" />}
+        <UrgencyBadge row={row} testId="tasks.row.urgency" />
+        {assignee !== null && (
+          <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
+            {t('tickets.row.person', { name: assignee })}
+          </span>
+        )}
+        {topic !== null && (
+          <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
+            {t('tickets.row.topic', { name: topic })}
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
+/**
+ * The columns of a row. A situation card leaves out its duplicate ticket status and agent-state badge because its
+ * attention line presents that state itself.
+ */
+function Columns({
+  item,
+  agentIds = ROW_AGENT,
+  card = false,
+  dedupeAutomaticAgentName = false,
+}: {
+  readonly item: TaskItemData;
+  readonly agentIds?: AgentNameIds;
+  readonly card?: boolean;
+  readonly dedupeAutomaticAgentName?: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const { row, title, owner, workgroup, now, figures = false } = item;
   return (
     <>
       <span className="flex flex-1 flex-col">
-        <span className="font-medium" data-testid="tasks.row.title" data-status={title.status}>
-          {title.status === 'verified' && title.text}
-          {title.status === 'missing' && <span className="text-gray-500">{t('tasks.title.loading')}</span>}
-          {title.status === 'unverifiable' && (
-            <span className="text-gray-500">{t('tasks.title.unverifiable', { code: title.code })}</span>
-          )}
-        </span>
-        <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
-        <ModeChips row={row} testId="tasks.row.modes" />
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
-          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
-          <UrgencyBadge row={row} testId="tasks.row.urgency" />
-          {assignee !== null && (
-            <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
-              {t('tickets.row.person', { name: assignee })}
-            </span>
-          )}
-          {topic !== null && (
-            <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
-              {t('tickets.row.topic', { name: topic })}
-            </span>
-          )}
-        </span>
+        <TaskTitle title={title} />
+        <TaskDetails item={item} agentIds={agentIds} card={card} dedupeAutomaticAgentName={dedupeAutomaticAgentName} />
         {figures && <RowFigures row={row} />}
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
@@ -231,25 +324,11 @@ function Columns({
           {workgroup}
         </span>
       )}
-      {!card && (
-        <span
-          className={`self-start rounded px-2 text-xs ${BADGE[agent] ?? 'bg-gray-100 text-gray-800'}`}
-          data-testid="tasks.row.state"
-          data-state={row.state}
-          data-agent={agent}
-        >
-          {t(`attention.state.${agent}`)}
-        </span>
-      )}
+      {!card && <TaskState item={item} />}
       <span className="text-sm text-gray-700" data-testid="tasks.row.owner">
         {owner ?? t('tasks.owner.unknown')}
       </span>
-      <span className="text-xs text-gray-600">
-        <time dateTime={row.last_activity_at} data-testid="tasks.row.activity">
-          {formatEventTime(activity, { locale, timeZone: localTimeZone(), now })}
-        </time>{' '}
-        <span>({relativeLabel(locale, now - activity)})</span>
-      </span>
+      <TaskActivity item={item} />
     </>
   );
 }
@@ -257,10 +336,7 @@ function Columns({
 /** The row of a windowed task list: one link to the task's tab "Details" (06-web.md section 5.2b). */
 export function TaskItem({ item }: RowProps<TaskItemData>) {
   return (
-    <Link
-      className={ROW}
-      to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
-    >
+    <Link className={ROW} to={taskHref(item)}>
       <Columns item={item} />
     </Link>
   );
@@ -278,6 +354,7 @@ export function TaskEntry({
   workgroup,
   testId = 'tasks.row',
   agentIds = ROW_AGENT,
+  dedupeAutomaticAgentName = false,
   children,
 }: {
   readonly org: string;
@@ -290,6 +367,8 @@ export function TaskEntry({
   readonly testId?: string;
   /** The test IDs of the agent label (the person view's agents have their own). */
   readonly agentIds?: AgentNameIds;
+  /** Suppress a matching automatic agent name when this is the situation card. */
+  readonly dedupeAutomaticAgentName?: boolean;
   /** Content below the columns (the situation view). */
   readonly children: ReactNode;
 }) {
@@ -303,11 +382,12 @@ export function TaskEntry({
     owner: knownPersonName(t, directory, owner) ?? null,
     workgroup,
     now,
+    attention: null,
   };
   return (
     <li className="border-b border-gray-100" data-testid={testId} data-task={row.task_id}>
       <div className={ROW}>
-        <Columns item={item} agentIds={agentIds} card />
+        <Columns item={item} agentIds={agentIds} card dedupeAutomaticAgentName={dedupeAutomaticAgentName} />
       </div>
       {children}
     </li>

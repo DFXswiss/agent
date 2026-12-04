@@ -8,7 +8,7 @@
 import { type Page, type Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
-import { seedRollups, seedSamples, seedUsage, seedVm } from '../helpers/monitoring.ts';
+import { seedEmptyVm, seedRollups, seedSamples, seedUsage, seedVm } from '../helpers/monitoring.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -24,8 +24,9 @@ async function running(page: Page, origin: string, prompt: string) {
   const user = await freshUser(page, origin, { poolReady: 2 });
   const task = await sendPrompt(page, prompt);
   const main = await mainSession(task);
-  await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await walk(main.session_id, START_STEPS.slice(0, 1));
   const vmId = await seedVm(user.device, main.session_id);
+  await walk(main.session_id, [...START_STEPS.slice(2), 'working'], { intervalMs: 20 });
   return { ...user, task, session: main.session_id, vm: vmId };
 }
 
@@ -175,6 +176,9 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   const task = await sendPrompt(page, 'Waiting without a VM');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  const api = await PageUser.open(page, user.recoveryCode);
+  const taskRow = (await api.request('GET', `/v1/tasks/${task}`)) as { task: { wg_id: string } };
+  const emptyVm = await seedEmptyVm(user.device, taskRow.task.wg_id);
   await seedSamples(user.device, [
     { entity_kind: 'device', entity_id: user.device },
     { entity_kind: 'session', entity_id: main.session_id, cpu_ratio: 0.25 },
@@ -187,7 +191,9 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   const link = page.getByTestId('monitoring.unassigned.link');
   await expect(link).toHaveText('Not assigned (1)');
   await device(page, user.device).getByTestId('monitoring.device.vms-toggle').click();
-  await expect(page.getByTestId('monitoring.device.no-vms')).toBeVisible();
+  await expect(vm(page, emptyVm)).toBeVisible();
+  await vm(page, emptyVm).getByTestId('monitoring.vm.sessions-toggle').click();
+  await expect(page.getByTestId('monitoring.vm.no-sessions')).toBeVisible();
   await expect(page.getByTestId('monitoring.session')).toHaveCount(0);
 
   // the subpage: exactly that session, with its values, live updates and charts
@@ -197,6 +203,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
     'Sessions and VMs without a running VM or without a listed device',
   );
   await expect(page.getByTestId('monitoring.device')).toHaveCount(0);
+  await expect(page.getByTestId('monitoring.vm')).toHaveCount(0);
   await expect(page.getByTestId('monitoring.session')).toHaveCount(1);
   const item = session(page, main.session_id);
   await expect(item.getByTestId('monitoring.session.state')).toHaveText('Working');
@@ -234,8 +241,9 @@ test('a member of another org sees the shared device but none of its VMs and ses
   const bobTask = await sendPrompt(other, 'Bob works too');
   const bobSession = await mainSession(bobTask);
   expect(bobSession.device_id).toBe(ada.device);
-  await walk(bobSession.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await walk(bobSession.session_id, START_STEPS.slice(0, 1));
   const bobVm = await seedVm(ada.device, bobSession.session_id);
+  await walk(bobSession.session_id, [...START_STEPS.slice(2), 'working'], { intervalMs: 20 });
   await seedSamples(ada.device, [{ entity_kind: 'vm', entity_id: bobVm }]);
 
   await other.getByTestId('shell.nav.monitoring').click();

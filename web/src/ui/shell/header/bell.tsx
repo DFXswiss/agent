@@ -28,7 +28,7 @@ function Toast({ row }: { readonly row: NotificationRow }) {
   }, [app, row.notification_id, paused]);
   return (
     <li
-      className="flex items-center gap-3 rounded bg-gray-900 px-4 py-2 text-white shadow"
+      className="flex items-center gap-3 rounded-[var(--r-md)] bg-[var(--navy-900)] px-4 py-2 text-white shadow"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -76,19 +76,16 @@ export function Bell() {
     <>
       <Link
         to="/notifications"
-        className="relative flex min-h-11 min-w-11 items-center justify-center"
+        className="dw-bell"
         aria-label={unread > 0 ? t('notifications.bell.unread', { count: unread }) : t('notifications.bell')}
         data-testid="bell.link"
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6 fill-none stroke-current stroke-2">
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="fill-none stroke-current stroke-2">
           <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
           <path d="M10 20a2 2 0 0 0 4 0" />
         </svg>
         {unread > 0 && (
-          <span
-            className="absolute right-0 top-0 min-w-5 rounded-full bg-red-700 px-1 text-center text-xs text-white"
-            data-testid="bell.badge"
-          >
+          <span className="dw-count" data-testid="bell.badge">
             {unread > 99 ? '99+' : unread}
           </span>
         )}
@@ -109,4 +106,4 @@ export function Bell() {
   );
 }
 
-export const headerItem = { id: 'bell', order: 20, Component: Bell };
+export const headerItem = { id: 'bell', order: 20, slot: 'brand', Component: Bell };

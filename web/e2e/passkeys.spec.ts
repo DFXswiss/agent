@@ -67,6 +67,10 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   await page.getByTestId('shell.settings').click();
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'idle');
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
+    'The passkey was added. It signs you in and opens your data.',
+  );
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   // the roaming authenticator already holds a passkey of the account
   await page.getByTestId('passkeys.add.other-device').click();
@@ -75,12 +79,12 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   );
   const stale = page.getByTestId('passkeys.item').filter({ hasNot: page.getByTestId('passkeys.item.current') });
   const staleId = (await stale.getAttribute('data-credential'))!;
-  // another device removes the first passkey; this page still lists it
-  const user = await PageUser.open(page, done.recoveryCode);
-  await user.request('DELETE', `/v1/passkeys/${staleId}`);
   const current = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });
   await current.getByTestId('passkeys.remove').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toContainText('This passkey signed in this browser.');
+  // another device removes the first passkey; the already-open dialog keeps its stale choice
+  const user = await PageUser.open(page, done.recoveryCode);
+  await user.request('DELETE', `/v1/passkeys/${staleId}`);
   await page.getByTestId('passkeys.remove.confirm').click();
   await expect(page.getByTestId('passkeys.notice')).toHaveText('Last passkey');
   await expect(page.getByTestId('passkeys.item')).toHaveCount(1);
@@ -89,6 +93,10 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   const spare = await addAuthenticator(page, { transport: 'usb' });
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'idle');
+  await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
+    'The passkey was added. It signs you in and opens your data.',
+  );
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   expect(await spare.credentials()).toHaveLength(1);
   const now = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });

@@ -1,8 +1,8 @@
 // U-WEB-list-markup (ADR-086 section 1): every list of the web client goes through the shared `WindowedList` or the
-// searchable `Picker` (`src/ui/lists`). This source test finds markup made by `.map(` – any keyed JSX element produced
-// in a map callback (`<option key>`, `<label key>`, `<div key>`, `<Row key>` …), `<li>`/`<tr>` produced in one, or a
-// map inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. Fixed small lists are allowed by name with their
-// number of places and the reason they stay small; a new unbounded list or dialog choice fails here.
+// searchable `Picker` (`src/ui/lists`). This source test finds markup made by `.map(` or `.flatMap(` – any keyed JSX
+// element produced in that callback (`<option key>`, `<label key>`, `<div key>`, `<Row key>` …), `<li>`/`<tr>` produced
+// in one, or such a call inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. Fixed small lists are allowed
+// by name with their number of places and the reason they stay small; a new unbounded list or dialog choice fails here.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -16,10 +16,13 @@ interface Allowed {
 
 /** Lists with a fixed small bound. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  'src/ui/responsive/BottomNav.tsx': { count: 2, reason: 'navigation entries of the registry (a handful)' },
+  'src/ui/design/KpiToggle.tsx': { count: 1, reason: 'KPI toggles supplied as a fixed small set' },
+  'src/ui/design/Seg.tsx': { count: 1, reason: 'segment options supplied as a fixed small set' },
+  'src/ui/responsive/BottomNav.tsx': { count: 3, reason: 'navigation and header entries of the registries' },
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
-  'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/Header.tsx': { count: 2, reason: 'brand and footer header items of the registry (a handful)' },
+  'src/ui/shell/Sidebar.tsx': { count: 3, reason: 'navigation and header entries of the registries (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
     count: 1,
@@ -45,8 +48,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
   'src/ui/composer/ModeChoice.tsx': {
-    count: 2,
-    reason: 'the working modes of the catalogue and the modes one needs (at most 64, ADR-098)',
+    count: 1,
+    reason: 'the working modes of the catalogue (at most 64, ADR-098)',
   },
   'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
   'src/ui/screens/task/TaskModes.tsx': {
@@ -228,10 +231,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 2,
+    count: 3,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform) and the dots ' +
-      'of its preview (at most one per series, ADR-091 section 3d)',
+      "of its preview, plus the flatMap of the series' line parts (each at most one per series, ADR-091 section 3d)",
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -271,14 +274,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the three tiles of the open tasks (closed list), the two groupings "By situation | By person" (ADR-095 ' +
-      'section 5) and the other organisations of the user with tasks in the shown tile (a handful)',
+      'the three open overview tiles (a closed list; "Finished today" is explicit) and the other organisations of ' +
+      'the user with tasks in the shown tile (a handful)',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
-    reason: 'native <option>s of the writable workgroups',
+    reason: 'native <option>s of the writable workgroups; the grouping switch is the shared Seg (ADR-095 section 5)',
   },
   'src/ui/screens/home/AttentionGroup.tsx': {
     count: 1,
@@ -310,11 +313,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
       'the readable workgroups and the three orders',
   },
-  'src/ui/screens/tasks/TaskCounters.tsx': {
-    count: 1,
-    reason: 'the counter buttons: the three statuses and the four urgencies (fixed sets)',
-  },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
+  'src/ui/screens/tasks/OverviewPresentation.tsx': {
+    count: 2,
+    reason: 'the four board stages and the phone stage options are fixed JSX choices',
+  },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
     reason:
@@ -380,10 +383,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
   },
   'src/ui/subscriptions/Why.tsx': {
-    count: 3,
+    count: 4,
     reason:
-      'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
-      "out (the user's own, at most 40, subscriptions-list.response.json)",
+      'the counted windows of one subscription (at most 3), and the counted or left-out parts of one total (at ' +
+      'most 40 subscriptions across the closed LEFT reason set, subscriptions-list.response.json)',
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
@@ -416,15 +419,19 @@ function sources(dir: string): string[] {
 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\n').length;
 
-/** How far after `.map(` a produced element is looked for (a callback of a few lines). */
+/** How far after `.map(` or `.flatMap(` a produced element is looked for (a callback of a few lines). */
 const REACH = 400;
 
-/** Lines of list markup made by `.map(` in `text`. */
+/** `.map(` and `.flatMap(` both produce a JSX list. `.flatMap(` does not contain the substring `.map(`. */
+const MAP_CALL = /\.(?:flatMap|map)\(/;
+
+/** Lines of list markup made by `.map(` or `.flatMap(` in `text`. */
 function listMarkup(text: string): number[] {
   const lines = new Set<number>();
-  for (const map of text.matchAll(/\.map\(/g)) {
+  for (const map of text.matchAll(/\.(?:flatMap|map)\(/g)) {
     const after = text.slice(map.index, map.index + REACH);
-    const next = after.indexOf('.map(', 1);
+    const later = after.slice(1).search(MAP_CALL);
+    const next = later < 0 ? -1 : later + 1;
     const callback = next < 0 ? after : after.slice(0, next);
     // a list item, or any element with a `key` (the mark of a list made by map)
     if (/<(?:li|tr)[\s>]/.test(callback) || /<[A-Za-z][\w.]*\s[^<>]*?\bkey=/.test(callback)) {
@@ -434,7 +441,7 @@ function listMarkup(text: string): number[] {
   for (const open of text.matchAll(/<(ul|ol|tbody)[\s>]/g)) {
     const close = text.indexOf(`</${open[1]}>`, open.index);
     const inner = text.slice(open.index, close < 0 ? undefined : close);
-    const map = inner.indexOf('.map(');
+    const map = inner.search(MAP_CALL);
     if (map >= 0) lines.add(lineOf(text, open.index + map));
   }
   return [...lines].sort((a, b) => a - b);
@@ -458,6 +465,9 @@ describe('list markup', () => {
     expect(listMarkup('rows.map((row) => <label key={row.id} className="x">{row.name}</label>)')).toEqual([1]);
     expect(listMarkup('rows.map((row) => <Fragment key={row}>{row}</Fragment>)')).toEqual([1]);
     expect(listMarkup('rows.map((row) => <ui.Row key={row} />)')).toEqual([1]);
+    // `.flatMap(` produces the same kind of list as `.map(`
+    expect(listMarkup('rows.flatMap((row) => <li key={row}>{row}</li>)')).toEqual([1]);
+    expect(listMarkup('<ul>\n{rows.flatMap((row) => (\n  <li key={row}>{row}</li>\n))}\n</ul>')).toEqual([2]);
     // no element, or an element without a key: not a list
     expect(listMarkup('rows.map((row) => ({ key: row }))')).toEqual([]);
     expect(listMarkup('rows.map((row) => <b>{row}</b>)')).toEqual([]);

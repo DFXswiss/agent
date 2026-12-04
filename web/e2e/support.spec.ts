@@ -71,8 +71,19 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   expect(await statusOf(samUser, 'GET', `/v1/workgroups/${wg}/tasks`)).toBe(404);
   expect(await statusOf(samUser, 'GET', `/v1/tasks/${task}`)).toBe(404);
   expect(await statusOf(samUser, 'GET', `/v1/orgs/${ada.org}/log`)).toBe(404);
+  const release = samPage.locator(`[data-testid="support.release"][data-wg="${wg}"]`);
+  const initialReleases = samPage.waitForResponse(
+    (response) => response.request().method() === 'GET' && new URL(response.url()).pathname === '/v1/support/releases',
+  );
   await visit(samPage, '/support');
-  await expect(samPage.getByTestId('support.area.empty')).toBeVisible();
+  const initialResponse = await initialReleases;
+  expect(initialResponse.status()).toBe(200);
+  const { releases } = (await initialResponse.json()) as { releases: { wg_id: string }[] };
+  expect(Array.isArray(releases)).toBe(true);
+  expect(releases.some((item) => item.wg_id === wg)).toBe(false);
+  if (releases.length === 0) await expect(samPage.getByTestId('support.area.empty')).toBeVisible();
+  else await expect(samPage.locator(`[data-testid="support.release"][data-wg="${releases[0]!.wg_id}"]`)).toBeVisible();
+  await expect(release).toHaveCount(0);
 
   // Ada releases the workgroup for reading, after the dialog
   await visit(page, `/o/${ada.org}/w/${wg}/settings`);
@@ -89,7 +100,6 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   await navigateInApp(samPage, '/support');
   await samPage.getByTestId('support.area.reload').click();
   // (the suite's other workers release workgroups of their own at the same time)
-  const release = samPage.locator(`[data-testid="support.release"][data-wg="${wg}"]`);
   await release.getByTestId('support.release.open').click();
   await expect(samPage.getByTestId('support.failed')).toHaveCount(0);
   await expect(samPage.getByTestId('support.wg.access')).toHaveAttribute('data-access', 'read');
@@ -121,7 +131,7 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   const read = page.getByTestId('audit.row').filter({ has: page.getByText('read.workgroup.tasks', { exact: true }) });
   await expect(read.first().getByTestId('audit.row.actor')).toHaveText(new RegExp(`^Support ${SUPPORT_NAME}`));
   await navigateInApp(page, '/notifications');
-  const texts = page.getByTestId('notifications.text');
+  const texts = page.getByTestId('notifications.screen').getByTestId('notifications.text');
   await expect(texts.filter({ hasText: 'was released to DFX support (read)' })).toHaveCount(1);
   await expect(texts.filter({ hasText: 'was released to DFX support (read and write)' })).toHaveCount(1);
   // (the hub notes a first access per release state: the change to write starts another one)

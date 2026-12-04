@@ -1,8 +1,9 @@
 // Captured tasks (E-41, ADR-107) against the real hub, on the desktop and on the phones: "Capture task" on the task
 // overview and on a workgroup's task list (title, description, person, a topic created inline, GitHub organisation
-// and repository, urgency) creates a task without an agent; the rows show status, urgency, person and topic; the
-// filters (status, urgency, person and topic at the hub, GitHub organisation and repository in the browser); the task
-// page shows the fields, edits them, changes the status and starts the agent with the first prompt.
+// and repository, urgency) creates a task without an agent. On the overview the row shows the stage word and the
+// preview shows status, urgency, person and topic; a workgroup row still shows those fields itself. The filters
+// (status, urgency, person and topic at the hub, GitHub organisation and repository in the browser) and the task page
+// (fields, edit, status, the first prompt that starts the agent) stay as they are.
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, TASK_PATH } from '../helpers/director.ts';
@@ -83,17 +84,25 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch', 'Review the invoices']);
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
-  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
-  await expect(invoiceRow.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
-  await expect(invoiceRow.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
-  await expect(invoiceRow.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
-  // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
-  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
-  await expect(rows.filter({ hasText: 'Plan the launch' }).getByTestId('tasks.row.topic')).toHaveCount(0);
+  await invoiceRow.getByTestId('tasks.row.preview').click();
+  const invoicePreview = page.getByTestId('tasks.preview');
+  await expect(invoicePreview.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
+  await expect(invoicePreview.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
+  await expect(invoicePreview.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
+  await expect(invoicePreview.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
+  // the one state of the start page: captured, no agent (never "Idle" or "Ready")
+  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent');
+  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveCount(0);
+  const closePreview = page.getByTestId('tasks.preview.close');
+  if (await closePreview.isVisible()) await closePreview.click();
+  await rows.filter({ hasText: 'Plan the launch' }).getByTestId('tasks.row.preview').click();
+  await expect(page.getByTestId('tasks.preview').getByTestId('tasks.row.topic')).toHaveCount(0);
+  if (await closePreview.isVisible()) await closePreview.click();
   // the form, the filters and the rows fit the screen with touch targets of 44 px (06-web.md section 12)
   await page.getByTestId('tickets.capture.open').click();
   expect(await layoutProblems(page)).toEqual([]);
   await page.getByTestId('tickets.capture.cancel').click();
+  await page.getByTestId('tasks.filters.more').locator('summary').click();
 
   // the hub filters (status, urgency, person, topic) and the sealed ones in the browser (organisation, repository)
   await page.getByTestId('tickets.filter.urgency').selectOption('high');
@@ -122,7 +131,8 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(rows).toHaveCount(2);
 
   // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
-  await rows.filter({ hasText: 'Review the invoices' }).click();
+  await rows.filter({ hasText: 'Review the invoices' }).getByTestId('tasks.row.preview').click();
+  await page.getByTestId('tasks.preview.open').click();
   await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
   await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'none');
   await expect(page.getByTestId('task.details.title')).toHaveText('Review the invoices');
@@ -173,7 +183,8 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const launchRow = rows.filter({ hasText: 'Plan the launch' });
   await expect(launchRow).toHaveAttribute('data-task', launch);
   const wg = (await launchRow.getByTestId('tasks.row.wg').getAttribute('data-wg'))!;
-  await launchRow.click();
+  await launchRow.getByTestId('tasks.row.preview').click();
+  await page.getByTestId('tasks.preview.open').click();
   await expect(page.getByTestId('task.start')).toBeVisible();
   await expect(page.getByTestId('task.fields.github-org')).toHaveText('acme');
   // the workgroup's list is a link of its own: a reload unlocks again with the passkey

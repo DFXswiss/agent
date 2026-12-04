@@ -44,7 +44,7 @@ import { orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
 import type { Store } from '../../../src/core/store/store';
 import type { Actor } from '../log/world';
 import { idOf } from '../log/world';
-import { holds, orgWorld, type OrgWorld } from './world';
+import { holds, orgWorld, resetSignIn, type OrgWorld } from './world';
 
 const CAPACITY: Capacity = {
   vm_memory_budget_mib: 8192,
@@ -667,5 +667,31 @@ describe('rename', () => {
       byId: { ...orgs.byId, [fresh.w.org]: { ...orgs.byId[fresh.w.org]!, keys: new Map() } },
     }));
     expect(await refusal(renameDevice(fresh.w.context, fresh.w.org, fresh.a.dev1!.id, 'x'))).toBe('epoch_stale');
+  });
+
+  it('does not ingest a rename answer after the signed-in generation changed', async () => {
+    const { w, a } = await setup();
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    w.client.on(
+      'POST /v1/events',
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+          opened();
+        }),
+    );
+
+    const refused = refusal(renameDevice(w.context, w.org, a.dev1!.id, 'Studio'));
+    await started;
+    const ingests = w.context.ingest.mock.calls.length;
+    resetSignIn(w);
+    release({ results: [{ scope_id: w.org, scope_seq: 100 }] });
+
+    expect(await refused).toBe('unauthorized');
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingests);
   });
 });

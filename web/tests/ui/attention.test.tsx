@@ -1,11 +1,11 @@
 // U-WEB-ui-attention (the start page, KOR-39): the home of an organization in jsdom against the core test world – the
-// one overview of all tasks at the top (one set of tiles over every org, every open task in exactly one, their sum,
-// "Finished today", the list of exactly a tile's tasks right below, the other orgs), the subscriptions that need their
-// owner first in "Needs a decision", the entries of a list (reason in plain words, owner, agent state, time in the
-// list, helpers), the actions without opening the task (answer, approve / decline with the exact prompt, try again,
-// continue, connect, model settings, assign a computer or who can), read-only users without controls, entries of
-// unknown or unreadable tasks, the agent tree, the window of a long list, live frames, reconnects, errors, the
-// suggestions, the Home badge and the notification text. The Playwright specs run the same page against the hub.
+// DFX Work page head and welcome state with one overview of all tasks (one set of tiles over every org, every open task
+// in exactly one, their sum, "Finished today", the list of exactly a tile's tasks right below, the other orgs), the
+// subscriptions that need their owner first in "Needs a decision", the entries of a list (reason in plain words,
+// owner, agent state, time in the list, helpers), the actions without opening the task, read-only users without
+// controls, entries of unknown or unreadable tasks, the agent tree, the window of a long list, live frames,
+// reconnects, errors, the composer suggestions, Home badge and notification text. The Playwright specs run the same
+// page against the hub.
 import { act, cleanup as cleanupAll, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
@@ -27,7 +27,7 @@ import {
 } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { addKeys, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -40,7 +40,7 @@ import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
-import { idOf } from '../core/log/world';
+import { idOf, World } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 
@@ -71,6 +71,42 @@ const SUMMARY = {
   open_result: 2,
   open_todo: 0,
 };
+const EMPTY_SUMMARY = {
+  needs_decision: 0,
+  needs_decision_mine: 0,
+  blocked: 0,
+  working: 0,
+  done_since: 0,
+  open_working: 0,
+  open_waiting: 0,
+  open_no_agent: 0,
+  closed_since: 0,
+  open_answer: 0,
+  open_person: 0,
+  open_merge: 0,
+  open_decision: 0,
+  open_stuck: 0,
+  open_paused: 0,
+  open_result: 0,
+  open_todo: 0,
+};
+
+const taskCounts = (total: number) => ({
+  by_status: { todo: 0, inProgress: 0, completed: total },
+  by_urgency: { low: 0, normal: total, high: 0, urgent: 0 },
+  by_situation: {
+    answer: 0,
+    person: 0,
+    merge: 0,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    result: 0,
+    todo: 0,
+    working: 0,
+  },
+  total,
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -123,9 +159,15 @@ async function world(groups: (t: TaskWorld) => Groups = () => ({}), options: Wor
     return { items: items[category] ?? [], next_before: null };
   });
   t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => taskCounts(1));
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   return t;
+}
+
+function emptyOrg(t: TaskWorld): void {
+  t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => taskCounts(0));
 }
 
 const item = (
@@ -167,6 +209,29 @@ async function sent(t: TaskWorld, task: string): Promise<string[]> {
 }
 
 describe('situation view', () => {
+  it('deduplicates only an automatic agent name equal to the verified card title', async () => {
+    const t = await world((w) => ({
+      needs_decision: [
+        item(w, 'automatic', { reason: 'question' }, { number: 1 }),
+        item(w, 'given', { reason: 'question' }, { name_event_id: 'e3', number: 2 }),
+      ],
+    }));
+    putEvents(t.store, t.wg, [
+      verified(t, 1, { kind: 'task.meta', task: 'automatic', author: t.me.id }, { title: 'Review the plan' }),
+      verified(t, 2, { kind: 'task.meta', task: 'given', author: t.me.id }, { title: 'Human reviewer' }),
+      verified(t, 3, { kind: 'task.agent_name', task: 'given', author: t.me.id }, { name: 'Human reviewer' }),
+    ]);
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
+
+    expect(within(entry('automatic')).getByTestId('tasks.row.title')).toHaveTextContent('Review the plan');
+    expect(within(entry('automatic')).queryByTestId('tasks.row.agent.name')).toBeNull();
+    expect(within(entry('automatic')).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#1');
+    expect(within(entry('given')).getByTestId('tasks.row.title')).toHaveTextContent('Human reviewer');
+    expect(within(entry('given')).getByTestId('tasks.row.agent.name')).toHaveTextContent('Human reviewer');
+    expect(within(entry('given')).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#2');
+  });
+
   it('waits while the signed-in user is not known yet', async () => {
     const t = await world(() => ({}));
     act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
@@ -247,7 +312,8 @@ describe('situation view', () => {
     expect(within(entry('w2')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
     expect(within(entry('w2')).queryByTestId('attention.item.reason')).toBeNull();
     expect(within(entry('w2')).queryByTestId('attention.item.subagents')).toBeNull();
-    // the suggestions are behind a toggle once the organization has tasks
+    // the suggestions are behind a toggle once the organization has tasks; the welcome card is not
+    expect(screen.queryByTestId('home.welcome')).toBeNull();
     expect(screen.queryByTestId('composer.chips')).toBeNull();
     fireEvent.click(screen.getByTestId('home.suggestions'));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
@@ -266,25 +332,20 @@ describe('situation view', () => {
 
   it('opens the composer suggestions when the organization has no task and says when a list is empty', async () => {
     const t = await world();
-    const none = {
-      ...SUMMARY,
-      done_since: 0,
-      closed_since: 0,
-      open_working: 0,
-      open_waiting: 0,
-      open_no_agent: 0,
-      open_answer: 0,
-      open_merge: 0,
-      open_stuck: 0,
-      open_paused: 0,
-      open_result: 0,
-      open_todo: 0,
-    };
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => none);
+    emptyOrg(t);
     mount(t);
     await waitFor(() => expect(screen.getAllByTestId('attention.empty')).toHaveLength(1));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
     expect(screen.queryByTestId('home.suggestions')).toBeNull();
+    expect(screen.getByTestId('home.welcome')).toHaveTextContent('Your private organization is ready.');
+    expect(screen.getByTestId('home.welcome.task')).toHaveAttribute('href', '#composer-prompt');
+    expect(screen.getByTestId('home.welcome.subscription')).toHaveAttribute(
+      'href',
+      '/settings#settings-subscription-logins',
+    );
+    expect(screen.getByTestId('home.welcome.people')).toHaveAttribute('href', `/o/${t.org}/members`);
+    fireEvent.click(screen.getByTestId('home.welcome.task'));
+    expect(screen.getByTestId('composer.prompt')).toHaveFocus();
     const texts: (string | null)[] = [];
     for (const name of ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working', 'done']) {
       fireEvent.click(screen.getByTestId(`overview.count.${name}`));
@@ -301,6 +362,130 @@ describe('situation view', () => {
       'No agent is running.',
       'Nothing has finished today yet.',
     ]);
+  });
+
+  it('keeps the daily suggestions but omits first steps when an earlier task exists', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => EMPTY_SUMMARY);
+    mount(t);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(1));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)[0]?.target).toBe(`/v1/orgs/${t.org}/tasks/counts`);
+    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.suggestions')).toBeNull();
+    expect(screen.queryByTestId('home.welcome')).toBeNull();
+  });
+
+  it('stops claiming first steps when the all-time count becomes unavailable', async () => {
+    const t = await world();
+    emptyOrg(t);
+    mount(t);
+    expect(await screen.findByTestId('home.welcome')).toBeInTheDocument();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(2));
+    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('home.welcome')).toBeNull());
+  });
+
+  it('does not carry a verified empty count across an organization switch', async () => {
+    const t = await world();
+    emptyOrg(t);
+    const router = mount(t);
+    expect(await screen.findByTestId('home.welcome')).toBeInTheDocument();
+
+    const other = new World(await idOf('switch org'), await idOf('switch default wg'));
+    other.add(t.ada);
+    await other.batch(t.ada, [
+      {
+        type: 'genesis',
+        subject: t.ada.id,
+        pub: t.ada.identity.public(),
+        default_wg: other.defaultWg,
+        private: false,
+      },
+    ]);
+    ensureOrg(t.store, other.org);
+    setLog(t.store, other.org, other.log!);
+    addKeys(t.store, other.org, other.held.get(t.me.id)!);
+    putSummary(t.store, other.org, EMPTY_SUMMARY);
+    t.client.on(`GET /v1/orgs/${other.org}/attention`, () => ({ items: [], next_before: null }));
+    t.client.on(`GET /v1/orgs/${other.org}/attention/summary`, () => EMPTY_SUMMARY);
+    for (const scope of [other.org, other.defaultWg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    let answer!: (value: unknown) => void;
+    t.client.on(
+      `GET /v1/orgs/${other.org}/tasks/counts`,
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+
+    await act(() => router.navigate(`/o/${other.org}`));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${other.org}/tasks/counts`)).toHaveLength(1));
+    expect(screen.queryByTestId('home.welcome')).toBeNull();
+    await act(async () => answer(taskCounts(0)));
+    expect(await screen.findByTestId('home.welcome')).toHaveTextContent('Your organization is ready.');
+  });
+
+  it('leaves the welcome task anchor default intact when the composer field is unavailable', async () => {
+    const t = await world();
+    emptyOrg(t);
+    mount(t);
+    const task = await screen.findByTestId('home.welcome.task');
+    const query = vi.spyOn(document, 'querySelector').mockReturnValueOnce(null);
+    try {
+      expect(fireEvent.click(task)).toBe(true);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('uses a neutral welcome when the organization is not private, and keeps analysis in the bar', async () => {
+    const t = await world(() => ({}), { private: false });
+    emptyOrg(t);
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('home.welcome')).toBeInTheDocument());
+    const welcome = screen.getByTestId('home.welcome');
+    expect(welcome).toHaveTextContent('Your organization is ready.');
+    expect(welcome).not.toHaveTextContent('private');
+    const bar = screen.getByTestId('composer.bar');
+    expect(bar).toContainElement(screen.getByTestId('analysis.open'));
+    expect(bar).toContainElement(screen.getByTestId('composer.send'));
+    expect(screen.getByTestId('home.context').contains(screen.getByTestId('analysis.open'))).toBe(false);
+  });
+
+  it('uses the neutral welcome for an admitted non-founder of a private organization', async () => {
+    const t = await world(() => ({}), { member: true });
+    emptyOrg(t);
+    expect(t.world.state.private).toBe(true);
+    expect(t.world.state.member(t.me.id)?.sig).not.toBe(t.world.state.founder);
+    mount(t);
+    const welcome = await screen.findByTestId('home.welcome');
+    expect(welcome).toHaveTextContent('Your organization is ready.');
+    expect(welcome).not.toHaveTextContent('Your private organization is ready.');
+    expect(screen.getByTestId('home.welcome.task')).toHaveAttribute('href', '#composer-prompt');
+    expect(screen.queryByTestId('home.welcome.people')).toBeNull();
+  });
+
+  it('keeps the empty-organization welcome without unavailable controls after verified membership removal', async () => {
+    const t = await world(() => ({}), { member: true });
+    await t.world.batch(t.ada, [{ type: 'remove', subject: t.me.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    emptyOrg(t);
+    mount(t);
+    const welcome = await screen.findByTestId('home.welcome');
+    expect(welcome).toHaveTextContent('Your organization is ready.');
+    expect(screen.queryByTestId('home.welcome.task')).toBeNull();
+    expect(screen.queryByTestId('home.welcome.people')).toBeNull();
+    expect(screen.getByTestId('home.welcome.subscription')).toHaveAttribute(
+      'href',
+      '/settings#settings-subscription-logins',
+    );
+    expect(screen.queryByTestId('composer.prompt')).toBeNull();
+    expect(screen.getByTestId('home.read-only')).toBeInTheDocument();
   });
 
   it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {
@@ -884,7 +1069,7 @@ describe('window', () => {
 describe('the one overview of all tasks', () => {
   const count = (name: string) => screen.getByTestId(`overview.count.${name}`);
 
-  it('comes first, counts every open task in exactly one tile and shows exactly the tasks of a tile', async () => {
+  it('comes before the composer, counts every open task in exactly one tile and shows a tile list', async () => {
     const t = await world((w) => ({
       needs_decision: [
         item(w, 'q', { reason: 'question' }),
@@ -904,8 +1089,9 @@ describe('the one overview of all tasks', () => {
     }));
     const router = mount(t);
     await waitFor(() => expect(count('stuck')).toHaveAttribute('data-count', '3'));
-    // the very first thing of the page, and the only set of counters on it
-    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('overview'));
+    // The DFX Work title is first; within its content the overview comes first and is the only set of counters.
+    expect(screen.getByTestId('home.screen').firstElementChild).toBe(screen.getByTestId('home.head'));
+    expect(screen.getByTestId('home.content').firstElementChild).toBe(screen.getByTestId('overview'));
     expect(screen.queryByTestId('attention.counters')).toBeNull();
     // one tile per situation instead of the collective "No agent" (HOT-53), then "Finished today"
     const tiles = screen.getAllByTestId(/^overview\.count\.(?!value$)[a-z_]+$/);

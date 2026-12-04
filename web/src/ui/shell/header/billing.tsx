@@ -1,6 +1,6 @@
-// Header item "Credit" (12-billing.md section 9, ADR-062 section 7): the active organization's balance, in red with
-// "Credit used up" when it is exhausted; a link to the section "Credit and usage". Read when the organization changes
-// and every `REFRESH_MS`; hidden while billing is inactive or the hub has no billing (an older release).
+// The shell links the active organization's balance to "Credit and usage" (12-billing.md section 9, ADR-062 section 7).
+// It shows "Credit used up" in red when exhausted. The badge refreshes on organization changes and every `REFRESH_MS`.
+// It appears when billing is active.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd, loadOrgBilling, type OrgBilling } from '../../../core/billing/billing';
@@ -35,7 +35,7 @@ export function CreditBadge() {
   return (
     <Link
       to="/settings#billing"
-      className={`min-h-11 px-2 py-2 ${billing.exhausted ? 'font-semibold text-red-700' : ''}`}
+      className={`dw-btn dw-btn-ghost min-h-11 ${billing.exhausted ? 'font-semibold text-red-700' : ''}`}
       data-testid="credit.badge"
       data-exhausted={billing.exhausted ? 'yes' : 'no'}
     >
@@ -46,4 +46,4 @@ export function CreditBadge() {
   );
 }
 
-export const headerItem = { id: 'credit', order: 15, Component: CreditBadge };
+export const headerItem = { id: 'credit', order: 15, slot: 'footer', Component: CreditBadge };

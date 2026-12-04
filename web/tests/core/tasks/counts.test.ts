@@ -70,7 +70,7 @@ describe('counters', () => {
     });
   });
 
-  it('changes what it depends on only when a row of the workgroups appears or changes state, status or urgency', () => {
+  it('changes for every field that can move a row into a server-filtered list', () => {
     const store = createStore();
     const row = (task: string, wg: string, extra: Partial<TaskRow> = {}) =>
       ({
@@ -93,14 +93,24 @@ describe('counters', () => {
     expect(selectCountsSignature('')(store.getState())).toBe('');
     putTasks(store, [row('b', 'w1', { status: 'todo' }), row('a', 'w2', { urgency: 'high' }), row('c', 'w3')]);
     const before = select(store.getState());
-    expect(before).toBe('a:idle:inProgress:high,b:idle:todo:normal');
+    expect(before).toBe('a:idle:inProgress:high:none:none,b:idle:todo:normal:none:none');
     putTasks(store, [row('b', 'w1', { status: 'todo', last_activity_at: '2026-11-21T13:00:00.000Z' })]);
     expect(select(store.getState())).toBe(before);
     putTasks(store, [row('b', 'w1', { status: 'completed', last_activity_at: '2026-11-21T14:00:00.000Z' })]);
-    expect(select(store.getState())).toBe('a:idle:inProgress:high,b:idle:completed:normal');
+    expect(select(store.getState())).toBe('a:idle:inProgress:high:none:none,b:idle:completed:normal:none:none');
     putTasks(store, [
       row('a', 'w2', { urgency: 'high', state: 'working', last_activity_at: '2026-11-21T15:00:00.000Z' }),
     ]);
-    expect(select(store.getState())).toBe('a:working:inProgress:high,b:idle:completed:normal');
+    expect(select(store.getState())).toBe('a:working:inProgress:high:none:none,b:idle:completed:normal:none:none');
+    putTasks(store, [
+      row('a', 'w2', {
+        urgency: 'high',
+        state: 'working',
+        assignee_id: 'u2',
+        topic_id: 'topic-1',
+        last_activity_at: '2026-11-21T16:00:00.000Z',
+      }),
+    ]);
+    expect(select(store.getState())).toBe('a:working:inProgress:high:u2:topic-1,b:idle:completed:normal:none:none');
   });
 });

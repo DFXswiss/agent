@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
@@ -34,6 +34,26 @@ describe('settings', () => {
     harness.hub.override.set('PUT /v1/me/settings', new HubFailure(503, 'unavailable'));
     fireEvent.change(screen.getByTestId('settings.language.select'), { target: { value: 'de' } });
     expect(await screen.findByTestId('settings.language.error')).toHaveTextContent('Service unavailable');
+  });
+
+  it('focuses only settings headings named by the hash', async () => {
+    const harness = await settingsPage();
+    const signOut = screen.getByTestId('settings.sign-out');
+    signOut.focus();
+
+    await act(async () => harness.router.navigate('/settings#missing'));
+    expect(signOut).toHaveFocus();
+    await act(async () => harness.router.navigate('/settings#%E0%A4%A'));
+    expect(signOut).toHaveFocus();
+
+    await act(async () => harness.router.navigate('/settings#settings%2Dsubscription%2Dlogins'));
+    expect(document.getElementById('settings-subscription-logins')).toHaveFocus();
+    await act(async () => harness.router.navigate('/settings#billing'));
+    expect(document.getElementById('settings-billing')).toHaveFocus();
+
+    signOut.focus();
+    await act(async () => harness.router.navigate('/settings'));
+    expect(signOut).toHaveFocus();
   });
 
   it('signs out to the sign-in page', async () => {

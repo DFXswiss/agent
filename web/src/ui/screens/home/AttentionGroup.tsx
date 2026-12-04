@@ -111,16 +111,14 @@ export function AttentionGroup({
   const headingId = `attention-group-${category}`;
   return (
     <section
-      className="flex flex-col gap-2"
+      className="dw-card dw-grp"
       aria-labelledby={headingId}
       data-testid={`attention.group.${category}`}
       data-total={group.ids.length}
       data-from={span.from}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="font-semibold">
-          {title}
-        </h2>
+      <div className="dw-grp-head">
+        <h2 id={headingId}>{title}</h2>
         {extra}
       </div>
       {scope !== undefined && (
@@ -158,7 +156,7 @@ export function AttentionGroup({
         </button>
       )}
       {group.ids.length > 0 && (
-        <ul className="flex flex-col" data-testid="attention.list" aria-busy={group.status === 'loading'}>
+        <ul data-testid="attention.list" aria-busy={group.status === 'loading'}>
           {group.ids.slice(span.from, span.to).map((id) => (
             <AttentionItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
           ))}

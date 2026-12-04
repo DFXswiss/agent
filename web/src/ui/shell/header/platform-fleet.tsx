@@ -14,4 +14,4 @@ export function PlatformFleetLink() {
   );
 }
 
-export const headerItem = { id: 'platform-fleet', order: 81, Component: PlatformFleetLink };
+export const headerItem = { id: 'platform-fleet', order: 81, slot: 'footer', Component: PlatformFleetLink };

@@ -22,7 +22,7 @@ describe('chunk groups', () => {
     expect(group('node_modules/react-markdown/lib/index.js')).toBeUndefined();
   });
 
-  it('keeps the heavy lazy parts out of the screens chunk', () => {
+  it('keeps independently loaded lazy parts out of the screens chunk', () => {
     const web = '/src/agent/web';
     const screens = chunkGroups(web).find((group) => group.name === 'screens')!;
     expect(screens.test(`${web}/src/ui/screens/Settings.tsx`)).toBe(true);
@@ -30,6 +30,10 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/ui/charts/UPlotChart.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/browser/StateCard.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/browser/BrowserTab.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/responsive/BottomNav.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/responsive/Footer.tsx`)).toBe(true);
+    expect(screens.test(`${web}/src/ui/shell/Sidebar.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/shell/Nav.tsx`)).toBe(true);
     // the view of the settings section "Mailboxes" (KOR-74) is loaded lazily from its entry, which stays a screen part
     expect(screens.test(`${web}/src/ui/settings/sections/mailboxes/MailboxesView.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/settings/sections/mailboxes/index.tsx`)).toBe(true);

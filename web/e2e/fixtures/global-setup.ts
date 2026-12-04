@@ -51,6 +51,7 @@ async function startLane(lane: string, rootKey: string, stops: Stop[]): Promise<
     port: lanePort(lane),
     rootKey,
     directorPort: laneDirectorPort(lane),
+    ...(lane === 'devices' && { modesFixture: true }),
     ...(volume && !shrunk && { volumeCache: volumeCache(), readyTimeoutMs: VOLUME_READY_MS }),
     onSpawn: (stop) => stops.push(stop),
   });

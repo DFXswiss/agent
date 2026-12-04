@@ -39,7 +39,8 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
 - `POST /orgs/<id>/people {"wg", "count"}`: `count` further people of the org (KOR-52, the situation view by person),
   written directly into the hub's tables like the hub's volume tests do: a user principal, an org membership and read
   access to `wg` (sequence 0, no log entry: people that never sign in) and one open task in `wg` each (numbered by the
-  hub's trigger, no sealed events, no session); answers `{"owners": [...]}` in creation order.
+  hub's trigger, no sealed events) with one lightweight idle main session each; answers `{"owners": [...]}` in creation
+  order.
 - `POST /users/<id>/sessions/expiring {"seconds"}`: every open browser session of the user ends `seconds` from now
   (rule E-40, ADR-102: the expiry that a browser which stays signed in renews silently); answers `{"sessions": n}`.
 
@@ -148,6 +149,7 @@ FEATURES = (
     "log.trust",
     "vm.choice",
     "github.identities",
+    "github.enablement",
     "subscriptions",
     "subscriptions.parallel",
 )

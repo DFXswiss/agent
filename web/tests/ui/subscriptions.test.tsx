@@ -1483,14 +1483,16 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     toggle(provider, true);
     await screen.findByTestId('subscriptions.provider.details');
     const line = (n: number) => within(account(id(n))).getByTestId('subscriptions.need');
+    expect(line(1)).toHaveAttribute('data-status', 'check_needed');
     expect(line(1)).toHaveTextContent(
       'Check needed – pass the check now · for 13 h' + 'the login has ended · the provider asks for a check for humans',
     );
-    expect(within(line(1)).getByTestId('subscriptions.need.action')).toHaveAttribute(
-      'href',
-      `/subscriptions?login=${id(1)}`,
-    );
+    const check = within(line(1)).getByTestId('subscriptions.need.action');
+    expect(check).toHaveTextContent('pass the check now');
+    expect(check).toHaveAttribute('href', `/subscriptions?login=${id(1)}`);
+    expect(line(2)).toHaveAttribute('data-status', 'login_needed');
     expect(line(2)).toHaveTextContent('Login needed – log in now · for 20 min');
+    expect(within(line(2)).getByTestId('subscriptions.need.action')).toHaveTextContent('log in now');
     expect(line(2)).toHaveTextContent('the login ends soon · no mailbox stored for an automatic login');
     // still measured: its figure stays
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 90% free');

@@ -125,15 +125,13 @@ export function PeopleView({ org, state, userId, directory, now }: PeopleViewPro
   );
   return (
     <section
-      className="flex flex-col gap-2"
+      className="dw-grp"
       aria-labelledby="agents-people"
       data-testid="agents.people"
       data-total={order.length}
       data-from={span.from}
     >
-      <h2 id="agents-people" className="font-semibold">
-        {t('mainagent.people.title')}
-      </h2>
+      <h2 id="agents-people">{t('mainagent.people.title')}</h2>
       {people.code !== null && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="agents.people.error">
           <span>{error(people.code).title}</span>
@@ -163,7 +161,7 @@ export function PeopleView({ org, state, userId, directory, now }: PeopleViewPro
         </button>
       )}
       {order.length > 0 && (
-        <ul className="flex flex-col" data-testid="agents.people.list" aria-busy={people.status === 'loading'}>
+        <ul data-testid="agents.people.list" aria-busy={people.status === 'loading'}>
           {order.slice(span.from, span.to).map((owner) => (
             <PersonRow
               key={owner}

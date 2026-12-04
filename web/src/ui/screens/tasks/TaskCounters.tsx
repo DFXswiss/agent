@@ -2,12 +2,14 @@
 // HOT-53), and per status and per urgency the number of tasks of the shown
 // organizations under the hub filters of the list (`core/tasks/counts.ts`). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
-// or changes its state, status or urgency (a live row frame), and after a reconnect (KOR-11).
+// or changes a server-filtered field (a live row frame), after an accepted attention frame changes authoritative
+// overview membership, and after a reconnect (KOR-11).
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import { loadCounts, selectCountsSignature, sumCounts, type TaskCounts } from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
+import { KpiToggle, type KpiItem } from '../../design/KpiToggle';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -30,6 +32,7 @@ export function useTaskCounts(
   const wgsKey = wgs.join(',');
   const select = useMemo(() => selectCountsSignature(wgsKey), [wgsKey]);
   const signature = useStore(select, app.store);
+  const attentionChanges = useStore((store) => store.attention.changes, app.store);
   const [round, setRound] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>({ counts: null, failed: false });
   useLiveReload(app.store, () => setRound((value) => value + 1));
@@ -46,13 +49,9 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, filter, wg, signature, round]);
+  }, [app, key, filter, wg, signature, attentionChanges, round]);
   return loaded;
 }
-
-const BUTTON =
-  'flex min-h-11 min-w-11 items-center gap-2 rounded border px-3 text-sm aria-pressed:border-blue-700 ' +
-  'aria-pressed:bg-blue-50 aria-pressed:font-semibold border-gray-300';
 
 export interface TaskCountersProps {
   readonly loaded: Loaded;
@@ -63,6 +62,14 @@ export interface TaskCountersProps {
   readonly onOverview: (overview: string) => void;
   readonly onStatus: (status: string) => void;
   readonly onUrgency: (urgency: string) => void;
+}
+
+interface CounterGroup {
+  readonly name: 'overview' | 'status' | 'urgency';
+  readonly values: readonly string[];
+  readonly chosen: string;
+  readonly numbers: Readonly<Partial<Record<string, number>>> | undefined;
+  readonly choose: (value: string) => void;
 }
 
 export function TaskCounters({
@@ -77,44 +84,39 @@ export function TaskCounters({
   const { t, locale } = useI18n();
   const { counts, failed } = loaded;
   const count = (value: number | undefined) => (value === undefined ? '–' : formatNumber(value, locale));
-  const group = (
-    name: 'overview' | 'status' | 'urgency',
-    values: readonly string[],
-    chosen: string,
-    numbers: Readonly<Record<string, number>> | undefined,
-    choose: (value: string) => void,
-  ) => (
-    <div
-      role="group"
-      aria-label={t(`tasks.dashboard.by-${name}`)}
-      className="flex flex-wrap gap-2"
-      data-testid={`dashboard.counts.${name}`}
-    >
-      {values.map((value) => (
-        <button
-          key={value}
-          type="button"
-          className={BUTTON}
-          aria-pressed={chosen === value}
-          onClick={() => choose(chosen === value ? '' : value)}
-          data-testid={`dashboard.count.${name}.${value}`}
-          data-count={numbers?.[value] ?? ''}
-        >
-          <span>{t(`tickets.${name}.${value}`)}</span>
-          <span className="font-semibold tabular-nums">{count(numbers?.[value])}</span>
-        </button>
-      ))}
-    </div>
-  );
+  const groups: readonly CounterGroup[] = [
+    { name: 'overview', values: OVERVIEWS, chosen: overview, numbers: counts?.byOverview, choose: onOverview },
+    { name: 'status', values: STATUSES, chosen: status, numbers: counts?.byStatus, choose: onStatus },
+    { name: 'urgency', values: URGENCIES, chosen: urgency, numbers: counts?.byUrgency, choose: onUrgency },
+  ];
   return (
     <section className="flex flex-col gap-2" aria-busy={counts === null && !failed} data-testid="dashboard.counts">
       <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
         {t('tasks.dashboard.total', { count: count(counts?.total) })}
       </p>
       {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
-      {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview)}
-      {group('status', STATUSES, status, counts?.byStatus, onStatus)}
-      {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
+      {groups.map(({ name, values, chosen, numbers, choose }) => {
+        const items: KpiItem<string>[] = values.map((value) => {
+          const valueCount = numbers?.[value];
+          return {
+            key: value,
+            label: t(`tickets.${name}.${value}`),
+            count: count(valueCount),
+            testId: `dashboard.count.${name}.${value}`,
+            dataCount: valueCount === undefined ? '' : String(valueCount),
+          };
+        });
+        return (
+          <KpiToggle
+            key={name}
+            items={items}
+            active={chosen === '' ? null : chosen}
+            onChange={(next) => choose(next ?? '')}
+            label={t(`tasks.dashboard.by-${name}`)}
+            testId={`dashboard.counts.${name}`}
+          />
+        );
+      })}
       {failed && (
         <p role="alert" className="text-sm text-red-800" data-testid="dashboard.counts.error">
           {t('tasks.dashboard.counts-failed')}

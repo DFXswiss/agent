@@ -215,6 +215,9 @@ describe('credit badge', () => {
     });
     expect(await screen.findByTestId('credit.badge')).toHaveTextContent('Credit used up');
     expect(screen.getByTestId('credit.badge')).toHaveAttribute('data-exhausted', 'yes');
+    expect(screen.getByTestId('credit.badge')).toHaveClass('dw-btn dw-btn-ghost min-h-11 font-semibold text-red-700', {
+      exact: true,
+    });
     answer = () => ({ ...BILLING, billing_active: false });
     await act(async () => {
       vi.advanceTimersByTime(REFRESH_MS);

@@ -1,6 +1,6 @@
-// Slice `joined`: the confirmation after joining an organization from an invitation (KOR-36): "You are now a member of
-// <org>" stays visible in the header of that org until the user closes it or works in another org. The org name is
-// the one the invitation package carried ('' if none).
+// Joining an organization from an invitation shows a confirmation in the shell (KOR-36).
+// It stays in the desktop sidebar footer or smaller-screen header until the user dismisses it or switches organizations.
+// The name comes from the invitation package ('' if none).
 import type { Slice, Store } from '../store';
 
 export interface JoinedNotice {

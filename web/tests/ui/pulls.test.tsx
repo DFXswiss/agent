@@ -125,7 +125,7 @@ async function prompts(t: TaskWorld): Promise<string[]> {
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
     expect(routes.map((route) => route.path)).toEqual(['/o/:org/pulls', '/o/:org/w/:wg/pulls']);
-    expect(nav).toEqual([{ id: 'pulls', order: 20, to: '/o/:org/pulls', labelKey: 'pullnav.nav' }]);
+    expect(nav).toEqual([{ id: 'pulls', order: 20, group: 'work', to: '/o/:org/pulls', labelKey: 'pullnav.nav' }]);
     expect(tab).toMatchObject({ id: 'pulls', labelKey: 'pulls.tab', Component: PullsTab });
   });
 });
@@ -434,6 +434,12 @@ describe('row variants', () => {
     expect(old).toHaveAttribute('data-applies', 'no');
     expect(old).toHaveTextContent('Review rejected on bbbbbbb.');
     expect(old).toHaveTextContent('the verdict does not cover them');
+    cleanup();
+    await rows([[A, { status: 'checking' }]], (w) => putEvents(w.store, w.wg, verdict('v4', 7, 'passed', SHA, 10)));
+    const unconfirmed = await within(item(A)).findByTestId('pulls.verdict');
+    expect(unconfirmed).toHaveAttribute('data-applies', '');
+    expect(unconfirmed).toHaveTextContent('Review passed on aaaaaaa.');
+    expect(unconfirmed).not.toHaveTextContent('the verdict does not cover them');
   });
 });
 

@@ -26,6 +26,7 @@ import { codeToInviteId, lookupInvite, register } from '../../../core/account/re
 import { parseInviteFragment } from '../../../core/agents/link';
 import { lookupPairing } from '../../../core/agents/lookup';
 import { formatEventTime } from '../../../core/i18n';
+import '../../../core/i18n/lazy/invite';
 import { HubError } from '../../../core/net/signedFetch';
 import { useStore } from '../../hooks/useStore';
 import { parseTime } from '../../../core/encoding/time';

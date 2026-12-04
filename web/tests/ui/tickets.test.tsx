@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -409,9 +409,11 @@ describe('suggestions and people', () => {
         },
       ),
     ]);
-    t.client.on(`GET /v1/scopes/${research}/events`, () => {
-      throw new HubError('unavailable', 503);
+    let rejectSettings!: (reason: unknown) => void;
+    const settingsRead = new Promise<never>((_resolve, reject) => {
+      rejectSettings = reject;
     });
+    t.client.on(`GET /v1/scopes/${research}/events`, () => settingsRead);
     t.client.on('GET /v1/me/github-identities', () => {
       throw new HubError('unavailable', 503);
     });
@@ -432,6 +434,25 @@ describe('suggestions and people', () => {
     await waitFor(() => expect(values(repo)).toEqual(['acme/web', 'dfxswiss/agent']));
     // the verified account, the company login and the repositories' owners
     expect(values(org)).toEqual(['acme', 'dfxswiss', 'Zed']);
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      fireEvent.change(screen.getByTestId('tickets.capture.wg'), { target: { value: research } });
+      await waitFor(() =>
+        expect(t.client.of(`GET /v1/scopes/${research}/events`)[0]!.target).toContain('kinds=settings.workgroup'),
+      );
+      const rejection = expect(settingsRead).rejects.toMatchObject({ code: 'unavailable', status: 503 });
+      rejectSettings(new HubError('unavailable', 503));
+      await rejection;
+      // Cross one event-loop turn so Node would report an unhandled rejection before the assertion below.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+    fireEvent.change(repo, { target: { value: 'manual/project' } });
+    expect(repo).toHaveValue('manual/project');
+    expect(org).toHaveValue('manual');
   });
 
   it('offers no person before the log is verified and no repository without a workgroup', async () => {

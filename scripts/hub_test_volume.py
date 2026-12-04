@@ -173,17 +173,27 @@ class Org:
             "sig": signature,
         }
 
-    def seal(self, author: Actor, kind: str, body: object, *, scope: str = "wg", **header: str) -> Json:
+    def seal(
+        self,
+        author: Actor,
+        kind: str,
+        body: object,
+        *,
+        scope: str = "wg",
+        event_at: datetime | None = None,
+        **header: str,
+    ) -> Json:
         scope_id = self.wg if scope == "wg" else self.id
+        moment = event_at or now()
         fields = event_format.new_header(
-            id=str(uuid7()),
+            id=str(uuid7(int(moment.timestamp() * 1000))),
             org=self.id,
             scope=scope,
             scope_id=scope_id,
             epoch=1,
             author=author.id,
             kind=kind,
-            ts=format_time(now()),
+            ts=format_time(moment),
             lh=len(self.entries) - 1,
             **({"wg": self.wg} if scope == "wg" else {}),
             **header,
@@ -253,6 +263,7 @@ class Seeder:
         self.state: Json = {"state": "idle"}
         self.org: Org | None = None
         self.device: Actor | None = None
+        self.org_device: Actor | None = None
         self.live: list[tuple[str, str]] = []
         self.workvm: bool | None = None
         self.unseedable: dict[str, str] = dict(NEVER_SEEDED)
@@ -511,6 +522,7 @@ class Seeder:
                 name = {"display_name": f"Member {index:04d} with a rather long display name"}
                 events.append(org.seal(actor, "member.profile", name, scope="org", ref=actor.id))
             self.batch(actor, first, events=events)
+        self.org_device = devices[0] if devices else None
         return users
 
     def tasks(self, founder: Actor, org: Org, count: int, working: int) -> list[str]:
@@ -543,22 +555,56 @@ class Seeder:
         self.store(founder, titles)
         return ids
 
-    def session(self, org: Org, task: str, parent: str | None = None, depth: int = 0) -> str:
-        """A working session of the task on the volume device (a row without content)."""
+    def session(
+        self,
+        org: Org,
+        task: str,
+        parent: str | None = None,
+        depth: int = 0,
+        *,
+        device: Actor | None = None,
+        triggered_by: str | None = None,
+        local: bool = False,
+        created_at: datetime | None = None,
+        ended_at: datetime | None = None,
+    ) -> str:
+        """A working or ended session of the task (a row without content) and its transitions."""
         assert self.device is not None
-        session = str(uuid7())
-        at = now()
-        with self.pool.connection() as connection, connection.transaction():
+        on_device = device or self.device
+        started = created_at or now()
+        session = str(uuid7(int(started.timestamp() * 1000)))
+        state = "stopped" if ended_at is not None else "working"
+        assert ended_at is None or ended_at > started
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             connection.execute(
                 "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
-                " state, model_access, created_at, ready_at, first_working_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'working', 'platform', %s, %s, %s)",
-                (session, task, org.id, org.wg, org.founder.id, self.device.id, parent, depth, at, at, at),
+                " state, model_access, created_at, ready_at, first_working_at, ended_at, triggered_by, local_session)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'platform', %s, %s, %s, %s, %s, %s)",
+                (
+                    session,
+                    task,
+                    org.id,
+                    org.wg,
+                    org.founder.id,
+                    on_device.id,
+                    parent,
+                    depth,
+                    state,
+                    started,
+                    started,
+                    started,
+                    ended_at,
+                    triggered_by,
+                    local,
+                ),
             )
-            connection.execute(
+            transitions = [(session, 1, "working", started, started, on_device.id)]
+            if ended_at is not None:
+                transitions.append((session, 2, "stopped", ended_at, ended_at, on_device.id))
+            cursor.executemany(
                 "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
-                " VALUES (%s, 1, 'working', NULL, %s, %s, %s)",
-                (session, at, at, self.device.id),
+                " VALUES (%s, %s, %s, NULL, %s, %s, %s)",
+                transitions,
             )
         return session
 
@@ -566,18 +612,41 @@ class Seeder:
         """`per_kind` items of every chat kind in one task, interleaved (so every window shows every kind)."""
         assert self.device is not None
         device = self.device
+        # Text typed into a local session is past chat history; the later platform session stays current for input.
+        historical_started = now() - timedelta(minutes=2)
+        historical_ended = historical_started + timedelta(minutes=1)
+        input_session = self.session(
+            org,
+            task,
+            device=self.org_device or device,
+            triggered_by=founder.id,
+            local=True,
+            created_at=historical_started,
+            ended_at=historical_ended,
+        )
         session = self.session(org, task)
         child = self.session(org, task, session, 1)
         if self.workvm is None:
             self.workvm = self.accepts_workvm(org, task, session)
         prompts: list[Json] = []
+        session_inputs: list[Json] = []
         device_events: list[Json] = []
         operations: list[tuple[str, int]] = []
-        marks: list[int] = []  # device events after each round (prompts are stored between the rounds)
+        marks: list[int] = []  # device events after each round (user-authored events are stored between the rounds)
         patch = "\n".join(f"+line {line} of a checked-out file" for line in range(20))
         for index in range(per_kind):
             prompts.append(
                 org.seal(founder, "prompt", {"text": f"Prompt {index}: continue", "attachments": []}, task=task)
+            )
+            session_inputs.append(
+                org.seal(
+                    founder,
+                    "session.input",
+                    {"text": f"Session input {index}: continue"},
+                    task=task,
+                    session=input_session,
+                    event_at=historical_started + timedelta(microseconds=index + 1),
+                )
             )
             kinds: list[tuple[str, object, str, str]] = [
                 (
@@ -637,7 +706,7 @@ class Seeder:
                     "",
                 ),
             ]
-            if index % 10 == 0:  # a second file right after the first: a file group
+            if index % 10 == 0 or index == per_kind - 1:  # periodic groups and one in the newest page
                 kinds.insert(
                     3,
                     (
@@ -693,13 +762,16 @@ class Seeder:
                     "",
                 )
             )  # fmt: skip
+            waiting = index == per_kind - 1
             workvm.append(
                 (
                     "mac.state",
-                    {"mac_id": f"mac-{index:08x}", "state": "released", "scope": "task",
-                     "purpose": f"Build the iOS app {index}", "box": "mini-01", "model": "Mac mini (M6)",
-                     "chip": "Apple M6", "position": None, "reason": "released", "until": at, "started_at": at,
-                     "ended_at": at, "runtime_ms": 3600000},
+                    {"mac_id": f"mac-{index:08x}", "state": "waiting" if waiting else "released", "scope": "task",
+                     "purpose": f"Build the iOS app {index}", "box": None if waiting else "mini-01",
+                     "model": None if waiting else "Mac mini (M6)", "chip": None if waiting else "Apple M6",
+                     "position": 1 if waiting else None, "reason": "all_assigned" if waiting else "released",
+                     "until": None if waiting else at, "started_at": at, "ended_at": None if waiting else at,
+                     "runtime_ms": 0 if waiting else 3600000},
                     session,
                     "",
                 )
@@ -724,9 +796,14 @@ class Seeder:
                     operation,
                 )
             )
+            file_at: datetime | None = None
             for kind, body, on, ref in kinds:
+                if kind != "session.file":
+                    file_at = None
+                elif file_at is None:
+                    file_at = now()
                 header = {"task": task, "session": on, **({"ref": ref} if ref else {})}
-                device_events.append(org.seal(device, kind, body, **header))
+                device_events.append(org.seal(device, kind, body, event_at=file_at, **header))
             marks.append(len(device_events))
         largest = ""
         if big_items:
@@ -776,13 +853,13 @@ class Seeder:
             ):
                 device_events.append(org.seal(device, kind, body, task=task, session=session, ref=largest))
         # interleaved in small steps, as they arrive in a real task: every page of the timeline holds prompts, too
-        # (in storage order, `scope_seq`: the device events of five rounds, then their prompts - so the newest page of
-        # the task, read first by the chat, holds prompts as well)
+        # (in storage order, `scope_seq`: the device events of five rounds, then their prompts and session inputs - so
+        # the newest page of the task, read first by the chat, holds user-authored events as well)
         step = 5
         for start in range(0, len(prompts), step):
             end = len(device_events) if start + step >= len(prompts) else marks[start + step - 1]
             self.store(device, device_events[marks[start - 1] if start else 0 : end])
-            self.store(founder, prompts[start : start + step])
+            self.store(founder, [*prompts[start : start + step], *session_inputs[start : start + step]])
         self.operation_rows(org, task, session, operations)
         if big_items:
             self.charges(org, task, [session, child], per_kind)

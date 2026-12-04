@@ -1,5 +1,6 @@
-// A simulated hub for the account-flow tests: the anonymous sign-in endpoints of 03-api.md section 4.1 and the
-// signed endpoints the flows use, in memory. Signed requests are checked like `agent_hub.auth.gate` (agent-request-v1,
+// A simulated hub for the account-flow tests: the anonymous sign-in endpoints of 03-api.md section 4.1, the
+// signed endpoints the flows use, and `GET /v1/scopes/{scope}/events`, in memory. Signed requests are checked like
+// `agent_hub.auth.gate` (agent-request-v1,
 // P-256 raw signature of the session key certified at login/finish) and every answer to them is signed with
 // agent-response-v1 under the fixture hub key, so the real `SignedClient` accepts it. WebAuthn attestations and
 // assertions are not verified (the hub's own tests do that); the statement is parsed to learn the session key.
@@ -14,6 +15,7 @@ import { formatCode, generateCode, inviteSecrets, parseCode, verifyRegister } fr
 import { codeToInviteId } from '../../../src/core/account/register';
 import { random, sha256 } from '../../../src/core/crypto/subtle';
 import { entryHash } from '../../../src/core/log/entries';
+import { KIND_RULES } from '../../../src/core/log/events';
 import { requestText, responseText, sha256Hex } from '../../../src/core/net/responseCheck';
 import { sessionKeyId } from '../../../src/core/passkey/statement';
 import fixture from '../../fixtures/net/signing.json';
@@ -67,6 +69,67 @@ export class HubFailure {
     readonly error: string,
   ) {}
 }
+
+/** Kinds a page omits unless `kinds` lists them (`agent_hub.events.watched`). */
+const WATCHED_KINDS = new Set(['browser.action']);
+const EVENT_KINDS = new Set(KIND_RULES.map((rule) => rule.kind));
+const KINDS_PATTERN = /^[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,31}$/;
+const SEQ_PATTERN = /^(0|[1-9][0-9]{0,15})$/;
+const MAX_SEQ = 9_999_999_999_999_999n;
+const LIMIT_PATTERN = /^([1-9][0-9]{0,2}|1000)$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+interface StoredRow {
+  scope_seq: number;
+  received_at: string;
+  event: unknown;
+}
+
+const headerOf = (event: unknown): Record<string, unknown> | null => {
+  if (typeof event !== 'object' || event === null || Array.isArray(event)) return null;
+  const header = (event as { header?: unknown }).header;
+  if (typeof header !== 'object' || header === null || Array.isArray(header)) return null;
+  return header as Record<string, unknown>;
+};
+
+const headerText = (header: Record<string, unknown>, key: string): string => {
+  const value = header[key];
+  return typeof value === 'string' ? value : '';
+};
+
+const parseSeq = (text: string): bigint => {
+  if (!SEQ_PATTERN.test(text)) throw new HubFailure(400, 'request_invalid');
+  const value = BigInt(text);
+  if (value > MAX_SEQ || String(value) !== text) throw new HubFailure(400, 'request_invalid');
+  return value;
+};
+
+const parseLimit = (text: string | null): number => {
+  if (text === null) return 200;
+  if (!LIMIT_PATTERN.test(text)) throw new HubFailure(400, 'request_invalid');
+  return Number(text);
+};
+
+const parseUuid = (text: string | null): string | null => {
+  if (text === null) return null;
+  if (!UUID_PATTERN.test(text)) throw new HubFailure(400, 'request_invalid');
+  return text;
+};
+
+const parseKinds = (text: string | null): Set<string> | null => {
+  if (text === null) return null;
+  if (text.length > 1024 || !KINDS_PATTERN.test(text)) throw new HubFailure(400, 'request_invalid');
+  const kinds = new Set(text.split(','));
+  if ([...kinds].some((kind) => !EVENT_KINDS.has(kind))) throw new HubFailure(400, 'request_invalid');
+  return kinds;
+};
+
+/** One page: `cursor` is the last row's `scope_seq` while another matching row exists, else null. */
+const cutPage = (ordered: readonly StoredRow[], limit: number): { page: StoredRow[]; cursor: number | null } => {
+  const page = ordered.slice(0, limit);
+  const last = page.length === 0 ? null : page[page.length - 1]!.scope_seq;
+  return { page, cursor: ordered.length > page.length ? last : null };
+};
 
 export class SimHub {
   readonly invites = new Map<
@@ -273,6 +336,8 @@ export class SimHub {
     }
     const orgLog = /^\/v1\/orgs\/([^/]+)\/log$/.exec(path);
     if (method === 'GET' && orgLog) return (_b, _u, target) => this.#orgLog(orgLog[1]!, target);
+    const scopeEvents = /^\/v1\/scopes\/([^/]+)\/events$/.exec(path);
+    if (method === 'GET' && scopeEvents) return (_b, _u, target) => this.#scopeEvents(scopeEvents[1]!, target);
     throw new HubFailure(404, 'not_found');
   }
 
@@ -515,6 +580,59 @@ export class SimHub {
     this.orgs.set(id, org);
     user.orgs.push(id);
     return { org_id: id, default_wg: org.defaultWg };
+  }
+
+  /**
+   * `GET /v1/scopes/{id}/events` (contracts/api/scope-events-get.response.json, 03-api.md section 4.4): the org's
+   * stored events as `{scope_seq, received_at, event}` with `next_after` and `head`, plus `next_before` when `before`
+   * is set. Unknown scopes are `404`. `before` and `after` together are `400`.
+   */
+  #scopeEvents(rawId: string, target: string): unknown {
+    let scopeId: string;
+    try {
+      scopeId = decodeURIComponent(rawId);
+    } catch {
+      throw new HubFailure(404, 'not_found');
+    }
+    const params = new URL(target, 'https://hub.example').searchParams;
+    const beforeText = params.get('before');
+    const afterText = params.get('after');
+    if (beforeText !== null && afterText !== null) throw new HubFailure(400, 'request_invalid');
+    const limit = parseLimit(params.get('limit'));
+    const kinds = parseKinds(params.get('kinds'));
+    const task = parseUuid(params.get('task'));
+    const session = parseUuid(params.get('session'));
+    const ref = parseUuid(params.get('ref'));
+    const org = this.orgs.get(scopeId);
+    const isDefaultWg = [...this.orgs.values()].some((candidate) => candidate.defaultWg === scopeId);
+    if (org === undefined && !isDefaultWg) throw new HubFailure(404, 'not_found');
+    const events = org?.events ?? [];
+    const rows: StoredRow[] = events.map((event, index) => ({
+      scope_seq: index + 1,
+      received_at: formatTime(this.now),
+      event,
+    }));
+    const head = rows.length === 0 ? 0 : rows[rows.length - 1]!.scope_seq;
+    const matched = rows.filter((row) => {
+      const header = headerOf(row.event);
+      if (header === null) return false;
+      const kind = headerText(header, 'kind');
+      if (kinds === null ? WATCHED_KINDS.has(kind) : !kinds.has(kind)) return false;
+      if (task !== null && headerText(header, 'task') !== task) return false;
+      if (session !== null && headerText(header, 'session') !== session) return false;
+      if (ref !== null && headerText(header, 'ref') !== ref) return false;
+      return true;
+    });
+    if (beforeText !== null) {
+      const before = parseSeq(beforeText);
+      const ordered = matched.filter((row) => BigInt(row.scope_seq) < before).sort((a, b) => b.scope_seq - a.scope_seq);
+      const { page, cursor } = cutPage(ordered, limit);
+      return { events: page, next_after: null, head, next_before: cursor };
+    }
+    const after = afterText === null ? 0n : parseSeq(afterText);
+    const ordered = matched.filter((row) => BigInt(row.scope_seq) > after).sort((a, b) => a.scope_seq - b.scope_seq);
+    const { page, cursor } = cutPage(ordered, limit);
+    return { events: page, next_after: cursor, head };
   }
 
   /** The org's log after `?after=` (all of it without). */

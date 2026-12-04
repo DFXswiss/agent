@@ -1,6 +1,7 @@
-// The one overview of all tasks at the top of the start page (06-web.md section 4.0, `core/attention/tiles.ts`) against
-// the real hub and the device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`): right after the sign-in
-// it is the first thing of the page and the only set of tiles on it; one tile per situation (HOT-53: "Waiting for an
+// The one overview of all tasks at the start of the DFX Work page content (06-web.md section 4.0,
+// `core/attention/tiles.ts`) against the real hub and the device double, on the desktop and on the phones
+// (`MOBILE_DEVICE_SPECS`): after the page title it is the first content and the only set of tiles; one tile per
+// situation (HOT-53: "Waiting for an
 // answer", "Stuck", "Result ready", "Running", …) counts every open task exactly once (the hub reads them from the
 // attention records) and they add up to the open tasks; "Finished today" (the tasks closed today) stands beside them;
 // a tile shows exactly its tasks in the list right below; then the composer and
@@ -46,8 +47,17 @@ const titles = (page: Page, list: string) =>
 /** The test IDs of the page's sections in the order they appear. */
 const sections = (page: Page) =>
   page
-    .getByTestId('home.screen')
-    .evaluate((node) => [...node.children].map((child) => child.getAttribute('data-testid') ?? ''));
+    .getByTestId('home.content')
+    .evaluate((node) =>
+      [...node.children].map(
+        (child) =>
+          child
+            .querySelector('[data-testid^="attention.group."], [data-testid="subscriptions.card"]')
+            ?.getAttribute('data-testid') ??
+          child.getAttribute('data-testid') ??
+          '',
+      ),
+    );
 
 test('the start page shows one overview of all tasks, each counted once, a tile lists its tasks and follows them live', async ({
   page,
@@ -72,10 +82,16 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await api.request('POST', `/v1/tasks/${done}/close`, {});
   const running = await working(await task('Run the nightly build'));
 
-  // after the sign-in: the overview is the first thing of the start page and the only set of tiles
+  // After sign-in the DFX Work page head is first; the overview is the first content and the only set of tiles.
   await page.goto('/app');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
+  expect(
+    await page.getByTestId('home.screen').evaluate((node) => node.firstElementChild?.getAttribute('data-testid')),
+  ).toBe('home.head');
+  expect(
+    await page.getByTestId('home.content').evaluate((node) => node.firstElementChild?.getAttribute('data-testid')),
+  ).toBe('overview');
   await expect(page.getByTestId('overview')).toBeVisible();
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
   await expect(page.getByTestId('attention.counters')).toHaveCount(0);

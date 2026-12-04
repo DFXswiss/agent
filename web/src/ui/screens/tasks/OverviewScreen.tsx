@@ -9,7 +9,8 @@
 // per group, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
-// The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
+// The harmless presentation (`?view=board`; list is the default) and the situation are the exceptions. With a
+// situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`) chosen,
 // the list shows exactly the tasks of that situation, as the hub's
 // attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
 // give way to it.
@@ -17,7 +18,9 @@ import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
-import { ORDERS, type Order } from '../../../core/tasks/filters';
+import { formatNumber } from '../../../core/i18n';
+import type { TaskCounts } from '../../../core/tasks/counts';
+import { ORDERS, OVERVIEWS, type Order } from '../../../core/tasks/filters';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
@@ -25,15 +28,68 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
+import { BOARD_OF_SITUATION, type BoardStage } from './board';
 import { CaptureForm } from './CaptureForm';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
 import { selectLogs } from './tickets';
+import type { OverviewPresentation } from './OverviewPresentation';
 
-const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
-const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
+const FIELD = 'flex w-full min-w-0 max-w-full items-center gap-2 sm:w-auto';
+const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-initial';
+
+/** Open stages sum `byOverview` through `BOARD_OF_SITUATION`. Closed has no counter. */
+function stageCount(counts: TaskCounts, stage: BoardStage): number | undefined {
+  if (stage === 'closed') return undefined;
+  let total = 0;
+  for (const name of OVERVIEWS) {
+    if (BOARD_OF_SITUATION[name] === stage) total += counts.byOverview[name];
+  }
+  return total;
+}
+
+/** List-only status: the four stage words. Counts stay blank while they load or the request failed. */
+function StageFilter({
+  value,
+  onChange,
+  loaded,
+}: {
+  readonly value: BoardStage | null;
+  readonly onChange: (stage: BoardStage | null) => void;
+  readonly loaded: { readonly counts: TaskCounts | null; readonly failed: boolean };
+}) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const counts = loaded.counts;
+  const ready = counts !== null && !loaded.failed;
+  const text = (label: string, count: number | undefined) =>
+    ready && count !== undefined
+      ? t('tasks.filter.stage.counted', { label, count: formatNumber(count, locale) })
+      : label;
+  const countOf = (stage: BoardStage) => (counts === null ? undefined : stageCount(counts, stage));
+  return (
+    <label className="dw-filter-field" htmlFor={id}>
+      <span>{t('tasks.filter.stage')}</span>
+      <select
+        id={id}
+        value={value ?? ''}
+        onChange={(event) => {
+          const next = event.target.value;
+          onChange(next === 'waiting' || next === 'working' || next === 'no-agent' || next === 'closed' ? next : null);
+        }}
+        data-testid="tasks.filter"
+      >
+        <option value="">{text(t('tasks.filter.stage.all'), counts === null ? undefined : counts.total)}</option>
+        <option value="waiting">{text(t('tasks.board.stage.waiting'), countOf('waiting'))}</option>
+        <option value="working">{text(t('tasks.board.stage.working'), countOf('working'))}</option>
+        <option value="no-agent">{text(t('tasks.board.stage.no-agent'), countOf('no-agent'))}</option>
+        <option value="closed">{text(t('tasks.board.stage.closed'), countOf('closed'))}</option>
+      </select>
+    </label>
+  );
+}
 
 interface Place {
   readonly org: string;
@@ -51,13 +107,13 @@ function SituationFilter({
   const { t } = useI18n();
   const id = useId();
   return (
-    <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+    <div className={FIELD}>
       <label htmlFor={id} className="text-sm">
         {t('tasks.filter.situation')}
       </label>
       <select
         id={id}
-        className="min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none"
+        className={SELECT}
         value={value ?? ''}
         onChange={(event) => onChange(isSituation(event.target.value) ? event.target.value : null)}
         data-testid="tasks.filter.situation"
@@ -95,7 +151,9 @@ export function OverviewScreen() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('situation');
   const situation = isSituation(asked) ? asked : null;
+  const presentation: OverviewPresentation = params.get('view') === 'board' ? 'board' : 'list';
   const [filter, setFilter] = useState<string | null>(null);
+  const [stage, setStage] = useState<BoardStage | null>(null);
   const [chosen, setChosen] = useState('');
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
@@ -110,7 +168,11 @@ export function OverviewScreen() {
       : shown.flatMap((id) => readableWorkgroups(logs.get(id)!, userId).map((wg) => ({ org: id, wg })));
   // a workgroup that is no longer readable or shown (rights or the organization changed meanwhile) falls back to all
   const place = places.find((item) => item.wg === chosen) ?? null;
-  const wgs = place === null ? places.map((item) => item.wg) : [place.wg];
+  const visiblePlaces = place === null ? places : [place];
+  const wgs = visiblePlaces.map((item) => item.wg);
+  // The route organization owns the one live channel; visible workgroups of every other organization need the
+  // Board's bounded fallback refresh instead.
+  const fallbackWgs = visiblePlaces.filter((item) => item.org !== org).map((item) => item.wg);
   const listOrgs = place === null ? shown : [place.org];
   const key = hubKey(filter, tickets, order);
   const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
@@ -121,6 +183,12 @@ export function OverviewScreen() {
     if (next === null) changed.delete('situation');
     else changed.set('situation', next);
     setParams(changed, { replace: true });
+  };
+  const choosePresentation = (next: OverviewPresentation) => {
+    const changed = new URLSearchParams(params);
+    if (next === 'list') changed.delete('view');
+    else changed.set('view', next);
+    setParams(changed);
   };
   const loading = (
     <p className="p-4" data-testid="tasks.loading">
@@ -139,6 +207,7 @@ export function OverviewScreen() {
   const filtered =
     shown.length !== verified.length ||
     filter !== null ||
+    stage !== null ||
     place !== null ||
     mine ||
     search.trim() !== '' ||
@@ -146,26 +215,31 @@ export function OverviewScreen() {
   const reset = () => {
     setChosenOrg('');
     setFilter(null);
+    setStage(null);
     setChosen('');
     setMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
+    setOrder('activity');
   };
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
-  const heading = (
-    <div className="flex flex-col gap-1">
-      <h1 className="text-xl font-semibold" data-testid="tasks.overview.title">
-        {t('tasks.overview.title')}
-      </h1>
-      <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
-    </div>
+  const title = (
+    <h1 className="self-start text-xl font-semibold" data-testid="tasks.overview.title">
+      {t('tasks.overview.title')}
+    </h1>
   );
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
-      <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
-        {heading}
+      <main
+        className="dw-simple-page dw-tasks mx-auto flex w-full max-w-3xl flex-col gap-4"
+        data-testid="tasks.overview"
+      >
+        <div className="flex flex-col gap-1">
+          {title}
+          <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
+        </div>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
           <SituationFilter value={situation} onChange={choose} />
         </div>
@@ -183,64 +257,52 @@ export function OverviewScreen() {
       </main>
     );
   }
+  const advancedCount =
+    (shown.length === verified.length ? 0 : 1) +
+    (order === 'activity' ? 0 : 1) +
+    Object.values(tickets).filter((value) => value.trim() !== '').length;
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
-      {heading}
-      <TaskCounters
-        loaded={loaded}
-        overview={tickets.overview}
-        status={tickets.status}
-        urgency={tickets.urgency}
-        onOverview={(overview) => setTickets({ ...tickets, overview })}
-        onStatus={(status) => setTickets({ ...tickets, status })}
-        onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
-      />
-      <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
-        <SituationFilter value={null} onChange={choose} />
-        <div className="flex w-full flex-col gap-1 sm:w-auto">
-          <label htmlFor={searchId} className="text-sm">
-            {t('tasks.search.label')}
-          </label>
+    <main className="dw-simple-page dw-tasks mx-auto flex w-full max-w-7xl flex-col gap-4" data-testid="tasks.overview">
+      <div className="dw-tasks-head">
+        <h1 data-testid="tasks.overview.title">{t('tasks.overview.title')}</h1>
+        <div className="dw-tasks-tools">
+          <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
+          <div className="dw-view-switch" role="group" aria-label={t('tasks.view.label')}>
+            <button
+              type="button"
+              aria-pressed={presentation === 'list'}
+              onClick={() => choosePresentation('list')}
+              data-testid="tasks.view.list"
+            >
+              {t('tasks.view.list')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={presentation === 'board'}
+              onClick={() => choosePresentation('board')}
+              data-testid="tasks.view.board"
+            >
+              {t('tasks.view.board')}
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="dw-card dw-tasks-filters" data-testid="tasks.filters">
+        <label className="dw-filter-field dw-filter-search" htmlFor={searchId}>
+          <span>{t('tasks.search.label')}</span>
           <input
             id={searchId}
             type="search"
-            className="min-h-11 rounded border border-gray-300 px-2"
             value={search}
             placeholder={t('tasks.search.placeholder')}
             onChange={(event) => setSearch(event.target.value)}
             data-testid="tasks.search"
           />
-        </div>
-        <StateFilter value={filter} onChange={setFilter} />
-        {several && (
-          <div className={FIELD}>
-            <label htmlFor={orgId} className="text-sm">
-              {t('tasks.filter.org')}
-            </label>
-            <select
-              id={orgId}
-              className={SELECT}
-              value={shown.length === 1 ? shown[0] : ''}
-              onChange={(event) => setChosenOrg(event.target.value)}
-              data-testid="tasks.filter.org"
-            >
-              <option value="">{t('tasks.filter.org.all')}</option>
-              {verified.map((id) => (
-                <option key={id} value={id}>
-                  {orgName(id)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div className={FIELD}>
-          <label htmlFor={wgId} className="text-sm">
-            {t('tasks.filter.wg')}
-          </label>
+        </label>
+        <label className="dw-filter-field" htmlFor={wgId}>
+          <span>{t('tasks.filter.wg')}</span>
           <select
             id={wgId}
-            className={SELECT}
             value={place?.wg ?? ''}
             onChange={(event) => setChosen(event.target.value)}
             data-testid="tasks.filter.wg"
@@ -252,48 +314,92 @@ export function OverviewScreen() {
               </option>
             ))}
           </select>
-        </div>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
+        </label>
+        {presentation === 'list' ? <StageFilter value={stage} onChange={setStage} loaded={loaded} /> : null}
+        <label className="dw-mine-filter">
           <input
             type="checkbox"
-            className="h-5 w-5"
             checked={mine}
             onChange={(event) => setMine(event.target.checked)}
             data-testid="tasks.filter.mine"
           />
           {t('tasks.filter.mine')}
         </label>
-        <div className={FIELD}>
-          <label htmlFor={orderId} className="text-sm">
-            {t('tasks.order.label')}
-          </label>
-          <select
-            id={orderId}
-            className={SELECT}
-            value={order}
-            onChange={(event) => setOrder(event.target.value as Order)}
-            data-testid="tasks.order"
-          >
-            {ORDERS.map((value) => (
-              <option key={value} value={value}>
-                {t(`tasks.order.${value}`)}
-              </option>
-            ))}
-          </select>
-        </div>
       </div>
-      <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
+      <details className="dw-card dw-tasks-more" data-testid="tasks.filters.more" data-active={advancedCount}>
+        <summary>
+          {advancedCount === 0 ? t('tasks.filters.more') : t('tasks.filters.more-active', { count: advancedCount })}
+        </summary>
+        <div className="flex flex-col gap-4 border-t border-gray-200 p-4">
+          <TaskCounters
+            loaded={loaded}
+            overview={tickets.overview}
+            status={tickets.status}
+            urgency={tickets.urgency}
+            onOverview={(overview) => setTickets({ ...tickets, overview })}
+            onStatus={(status) => setTickets({ ...tickets, status })}
+            onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
+          />
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <StateFilter value={filter} onChange={setFilter} testId="tasks.filter.state" />
+            <SituationFilter value={null} onChange={choose} />
+            {several && (
+              <div className={FIELD}>
+                <label htmlFor={orgId} className="text-sm">
+                  {t('tasks.filter.org')}
+                </label>
+                <select
+                  id={orgId}
+                  className={SELECT}
+                  value={shown.length === 1 ? shown[0] : ''}
+                  onChange={(event) => setChosenOrg(event.target.value)}
+                  data-testid="tasks.filter.org"
+                >
+                  <option value="">{t('tasks.filter.org.all')}</option>
+                  {verified.map((id) => (
+                    <option key={id} value={id}>
+                      {orgName(id)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className={FIELD}>
+              <label htmlFor={orderId} className="text-sm">
+                {t('tasks.order.label')}
+              </label>
+              <select
+                id={orderId}
+                className={SELECT}
+                value={order}
+                onChange={(event) => setOrder(event.target.value as Order)}
+                data-testid="tasks.order"
+              >
+                {ORDERS.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`tasks.order.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
+        </div>
+      </details>
       <TaskTable
         org={org}
         orgs={listOrgs}
         listId="tasks.overview"
         wgs={wgs}
+        fallbackWgs={fallbackWgs}
         state={key}
         mine={mine ? userId : null}
         search={search}
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         showWorkgroup
+        presentation={presentation}
+        listStage={stage}
         empty={
           filtered ? (
             <div className="flex flex-wrap items-center gap-2 text-gray-700">

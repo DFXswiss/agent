@@ -60,7 +60,8 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     // the full session as text (#363): the start of the main session is the protocol's first line
     const protocol = within(tab).getByTestId('task.terminal.protocol');
     expect(protocol).toContainElement(screen.getByTestId('chat.timeline'));
-    expect(within(protocol).getByTestId('countdown.summary')).toBeInTheDocument();
+    expect(await within(protocol).findByTestId('countdown.summary')).toHaveTextContent('Ready in');
+    expect(within(protocol).queryByTestId('chat.prompt.text')).toBeNull();
     expect(await screen.findByTestId('terminal.input')).toBeInTheDocument();
     expect(document.querySelectorAll('textarea')).toHaveLength(1);
     expect(screen.queryByTestId('terminal.start')).toBeNull();
@@ -170,6 +171,29 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     fireEvent.click(screen.getByTestId('task.tabs.chat'));
     await waitFor(() => expect(screen.getAllByTestId('chat.hook')).toHaveLength(1));
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: Bash (outside the workspace)');
+  });
+
+  it('keeps malformed hook records compact and readable', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(t, 'session.hook', null, { session: MAIN }),
+        verified(t, 'session.hook', { event: 'summary' }, { session: MAIN }),
+        verified(t, 'session.hook', { event: 'summary', counts: null, tools: { Read: 'two' } }, { session: MAIN }),
+        verified(t, 'session.hook', { event: 'PostToolUse', decision: 7 }, { session: MAIN }),
+      ]),
+    );
+    const hooks = within(screen.getByTestId('task.terminal.protocol')).getAllByTestId('chat.hook');
+    expect(hooks.map((hook) => hook.textContent)).toEqual([
+      expect.stringContaining('Hook action: none'),
+      expect.stringContaining('Hooks: 0 routine calls allowed'),
+      expect.stringContaining('Hooks: 0 routine calls allowed'),
+      expect.stringContaining('Hook PostToolUse: none'),
+    ]);
+    expect(hooks[2]).not.toHaveTextContent('allowed (');
+    expect(hooks.map((hook) => hook.dataset.decision)).toEqual(['none', 'none', 'none', 'none']);
   });
 
   it("sends with Enter as a signed prompt, reports a refusal in the TUI's style and interrupts with Esc", async () => {

@@ -4,13 +4,18 @@ import type { ComponentType } from 'react';
 import { collect, hasShape, ordered, type ModuleMap, type Ordered } from '../../core/registry';
 
 export interface HeaderItem extends Ordered {
+  /** The sidebar placement: the bell lives with the brand, every other item in the footer. */
+  readonly slot: 'brand' | 'footer';
   readonly Component: ComponentType;
 }
 
 const headerModules: ModuleMap = import.meta.glob('../shell/header/*.tsx', { eager: true });
 
-const isHeaderItem = (value: unknown): value is HeaderItem =>
-  hasShape(value, { id: 'string', order: 'number', Component: 'component' });
+const isHeaderItem = (value: unknown): value is HeaderItem => {
+  if (!hasShape(value, { id: 'string', order: 'number', slot: 'string', Component: 'component' })) return false;
+  const item = value as { readonly slot: string };
+  return item.slot === 'brand' || item.slot === 'footer';
+};
 
 export function headerItems(modules: ModuleMap = headerModules): HeaderItem[] {
   return ordered(collect(modules, 'headerItem', isHeaderItem).map((entry) => entry.value));

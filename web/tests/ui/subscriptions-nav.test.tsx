@@ -17,13 +17,14 @@ import { nav as orchestratorNav } from '../../src/ui/screens/orchestrator/nav';
 import { nav } from '../../src/ui/screens/subscriptions/nav';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { Sidebar } from '../../src/ui/shell/Sidebar';
 
 const ME = '0190f000-0000-7000-8000-0000000000e1';
 
 /** The discovered entries of the bar plus the new one, without their own badge components (not under test here). */
 function entries(): NavEntry[] {
   return navEntries()
-    .filter((entry) => ['home', 'orchestrator', 'tasks', 'subscriptions'].includes(entry.id))
+    .filter((entry) => ['home', 'orchestrator', 'tasks', 'subscriptions', 'settings'].includes(entry.id))
     .map(({ Badge: _badge, ...entry }) => entry);
 }
 
@@ -60,12 +61,30 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
   return { router };
 }
 
+function desktopSidebar(path: string) {
+  const store = createStore();
+  setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+  setPhase(store, 'unlocked');
+  setActiveOrg(store, 'o1');
+  const element = <Sidebar entries={entries()} items={[]} />;
+  const router = createMemoryRouter([{ path: '*', element }], { initialEntries: [path] });
+  render(
+    <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+  return router;
+}
+
 describe('subscriptions navigation entry', () => {
   it('is discovered right below Orchestrator and links to /subscriptions', () => {
     expect(nav).toEqual([
       {
         id: 'subscriptions',
         order: 17,
+        group: 'work',
         to: '/subscriptions',
         labelKey: 'subscriptionsnav.nav',
         hidden: signedOut,
@@ -93,12 +112,18 @@ describe('subscriptions navigation entry', () => {
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(within(desktop).getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
     expect(within(desktop).getByTestId('shell.nav.orchestrator')).not.toHaveAttribute('aria-current');
-    // the entries keep their order: Home, Tasks, Orchestrator, Subscriptions
+    // the entries keep their order: Home, Tasks, Orchestrator, Subscriptions, then the settings
     expect(
       within(desktop)
         .getAllByRole('link')
         .map((item) => item.dataset.testid),
-    ).toEqual(['shell.nav.home', 'shell.nav.tasks', 'shell.nav.orchestrator', 'shell.nav.subscriptions']);
+    ).toEqual([
+      'shell.nav.home',
+      'shell.nav.tasks',
+      'shell.nav.orchestrator',
+      'shell.nav.subscriptions',
+      'shell.settings',
+    ]);
     // the sub-page "Who used how much" keeps the entry current
     await act(async () => router.navigate('/subscriptions/usage'));
     expect(screen.getByTestId('shell.nav.subscriptions')).toHaveAttribute('aria-current', 'page');
@@ -119,6 +144,15 @@ describe('subscriptions navigation entry', () => {
     shell('/subscriptions/usage');
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.subscriptions')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('is current in the desktop sidebar on the sub-page while exact entries stay exact', async () => {
+    const router = desktopSidebar('/subscriptions/usage');
+    expect(screen.getByTestId('shell.nav.subscriptions')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
+
+    await act(async () => router.navigate('/subscriptionsx'));
+    expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
   });
 
   it('is under "More" on a phone, current on /subscriptions, and opens the page', async () => {

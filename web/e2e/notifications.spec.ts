@@ -137,7 +137,7 @@ test.describe('on a phone', () => {
     const shown = await layout();
     expect(shown.toast).toBeGreaterThan(0);
     expect(shown.below).toBeGreaterThanOrEqual(shown.toast);
-    for (const id of ['shell.brand', 'bell.link', 'shell.settings', 'shell.bottom']) {
+    for (const id of ['shell.brand', 'bell.link', 'shell.bottom']) {
       const other = (await bob.page.getByTestId(id).boundingBox())!;
       const apart = box.y + box.height <= other.y || other.y + other.height <= box.y;
       expect(apart, `toast overlaps ${id}`).toBe(true);

@@ -1,13 +1,15 @@
 // Bottom navigation below `md` (06-web.md section 12.1): Home, Orchestrator (ADR-320), Tasks, Notifications and More,
 // reachable with the thumb (Monitoring and Subscriptions are under More). Tasks opens the task overview of the active org (all readable workgroups, KOR-32).
-// More opens a sheet with every other navigation entry (discovered, ADR-027 section 4), the settings and the security
-// page; an entry's badge shows there and as a dot on More. Shown only with an active org (signed in).
+// More opens a sheet with every other discovered navigation entry (ADR-027 section 4), the footer header controls,
+// settings and the security page; an entry's badge shows there and as a dot on More. Shown only with an active org
+// (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { type NavEntry, navEntries, useNavState } from '../nav';
+import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useAppEnv } from '../shell/context';
 import { NavBadge, navTarget } from '../shell/Nav';
 import { Sheet } from './Sheet';
@@ -16,19 +18,33 @@ import { Sheet } from './Sheet';
 export const BAR_IDS = ['home', 'orchestrator', 'tasks'];
 
 const ITEM =
-  'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-gray-600 ' +
-  'aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
+  'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-[var(--text-secondary)] ' +
+  'aria-[current=page]:font-semibold aria-[current=page]:text-[var(--primary)]';
 
-function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: string; onClose: () => void }) {
+function More({
+  entries,
+  items,
+  org,
+  onClose,
+}: {
+  entries: readonly NavEntry[];
+  items: readonly HeaderItem[];
+  org: string;
+  onClose: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const { visible, badges } = useNavState(entries, app.store);
   const links = [
     ...visible
       .filter((entry) => !BAR_IDS.includes(entry.id))
-      .map((entry) => ({ id: entry.id, to: navTarget(entry, org)!, label: t(entry.labelKey) })),
-    { id: 'settings', to: '/settings', label: t('shell.settings') },
-    { id: 'security', to: '/security', label: t('security.nav') },
+      .map((entry) => ({
+        id: entry.id,
+        to: navTarget(entry, org)!,
+        label: t(entry.labelKey),
+        end: entry.nested !== true,
+      })),
+    { id: 'security', to: '/security', label: t('security.nav'), end: true },
   ];
   return (
     <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
@@ -36,30 +52,52 @@ function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: st
         {links.map((link) => (
           <li key={link.id}>
             <NavLink
-              className="flex min-h-11 items-center border-b border-gray-100 px-2 aria-[current=page]:font-semibold"
+              className="flex min-h-11 items-center border-b border-[var(--border)] px-2 aria-[current=page]:font-semibold aria-[current=page]:text-[var(--primary)]"
               to={link.to}
+              end={link.end}
               onClick={onClose}
-              data-testid={`shell.more.${link.id}`}
+              data-testid={link.id === 'settings' ? 'shell.settings' : `shell.more.${link.id}`}
             >
-              {link.label}
+              <span data-testid={link.id === 'settings' ? 'shell.more.settings' : undefined}>{link.label}</span>
               <NavBadge count={badges.get(link.id) ?? 0} testId={`shell.more.${link.id}.badge`} />
             </NavLink>
           </li>
         ))}
       </ul>
-      <button
-        type="button"
-        className="min-h-11 rounded border border-gray-300 px-4"
-        onClick={onClose}
-        data-testid="shell.more.close"
-      >
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-3">
+        {items
+          .filter((item) => item.slot === 'footer' && item.id !== 'credentials' && item.id !== 'joined')
+          .map(({ id, Component }) => (
+            <div key={id} data-testid={`shell.more.header.${id}`}>
+              <Component />
+            </div>
+          ))}
+      </div>
+      <button type="button" className="dw-btn dw-btn-ghost min-h-11" onClick={onClose} data-testid="shell.more.close">
         {t('shell.more.close')}
       </button>
     </Sheet>
   );
 }
 
-export function BottomNav({ entries = navEntries() }: { readonly entries?: readonly NavEntry[] }) {
+export function BottomNav({
+  entries = navEntries(),
+  header = headerItems(),
+}: {
+  readonly entries?: readonly NavEntry[];
+  readonly header?: readonly HeaderItem[];
+}) {
+  const location = useLocation();
+  return <BottomNavContent key={location.key} entries={entries} header={header} />;
+}
+
+function BottomNavContent({
+  entries,
+  header,
+}: {
+  readonly entries: readonly NavEntry[];
+  readonly header: readonly HeaderItem[];
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const org = useStore((state) => state.session.activeOrg, app.store);
@@ -79,7 +117,7 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
   return (
     <nav
       aria-label={t('shell.bottom.label')}
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white md:hidden"
+      className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border)] bg-[var(--surface)] md:hidden"
       data-testid="shell.bottom"
     >
       <ul className="flex justify-around">
@@ -107,7 +145,7 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
               <>
                 <span
                   aria-hidden="true"
-                  className="absolute right-1/4 top-2 h-2 w-2 rounded-full bg-red-700"
+                  className="absolute right-1/4 top-2 h-2 w-2 rounded-full bg-[var(--primary)]"
                   data-testid="shell.bottom.more.dot"
                 />
                 <span className="sr-only">{t('shell.more.unread')}</span>
@@ -117,7 +155,8 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
         </li>
       </ul>
       {/* outside the bar's stacking context, so the modal sheet covers toasts too */}
-      {more && createPortal(<More entries={entries} org={org} onClose={() => setMore(false)} />, document.body)}
+      {more &&
+        createPortal(<More entries={entries} items={header} org={org} onClose={() => setMore(false)} />, document.body)}
     </nav>
   );
 }

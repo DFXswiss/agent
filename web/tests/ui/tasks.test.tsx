@@ -3,6 +3,7 @@
 // real hub; these tests cover the states that are slow or impossible to produce there.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -248,6 +249,95 @@ describe('composer', () => {
     fireEvent.submit(screen.getByTestId('composer'));
     fireEvent.keyDown(screen.getByTestId('composer.prompt'), { key: 'Enter', ctrlKey: true });
     expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+  });
+
+  it('puts the device choice in the context row and the extra action in the bar', async () => {
+    const t = await taskWorld();
+    const d1 = '0190f000-0000-7000-8000-0000000000d1';
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
+      placement: null,
+    }));
+    mount(
+      t,
+      [
+        {
+          path: '/',
+          element: (
+            <Composer
+              org={t.org}
+              wg={t.wg}
+              suggestions
+              context={(placement) => <div data-testid="home.context">{placement}</div>}
+              bar={
+                <button type="button" data-testid="analysis.open">
+                  Optimize
+                </button>
+              }
+            />
+          ),
+        },
+      ],
+      '/',
+    );
+    await waitFor(() => expect(screen.getByTestId('home.device')).toBeInTheDocument());
+    const context = screen.getByTestId('home.context');
+    const prompt = screen.getByTestId('composer.prompt');
+    expect(context).toContainElement(screen.getByTestId('home.device'));
+    expect(context.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    const bar = screen.getByTestId('composer.bar');
+    expect(bar).toContainElement(screen.getByTestId('analysis.open'));
+    expect(bar).toContainElement(screen.getByTestId('composer.send'));
+    expect(bar).toHaveTextContent('Ctrl/⌘ + Enter');
+    expect(
+      prompt.compareDocumentPosition(screen.getByTestId('composer.chips')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+  });
+
+  it('does not send the task when a form inside the bar submits, and hides the choice without devices', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], placement: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/device-candidates`, () => ({ candidates: [] }));
+    t.client.on('POST /v1/tasks', (body) => created(t, body));
+    let inner = 0;
+    mount(
+      t,
+      [
+        {
+          path: '/',
+          element: (
+            <Composer
+              org={t.org}
+              wg={t.wg}
+              context={() => <div data-testid="home.context" />}
+              bar={createPortal(
+                <form
+                  data-testid="inner.form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    inner += 1;
+                  }}
+                >
+                  <button type="submit" data-testid="inner.submit">
+                    Go
+                  </button>
+                </form>,
+                document.body,
+              )}
+            />
+          ),
+        },
+      ],
+      '/',
+    );
+    await waitFor(() => expect(screen.queryByTestId('home.device')).toBeNull());
+    expect(screen.queryByTestId('composer.chips')).toBeNull();
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
+    fireEvent.submit(screen.getByTestId('inner.form'));
+    expect(inner).toBe(1);
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
   });
 });
 

@@ -22,7 +22,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { StoreState } from '../store/store';
 import { PROFILE_KINDS, selectDirectory } from '../tasks/directory';
-import { pullOnce, type TasksContext } from '../tasks/pull';
+import { assertStoreGeneration, pullOnceAtGeneration, type TasksContext } from '../tasks/pull';
 import { actorOf, keyRing, refuse } from './batch';
 import { workgroupName } from './workgroups';
 
@@ -88,6 +88,7 @@ type Profile =
 
 /** Seals the profile events with the current `OK`, sends them in one request and reads them into the store. */
 async function send(context: TasksContext, org: string, profiles: readonly Profile[]): Promise<void> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   const epoch = state.epoch(ORG, org);
@@ -114,6 +115,7 @@ async function send(context: TasksContext, org: string, profiles: readonly Profi
       ),
     ),
   );
+  assertStoreGeneration(context.store, generation);
   const answer = await context.client.request('POST', '/v1/events', {
     body: { events: events.map((event) => ({ event })) },
   });
@@ -125,6 +127,7 @@ async function send(context: TasksContext, org: string, profiles: readonly Profi
     }
     return { scope_seq: result.scope_seq as number, received_at: null, event };
   });
+  assertStoreGeneration(context.store, generation);
   await context.ingest(org, org, stored);
 }
 
@@ -135,11 +138,12 @@ export interface OrgRenamed {
 
 /** Renames the organization (admins); its default workgroup follows while its name follows the org's. */
 export async function renameOrg(context: TasksContext, org: string, input: string): Promise<OrgRenamed> {
+  const generation = context.store.generation;
   const name = workgroupName(input) ?? refuse('params_invalid');
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   if (!state.isAdmin(actor.userId)) refuse('forbidden');
-  await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
+  await pullOnceAtGeneration(context, generation, org, org, { kinds: PROFILE_KINDS });
   const directory = selectDirectory(org)(context.store.getState());
   const current = directory.workgroups.get(state.defaultWg) ?? null;
   const defaultWgRenamed = followsOrg(current, directory.orgName) && current !== name;
@@ -153,22 +157,29 @@ export async function renameOrg(context: TasksContext, org: string, input: strin
 /** What `ensureNames` did. */
 export type EnsureNamesResult = 'renamed' | 'kept' | 'not-admin';
 
+/** `all` also applies the founder's private-org name; the fallback applies only the independent workgroup rule. */
+export type EnsureNamesMode = 'all' | 'default-workgroup';
+
 /** Writes the names `planNames` asks for when an admin opens `org` (module comment). */
-export async function ensureNames(context: TasksContext, org: string): Promise<EnsureNamesResult> {
+export async function ensureNames(
+  context: TasksContext,
+  org: string,
+  mode: EnsureNamesMode = 'all',
+): Promise<EnsureNamesResult> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   if (!state.isAdmin(actor.userId)) return 'not-admin';
-  await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
+  await pullOnceAtGeneration(context, generation, org, org, { kinds: PROFILE_KINDS });
   const store = context.store.getState();
   const directory = selectDirectory(org)(store);
   // the private org is named after its founder: another admin's own names never name it (only the workgroup rule)
   const founder = state.member(actor.userId)!.sig === state.founder; // an admin is a member
-  const plan = planNames(
-    state.private,
-    directory.orgName,
-    directory.workgroups.get(state.defaultWg) ?? null,
-    founder ? selectOwnNames(org, actor.userId)(store) : [],
-  );
+  const workgroup = directory.workgroups.get(state.defaultWg) ?? null;
+  const plan =
+    mode === 'all'
+      ? planNames(state.private, directory.orgName, workgroup, founder ? selectOwnNames(org, actor.userId)(store) : [])
+      : planNames(false, directory.orgName, workgroup, []);
   if (plan.org === null && plan.wg === null) return 'kept';
   await send(context, org, [
     ...(plan.org === null ? [] : [{ kind: 'org.profile' as const, name: plan.org }]),
@@ -177,20 +188,56 @@ export async function ensureNames(context: TasksContext, org: string): Promise<E
   return 'renamed';
 }
 
-const attempted = new WeakMap<object, Set<string>>();
+interface NameAttempt {
+  allDone: boolean;
+  defaultWorkgroupDone: boolean;
+  pending: { readonly mode: EnsureNamesMode; readonly promise: Promise<EnsureNamesResult | null> } | null;
+}
 
-/** `ensureNames` at most once per org and store (a sign-in) once it succeeded; a failure is tried at the next open. */
-export function ensureNamesOnce(context: TasksContext, org: string): Promise<unknown> {
-  let done = attempted.get(context.store);
-  if (done === undefined) {
-    done = new Set();
-    attempted.set(context.store, done);
+const attempted = new WeakMap<object, Map<string, NameAttempt>>();
+
+/**
+ * Runs one naming mode at a time per org and store. A successful full attempt is authoritative for the fallback;
+ * failures set no once marker, so a waiting attempt or the next opening may retry.
+ */
+export function ensureNamesOnce(
+  context: TasksContext,
+  org: string,
+  mode: EnsureNamesMode = 'all',
+): Promise<EnsureNamesResult | null> {
+  let attempts = attempted.get(context.store);
+  if (attempts === undefined) {
+    attempts = new Map();
+    attempted.set(context.store, attempts);
   }
-  const key = `${context.store.getState().me.userId} ${org}`;
-  if (done.has(key)) return Promise.resolve(null);
-  done.add(key);
-  return ensureNames(context, org).catch(() => {
-    done!.delete(key);
-    return null;
-  });
+  const generation = context.store.generation;
+  const key = `${generation} ${context.store.getState().me.userId} ${org}`;
+  let attempt = attempts.get(key);
+  if (attempt === undefined) {
+    attempt = { allDone: false, defaultWorkgroupDone: false, pending: null };
+    attempts.set(key, attempt);
+  }
+  if (attempt.allDone || (mode === 'default-workgroup' && attempt.defaultWorkgroupDone)) {
+    return Promise.resolve(null);
+  }
+  if (attempt.pending !== null) {
+    if (attempt.pending.mode === mode) return attempt.pending.promise;
+    return attempt.pending.promise.then(() =>
+      context.store.generation === generation ? ensureNamesOnce(context, org, mode) : null,
+    );
+  }
+  const pending = (async () => {
+    try {
+      const result = await ensureNames(context, org, mode);
+      if (mode === 'all') attempt!.allDone = true;
+      else attempt!.defaultWorkgroupDone = true;
+      return result;
+    } catch {
+      return null;
+    } finally {
+      attempt!.pending = null;
+    }
+  })();
+  attempt.pending = { mode, promise: pending };
+  return pending;
 }

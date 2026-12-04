@@ -56,11 +56,16 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await capture(page, 'Weekly report');
 
   // a second organization with a task of its own
+  const more = page.getByTestId('shell.bottom.more');
+  const phoneNavigation = await more.isVisible();
+  if (phoneNavigation) await more.click();
   await page.getByTestId('org-switcher.current').click();
   await page.getByTestId('org-switcher.create.open').click();
   await page.getByTestId('org-switcher.create.name').fill('Acme AG');
   await page.getByTestId('org-switcher.create.confirm').click();
+  if (phoneNavigation) await more.click();
   await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
+  if (phoneNavigation) await page.getByTestId('shell.more.close').click();
   const acme = /\/o\/([0-9a-f-]{36})$/.exec(page.url())![1]!;
   await openTasks(page);
   await capture(page, 'Write the docs', { urgency: 'high' });
@@ -69,6 +74,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Write the docs', 'Weekly report', 'Fix the payments']);
   await expect(rows.first().getByTestId('tasks.row.wg')).toContainText('Acme AG · ');
+  await page.getByTestId('tasks.filters.more').locator('summary').click();
   // the counters of both organizations
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '3');
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '0');
@@ -130,7 +136,8 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // a changed status moves the counters (the row frame reaches the dashboard)
   await page.getByTestId('tickets.filter.status').selectOption('');
-  await rows.filter({ hasText: 'Weekly report' }).click();
+  await rows.filter({ hasText: 'Weekly report' }).getByTestId('tasks.row.title').click();
+  await page.getByTestId('tasks.preview.open').click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');

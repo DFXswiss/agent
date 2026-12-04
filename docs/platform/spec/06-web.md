@@ -191,7 +191,8 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   `navigator.languages` entry, else `en`. Switch in `/settings` (`PUT /v1/me/settings`).
 - All UI strings come from `core/i18n/<locale>.json`; a unit test asserts both catalogs have the same keys.
   An area whose texts only lazily loaded screens use may live in `core/i18n/lazy/<area>.<locale>.json` and is added
-  to the catalogs by `core/i18n/lazy/<area>.ts` when the first of those screens loads (the area `model`, KOR-50), so
+  to the catalogs by `core/i18n/lazy/<area>.ts` when the first of those screens loads (for example `model` and
+  `invite`), so
   it stays out of the first load (§12.2); the same parity test covers it.
 - **Error catalog:** every error code of `03-api.md` §11 and `04-crypto.md` §8 has an entry
   `{title, body, action}` in both languages; unknown codes render a generic message showing the code. A unit
@@ -228,7 +229,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
 | `unlock_passkey` | gesture 2 explained ("Confirm once more to sign in") | login ceremony §3.4; `PUT /v1/me/bundles/{slot}` with the PRF output |
 | `prf_required` | §3.3 – the new passkey gave no PRF output: the registration is withdrawn, "Try again with another passkey" returns to `intro` (KOR-22); with PRF the flow goes from `unlock_passkey` straight to `accept` | `DELETE /v1/me/registration` |
 | `accept` | progress "Joining …"; a failure (hub unavailable, new release) says "You have not joined yet – try again" with "Try again" in the same tab (the code stays in the screen's memory); a retry after an accept whose answer was lost finds the membership (`GET /v1/me`) and continues with `done` | `POST /v1/orgs/{org}/log` (`accept`) or `POST /v1/orgs` (genesis for platform invites, §3.1.1) |
-| `done` | navigate to `/o/:org` with the first-task composer (§4); after an org invitation the header shows "You are now a member of <org>" until closed (KOR-36) | – |
+| `done` | navigate to `/o/:org` with the first-task composer (§4); after an org invitation the responsive shell shows "You are now a member of <org>" until closed (KOR-36) | – |
 | `missing` | no code in this tab (reloaded after the code left the address): "The invitation link is no longer in this tab … Nothing was joined. Open the invitation link once more." (KOR-36) | – |
 
 Cancel handling (`AbortError`, `NotAllowedError`): return to the previous step with "Passkey creation was
@@ -324,11 +325,19 @@ uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is 
 
 ### 4.0 Situation view (home of an organization, `/o/:org`, KOR-39, ADR-076)
 
-The home of an organization shows ONE overview of all tasks, across every organization of the user and every
-workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei"). In this order: the
-overview with the list of its chosen tile, the composer, the subscriptions.
+The DFX Work home begins with the daily Start title and the segment of §4.0a. Its content shows ONE overview of all
+tasks, across every organization of the user and every workgroup they read (2026-12-01: "ich brauche eine grosse
+übersicht aller tasks, nicht zwei"). In this order: the overview with the list of its chosen tile (or the person view),
+the welcome card while the organization has no task, the composer and the subscriptions. The content stays one column
+at every supported width; the four overview tiles use two columns below 768 px.
 
-- **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
+- **Page head and welcome.** The title asks what the agent should do (§4.1); the segment on its right is the switch of
+  §4.0a (`?by=person`). The welcome card is shown only while the organization has no task. It uses the private wording
+  only for the founder of that private organization. Its available links focus the composer (only with a writable
+  workgroup), open the settings section for the AI subscription (`/settings#settings-subscription-logins`) and open the
+  members screen to invite people (only for admins, with the same authorization as §7.1). The ordinary members route
+  (`/o/:org/members`) remains available to every organization member.
+- **One overview of all tasks** as the first content (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
   user (`…/attention/summary` of each org) – one tile per situation instead of the collective tile "No agent"
   (HOT-53, [ADR-387](../adr/387-tasks-the-system-books-as-completed.md) §3; the owner on 2026-12-01: „dann muss es
@@ -397,7 +406,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
   stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
-  minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
+  minutes is marked old. Without any subscription the card leads to "Add subscription". The provider list inside the
+  card grows to at most 480 px and then scrolls; the heading of the card stays put. The card links the page
   `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
   default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
   5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
@@ -482,7 +492,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   split (`tileSplit`: "55 here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
   Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
-- **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
+- **Entry** (the row building block `TaskItem` of §5.1 and of these situation entries, extended by an attention line;
+  the §5.1a overview row is `ListSummary`, with the title, the workgroup, the stage ring and the activity phrase):
   title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
   activity and running time; "Running" also shows the number of active subagents. Expanding an entry loads its session
   tree (`GET /v1/tasks/{task}`): main agent, subagents indented below the agent they report to, each with its state (at
@@ -519,11 +530,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting" (and a
   card whose session already ended its turn before the record followed), "Waiting for an answer" and "Needs a
   decision" the cards "Question for you" (with the reason beside it), "With a person" the cards "Waiting for …".
-- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
+- **The same word everywhere**: the rows of §5.1 show this word as their state badge ("Result
   ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
   them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
   decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
-  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
+  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row. The
+  rows and board cards of §5.1a show one of the four stage words (Question, In progress, No agent, Closed). The
   head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
@@ -542,8 +554,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
   waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
   and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
-- **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
-  and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
+- **New task**: the DFX Work composer card of §4.1 follows the overview and its list (and the welcome card while shown),
+  with the organization/workgroup context, device choice, prompt and process analysis in the action bar, so a new task
+  is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
   write access see a short note instead.
 - Live: stream frames `attention` update the entry and the tiles (batched, counters refetched at most once per
@@ -562,8 +575,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   name"; sends a sealed `task.agent_name`, `{name: null}` for the automatic name); the agent tree (§4.0, task tab
   "Sessions" §5.3) shows handles, purposes, states, the GitHub identity of a child that acts with another one and
   "triggered by".
-- **By person.** The one overview of §4.0 has the switch "By situation | By person" (`?by=person`; one control, no
-  new navigation entry; a tile returns to "By situation"). By person: the tiles stay; below them, instead of the list
+- **By person.** The DFX Work page head of §4.0 has the switch "By situation | By person" (`?by=person`; one control, no
+  new navigation entry; a tile returns to "By situation"). The tiles stay; below them, instead of the list
   of a tile, one row per person (`GET /v1/orgs/{org}/people/agents`,
   paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
@@ -597,7 +610,7 @@ entry signed by the person (§6.1). The agent tool offers the same (`agent-platf
 ### 4.1 Entry
 
 Right after the first login (and on `/o/:org` whenever the user has no task yet) the home screen shows the composer
-with its suggestions open (at the top of the situation view, §4.0; with tasks the suggestions are behind
+with its suggestions open (in the composer card of the situation view, §4.0; with tasks the suggestions are behind
 "Suggestions") with:
 
 - **Context line:** organization (the invitation's org, else the private org) and workgroup selector preselected to
@@ -691,10 +704,32 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
-workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). Columns as
-§5.1 plus the workgroup; the same window and "Load more" as §5.1 (list `tasks.overview`). Filters: state, workgroup,
-"only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
-`decisions/KOR-32.md`.
+workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The default
+"List" presentation is one line per task: the title (a semibold button), the workgroup, a 16 px status ring labelled
+with one of four words (Question, In progress, No agent, Closed) and a short activity phrase with no millisecond
+clock. A selected task's preview takes the right column (a sheet on a phone): the title is the heading, the same ring
+sits under it, then the facts (workgroup, owner, activity, and the ticket fields the row does not repeat) and, when
+the task is waiting on a question, the question text under "Specific question" (nothing when there is none). The
+preview's link opens `?tab=details`. "Board" is an explicit alternative kept in `?view=board`: its four columns are
+named with those same four words and use the authoritative task lists `overview=waiting|working|no_agent` and
+`state=closed`, composed with the same compatible hub and encrypted browser filters as List. Every column has its own
+truthful loaded count, cursor and bounded card window; a cold direct load therefore does not depend on Home having
+populated per-task attention records, and live task or attention changes refresh the authoritative lists. A card shows
+the title, then the workgroup (and the activity phrase when the card shows a question), then either the question or
+the owner with the activity phrase; it shows no millisecond time. An empty column says "No tasks in this section."
+The card uses its authoritative column for state. The detail sheet uses the same agent state as the row: the overview
+hint replaces a contradictory attention record and the session. Question text comes only from a verified question on
+the real attention row; a raw queued or starting state never fabricates a
+question. On phones one column is visible, chosen with "Workflow section" ("word (n)"). On entry, or after a filter
+change that leaves the previous column empty, the first populated column is selected; a person may still select and
+inspect an empty column until the filters change. A card opens the accessible detail sheet. The filter strip is search
+(label "Search", placeholder "Search titles"), workgroup (first option "All"), a list-only status of the four words
+("All statuses" uses the counter total, each open word sums the situations of that word, "Closed" has no counter, and
+a loading or failed counter shows the words without numbers) and "only mine". Choosing a word narrows the list with
+the same stage key as that board column; a key the other filters cannot meet shows an empty list and makes no
+request. The status word filter is not shown on the board. The hub state filter, the counters and the remaining
+filters stay under one secondary control and truthfully name active selections. Empty state explains how to create a
+task. Details: `decisions/KOR-32.md`.
 
 **Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
 "Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
@@ -715,7 +750,8 @@ further" button that starts the next request of at most 10 pages. While a search
 "Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
-starts. Rows show status, urgency, person and topic. The status is the person's bookkeeping, not the agent's state,
+starts. The workgroup list (§5.1) shows status, urgency, person and topic on each row. The overview list keeps those
+fields in the selected-task preview. The status is the person's bookkeeping, not the agent's state,
 and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
 progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
 of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
@@ -821,7 +857,8 @@ session ended the tabs are as for every task (a prompt starts a platform session
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
-sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 and §5.1a opens `?tab=details`); "Claude
+sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 opens `?tab=details`; in §5.1a the
+preview's "Open full task" link does); "Claude
 Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
 the task keeps working.
 
@@ -1216,7 +1253,11 @@ org and sign-in, like the own name of ADR-073) an admin's client writes without 
 called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
 `founder`) a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" gets
 "Privat <own name>", with its default workgroup while that still follows. The hub cannot read the names, so there is
-no migration on the hub.
+no migration on the hub. The own-name propagation, device-label and organization-name modules are deferred from the
+signed-in shell. Their imports and device labeling start independently; organization naming waits until own-name
+propagation has settled so it reads a newly written own profile, while its independent default-workgroup rule still
+runs when own-name propagation fails. If any module cannot be loaded, the current page stays available and the
+shell shows one small localized status with a page reload action for that active organization attempt.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
@@ -1290,7 +1331,7 @@ list open/used/revoked/expired (windowed, newest first, paged with "Load more", 
 
 ### 7.5 Org switcher
 
-Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
+Responsive shell control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
 reconnects the stream. "Create organization" (non-private genesis with a new default workgroup) is available to
 every user; such an org cannot use platform devices until the operator grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
@@ -1661,10 +1702,22 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring and Subscriptions ("Abos", the
-  page "My subscriptions" of ADR-091, its own entry in every navigation) under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
-  (orgs, workgroups) + content.
+- Mobile-first Tailwind uses breakpoints `sm` 640, `md` 768 and `lg` 1024 px. Below `md`, a slim brand-and-bell top bar
+  also shows the joined notice. Bottom navigation offers Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks
+  (the overview of §5.1a), Notifications and More, with Monitoring and Subscriptions ("Abos", the page "My
+  subscriptions" of ADR-091, its own entry in every navigation) under More. Screens are full-width and drawers open
+  as full-screen sheets. Every other discovered navigation entry, the organization switcher, credit and
+  platform-invitation controls, and the security page are reachable from More; without an active organization the
+  organization switcher, every applicable header control and Settings stay in the top bar because there is no bottom
+  navigation or More sheet. From `md` to `lg`: a
+  slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
+  plus content. Its 64 px brand row continues as one white band to the right viewport edge, and route content starts
+  below that band; the bell remains in the brand row. Below it the sidebar keeps the `Arbeit`, `Workgroups` and
+  `Organisation` navigation groups and a footer for billing, joined and platform-invitation notices, the person,
+  organization switcher
+  and connection state. Settings is the last organization navigation entry instead of a header link.
+- Credential rotation toasts are fixed near the bottom right of the viewport at every breakpoint. See the
+  [ACC-M3 decision on toast positioning](../decisions/ACC-M3.md).
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
@@ -1708,16 +1761,21 @@ Code view) and `operations` (operations tab and operation cards) are lazily adde
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
-`connect` are lazily added as well, which brings it to 223.5 KiB.
 `connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
 default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
 and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
 jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
-HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
-`npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
-(its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
-and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
+
+Later packages took it to 228.3 KiB (measured with `npm run build:check` on 0287a3a); the landing page (§2.4a, E-42)
+loads as a chunk of its own and adds about 0.1 KiB (its route entry), and the areas `requests`, `queue`, `modes`,
+`vm-memory`, `lists`, `logs`, `account`, `chat-list` and `children`, which only lazily loaded screens use, are lazily
+added as well, which brings it to 224.3 KiB.
+
+The `invite` texts are likewise registered only at the lazy invitation, recovery and settings boundaries. The shell's
+own-name, device-label and organization-name jobs follow the deferred import and ordering contract of section 7.2;
+none of their modules is loaded eagerly by the signed-in shell.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
@@ -1742,9 +1800,16 @@ The public landing page (§2.4a) has the `dfx` scale of its own: `navy #0a3055`,
 text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
-Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and
-navigation surfaces. The header shows the DFX logo and the word "Agent". The desktop navigation follows the DFX
-Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white shell and
+navigation surfaces. The shell shows the DFX logo and the word "Agent". The desktop navigation follows the DFX Work
+sidebar with medium neutral links and a static blue marker plus a `blue-50` surface for the active entry.
+
+`src/index.css` owns the DFX Work pod tokens as custom properties and the namespaced `dw-` component layer. Shared
+cards, page heads, tables, segments, KPI toggles, list cards, composers, avatars, counts, buttons and
+sidebar parts use these primitives; `src/ui/design/` exports only `KpiButton`, `KpiToggle`, `ListCard` and `Seg` as
+shared React components. Global pod element selectors are not imported: Tailwind remains responsible for screen
+composition, and every pod primitive is scoped below a `dw-` class so existing controls keep their behavior and the
+`md`/`lg` shell contract above.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the

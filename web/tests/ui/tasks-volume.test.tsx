@@ -2,14 +2,14 @@
 // "older"/"newer" and "Load more" only on request; the rows read titles and owners through one selector per list and
 // are memoized on their content; the title search loads at most `SCAN_PAGES` further pages per request and says how
 // many tasks it searched ("Search further").
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { sameTitle, selectRowInfo } from '../../src/ui/screens/tasks/hooks';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
@@ -96,9 +96,150 @@ describe('task list window', () => {
       Element.prototype.scrollIntoView = original;
     }
   });
+
+  it('keeps each board stage to an accessible 50-card window and resets it for a new query', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rowsOf(t, 0, 120), next_before: null }));
+    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(100));
+    fireEvent.click(screen.getByTestId('tasks.view.board'));
+    for (const [stage, listId] of [
+      ['waiting', 'tasks.board.waiting'],
+      ['working', 'tasks.board.working'],
+      ['no-agent', 'tasks.board.no-agent'],
+      ['closed', 'tasks.board.closed'],
+    ] as const) {
+      const list = await screen.findByTestId(`tasks.board.list.${stage}`);
+      expect(list).toHaveAttribute('data-shown', '50');
+      expect(list.closest('[data-list]')).toHaveAttribute('data-list', listId);
+    }
+    const cards = () => within(screen.getByTestId('tasks.board.stage.working')).queryAllByTestId('tasks.board.card');
+    await waitFor(() => expect(cards()).toHaveLength(50));
+    expect(cards()[0]).toHaveAttribute('data-task', id(0));
+    expect(cards()[0]).toHaveAttribute('aria-posinset', '1');
+    expect(cards()[0]).toHaveAttribute('aria-setsize', '120');
+    expect(screen.getByTestId('tasks.board.working.older')).toHaveTextContent('70 older cards – show');
+    fireEvent.click(screen.getByTestId('tasks.board.working.older'));
+    expect(cards()).toHaveLength(50);
+    expect(cards()[0]).toHaveAttribute('data-task', id(50));
+    expect(cards()[0]).toHaveAttribute('aria-posinset', '51');
+    expect(cards()[0]).toHaveFocus();
+    expect(screen.getByTestId('tasks.board.working.newer')).toHaveTextContent('50 newer cards – show');
+    fireEvent.click(screen.getByTestId('tasks.board.working.older'));
+    expect(cards()).toHaveLength(50);
+    expect(cards()[0]).toHaveAttribute('data-task', id(70));
+    expect(cards()[0]).toHaveAttribute('aria-posinset', '71');
+    expect(cards()[30]).toHaveAttribute('data-task', id(100));
+    expect(cards()[30]).toHaveAttribute('aria-posinset', '101');
+    expect(cards()[30]).toHaveFocus();
+    expect(screen.queryByTestId('tasks.board.working.older')).toBeNull();
+    expect(screen.getByTestId('tasks.board.working.newer')).toHaveTextContent('70 newer cards – show');
+    fireEvent.click(screen.getByTestId('tasks.board.working.newer'));
+    expect(cards()).toHaveLength(50);
+    expect(cards()[0]).toHaveAttribute('data-task', id(20));
+    expect(cards()[0]).toHaveAttribute('aria-posinset', '21');
+    expect(cards()[0]).toHaveFocus();
+    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'created' } });
+    await waitFor(() => expect(cards()[0]).toHaveAttribute('data-task', id(119)));
+    expect(cards()[0]).toHaveAttribute('aria-posinset', '1');
+  });
 });
 
 describe('bounded title search', () => {
+  it('continues across an advancing and exhausted empty board stage, then stops a later no-op', async () => {
+    const t = await taskWorld();
+    const stages = ['waiting', 'working', 'no_agent', 'closed'] as const;
+    const initial = rowsOf(t, 0, stages.length);
+    const match = rowsOf(t, stages.length, 1)[0]!;
+    const stageOf = (target: string) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      return params.get('state') === 'closed' ? 'closed' : params.get('overview')!;
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const stage = stageOf(target);
+      const cursor = before(target);
+      if (cursor === null) {
+        const index = stages.indexOf(stage as (typeof stages)[number]);
+        return {
+          tasks: [initial[index]!],
+          next_before: stage === 'waiting' || stage === 'working' ? `${stage}-1` : null,
+        };
+      }
+      if (stage === 'waiting' && cursor === 'waiting-1') return { tasks: [], next_before: 'waiting-2' };
+      if (stage === 'waiting' && cursor === 'waiting-2') return { tasks: [], next_before: null };
+      if (stage === 'working' && cursor === 'working-1') return { tasks: [match], next_before: cursor };
+      throw new Error(`unexpected page ${stage}:${cursor}`);
+    });
+    putEvents(
+      t.store,
+      t.wg,
+      [...initial, match].map((row, index) =>
+        meta(t, index + 1, row.task_id, row === match ? 'Later match' : `Other ${index}`),
+      ),
+    );
+    mount(t, `/o/${t.org}/tasks?view=board`, <OverviewScreen />, '/o/:org/tasks');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(stages.length));
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'later' } });
+    await waitFor(() => expect(titles()).toEqual(['Later match']));
+    expect(
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/tasks`)
+        .filter((call) => before(call.target) !== null)
+        .map((call) => [stageOf(call.target), before(call.target)]),
+    ).toEqual([
+      ['waiting', 'waiting-1'],
+      ['waiting', 'waiting-2'],
+      ['working', 'working-1'],
+    ]);
+  });
+
+  it(`shares one ${SCAN_PAGES}-page request across the real board stage lists and continues on Search further`, async () => {
+    const t = await taskWorld();
+    const stages = ['waiting', 'working', 'no_agent', 'closed'] as const;
+    const knownRows: TaskRow[] = rowsOf(t, 0, stages.length + 2 * SCAN_PAGES);
+    putTasks(t.store, knownRows);
+    const stageOf = (target: string) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      return params.get('state') === 'closed' ? 'closed' : params.get('overview')!;
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const stage = stageOf(target);
+      const stageIndex = stages.indexOf(stage as (typeof stages)[number]);
+      const page = Number(before(target) ?? 0);
+      const age = page * stages.length + stageIndex;
+      return {
+        tasks: [knownRows[age]!],
+        next_before: page < 30 ? String(page + 1) : null,
+      };
+    });
+    mount(t, `/o/${t.org}/tasks?view=board`, <OverviewScreen />, '/o/:org/tasks');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(stages.length));
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'absent' } });
+    await screen.findByTestId('tasks.search.status');
+    const furtherCalls = () =>
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/tasks`)
+        .filter((call) => before(call.target) !== null)
+        .map((call) => stageOf(call.target));
+    await waitFor(() => {
+      expect(furtherCalls()).toHaveLength(SCAN_PAGES);
+      expect(
+        within(screen.getByTestId('tasks.search.status')).getByText('Searched the 14 most recent tasks.'),
+      ).toBeInTheDocument();
+    });
+    expect(new Set(furtherCalls())).toEqual(new Set(stages));
+    fireEvent.click(screen.getByTestId('tasks.search.further'));
+    await waitFor(() => {
+      expect(furtherCalls()).toHaveLength(2 * SCAN_PAGES);
+      expect(
+        within(screen.getByTestId('tasks.search.status')).getByText('Searched the 24 most recent tasks.'),
+      ).toBeInTheDocument();
+    });
+    const secondSearch = furtherCalls().slice(SCAN_PAGES);
+    expect(secondSearch).toHaveLength(SCAN_PAGES);
+    expect(new Set(secondSearch)).toEqual(new Set(stages));
+  });
+
   it(`loads at most ${SCAN_PAGES} further pages per request and says how many tasks it searched`, async () => {
     const t = await taskWorld();
     const total = 30;
@@ -229,7 +370,15 @@ describe('rows', () => {
     expect(sameTitle(missing, { status: 'missing' })).toBe(true);
     expect(sameTitle(missing, verified)).toBe(false);
     const row = { task_id: 'a' } as TaskRow;
-    const item: TaskItemData = { org: 'o', row, title: verified, owner: 'Ada', workgroup: null, now: 1 };
+    const item: TaskItemData = {
+      org: 'o',
+      row,
+      title: verified,
+      owner: 'Ada',
+      workgroup: null,
+      now: 1,
+      attention: null,
+    };
     expect(sameTaskItem(item, { ...item, title: { status: 'verified', text: 'A' } })).toBe(true);
     for (const change of [
       { row: { ...row } },
@@ -237,9 +386,62 @@ describe('rows', () => {
       { owner: null },
       { workgroup: 'Default' },
       { now: 2 },
+      { attention: {} as never },
       { title: missing },
     ]) {
       expect(sameTaskItem(item, { ...item, ...change })).toBe(false);
     }
+  });
+});
+
+describe('board retry isolation', () => {
+  it('retries only the failed stage and keeps the healthy stage cards', async () => {
+    const t = await taskWorld();
+    const route = `GET /v1/workgroups/${t.wg}/tasks`;
+    const stageRows = new Map<string, TaskRow>([
+      ['waiting', taskRow(t, { task_id: 'waiting-task' })],
+      ['working', taskRow(t, { task_id: 'working-task' })],
+      ['no_agent', taskRow(t, { task_id: 'no-agent-task' })],
+      ['closed', taskRow(t, { task_id: 'closed-task', state: 'closed' })],
+    ]);
+    putTasks(t.store, [...stageRows.values()]);
+    let waitingAttempts = 0;
+    const stageOf = (target: string) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      return params.get('state') === 'closed' ? 'closed' : params.get('overview');
+    };
+    t.client.on(route, (_body, target) => {
+      const stage = stageOf(target);
+      if (stage === 'waiting' && waitingAttempts++ === 0) throw new HubError('unavailable', 503);
+      const row = stage === null ? undefined : stageRows.get(stage);
+      if (row === undefined) throw new Error(`unexpected board stage: ${stage}`);
+      return { tasks: [row], next_before: null };
+    });
+
+    mount(t, `/o/${t.org}/tasks?view=board`, <OverviewScreen />, '/o/:org/tasks');
+    const alert = await screen.findByTestId('tasks.error');
+    for (const [stage, task] of [
+      ['working', 'working-task'],
+      ['no-agent', 'no-agent-task'],
+      ['closed', 'closed-task'],
+    ] as const) {
+      expect(within(screen.getByTestId(`tasks.board.stage.${stage}`)).getByTestId('tasks.board.card')).toHaveAttribute(
+        'data-task',
+        task,
+      );
+    }
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(within(screen.getByTestId('tasks.board.stage.waiting')).getByTestId('tasks.board.card')).toHaveAttribute(
+        'data-task',
+        'waiting-task',
+      ),
+    );
+    const calls = (stage: string) => t.client.of(route).filter((call) => stageOf(call.target) === stage);
+    expect(calls('waiting')).toHaveLength(2);
+    expect(calls('working')).toHaveLength(1);
+    expect(calls('no_agent')).toHaveLength(1);
+    expect(calls('closed')).toHaveLength(1);
   });
 });

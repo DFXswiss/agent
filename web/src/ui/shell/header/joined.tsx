@@ -1,6 +1,5 @@
-// Confirmation after joining an organization from an invitation (KOR-36): a status row across the header, "You are now
-// a member of <org>", shown while the user works in that org until closed. The invitation screen sets it
-// (`noteJoined`) right before it opens the org.
+// The shell shows "You are now a member of <org>" in the top bar or desktop sidebar until closed (KOR-36).
+// The invitation screen calls `noteJoined` right before it opens that organization.
 import { dismissJoined } from '../../../core/store/slices/joined';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -15,7 +14,7 @@ export function JoinedNotice() {
   return (
     <div
       role="status"
-      className="order-last flex basis-full items-center gap-3 rounded bg-green-50 px-3 py-2 text-green-900"
+      className="order-last flex basis-full items-center gap-3 rounded-[var(--r-md)] bg-green-50 px-3 py-2 text-green-900"
       data-testid="shell.joined"
       data-org={notice.org}
     >
@@ -33,4 +32,4 @@ export function JoinedNotice() {
   );
 }
 
-export const headerItem = { id: 'joined', order: 5, Component: JoinedNotice };
+export const headerItem = { id: 'joined', order: 5, slot: 'footer', Component: JoinedNotice };

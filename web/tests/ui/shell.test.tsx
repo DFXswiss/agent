@@ -91,7 +91,7 @@ describe('helpers', () => {
   });
 
   it('fills the org into navigation targets', () => {
-    const entry = { id: 'home', order: 1, to: '/o/:org', labelKey: 'x' };
+    const entry = { id: 'home', order: 1, group: 'work' as const, to: '/o/:org', labelKey: 'x' };
     expect(navTarget(entry, 'a b')).toBe('/o/a%20b');
     expect(navTarget(entry, null)).toBeNull();
     expect(navTarget({ ...entry, to: '/notifications' }, null)).toBe('/notifications');
@@ -111,6 +111,7 @@ describe('boot', () => {
     languages: ['en'],
     credentials: new FakeAuthenticator(),
     storage: null,
+    longTasks: () => undefined,
   };
 
   it('shows the unsupported-browser page without the platform features or without IndexedDB', async () => {
@@ -136,8 +137,10 @@ describe('boot', () => {
   it('restores into the given store', async () => {
     const store = createStore();
     const container = document.createElement('div');
+    const longTasks = vi.fn();
     window.history.replaceState(null, '', '/login');
-    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store });
+    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store, longTasks });
+    expect(longTasks).toHaveBeenCalledOnce();
     expect(store.getState().session.phase).toBe('anonymous');
     expect(store.getState().config.config).toEqual(CONFIG);
     await waitFor(() => expect(container.textContent).toContain('Sign in with passkey'));
@@ -187,6 +190,39 @@ describe('layout', () => {
     await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
   });
 
+  it('loads the own-name, device and organization naming jobs only after an active membership is opened', async () => {
+    const ownName = await import('../../src/core/account/own-name');
+    const deviceNames = await import('../../src/core/org/device-names');
+    const orgNames = await import('../../src/core/org/orgname');
+    const ensureOwnName = vi.spyOn(ownName, 'ensureOwnNameOnce');
+    const labelDevices = vi.spyOn(deviceNames, 'labelUnnamedDevicesOnce');
+    const ensureNames = vi.spyOn(orgNames, 'ensureNamesOnce');
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    expect(ensureOwnName).not.toHaveBeenCalled();
+    expect(labelDevices).not.toHaveBeenCalled();
+    expect(ensureNames).not.toHaveBeenCalled();
+    await act(async () => harness.router.navigate(`/o/${org}`));
+    await waitFor(() => {
+      expect(ensureOwnName).toHaveBeenCalledTimes(1);
+      expect(labelDevices).toHaveBeenCalledTimes(1);
+      expect(ensureNames).toHaveBeenCalledTimes(1);
+    });
+    const [ownContext, ownOrg, ownOrgs] = ensureOwnName.mock.calls[0]!;
+    const [deviceContext, deviceOrg] = labelDevices.mock.calls[0]!;
+    const [namesContext, namesOrg] = ensureNames.mock.calls[0]!;
+    expect(ownContext.store).toBe(harness.app.store);
+    expect(deviceContext.store).toBe(harness.app.store);
+    expect(namesContext.store).toBe(harness.app.store);
+    expect(ownOrg).toBe(org);
+    expect(ownOrgs).toEqual([org]);
+    expect(deviceOrg).toBe(org);
+    expect(namesOrg).toBe(org);
+  });
+
   it('asks to reload instead of showing evidence for an org written by a newer version (ADR-060)', async () => {
     let org = '';
     const harness = await renderApp('/settings', {}, async (made) => {
@@ -211,6 +247,7 @@ describe('layout', () => {
     const store = harness.app.store;
     act(() => setLiveState(store, { status: 'live', retryAt: null, attempt: 0, error: null }));
     expect(screen.getByTestId('shell.connection.live')).toHaveTextContent('Live');
+    expect(screen.getByTestId('shell.sidebar.connection.live')).toHaveTextContent('Live');
     act(() => setLiveState(store, { status: 'connecting', retryAt: null, attempt: 0, error: null }));
     expect(screen.getByTestId('shell.connection.connecting')).toBeInTheDocument();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
@@ -242,15 +279,26 @@ describe('layout', () => {
     const { MemoryRouter } = await import('react-router-dom');
     const harness = await renderApp('/login');
     const env = { app: harness.app, credentials: harness.auth, origin: ORIGIN };
-    const items = [{ id: 'bell', order: 1, Component: () => <span data-testid="bell">bell</span> }];
+    const items = [
+      { id: 'bell', order: 1, slot: 'brand' as const, Component: () => <span data-testid="bell">bell</span> },
+      { id: 'credit', order: 2, slot: 'footer' as const, Component: () => <span data-testid="credit">credit</span> },
+      { id: 'joined', order: 3, slot: 'footer' as const, Component: () => <span data-testid="joined">joined</span> },
+      {
+        id: 'credentials',
+        order: 4,
+        slot: 'footer' as const,
+        Component: () => <span data-testid="credentials">credentials</span>,
+      },
+    ];
     const entries = [
-      { id: 'home', order: 1, to: '/o/:org', labelKey: 'shell.brand' },
-      { id: 'notes', order: 2, to: '/notifications', labelKey: 'shell.settings' },
+      { id: 'home', order: 1, group: 'work' as const, to: '/o/:org', labelKey: 'shell.brand' },
+      { id: 'notes', order: 2, group: 'org' as const, to: '/notifications', labelKey: 'shell.settings' },
     ];
     const page = render(
       <AppEnvProvider value={env}>
         <MemoryRouter>
           <Header items={items} />
+          <Header items={items} footer={false} />
           <Nav entries={entries} />
           <Nav entries={[entries[0]!]} />
         </MemoryRouter>
@@ -260,9 +308,18 @@ describe('layout', () => {
     expect(page.getAllByTestId('shell.nav')).toHaveLength(1);
     expect(page.queryByTestId('shell.nav.home')).toBeNull();
     act(() => {
-      harness.app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
+      harness.app.store.update('session', (session) => ({ ...session, phase: 'unlocked' }));
     });
-    expect(page.getByTestId('bell')).toBeInTheDocument();
+    expect(page.getAllByTestId('bell')).toHaveLength(2);
+    expect(page.getAllByTestId('credit')).toHaveLength(2);
+    expect(page.getAllByTestId('joined')).toHaveLength(2);
+    expect(page.getAllByTestId('credentials')).toHaveLength(2);
+    act(() => {
+      harness.app.store.update('session', (session) => ({ ...session, activeOrg: 'o1' }));
+    });
+    expect(page.getAllByTestId('credit')).toHaveLength(1);
+    expect(page.getAllByTestId('joined')).toHaveLength(2);
+    expect(page.getAllByTestId('credentials')).toHaveLength(2);
     expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
   });
 
