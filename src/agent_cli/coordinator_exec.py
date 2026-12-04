@@ -52,6 +52,10 @@ CHECK_ENV_KEEP = frozenset(
     }
 )
 CHECK_ENV_KEEP_PREFIX = "LC_"
+# Names, separated by whitespace or commas, of further variables of this
+# process the operator lets a local check keep, such as the companion checkout
+# variable a repository's A38 compose job names.
+CHECK_ENV_KEEP_EXTRA = "AGENT_CHECK_ENV_KEEP"
 _CHILD_LOCK = threading.RLock()
 _EXEC_UNMASKED = (
     'import os,signal,sys\n'
@@ -355,10 +359,11 @@ def run_bounded(
 
 def check_environment() -> dict[str, str]:
     """The allow-listed part of this process's environment for a local check."""
+    extra = set(os.environ.get(CHECK_ENV_KEEP_EXTRA, "").replace(",", " ").split())
     return {
         key: value
         for key, value in os.environ.items()
-        if key in CHECK_ENV_KEEP or key.startswith(CHECK_ENV_KEEP_PREFIX)
+        if key in CHECK_ENV_KEEP or key in extra or key.startswith(CHECK_ENV_KEEP_PREFIX)
     }
 
 

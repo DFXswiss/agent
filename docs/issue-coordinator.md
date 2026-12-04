@@ -416,8 +416,11 @@ for worker in workers.values():
   `A38_LOCAL_CI_REVISION`, `A38_MAX_IN_FLIGHT`, `A38_LOCK_ROOT` and
   `A38_LOCK_POLL_SECONDS`, and the local Docker endpoint `DOCKER_HOST`,
   `DOCKER_CONTEXT` and `DOCKER_CONFIG` (`CHECK_ENV_KEEP` in
-  `src/agent_cli/coordinator_exec.py`), plus the context variables above and
-  the empty `GH_CONFIG_DIR`. The store DSN, model
+  `src/agent_cli/coordinator_exec.py`), every variable the operator names in
+  the coordinator's `AGENT_CHECK_ENV_KEEP` (names separated by spaces or
+  commas, for example the companion checkout and ref variables of an A38
+  compose job), plus the context variables above and the empty
+  `GH_CONFIG_DIR`. The store DSN, model
   and provider keys and every other variable stay with the coordinator; a
   check that needs a secret reads it itself. A delegated check starts the
   trusted operator command with the coordinator's environment and passes the

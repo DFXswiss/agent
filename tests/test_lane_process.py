@@ -236,6 +236,22 @@ def test_check_environment_keeps_only_the_allow_list(
 
 
 @pytest.mark.no_pg
+def test_check_environment_keeps_the_names_the_operator_adds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in list(os.environ):
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("AGENT_CHECK_ENV_KEEP", "COMPANION_DIR, COMPANION_REF  ")
+    monkeypatch.setenv("COMPANION_DIR", "/srv/companion")
+    monkeypatch.setenv("COMPANION_REF", "main")
+    monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
+    assert coordinator_exec.check_environment() == {
+        "COMPANION_DIR": "/srv/companion",
+        "COMPANION_REF": "main",
+    }
+
+
+@pytest.mark.no_pg
 def test_run_bounded_inherits_the_environment_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
