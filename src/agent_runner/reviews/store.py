@@ -4,7 +4,8 @@ The records are the runner's `runner.operation` rows - the same operations the h
 and results the hub cannot read:
 
 - `session_commits(conn, session_id)`: the commits a session made (`github.commit` results), pushed (`github.push`) or
-  wrote by a rebase (`github.rebase` results: `new_sha` of a rebase that wrote commits, and each sha of `written`);
+  wrote by a rebase (`github.rebase` results: `new_sha` of a rebase that wrote commits, and each sha of `written`; a
+  result stored before `written` was recorded names only its new head);
   the head-changing types of `contracts/ops/classes.json`;
 - `committers(conn, wg_id, shas)`: the sessions of the workgroup that made, pushed or rebased any of `shas`;
 - `verdicts(conn, wg_id, repo, number, task_id)`: the succeeded `review.verdict` operations for a pull request

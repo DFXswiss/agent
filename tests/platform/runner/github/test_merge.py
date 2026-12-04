@@ -279,6 +279,16 @@ def test_the_commits_a_rebase_wrote_belong_to_its_session(
         assert refused(mine) == "rights_denied"
         assert (pull.state, pull.merged_sha) == ("open", None)
 
+        # a result stored before `written` was recorded names only its new head, which still counts
+        (earlier,) = written - {head}
+        async with store_session(r.ok.env.pool) as conn:
+            await conn.execute("UPDATE runner.operation SET result = result - 'written' WHERE id = %s", (rebased.id,))
+            assert head in await store.session_commits(conn, writer)
+            assert earlier not in await store.session_commits(conn, writer)
+            assert await store.committers(conn, WG, {head}) == {writer}
+        again = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number}, key="stored")
+        assert refused(again) == "rights_denied"
+
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=FORK_TOKEN)
 
 
