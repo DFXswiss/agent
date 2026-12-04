@@ -65,3 +65,9 @@
 0060_vm_cordon 48
 0061_keeper_findings 48
 0062_moved_target_turn_start 48
+# release 49 (1515eac97)
+0063_platform_key 49
+0064_mode_wake 49
+0065_scope_key_wrapper 49
+0066_operation_github_wait 49
+0067_workvm_slot_range 49

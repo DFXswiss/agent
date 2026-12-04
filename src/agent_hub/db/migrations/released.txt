@@ -73,3 +73,9 @@
 0068_device_vm_queue 48
 0069_process_profile 48
 0070_task_consumption 48
+# release 49 (1515eac97)
+0071_platform_key 49
+0072_sample_vm_values 49
+0073_context_start_failures 49
+0074_github_wait 49
+0075_personal_rules_per_workgroup 49
