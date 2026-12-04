@@ -636,7 +636,9 @@ def test_an_answer_whose_guest_is_gone_for_good_ends_at_once(rig: Rig, case: str
                 await conn.execute("UPDATE runner.session SET vm_id = 'vm-0000beef' WHERE id = %s", (sid,))
         await kit_.pipeline.process(op_id)
         op = await kit_.op(op_id)
-        assert op.state == "succeeded"
+        # a session the store no longer knows already fails the execution (`not_found`); its answer goes nowhere too
+        expected = ("failed", "not_found") if case == "session_unknown" else ("succeeded", None)
+        assert (op.state, op.error_code) == expected
         assert op.answered_at is not None
         assert kit_.guest.answers() == []
         assert f"runner.operations answer_undeliverable operation_id={op_id} vm_id={op.vm_id} reason={reason}" in (
