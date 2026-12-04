@@ -56,6 +56,7 @@ from .readme_only import (
     pull_is_markdown_only,
     pull_markdown_and_guard_docs,
 )
+from . import object_ids
 
 API_ORIGIN = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -69,7 +70,7 @@ CENTRAL_REPO = "DFXswiss/agent"
 LOCAL_CI_BEGIN = "<!-- DFX-LOCAL-CI:v1 -->"
 LOCAL_CI_END = "<!-- /DFX-LOCAL-CI:v1 -->"
 LOCAL_CI_HINT_RE = re.compile(r"DFX-LOCAL-CI", re.IGNORECASE)
-HEAD_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+HEAD_SHA_RE = object_ids.FULL_RE
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 WORKFLOW_FILE_RE = re.compile(r"^\.github/workflows/[^/]+\.(yml|yaml)$")
 _COAUTHOR_LINE_RE = re.compile(r"(?im)^[ \t]*Co-Authored-By:\s*(.+?)\s*$")
@@ -1192,12 +1193,12 @@ class GitHubApi:
         query = urllib.parse.parse_qs(parsed.query)
         existing_immutable = method_u == "GET" and (
             ("/contents/" in parsed.path and HEAD_SHA_RE.fullmatch(query.get("ref", [""])[0]) is not None)
-            or re.search(r"/git/trees/[0-9a-f]{40}$", parsed.path) is not None
-            or re.search(r"/git/blobs/[0-9a-f]{40}$", parsed.path) is not None
+            or re.search(rf"/git/trees/{object_ids.FULL}$", parsed.path) is not None
+            or re.search(rf"/git/blobs/{object_ids.FULL}$", parsed.path) is not None
         )
         commit_match = (
             re.search(
-                r"^/repos/[^/]+/[^/]+/commits/([0-9a-f]{40})$", parsed.path
+                rf"^/repos/[^/]+/[^/]+/commits/({object_ids.FULL})$", parsed.path
             )
             if method_u == "GET"
             else None
@@ -1973,9 +1974,7 @@ def _prefetch_git_blobs(api: GitHubApi, repo: str, shas: set[str]) -> None:
                 continue
             if len(raw) > MAX_FILE_BYTES:
                 continue
-            digest = hashlib.sha1(
-                b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw
-            ).hexdigest()
+            digest = object_ids.blob_id(raw, sha.lower())
             if digest != sha.lower():
                 continue
             if len(_blob_cache) < _BLOB_CACHE_LIMIT:

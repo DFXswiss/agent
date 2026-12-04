@@ -36,6 +36,7 @@ from typing import Any, Mapping, Sequence
 
 from .a38_errors import is_guard_error, is_rate_limit_error
 from .readme_only import github_file_paths, is_markdown_path, pull_is_markdown_only
+from . import object_ids
 
 
 def _reraise_rate_limit(exc: BaseException) -> None:
@@ -62,7 +63,7 @@ LANE_IDS = tuple(lane_id for run in RUNS for lane_id in run)
 # GitHub caps a compare response's file list at 300 entries and does not mark
 # the list as truncated. A list at that length is treated as incomplete.
 GITHUB_COMPARE_FILES_CAP = 300
-_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SHA = object_ids.FULL_RE
 _STALE_REVIEW_REASON = re.compile(
     r"^review head ([0-9a-f]{12}) is not the current head ([0-9a-f]{12})$"
 )
@@ -72,7 +73,7 @@ _WRONG_HEAD_REASON = re.compile(
     r"\(review head ([0-9a-f]{12}), current head ([0-9a-f]{12})\)$"
 )
 _NA_EVIDENCE = re.compile(
-    r"^markdown-only rebase, previously approved at ([0-9a-f]{40})$"
+    rf"^markdown-only rebase, previously approved at ({object_ids.FULL})$"
 )
 _FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _PASS_KEYS = frozenset({"id", "result", "status"})
@@ -1071,7 +1072,7 @@ def _one_sha(line: str, expected: object) -> bool:
         return False
     folded = _expand_negations(line.casefold())
     expected_sha = expected.casefold()
-    found = re.findall(r"[0-9a-f]{40}", folded)
+    found = object_ids.find_full(folded)
     if found != [expected_sha]:
         return False
     start = folded.find(expected_sha)

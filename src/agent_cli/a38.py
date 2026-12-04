@@ -54,6 +54,7 @@ from .local_ci import (
     parse_comment,
     render_block,
 )
+from . import object_ids
 
 SCHEMA_ID = "a38/v1"
 STANDARD_ID = "A38"
@@ -1039,7 +1040,7 @@ def _span_negated(folded: str, start: int, end: int) -> bool:
 def _sha_line_ok(line: str, sha: str) -> bool:
     folded = _expand_negation_words(line.casefold())
     expected = sha.casefold()
-    found = re.findall(r"[0-9a-f]{40}", folded)
+    found = object_ids.find_full(folded)
     if found != [expected]:
         return False
     at = folded.find(expected)

@@ -14,6 +14,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
+from . import object_ids
 
 SCHEMA_ID = "dfx-local-ci/v1"
 SCHEMA_V2 = "dfx-local-ci/v2"
@@ -22,7 +23,7 @@ BEGIN_MARK = "<!-- DFX-LOCAL-CI:v1 -->"
 END_MARK = "<!-- /DFX-LOCAL-CI:v1 -->"
 FENCE_RE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+HEAD_RE = object_ids.FULL_RE
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 RECORDED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 RESULTS = frozenset({"pass", "fail", "error", "timeout", "not_applicable"})

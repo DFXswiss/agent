@@ -18,6 +18,7 @@ import math
 import re
 import urllib.parse
 from typing import Any, Mapping
+from . import object_ids
 
 SCHEMA_ID = "pr-guard/v1"
 CONFIG_PATH = ".github/pr-guard.json"
@@ -401,7 +402,7 @@ def evaluate_a38_scope(
 
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_SHA_RE = object_ids.FULL_RE
 
 
 def _lookup_completed(runner: Any, argv: list[str]) -> Any:

@@ -39,6 +39,7 @@ from . import outputs
 from . import workspace
 from .runtime import Completed
 from .store import Store, utcnow
+from . import object_ids
 
 
 def _strip(row: dict[str, Any]) -> dict[str, Any]:
@@ -54,7 +55,7 @@ SESSION_PREFIX = "job-"
 
 # A commit id, and nothing else, is a usable checkout record. A short,
 # upper-case or empty answer would name no commit.
-_HEAD_SHA = re.compile(r"^[0-9a-f]{40}$")
+_HEAD_SHA = object_ids.FULL_RE
 
 
 def session_name(job_id: str) -> str:

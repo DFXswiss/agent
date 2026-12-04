@@ -17,6 +17,7 @@ from .runtime import Completed
 from .store import Store
 from .text_sanitize import redact_terminal_interleaved_secret
 from .timestamps import parse_utc_timestamp
+from . import object_ids
 
 Runner = Callable[[list[str]], Completed]
 
@@ -49,7 +50,7 @@ _COMMENT_URL_RE = re.compile(
     r"#issuecomment-(\d+)$"
 )
 # Full commit SHA for optional review.post commit_id (exact-head APPROVE binding).
-_FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_FULL_SHA_RE = object_ids.FULL_ANY_CASE_RE
 
 
 class _GhError(Exception):

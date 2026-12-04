@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .readme_only import parse_name_status_z
+from . import object_ids
 
 MAX_CHANGED_LINES = 30  # added + deleted over all files, git numstat
 MAX_FILES = 3  # paths after --no-renames (a rename is a delete plus an add)
@@ -26,7 +27,7 @@ EVIDENCE_PREFIX = "small change at "
 VERDICT_SMALL = "small"
 VERDICT_NOT_SMALL = "not-small"
 
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_FULL_SHA = object_ids.FULL_RE
 _RAW_MODE = re.compile(rb"[0-7]{6}")
 _RAW_SHA = re.compile(rb"[0-9a-f]+")
 _RAW_STATUS = re.compile(rb"[A-Z]")
