@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -20,12 +20,13 @@ from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
 from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto import agent as agent_crypto
-from agent_runner.crypto.credential import new_header, seal_credential
-from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.credential import new_header, open_credential, seal_credential
+from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from agent_runner.crypto.wrap import unwrap_key
 
 ALICE = v.pid("alice")
 Json = dict[str, Any]
@@ -364,26 +365,133 @@ def cred_wrap(wrapper: str, epoch: int, recipient: str = "bot6") -> Json:
     return {**v.make_wrap(wrapper, "cred", ALICE, epoch, recipient), "wrapped_by": v.pid(wrapper)}
 
 
-def test_a_ck_wrap_of_a_former_agent_opens_but_is_never_sealed_under() -> None:
+def test_a_ck_wrap_of_a_former_agent_opens_only_up_to_the_newest_own_epoch() -> None:
     account = own_account("bot6")
     account._former = {v.pid("bot"): v.identity("bot").sig_public()}
     account._wraps = [
-        cred_wrap("alice", 1),
-        cred_wrap("bot", 2),  # the former agent rotated before it was revoked
-        cred_wrap("bob", 3),  # a stranger
+        cred_wrap("alice", 2),
+        cred_wrap("bot", 1),  # the former agent's epoch below the user's newest: it opens, nothing is sealed under it
+        cred_wrap("bot", 3),  # above every epoch the user or the actor wrapped: never taken
+        cred_wrap("bob", 2),  # a stranger
         cred_wrap("bot", 4, recipient="bot7"),  # to another agent
     ]
     assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1), 2: v.scope_key("cred", ALICE, 2)}
-    assert account.cred_key() == (1, v.scope_key("cred", ALICE, 1))
+    assert account.cred_epochs()[1][1] is False
+    assert account.cred_key() == (2, v.scope_key("cred", ALICE, 2))
+    assert account.cred_epochs_beyond() == {3}
     with pytest.raises(CryptoError):
         account.author_key(v.pid("bob"))
-    # the newest epoch only a former agent wrapped makes the rotation owed
+    # the epoch the former agent wrapped owes no rotation by itself
     latest = credkey.own_keys(account)[0]
-    assert (latest.epoch, latest.sealable) == (2, False)
-    assert credkey._owed(account, latest, [], datetime.now(UTC)) is True
-    # a later wrap of the same epoch by the user makes it sealable
-    account._wraps.append(cred_wrap("alice", 2))
-    assert account.cred_epochs()[2][1] is True
+    assert latest.epoch == 2
+    assert credkey._owed(account, latest, [], datetime.now(UTC)) is False
+    # a later wrap of epoch 3 by the user makes it the user's
+    account._wraps.append(cred_wrap("alice", 3))
+    assert account.cred_epochs()[3][1] is True
+    assert account.cred_epochs_beyond() == set()
+    # without an epoch of the user or the actor a former agent's wrap opens nothing
+    account._wraps = [cred_wrap("bot", 1)]
+    assert account.cred_keys() == {}
+    assert account.cred_epochs_beyond() == {1}
+
+
+def former_record(kind: str, body: Json, epoch: int, version: int) -> Json:
+    """A record of alice's former agent `bot` under `epoch`."""
+    header = new_header(
+        id=uuid7(),
+        owner=ALICE,
+        kind=kind,
+        version=version,
+        epoch=epoch,
+        author=v.pid("bot"),
+        ts="2026-12-04T09:00:00.000Z",
+    )
+    return seal_credential(v.scope_key("cred", ALICE, epoch), header, body_json(body), v.identity("bot").sig)
+
+
+def rotating_account(records: dict[str, Json], posted: list[Json], deleted: list[str]) -> Account:
+    """alice's agent `bot6`, which superseded `bot`, with a hub that serves `records` and `bot`'s wrap of epoch 7."""
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("alice", "bot", "alice", 1)
+    log.agent_add("alice", "bot6", "alice", 2)
+    start = {"created_at": "2026-12-04T10:00:00.000Z"}
+    wraps = [{**cred_wrap("alice", 1), **start}, {**cred_wrap("bot", 7), **start}]
+    me = {"user_id": ALICE, "identity": {"kem_pub": v.pub("alice")["kem"], "sig_pub": v.pub("alice")["sig"]}}
+
+    def call(method: str, path: str, body: object | None = None) -> Json:
+        kind = path.rsplit("/", 1)[-1]
+        if (method, path) == ("GET", "/v1/me"):
+            return {**me, "orgs": [{"org_id": v.ORG}]}
+        if (method, path) == ("GET", "/v1/wraps"):
+            return {"wraps": wraps}
+        if (method, path) == ("GET", "/v1/me/credentials"):
+            return {"credentials": [{"kind": found} for found in records]}
+        if method == "GET" and kind in records:
+            return {"record": records[kind]}
+        if method == "DELETE" and kind in records:
+            deleted.append(kind)
+            del records[kind]
+            return {}
+        if (method, path) == ("POST", "/v1/me/credentials/rotate"):
+            posted.append(cast(Json, body))
+            return {}
+        raise PlatformError("hub_refused", hub_error="not_found")
+
+    account = Account(
+        home=SimpleNamespace(save=lambda state: None),  # type: ignore[arg-type]
+        state={"user_id": ALICE, "agent_id": v.pid("bot6")},
+        agent=v.identity("bot6"),
+        identity=None,
+        client=None,  # type: ignore[arg-type]
+        user_pub=v.pub("alice"),
+    )
+    account._logs = {v.ORG: verified(log)}
+    account.call = call  # type: ignore[method-assign]
+    return account
+
+
+def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_never_re_signed() -> None:
+    records = {
+        "anthropic_api_key": former_record("anthropic_api_key", {"key": "dummy-key"}, 1, 3),
+        "personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 7, 900),
+    }
+    posted: list[Json] = []
+    deleted: list[str] = []
+    account = rotating_account(records, posted, deleted)
+    assert credentials.read_record(account, "personal_rules")[1] is None
+    # the former agent's epoch 7 owes no rotation: the check rotates nothing
+    assert credkey.rotate_if_owed(account)["status"] == "not_owed"
+    assert posted == []
+    assert deleted == []
+    # a rotation drops the record under epoch 7 and re-signs the former agent's record under the user's epoch 1
+    result = credkey.rotate_credentials(account, force=True)
+    assert {key: result[key] for key in ("status", "epoch", "records", "dropped")} == {
+        "status": "rotated",
+        "epoch": 8,
+        "records": 1,
+        "dropped": ["personal_rules"],
+    }
+    assert deleted == ["personal_rules"]
+    sent = posted[0]
+    (record,) = sent["records"]
+    header = record["header"]
+    assert (header["kind"], header["author"], header["version"], header["epoch"]) == (
+        "anthropic_api_key",
+        v.pid("bot6"),
+        4,
+        8,
+    )
+    mine = next(wrap for wrap in sent["wraps"] if wrap["recipient_id"] == v.pid("bot6"))
+    key = unwrap_key(
+        v.identity("bot6").kem, scope="cred", scope_id=ALICE, epoch=8, recipient=v.pid("bot6"), wrap=mine["wrap"]
+    )
+    assert parse_json(open_credential(key, record, v.identity("bot6").sig_public())) == {"key": "dummy-key"}
+    # a record without a header is no record under that epoch: it blocks the rotation as before
+    records["github"] = {"header": "not a header"}
+    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["github"]}
+    assert deleted == ["personal_rules"]
+    assert len(posted) == 1
 
 
 def test_former_agents_are_read_once_from_the_verified_logs() -> None:

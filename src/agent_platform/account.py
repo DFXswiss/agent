@@ -458,13 +458,29 @@ class Account:
 
     def cred_keys(self) -> dict[int, bytes]:
         """Every `CK` epoch of the user the actor can open: from wraps to the actor made by the user, the actor itself
-        or a former agent of the user (an agent that rotated `CK` before it was revoked: its epoch still opens the
-        records sealed under it, ADR-082 section 9.5); other wraps are ignored."""
+        or a former agent of the user for an epoch not above the newest one the user or the actor wrapped (a former
+        agent never introduces an epoch, ADR-082 section 9.15); other wraps are ignored."""
         return {epoch: key for epoch, (key, _sealable) in self.cred_epochs().items()}
 
     def cred_epochs(self) -> dict[int, tuple[bytes, bool]]:
         """Epoch -> (key, sealable): sealable when the user or the actor made a wrap of it (W1), not only a former
-        agent (module docstring)."""
+        agent; a former agent's epoch above the newest sealable one is left out (`cred_epochs_beyond`)."""
+        return self._cred_split()[0]
+
+    def cred_epochs_beyond(self) -> set[int]:
+        """The epochs only a former agent of the user wrapped above the newest one the user or the actor wrapped: they
+        open nothing (ADR-082 section 9.15)."""
+        return self._cred_split()[1]
+
+    def _cred_split(self) -> tuple[dict[int, tuple[bytes, bool]], set[int]]:
+        verified = self._cred_wraps()
+        bound = max((epoch for epoch, (_key, sealable) in verified.items() if sealable), default=0)
+        kept = {epoch: found for epoch, found in verified.items() if epoch <= bound}
+        return kept, {epoch for epoch in verified if epoch > bound}
+
+    def _cred_wraps(self) -> dict[int, tuple[bytes, bool]]:
+        """Epoch -> (key, sealable) of every wrap to the actor that verifies under the user, the actor or a former
+        agent of the user and opens."""
         found: dict[int, tuple[bytes, bool]] = {}
         user, actor = self.user_id, self.actor
         for item in self.wraps():
