@@ -28,7 +28,7 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.agent_name`) names a task of the event's workgroup:
    the stored task's workgroup, or for a task the caller creates in the same transaction (`created_tasks`) the
    workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope names a task that is
-   not stored yet (`400 header_invalid` otherwise).
+   not stored yet (`400 header_invalid` otherwise); such a creation holds `TASK_CREATE_LOCK` of the task ID.
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, the `scope_head` rows of its scopes
 are created if missing and locked in sorted order (no deadlock between two calls that touch the same scopes), E9 is
@@ -40,7 +40,8 @@ and a `pg_notify` on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL 
 post-processors run in the same transaction (`agent_hub.events.hooks`). After the commit the caller passes the result
 to `agent_hub.events.notify.announce` (live frames, device hints and the internal signal `event.appended`).
 
-Lock order: org rows, scope heads, then the global audit lock (`append_audit`). A caller must therefore call
+Lock order: org rows, the creation lock of check 7 (only for the one task a caller creates), scope heads, then the
+global audit lock (`append_audit`). A caller must therefore call
 `append_events` **before** it writes any audit row in the same transaction (e.g. the outbox: one call with every
 `event` item of a push, `origin_seqs` per event, before the audit rows of the other items), otherwise it can deadlock
 with a concurrent `POST /v1/events` that holds a scope head and waits for the audit lock.
@@ -90,6 +91,9 @@ TASK_KINDS = frozenset(
 )
 """The task-bound kinds of a workgroup without a session (`prompt`, `task.meta`, `task.agent_name`): their `task` names
 a task of the event's workgroup (module docstring, check 7)."""
+TASK_CREATE_LOCK = 742180202
+"""The first key of the two-key advisory lock of check 7 for a task the call creates (the second is a hash of the task
+ID): two creations of one ID - a task and a refused `person.request` - see each other's committed rows."""
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 """Reader-only codes and their hub form (an `lh` beyond the hub's head is a malformed header at the hub)."""
 
@@ -238,14 +242,17 @@ def _task_in_scope(connection: Connection, header: Mapping[str, object], created
         return
     task, scope_id = cast(str, header["task"]), cast(str, header["scope_id"])
     row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
-    if row is not None:
-        bound = str(row[0]) == scope_id
-    else:
-        foreign = connection.execute(
-            "SELECT 1 FROM hub.event WHERE task_id = %s AND scope_id <> %s LIMIT 1", (task, scope_id)
-        ).fetchone()
-        bound = created.get(task) == scope_id and foreign is None
-    if not bound:
+    if row is None and created.get(task) == scope_id:
+        # a creation of this ID waits for a concurrent one (held until the commit), then reads both tables again
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (TASK_CREATE_LOCK, task))
+        row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+        if row is None:
+            foreign = connection.execute(
+                "SELECT 1 FROM hub.event WHERE task_id = %s AND scope_id <> %s LIMIT 1", (task, scope_id)
+            ).fetchone()
+            if foreign is None:
+                return
+    if row is None or str(row[0]) != scope_id:
         raise HubError("header_invalid")
 
 
