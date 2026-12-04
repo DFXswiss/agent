@@ -65,8 +65,11 @@ switches without one - what still executes ends with `timeout` as before, and an
 before a way back can run once more on the old one.
 
 The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
-executes nothing until the release saw it healthy and ended the drain, so an operation the new daemon held is executed
-once - by the new daemon, or after the way back by the old one from the cloned store. The marker is checked in the
+executes nothing until the release saw it healthy and ended the drain, so an operation accepted before the stop is
+executed once - by the new daemon, or after the way back by the old one from the cloned store. An operation a session
+requests while the new daemon runs lives only in the new store and is lost on the way back (its call is not answered).
+The way back restores the clone only while the new daemon never reached the hub (read again after its stop); once it
+did, the release ends with exit 3 instead of rewinding what the hub already has. The marker is checked in the
 transaction that sets an operation `executing`, under an advisory lock the drain takes to set it, so no executor slips
 past a drain that reported none. A marker older than 20 minutes holds nothing (the hub keeps an accepted operation 30
 minutes), so a release that stopped halfway never blocks a device for long.
@@ -110,8 +113,8 @@ is the same hub as the release's, because nothing it is built from differs.
 - A release without migration spends no time on a backup; a release with one spends the time of a physical copy
   (measured in the pull request of this ADR) instead of a dump with recompression and exports.
 - Operations no longer end with `timeout` at a release; only an operation that executes longer than the drain's wait
-  (a long test run) still does, and the drain names it. Operations that arrive during the switch wait until the new
-  runner is healthy.
+  (a long test run) still does, and the drain names it. Operations accepted before the stop wait until the new runner
+  is healthy; one requested while a new runner that then goes back was running is lost with its store.
 - A device switch costs the daemon's stop and start plus its first hub connection; image builds no longer hold the
   release. A device whose new release does not link, start or connect goes back on its own; one whose drain, stop or
   store clone fails keeps the old release running; the command says which.

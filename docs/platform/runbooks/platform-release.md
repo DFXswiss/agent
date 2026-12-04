@@ -62,7 +62,8 @@ back failed or a fault left the switch's state unknown, 4 an image build failed 
 golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only once the
 release's runner runs, or when the release does not change the runner (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
 still goes on - after a dropped SSH connection - is red `busy` and changes nothing. A switch to the commit `current`
-already names is green only when the daemon runs with a hub connection, and then ends a drain left behind. Every line is
+already names is green only when the daemon runs and its store records a hub connection (at any time), and then ends a
+drain left behind. Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
 
@@ -131,7 +132,8 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
 | `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
 | `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
-| `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or has no hub connection | as exit 3 below |
+| `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or its store records no hub connection | as exit 3 below |
+| `reason=way_back_after_connect` (exit 3) | the new release was unhealthy but reached the hub before its stop: its store is kept, not rewound | the new release is stopped; start it again or fix forward (§2.3); an operation requested while it ran is in its store |
 | `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (in `all`, after a green switch): the new release runs - run `images` and `cleanup` again on their own |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
 | `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
