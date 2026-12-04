@@ -63,8 +63,9 @@ def test_an_answer_that_breaks_the_contract_is_refused(outbox: Outbox) -> None:
 
 
 def test_only_a_cut_names_its_prompt(outbox: Outbox) -> None:
-    """ADR-631 section 6 step 3: `cutting` and the `stopped`/`device_short` end with `cut` name the cut turn's prompt;
-    a `cutting` without it, another answer with it, a `cut` without it and a `cut` on another transition are refused."""
+    """ADR-631 section 6 step 3: `cutting`, and the `stopping` and `stopped` with `device_short` and `cut`, name the cut
+    turn's prompt; a `cutting` without it, another answer with it, a `cut` without it, a `cut` on another transition
+    and a `cut` with another reason are refused."""
     _task, session = outbox.session()
     no_prompt = _release(outbox, 1, session, "cutting")
     del no_prompt["body"]["prompt_event_id"]  # type: ignore[attr-defined]
@@ -72,17 +73,19 @@ def test_only_a_cut_names_its_prompt(outbox: Outbox) -> None:
     busy["body"]["prompt_event_id"] = PROMPT  # type: ignore[index]
     cut_alone = outbox.transition(3, session, "stopped", "device_short", cut=True)
     cut_idle = outbox.transition(4, session, "idle", None, cut=True, prompt_event_id=PROMPT)
-    response = outbox.push(no_prompt, busy, cut_alone, cut_idle, extensions=NOT_CONTRACT)
+    cut_other = outbox.transition(5, session, "stopping", "unassigned", cut=True, prompt_event_id=PROMPT)
+    response = outbox.push(no_prompt, busy, cut_alone, cut_idle, cut_other, extensions=NOT_CONTRACT)
     assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
         (1, "rejected", "request_invalid"),
         (2, "rejected", "request_invalid"),
         (3, "rejected", "request_invalid"),
         (4, "rejected", "request_invalid"),
+        (5, "rejected", "request_invalid"),
     ]
     assert outbox.statuses(
-        outbox.transition(5, session, "stopping", "device_short"),
-        outbox.transition(6, session, "stopped", "device_short", cut=True, prompt_event_id=PROMPT),
-    ) == [(5, "ok", None), (6, "ok", None)]
+        outbox.transition(6, session, "stopping", "device_short", cut=True, prompt_event_id=PROMPT),
+        outbox.transition(7, session, "stopped", "device_short", cut=True, prompt_event_id=PROMPT),
+    ) == [(6, "ok", None), (7, "ok", None)]
     # without a release request the hub keeps no mark
     assert outbox.desk.rows("SELECT release_outcome FROM hub.session WHERE id = %s", session) == [(None,)]
 

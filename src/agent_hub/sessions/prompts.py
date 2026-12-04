@@ -301,10 +301,11 @@ class Released:
 
 
 def record_cut(connection: Connection, session_id: UUID | str, prompt_event_id: str) -> None:
-    """The device cut the session's waiting turn (ADR-631 section 6 step 3): its answer `cutting` or its
-    `stopped`/`device_short` end names the turn's prompt. The hub takes `cut` and the prompt from there, not from its
-    own mark (`release_outcome` `cutting`, `release_cut`, `release_event_id`), also after its timeout cleared the
-    mark; `released` and `carry_over` read them at the end. A session the hub never asked to release keeps no mark."""
+    """The device cut the session's waiting turn (ADR-631 section 6 step 3): its answer `cutting`, its
+    `stopping`/`device_short` transition and its `stopped`/`device_short` end name the turn's prompt. The hub takes
+    `cut` and the prompt from there, not from its own mark (`release_outcome` `cutting`, `release_cut`,
+    `release_event_id`), also after its timeout cleared the mark; `released` and `carry_over` read them at the end. A
+    session the hub never asked to release keeps no mark."""
     connection.execute(
         "UPDATE hub.session SET release_outcome = 'cutting', release_cut = true, release_event_id = %s"
         " WHERE id = %s AND release_requested_at IS NOT NULL",

@@ -311,9 +311,10 @@ def apply(
     the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
     transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
     `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
-    `cut_prompt`: the `stopped`/`device_short` end of a session whose waiting turn the device cut names the turn's
-    prompt (ADR-631 section 6 step 3); it is recorded before the end is handled (`prompts.record_cut`), so the next
-    session repeats the cut turn also when the device's answer `cutting` came after the hub's timeout.
+    `cut_prompt`: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn the device cut
+    name the turn's prompt (ADR-631 section 6 step 3); it is recorded before the transition is handled
+    (`prompts.record_cut`), so the next session repeats the cut turn also when the device's answer `cutting` came after
+    the hub's timeout, or when the device failed after only the `stopping` reached the hub.
     """
     if state not in STATES:
         raise HubError("request_invalid")

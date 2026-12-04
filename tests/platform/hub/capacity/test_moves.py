@@ -741,6 +741,17 @@ def test_a_device_failure_while_stopping_clears_the_mark_and_creates_the_next_se
     moves.answer(session, "releasing")
     seq = moves.outbox.position(moves.short) + 1
     moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    _fail_short_device(moves)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+
+
+def _fail_short_device(moves: Moves) -> None:
+    """The short device goes away and stays away beyond the failover deadline; the sweep moves its tasks."""
     window = moves.context.config.device_online_seconds
     moves.desk.hub.clock.advance(window + 1)
     moves.desk.online(moves.room, ROOM)
@@ -749,12 +760,33 @@ def test_a_device_failure_while_stopping_clears_the_mark_and_creates_the_next_se
     moves.desk.hub.clock.advance(moves.context.config.device_failover_seconds)
     moves.desk.online(moves.room, ROOM)
     assert sweep.sweep(moves.context) == 1
-    found = moves.mains(task)
-    assert [(row[1], row[2], row[3]) for row in found] == [
+
+
+def test_a_device_failure_after_only_the_stopping_of_a_cut_repeats_the_prompt(moves: Moves) -> None:
+    """ADR-631 at 3aa4259e: the `stopping`/`device_short` transition of a cut session names `cut` and
+    `prompt_event_id`. The answer `cutting` and the end never reach the hub - the device fails after only the stopping
+    did -, and `carry_over` still repeats the cut prompt on the next session, with `failover_of` and `cut`."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    seq = moves.outbox.position(moves.short) + 1
+    assert moves.outbox.statuses(
+        moves.outbox.transition(seq, session, "stopping", marks.REASON, cut=True, prompt_event_id=prompt)
+    ) == [(seq, "ok", None)]
+    found = moves.mark(session)
+    assert (found.outcome, found.prompt_event_id) == ("cutting", prompt)
+    _fail_short_device(moves)
+    mains = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in mains] == [
         ("stopped", moves.short.id, None),
         ("requested", moves.room.id, session),
     ]
-    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+    successor = mains[1][0]
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [prompt]
+    row = moves.desk.session(successor)
+    assert (row["failover_of"], row["cut"]) == (session, True)
+    assert moves.state(moves.room)["failovers"] == [
+        {"session_id": successor, "from_session": session, "cancelled_runs": 0, "cut": True}
+    ]
 
 
 def test_a_late_releasing_and_a_late_end_after_the_timeout_still_create_it(moves: Moves) -> None:
