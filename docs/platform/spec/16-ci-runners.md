@@ -1292,7 +1292,9 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
    platform browser ([ADR-085](../adr/085-browser-as-platform-operation.md)) of the repository's fixed task, driven
    by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait; the
-   runner acts only for the fixed task `browser_owner` of `<HOME>/ci/area.json` and refuses every other owner): open
+   runner acts only for the fixed task `browser_owner` of `<HOME>/ci/area.json` and refuses every other owner; the
+   operator writes that key per device: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in
+   [KONZEPT part D](../KONZEPT.md#d-offen)): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
    Manifest: name "agent CI", webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
