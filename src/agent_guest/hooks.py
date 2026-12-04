@@ -400,21 +400,30 @@ TURN_RETRY_SECONDS = (1.0, 2.0, 4.0, 8.0, 16.0)
 always `{}` and has left, so the call is tried again instead of ending the session - over about half a minute plus
 the calls' own time, long enough for a control process busy with large file transfers."""
 SLEEP: Callable[[float], None] = time.sleep
+TURN_RETRY_BUDGET_SECONDS = sum(TURN_RETRY_SECONDS)
+"""No further wait of `_again` once its attempts and waits took this long: each attempt may itself wait up to
+`apisock.RECONNECT_SECONDS` for a control process that is away (before anything is sent), so the waits would otherwise
+stack to about 90 s of a hook worker; with the bound a turn's end gives up after about 45 s."""
 
 
 def _again[T](event: str, call: Callable[[], T], *, repeatable: bool = False) -> T:
     """`call`, for a turn's end (`TURN_EVENTS`) again after each wait of `TURN_RETRY_SECONDS` while the control
-    process cannot be reached (`ApiSockError` `unavailable`); other events once. A call that was sent but not answered
-    in time (`apisock.SENT`) is repeated only when it is `repeatable` (idempotent: the session lookup, the turn's end
-    `session.turn_ended`); else a repeat could write its record twice."""
+    process cannot be reached (`ApiSockError` `unavailable`), at most `TURN_RETRY_BUDGET_SECONDS` of attempts and
+    waits before the last attempt; other events once. A call that was sent but not answered in time (`apisock.SENT`)
+    is repeated only when it is `repeatable` (idempotent: the session lookup, the turn's end `session.turn_ended`); else
+    a repeat could write its record twice. This repeats after a failed call, after Claude Code already has the turn's
+    `{}`; the wait of `ApiClient.call` (`apisock.RECONNECT_SECONDS`) comes before the send, within each attempt."""
     if event not in TURN_EVENTS:
         return call()
+    started = MONOTONIC()
     for wait in TURN_RETRY_SECONDS:
         try:
             return call()
         except ApiSockError as error:
             if error.code != "unavailable" or (SENT in error.detail and not repeatable):
                 raise
+        if MONOTONIC() - started + wait >= TURN_RETRY_BUDGET_SECONDS:
+            break
         SLEEP(wait)
     return call()
 
@@ -753,7 +762,15 @@ def _answer(
             traceback.print_exc(file=sys.stderr)
         _failure(context, session_id)
         refused = box is not None and box.refused
-        if event != "PreToolUse" and not refused:
+        # a check that never reached the control process (it stayed away longer than `apisock.RECONNECT_SECONDS`)
+        # accepted nothing either: its state is known
+        unsent = (
+            event == "UserPromptSubmit"
+            and isinstance(error, ApiSockError)
+            and error.code == "unavailable"
+            and SENT not in error.detail
+        )
+        if event != "PreToolUse" and not refused and not unsent:
             # a tool call gets its `deny` (it never runs); a prompt or a turn's end whose state is unknown ends. A
             # refusal that failed accepted nothing: the prompt stays unused, Claude Code has its `block` - counted only
             _hook_failed(context, session_id, event)

@@ -296,8 +296,9 @@ class LinuxSystem:
     def vm_out_of_memory(self, name: str, since: float | None = None) -> bool:
         """The OOM kill of unit ``name`` came from a shortage of the whole VM, not from the unit's own ``MemoryMax``:
         while the cgroup exists its ``memory.events`` show kills (``oom_kill``) without the unit ever reaching its
-        limit (``oom`` 0); once it is collected, the kernel's own message of the kill (``_TRANSPORT=kernel``, which no
-        session can write) names the unit as ``task_memcg`` and the kill as ``global_oom``."""
+        limit (``oom`` 0); once it is collected, the newest of the kernel's messages of a kill in the unit
+        (``_TRANSPORT=kernel``) has ``,global_oom,`` right before the unit as ``task_memcg`` - a part the kernel writes
+        itself; the only text of the session in the line, the process name, comes after it."""
         try:
             events = Path(f"{CGROUP_ROOT}/{UNIT_SLICE}/{name}.service/memory.events").read_text(encoding="ascii")
         except (OSError, UnicodeDecodeError):
@@ -318,10 +319,12 @@ class LinuxSystem:
             return False
         if result.returncode != 0:
             return False
-        memcg = f"task_memcg=/{UNIT_SLICE}/{name}.service,"
-        return any(
-            memcg in line and ",global_oom," in line for line in result.stdout.splitlines() if "oom-kill:" in line
-        )
+        # The kernel writes `...,global_oom,task_memcg=<path>,task=<comm>,...` (or `,oom_memcg=<path>` instead of
+        # `,global_oom`); only <comm> comes from the process, at most 15 characters and after the part matched here.
+        # The newest kill of the unit decides.
+        victim = f"task_memcg=/{UNIT_SLICE}/{name}.service,task="
+        kills = [line for line in result.stdout.splitlines() if line.startswith("oom-kill:") and victim in line]
+        return bool(kills) and f",global_oom,{victim}" in kills[-1]
 
 
 # useradd gives every new user a range of subordinate UIDs and GIDs (/etc/subuid, /etc/subgid; login.defs
@@ -1020,6 +1023,10 @@ class SessionManager:
                     reason = "sandbox_failed"
                 elif oom and not vm_short:
                     reason = "oom"
+                elif vm_short:
+                    # also within the start window: the start did not fail, so the checkpoint is not to blame
+                    # (`agent_start_failed` marks a restored checkpoint as a start failure)
+                    reason = "agent_exited"
                 elif elapsed < START_WINDOW_SECONDS:
                     reason = "agent_start_failed"
                 else:

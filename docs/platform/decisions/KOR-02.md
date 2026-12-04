@@ -92,8 +92,10 @@ section 11; 04-crypto.md section 6.4 E8; 08-monitoring.md section 3).
     still exists, else the result `oom-kill` that systemd itself logged for the unit since the run's start
     (`journalctl _PID=1 UNIT=<unit> --since`; a session can write to the journal but not as PID 1). A kill by the OOM
     killer stops the whole unit (systemd's default `OOMPolicy=stop`), so a kill anywhere in the unit ends the agent and
-    is reported as `oom`. An agent that ended while the control process was down is classified with the time until
-    the restarted watcher saw it.
+    is reported as `oom` - unless the kill was for a shortage of the whole VM, not the unit's own `MemoryMax`
+    (`LinuxSystem.vm_out_of_memory`, 2026-12-04): then the session fails `agent_exited`, which the hub starts again
+    (05-runner.md section 6.3). An agent that ended while the control process was down is classified with the time
+    until the restarted watcher saw it.
 
 ## B-17 IO accounting
 13. **`IOAccounting=yes` is a unit property** (`sandbox/unit.py`, after the resource limits), so `io.stat` exists from

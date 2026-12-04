@@ -891,7 +891,14 @@ def test_a_unit_killed_by_the_oom_killer_is_reported() -> None:
         capture_output=True, check=False, timeout=120,
     )  # fmt: skip
     wait_for(lambda: system.oom_killed(name), 20)
-    assert not system.vm_out_of_memory(name)  # its own MemoryMax: the kernel's message names it as oom_memcg
+    # the kernel's real message of the kill, read the way vm_out_of_memory reads it: the double's form
+    query = ["journalctl", "_TRANSPORT=kernel", "--grep", "oom-kill:", "--output", "cat", "--no-pager", "--quiet"]
+    victim = f"task_memcg=/{sessions.UNIT_SLICE}/{name}.service,task="
+    found = subprocess.run(query, capture_output=True, text=True, check=False, timeout=30).stdout.splitlines()
+    kills = [line for line in found if line.startswith("oom-kill:") and victim in line]
+    assert kills
+    assert f",oom_memcg=/{sessions.UNIT_SLICE}/{name}.service,{victim}" in kills[-1]
+    assert not system.vm_out_of_memory(name)  # its own MemoryMax
     calm = f"{unit.UNIT_PREFIX}calm-{uuid.uuid4().hex[:12]}"
     subprocess.run(["systemd-run", "--wait", "--collect", "--quiet", f"--unit={calm}", "/bin/true"], check=True)
     assert not system.oom_killed(calm)

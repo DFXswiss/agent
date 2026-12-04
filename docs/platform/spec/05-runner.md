@@ -1201,9 +1201,12 @@ internally (below the 15 s hook timeout). A request over `api.sock` that finds t
 missing or refusing, or a new connection broken before the request left: it is starting again) waits for it, every
 0.25 s, at most 10 s and never longer than its own time limit (`apisock.RECONNECT_SECONDS`); nothing was sent, so this
 holds for every op. A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
-(it only reads; the pending call is in the journal). So a restart of the control process ends no session through a
-failed hook (`hook_unavailable`) and fails no platform tool with "The platform is not reachable right now"
-(2026-12-04).
+(it only reads; the pending call is in the journal). So a control process that is back within that wait (a restart:
+about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
+with "The platform is not reachable right now" (2026-12-04). A `prompt.check` that was never sent because the control
+process stayed away longer accepted nothing: Claude Code has its `block` and the session goes on, like a refusal. A
+turn's end tries its calls again (`hooks._again`, `TURN_RETRY_SECONDS`) and stops waiting after
+`TURN_RETRY_BUDGET_SECONDS` of attempts and waits, since each attempt may itself wait for the control process.
 
 ### 5.2 Hook events
 
@@ -1502,11 +1505,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`.
 - An agent the kernel's OOM killer ended is `oom` unless the kill was for a shortage of the whole VM
   (`LinuxSystem.vm_out_of_memory`): while the unit exists its `memory.events` show the kill (`oom_kill`) without the
-  unit ever reaching its own `MemoryMax` (`oom` 0); once it is collected, the kernel's message of the kill
-  (`_TRANSPORT=kernel`, which no session can write) says `global_oom` with the unit as `task_memcg`. Such a kill is
-  the platform's, not the session's own work: the session
-  fails `agent_exited` (`agent_start_failed` within the start window), which the hub answers with a new attempt of the
-  interrupted instruction (`agent_hub.sessions.recovery`), and the control process logs
+  unit ever reaching its own `MemoryMax` (`oom` 0); once it is collected, the newest of the kernel's messages of a kill
+  in the unit (`_TRANSPORT=kernel`) has `,global_oom,` right before the unit as `task_memcg` (a part the kernel writes;
+  the process name, the only text of the session in the line, comes after it). Such a kill is the platform's, not the
+  session's own work: the session fails `agent_exited` - also within the start window, since `agent_start_failed`
+  would mark a restored checkpoint as the cause -, which the hub answers with a new attempt of the interrupted
+  instruction when it is the newest main session of an open task with an unanswered instruction
+  (`agent_hub.sessions.recovery`, at most three attempts in a row; a subagent is not started again, its main session
+  gets its end), and the control process logs
   `agent-guest-control: session <id> ended by the VM's out-of-memory killer`. On 2026-12-04 two sessions of about
   0.4 GiB each, far below their 4 GiB, ended `oom` this way and waited for a person to start them again.
 

@@ -123,6 +123,19 @@ def test_an_agent_killed_for_a_shortage_of_the_whole_vm_fails_as_exited(
     assert f"session {SESSION} ended by the VM's out-of-memory killer" in capsys.readouterr().err
 
 
+def test_a_shortage_of_the_vm_right_after_the_start_is_no_start_failure(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """Within `START_WINDOW_SECONDS` too: `agent_start_failed` would mark a restored checkpoint as the cause."""
+    manager.create(request())
+    manager.start(SESSION)
+    fake_system.oom.add(UNIT)
+    fake_system.vm_short.add(UNIT)
+    Path(manager._running[SESSION].status_file).write_text("137\n")
+    wait_for(lambda: "failed" in states(context))
+    assert failure(context) == "agent_exited"
+
+
 def test_a_launcher_failure_stays_sandbox_failed_even_after_an_oom_kill(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
@@ -215,8 +228,12 @@ def test_linux_system_tells_a_shortage_of_the_vm_from_the_units_own_limit(
         f"oom_memcg=/system.slice/{UNIT}.service,task_memcg=/system.slice/{UNIT}.service,task=claude,pid=4242,uid=20001\n"
     )
     other = vm.replace(UNIT, f"{UNIT}0")
+    forged = own.replace("task=claude", "task=,global_oom,")  # a process may name itself; the name comes last
     assert sessions.LinuxSystem(run=Journalctl(vm)).vm_out_of_memory(UNIT)
     assert not sessions.LinuxSystem(run=Journalctl(own)).vm_out_of_memory(UNIT)
+    assert not sessions.LinuxSystem(run=Journalctl(forged)).vm_out_of_memory(UNIT)
+    assert not sessions.LinuxSystem(run=Journalctl(vm + own)).vm_out_of_memory(UNIT)  # the newest kill decides
+    assert sessions.LinuxSystem(run=Journalctl(own + other + vm)).vm_out_of_memory(UNIT)
     assert not sessions.LinuxSystem(run=Journalctl(other)).vm_out_of_memory(UNIT)  # another session's kill
     assert not sessions.LinuxSystem(run=Journalctl(vm.replace("oom-kill:", "note:"))).vm_out_of_memory(UNIT)
     assert not sessions.LinuxSystem(run=Journalctl(vm, code=1)).vm_out_of_memory(UNIT)

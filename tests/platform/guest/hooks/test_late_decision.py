@@ -258,6 +258,45 @@ def test_a_call_that_reached_the_control_process_is_not_repeated(monkeypatch: py
     assert calls == [2]
 
 
+def test_the_attempts_of_a_turns_end_stop_waiting_within_their_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each attempt itself waits up to `apisock.RECONNECT_SECONDS` for a control process that is away: the waits of
+    `_again` stop once attempts and waits used `TURN_RETRY_BUDGET_SECONDS`, then one last attempt."""
+    now = [0.0]
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        now[0] += seconds
+
+    def away() -> None:
+        now[0] += 10.0  # the attempt waited RECONNECT_SECONDS for the control process
+        raise ApiSockError("unavailable")
+
+    monkeypatch.setattr(hooks, "MONOTONIC", lambda: now[0])
+    monkeypatch.setattr(hooks, "SLEEP", sleep)
+    with pytest.raises(ApiSockError):
+        hooks._again("Stop", away)
+    assert waits == [1.0, 2.0]  # 10 + 1 + 10 + 2 + 10 = 33 s: a further wait of 4 s would pass the 31 s
+    assert now[0] == 43.0  # the last attempt after it
+
+
+def test_a_prompt_check_that_never_reached_the_control_process_leaves_the_session_alone(
+    guest_config: GuestConfig, schemas: SchemaSet
+) -> None:
+    """The control process stayed away longer than the wait for it: the check was never sent, nothing was accepted,
+    Claude Code has its `block` - like a refusal, the session goes on. A check that was sent may have accepted the
+    prompt: that session still ends."""
+    control = Control(fail=("prompt.check",))
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    eventually(lambda: failures(control) == 1)
+    assert control.reported() == []
+
+    sent = Control(sent=("prompt.check",))
+    handle(guest_config, schemas, sent, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    eventually(lambda: sent.reported() == [{"session_id": SESSION_ID, "event": "UserPromptSubmit"}])
+
+
 def test_a_turns_end_without_any_control_process_answers_in_time(
     guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
 ) -> None:

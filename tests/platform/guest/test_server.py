@@ -15,15 +15,17 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import replace
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import agent_guest
+from agent_guest import apisock, registry, scanner
 from agent_guest import config as config_module
-from agent_guest import registry, scanner
 from agent_guest import server as server_module
+from agent_guest.api_routes import health
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import DEFAULTS, ConfigError, GuestConfig, load_config
 from agent_guest.routing import (
@@ -66,11 +68,29 @@ def test_health_without_control(guest_config: GuestConfig, short_tmp: Path) -> N
     thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     try:
+        started = time.monotonic()
         status, _, body = get(server.server_address[1], "GET", "/v1/health")
         assert (status, json.loads(body)) == (503, {"error": "unavailable"})
+        # the probe waits for a control process that is starting again at most HEALTH_SECONDS (the runner's probes
+        # give up after 2 s), not the RECONNECT_SECONDS of the sessions' calls
+        assert time.monotonic() - started < apisock.RECONNECT_SECONDS / 2
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_health_asks_with_its_own_short_limit(guest_config: GuestConfig, schemas: SchemaSet) -> None:
+    asked: list[tuple[str, float | None]] = []
+
+    class Control:
+        def call(self, op: str, args: Any = None, timeout: float | None = None) -> dict[str, Any]:
+            asked.append((op, timeout))
+            return {"guest_version": "1"}
+
+    context = ApiContext(config=guest_config, schemas=schemas, control=Control())  # type: ignore[arg-type]
+    request = Request(method="GET", path="/v1/health", query={}, headers=Message())
+    assert health.health(context, request).status == 200
+    assert asked == [("hello", health.HEALTH_SECONDS)]
 
 
 @pytest.mark.parametrize(("method", "target"), [("GET", "/"), ("GET", "/mcp/x"), ("POST", "/v1/health"), ("PUT", "/x")])

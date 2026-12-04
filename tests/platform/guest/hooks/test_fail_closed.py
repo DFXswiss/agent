@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 from agent_guest import fault, hooks
-from agent_guest.apisock import ApiClient, ApiSockError
+from agent_guest.apisock import SENT, ApiClient, ApiSockError
 from agent_guest.config import GuestConfig, load_config
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.routing import BodyReader, HttpError, Request, Response
@@ -37,8 +37,10 @@ class Control:
         raise_on: tuple[str, ...] = (),
         slow: tuple[str, ...] = (),
         answers: dict[str, dict[str, Any]] | None = None,
+        sent: tuple[str, ...] = (),
     ) -> None:
-        self.fail, self.raise_on, self.slow = fail, raise_on, slow
+        self.fail, self.raise_on, self.slow, self.sent = fail, raise_on, slow, sent
+        """`fail`: never reached the control process; `sent`: reached it, no answer in time (`apisock.SENT`)."""
         self.answers = answers or {}
         self.release = threading.Event()
         """The ops of `slow` wait for it (a control process held up by its disk)."""
@@ -66,6 +68,8 @@ class Control:
             assert self.release.wait(30)
         if op in self.fail:
             raise ApiSockError("unavailable")
+        if op in self.sent:
+            raise ApiSockError("unavailable", [SENT])
         if op in self.raise_on:
             raise RuntimeError("broken")
         answers: dict[str, dict[str, Any]] = {
@@ -168,7 +172,8 @@ def test_the_switch_accepts_open(guest_env: dict[str, str]) -> None:
 
 
 def test_a_failed_decision_op_is_reported_and_answered_closed(guest_config: GuestConfig, schemas: SchemaSet) -> None:
-    control = Control(fail=("prompt.check",))
+    """The check reached the control process and got no answer: it may have accepted the prompt, the session ends."""
+    control = Control(sent=("prompt.check",))
     response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
     assert json.loads(cast(bytes, response.body)) == hooks.closed_answer("UserPromptSubmit")
     assert control.reported() == [{"session_id": SESSION_ID, "event": "UserPromptSubmit"}]
@@ -210,7 +215,7 @@ def test_an_unexpected_error_of_another_hook_is_503_without_a_report(
 
 
 def test_an_unreachable_control_process_keeps_the_report_silent(guest_config: GuestConfig, schemas: SchemaSet) -> None:
-    control = Control(fail=("prompt.check", "session.hook_failed"))
+    control = Control(sent=("prompt.check",), fail=("session.hook_failed",))
     response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
     assert response.status == 200
     assert len(control.reported()) == 1
@@ -224,6 +229,37 @@ def test_an_answer_claude_code_gave_up_on_is_a_failure(
     response = handle(guest_config, schemas, control, "PreToolUse", tool_body("PreToolUse", "Read", {}))
     assert response.status == 200
     assert control.reported() == [{"session_id": SESSION_ID, "event": "PreToolUse"}]
+    assert ("guest.error", {"code": "hook_handler_failed"}) in control.appended
+
+
+def test_a_turns_end_whose_record_breaks_is_answered_and_reported(
+    guest_config: GuestConfig, schemas: SchemaSet, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Not an outage: the record of the turn's end raised. Claude Code gets the turn's `{}`; the state of the turn is
+    unknown, so the session ends."""
+
+    class Broken(Control):
+        def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+            if kind == "session.hook":
+                raise RuntimeError("broken")
+            return super().append(kind, body, session_id)
+
+    control = Broken()
+    response = handle(guest_config, schemas, control, "Stop", hook_body("Stop"))
+    assert (response.status, json.loads(cast(bytes, response.body))) == (200, {})
+    assert control.reported() == [{"session_id": SESSION_ID, "event": "Stop"}]
+    assert "hook Stop failed" in capsys.readouterr().err
+
+
+def test_another_event_answered_after_claude_codes_time_is_counted_only(
+    guest_config: GuestConfig, schemas: SchemaSet, clock: list[float]
+) -> None:
+    """Not a decision hook: counted (`hook_handler_failed`), the session goes on."""
+    clock[:] = [100.0, 100.0 + settings.HOOK_TIMEOUT_SECONDS - hooks.LATE_MARGIN_SECONDS]
+    control = Control()
+    response = handle(guest_config, schemas, control, "PostToolUse", tool_body("PostToolUse", "Read", {}))
+    assert response.status == 200
+    assert control.reported() == []
     assert ("guest.error", {"code": "hook_handler_failed"}) in control.appended
 
 
