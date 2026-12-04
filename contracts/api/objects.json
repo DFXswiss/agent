@@ -2041,6 +2041,75 @@
       ],
       "additionalProperties": false
     },
+    "customer_prices": {
+      "type": "object",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "input_usd_per_million": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output_usd_per_million": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "model",
+              "input_usd_per_million",
+              "output_usd_per_million"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "hourly": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "size": {
+                "type": "string",
+                "enum": [
+                  "session",
+                  "standard",
+                  "large",
+                  "xlarge",
+                  "mac"
+                ]
+              },
+              "usd_per_hour": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "size",
+              "usd_per_hour"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 5
+        }
+      },
+      "required": [
+        "tokens",
+        "hourly"
+      ],
+      "additionalProperties": false
+    },
     "community_message_row": {
       "type": "object",
       "description": "one community message or tombstone (14-community.md section 4.1)",
@@ -2289,6 +2358,10 @@
         "runtime_micro_usd": {
           "$ref": "../common.json#/$defs/count"
         },
+        "total_micro_usd": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "tokens_micro_usd + runtime_micro_usd"
+        },
         "tokens": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -2300,6 +2373,7 @@
         "user_id",
         "tokens_micro_usd",
         "runtime_micro_usd",
+        "total_micro_usd",
         "tokens",
         "runtime_ms"
       ],

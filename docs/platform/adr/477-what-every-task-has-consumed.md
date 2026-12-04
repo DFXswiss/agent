@@ -135,9 +135,9 @@ them alike from the verified events of the task:
 - **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
   it ran), are counted and named `lost`.
 - **Summary:** the number of test runs and of jobs by result, their summed waiting and run times, and the capacity
-  reserved over time - cores and GiB of memory times the time a VM was up after it was ready (a test VM while its run
-  ran; a work VM from each `created` event to the end of its `stopped` or `deleted` state, or to now) - in core-hours
-  and GiB-hours. It stands beside the measured CPU and memory of section 2 and is **never shown as use**: the use
+  reserved over time in core-hours and GiB-hours - the hub's `vcpu` and `memory` quantities of the task's
+  `equivalent` (section 7; changed 2026-12-04, below). It stands beside the measured CPU and memory of section 2 and
+  is **never shown as use**: the use
   inside a test VM is not measured (monitoring knows sessions and work VMs only), nor inside a work VM without a
   measured row; the summary says "not measured" for them (the agent tool: `unmeasured`, the number of test runs and
   of such work VMs).
@@ -216,6 +216,23 @@ sentence "The platform has no price for them: do not invent one and do not conve
   reservation; egress of every rollup still kept, because the first fold reaches back up to 90 days (section 2) -
   an entity's first counter counts from 0, and what lies before the first egress price (2026-12-02) is shown without
   a price and left out of the total.
+
+## Change (2026-12-04): the hub computes, the clients show
+
+Owner's decision of 2026-12-04: a business figure is computed once, by the hub. Two figures of this ADR moved from the
+clients (the web and the agent tool) into the hub:
+
+- **Reserved capacity:** the summary of section 6 no longer computes core-hours and GiB-hours from a size table of
+  the client over the sealed events; it shows the `vcpu` and `memory` quantities of the task's `equivalent`
+  (section 7), the one reserved figure. It also counts what the clients never saw (a session's share of a workgroup
+  VM, a CI VM), so the figure can be larger than the one shown before. The table of sizes lives only in the hub
+  (`agent_hub.consumption.outbox.SIZE_CAPACITY`); the answer names it as `sizes`, from which a client shows a test
+  run's cores and memory. The waiting and run times of test runs and jobs stay with the clients: they come from sealed
+  events the hub never reads.
+- **The chat's usage strip** shows the summary of `GET /v1/tasks/{task}/consumption` instead of summing the per-session
+  counters: `cache_tokens` and `context_share` (the current main session's share of its context window) were added
+  to the summary. Nothing of these figures is stored: they are computed at every read, so no stored value keeps an
+  older formula.
 
 ## Alternatives
 

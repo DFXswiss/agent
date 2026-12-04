@@ -978,15 +978,16 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
   section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
   tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
-  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
-  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
-  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
-  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. While it is open the
-  tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event
-  store keeps them before everything else; when the store drops some all the same, a line says so
-  (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload" and a resync read anew. A count
-  whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads
-  right.
+  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours - the
+  hub's `vcpu` and `memory` quantities of the task's `equivalent`, never computed by the web -, named a reservation,
+  not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read"
+  until the events are known, never 0. A test run's size shows the cores and memory of the hub's `sizes`. The tab
+  reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
+  these figures miss them. While it is open the tab shows its task and these events as a paged list (section 2.3), so
+  live test runs and jobs reach it and the event store keeps them before everything else; when the store drops some
+  all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload"
+  and a resync read anew. A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1",
+  "error: 2"), so any number reads right.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
@@ -1073,8 +1074,12 @@ The tab "Costs" stays the page of the charges (per session the token and runtime
   not be withdrawn: it had already reached the AI".
 - **Triggered by**: operation cards and the operation drawer, and session rows of the Sessions tab, name the person
   whose instruction they follow from (`triggered_by`), when the hub reports one.
-- Usage strip (per task): tokens, cost with basis label ("provider", "list price", "subscription equivalent"),
-  context-window percentage of the main session.
+- Usage strip (per task): tokens (input, output, cache), cost with basis label ("provider", "list price",
+  "subscription equivalent"), context-window percentage of the main session - every figure the hub's summary of
+  `GET /v1/tasks/{task}/consumption` (`cache_tokens`, `context_share`, `value_micro_usd`, `value_bases`; 03-api.md
+  §4.11), read when the strip opens, when the task changes its state, after a reconnect and whenever a `session` frame
+  brings a newer usage counter of one of the task's sessions. The web sums nothing; until the hub names a basis (no
+  counter yet), and while the figures cannot be read, the strip says there is no usage yet.
 
 ### 5.3 Sessions tab
 

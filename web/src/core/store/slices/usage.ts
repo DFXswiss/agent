@@ -1,13 +1,9 @@
-// Slice `usage` (06-web.md section 5.2 usage strip, ADR-010): the usage counter of every session as the hub reports it
-// (`GET /v1/tasks/{task}` lists `usage` per session – `loadTask` of `core/tasks/send.ts` hands them to `putTaskUsage`,
-// so the task is read once; a `session` frame carries the counter after each `usage` outbox item, HUB-14) and the task
-// totals of the strip:
-// - tokens: input, output and cache (read + write) summed over the task's sessions (main session and subagents);
-// - cost: the sum of `cost_micro_usd`, with its basis – `provider` (OpenRouter's reported cost), `list_price` (API key,
-//   catalog prices) or `subscription_equivalent` (subscription, list-price equivalent); sessions of different bases
-//   name every basis;
-// - context: the main session's share of its context window (last request's input + cache tokens / window).
-// A counter older than the stored one (`updated_at`) is ignored (frames and answers may cross).
+// Slice `usage` (ADR-010): the usage counter of every session as the hub reports it (`GET /v1/tasks/{task}` lists
+// `usage` per session – `loadTask` of `core/tasks/send.ts` hands them to `putTaskUsage`, so the task is read once; a
+// `session` frame carries the counter after each `usage` outbox item, HUB-14), shown per session (the tab "Sessions",
+// the quotas). The task totals of the chat's usage strip are the hub's (`GET /v1/tasks/{task}/consumption`); a newer
+// counter of a task's session only tells the strip to read them again. A counter older than the stored one
+// (`updated_at`) is ignored (frames and answers may cross).
 //
 // The slice also exports `frames` (the `session` frame, `core/net/frames.ts`).
 import { isRecord } from '../../registry';
@@ -95,41 +91,6 @@ export function putTaskUsage(store: Store, task: string, sessions: readonly unkn
     if (ids === null || ids.task !== task || !isSessionUsage((item as Record<string, unknown>).usage)) continue;
     putUsage(store, task, ids.session, (item as Record<string, unknown>).usage as SessionUsage);
   }
-}
-
-export interface TaskUsage {
-  readonly sessions: number;
-  readonly input: number;
-  readonly output: number;
-  readonly cache: number;
-  readonly costUsd: number;
-  /** The bases of the summed costs, in the order of `COST_BASES`. */
-  readonly bases: readonly CostBasis[];
-  /** The main session's share of its context window (0…1), null without a counter or window. */
-  readonly context: number | null;
-}
-
-/** The totals of `task` (module comment), or null while no session of it has a counter. */
-export function taskUsage(state: UsageState, task: string, mainSession: string | null): TaskUsage | null {
-  const entries = Object.values(state.bySession).filter((entry) => entry.task === task);
-  if (entries.length === 0) return null;
-  const sum = (pick: (usage: SessionUsage) => number): number =>
-    entries.reduce((total, entry) => total + pick(entry.usage), 0);
-  const bases = COST_BASES.filter((basis) => entries.some((entry) => entry.usage.cost_basis === basis));
-  const main = mainSession === null ? undefined : state.bySession[mainSession]?.usage;
-  const context =
-    main === undefined || main.context_window_tokens === 0
-      ? null
-      : main.context_used_tokens / main.context_window_tokens;
-  return {
-    sessions: entries.length,
-    input: sum((usage) => usage.input_tokens),
-    output: sum((usage) => usage.output_tokens),
-    cache: sum((usage) => usage.cache_read_tokens + usage.cache_write_tokens),
-    costUsd: sum((usage) => usage.cost_micro_usd) / 1_000_000,
-    bases,
-    context,
-  };
 }
 
 /** The frames this slice applies (`core/net/frames.ts`): `session` with a usage counter. */

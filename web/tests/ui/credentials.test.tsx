@@ -33,6 +33,7 @@ import {
   SUBSCRIPTION,
 } from '../core/credentials/world';
 import { actor } from '../core/log/world';
+import { consumptionBody, SHOWN } from '../core/consumption/world';
 import { mount } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
@@ -682,32 +683,53 @@ const usage = (overrides: Partial<SessionUsage> = {}): SessionUsage => ({
 });
 
 describe('usage strip', () => {
-  it('shows tokens, cost with basis and context of the main session, live', async () => {
+  it("shows the hub's figures of the shared fixture and reads them again for a newer counter", async () => {
     const t = await world();
     const task = taskRow(t, { main_session_id: 's-main' }) as never;
     putTasks(t.store, [task]);
     const id = (task as { task_id: string }).task_id;
     render(<UsageSlot orgId={t.org} taskId={id} strip={null} />);
     expect(screen.getByTestId('chat.usage')).toBeEmptyDOMElement();
+    // no counter yet: the hub names no basis
+    const empty = consumptionBody(id);
+    let answer: unknown = { ...empty, total: { ...(empty.total as object), value_bases: [] } };
+    t.client.on(`GET /v1/tasks/${id}/consumption`, () => answer);
     mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId={id} /> }], '/');
     expect(await screen.findByTestId('usage.none')).toHaveTextContent('No model usage yet.');
+    // the same data as the hub test and the tool test: the hub's sums, shown unchanged
+    answer = { ...SHOWN, task_id: id };
     act(() => putUsage(t.store, id, 's-main', usage()));
-    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('12,345 in, 678 out, 100 cache');
-    expect(screen.getByTestId('usage.cost')).toHaveTextContent('$0.0013 (provider)');
-    expect(screen.getByTestId('usage.context')).toHaveTextContent('25%');
-    act(() =>
-      putUsage(t.store, id, 's-child', usage({ cost_basis: 'subscription_equivalent', cost_micro_usd: 2_000_000 })),
-    );
+    expect(await screen.findByTestId('usage.tokens')).toHaveTextContent('13,000 in, 1,000 out, 400 cache');
     expect(screen.getByTestId('usage.cost')).toHaveTextContent('$2.00 (provider, subscription equivalent)');
     expect(screen.getByTestId('usage.cost')).toHaveAttribute('data-basis', 'provider subscription_equivalent');
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('25%');
+    expect(t.client.of(`GET /v1/tasks/${id}/consumption`)).toHaveLength(2);
+    // a counter of another task reads nothing again
+    act(() => putUsage(t.store, 't-other', 's-other', usage()));
+    expect(t.client.of(`GET /v1/tasks/${id}/consumption`)).toHaveLength(2);
+    // nor does an older counter of another session of the task: the newest counter is unchanged
+    act(() => putUsage(t.store, id, 's-child', usage({ updated_at: '2026-11-21T11:00:00.000Z' })));
+    expect(t.client.of(`GET /v1/tasks/${id}/consumption`)).toHaveLength(2);
   });
 
-  it('says the context is unknown without a main session', async () => {
+  it('says the context is unknown when the hub does not know it', async () => {
     const t = await world();
-    putUsage(t.store, 't-x', 's1', usage({ cost_basis: 'list_price' }));
+    const body = consumptionBody('t-x');
+    const total = { ...(body.total as object), context_share: null, value_bases: ['list_price'] };
+    t.client.on('GET /v1/tasks/t-x/consumption', () => ({ ...body, total }));
     mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-x" /> }], '/', 'de');
     expect(await screen.findByTestId('usage.context')).toHaveTextContent('unbekannt');
     expect(screen.getByTestId('usage.cost')).toHaveTextContent('Listenpreis');
+  });
+
+  it('keeps saying there is no usage while the figures cannot be read', async () => {
+    const t = await world();
+    t.client.on('GET /v1/tasks/t-y/consumption', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-y" /> }], '/');
+    await waitFor(() => expect(t.client.of('GET /v1/tasks/t-y/consumption')).toHaveLength(1));
+    expect(screen.getByTestId('usage.none')).toBeInTheDocument();
   });
 });
 

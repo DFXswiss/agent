@@ -1,7 +1,8 @@
 // The usage strip of a task (06-web.md section 5.2, ADR-010) against the real hub and the device double: the device's
-// `usage` outbox items (scripts/hub_test_metrics.py) reach the chat live through the `session` frame, tokens and cost
-// add up over the sessions of the task with the basis label of each, the context share is the main session's, and a
-// reload shows the same totals from `GET /v1/tasks/{task}`. Also on a phone.
+// `usage` outbox items (scripts/hub_test_metrics.py) reach the chat live - the `session` frame brings the newer counter
+// and the strip reads the hub's totals of `GET /v1/tasks/{task}/consumption` again (tokens and cost over the sessions
+// of the task with the basis label of each, the context share of the main session) - and a reload shows the same
+// totals. Also on a phone.
 import { devices } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';

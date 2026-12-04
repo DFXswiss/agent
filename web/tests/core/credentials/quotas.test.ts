@@ -1,5 +1,5 @@
 // U-WEB-credentials (WEB-10): quota bars from `GET /v1/me/quotas` (newest read per window, ordered 5 h, week, per
-// model) and the per-task usage totals of the usage strip (tokens, cost with basis, context share of the main session).
+// model) and the usage counters per session (slice `usage`; the task totals of the usage strip are the hub's).
 import { describe, expect, it } from 'vitest';
 import {
   barShare,
@@ -12,13 +12,7 @@ import {
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
-import {
-  isSessionUsage,
-  putTaskUsage,
-  putUsage,
-  type SessionUsage,
-  taskUsage,
-} from '../../../src/core/store/slices/usage';
+import { isSessionUsage, putTaskUsage, putUsage, type SessionUsage } from '../../../src/core/store/slices/usage';
 import { credWorld } from './world';
 
 const row = (overrides: Record<string, unknown> = {}) => ({
@@ -161,25 +155,9 @@ describe('usage', () => {
     }
   });
 
-  it('sums the task, names every basis and takes the context of the main session', () => {
+  it('keeps the newest counter of each session', () => {
     const store = createStore();
-    expect(taskUsage(store.getState().usage, 't1', 's1')).toBeNull();
     putUsage(store, 't1', 's1', usage());
-    putUsage(store, 't1', 's2', usage({ cost_basis: 'list_price', cost_micro_usd: 2_500_000, input_tokens: 5 }));
-    putUsage(store, 't2', 's3', usage({ input_tokens: 999_999 }));
-    expect(taskUsage(store.getState().usage, 't1', 's1')).toEqual({
-      sessions: 2,
-      input: 1005,
-      output: 400,
-      cache: 150,
-      costUsd: 2.5013,
-      bases: ['provider', 'list_price'],
-      context: 0.25,
-    });
-    expect(taskUsage(store.getState().usage, 't1', null)!.context).toBeNull();
-    expect(taskUsage(store.getState().usage, 't1', 'unknown')!.context).toBeNull();
-    putUsage(store, 't1', 's1', usage({ context_window_tokens: 0, updated_at: '2026-11-21T12:00:01.000Z' }));
-    expect(taskUsage(store.getState().usage, 't1', 's1')!.context).toBeNull();
     // an older counter does not replace a newer one
     putUsage(store, 't1', 's1', usage({ input_tokens: 1, updated_at: '2026-11-21T11:00:00.000Z' }));
     expect(store.getState().usage.bySession.s1!.usage.input_tokens).toBe(1000);

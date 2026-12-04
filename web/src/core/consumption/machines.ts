@@ -1,7 +1,7 @@
-// The waiting and run time of a task's test runs and work VM jobs, and the capacity their VMs reserved (ADR-477
-// section 6; twin of `agent_platform/machines.py`). The hub never sees these: they live in the sealed `test.run`
-// (`ready_ms`: the wait for the test VM, `duration_ms`: the run), `workvm.run` (a job of a work VM or a dedicated Mac)
-// and `workvm.state` events of the task.
+// The waiting and run time of a task's test runs and work VM jobs (ADR-477 section 6; twin of
+// `agent_platform/machines.py`). The hub never sees these: they live in the sealed `test.run` (`ready_ms`: the wait for
+// the test VM, `duration_ms`: the run), `workvm.run` (a job of a work VM or a dedicated Mac) and `workvm.state` events
+// of the task.
 //
 // - Test runs, the newest state of each: requested at (its start once the VM was ready minus the wait), waiting
 //   (`ready_ms`), run time (while it runs: the time since its start), result (an `error` with reason `vm_lost` is
@@ -11,20 +11,14 @@
 //   VM waited for it (requested at = its start minus the wait), later jobs found it ready. Run time `duration_ms`;
 //   while it runs, the time since its start. `lost`: the VM was released while the job ran. A job of a dedicated Mac
 //   has no work VM size.
-// - Summary: counts per result, summed waiting and run times, and the capacity reserved over time - cores and GiB of
-//   memory times the time each VM was up after it was ready (a test VM while its run ran, a work VM from each
-//   `created` event to its stop or end, or now) in core-hours and GiB-hours. A reservation is never use.
+// - Summary: counts per result and the summed waiting and run times. The capacity the VMs reserved is the hub's
+//   (`reservedHours` of `./consumption.ts`), and so are the cores and memory of each size (`sizes` of its answer): the
+//   web keeps no table of sizes. A reservation is never use.
 import { parseTime } from '../encoding/time';
+import type { Sizes } from './consumption';
 import type { WorkvmRun, WorkvmState } from '../chat/workvm';
 import type { TestRun } from '../chat/testrun';
 
-/** Cores and MiB a VM of each size reserves (`workvm_size` of contracts/ops/objects.json, 13-work-vm.md section 2). */
-export const SIZE_CAPACITY: Readonly<Record<string, readonly [number, number]>> = {
-  standard: [4, 8192],
-  large: [8, 16384],
-  xlarge: [16, 32768],
-};
-const HOUR_MS = 3_600_000;
 export const LOST = 'lost';
 
 /** A verified body with the time of its event. */
@@ -40,8 +34,9 @@ export interface TestRunRow {
   readonly runMs: number;
   readonly result: string;
   readonly size: string;
-  readonly cpus: number;
-  readonly memoryMib: number;
+  /** Null for a size the hub's table does not name. */
+  readonly cpus: number | null;
+  readonly memoryMib: number | null;
 }
 
 export interface JobRow {
@@ -75,8 +70,6 @@ export interface MachineSummary {
   readonly jobWaitingMs: number;
   readonly jobRunMs: number;
   readonly lost: number;
-  readonly reservedCoreHours: number;
-  readonly reservedGibHours: number;
 }
 
 export interface Machines {
@@ -100,9 +93,10 @@ function counts(results: readonly string[]): Record<string, number> {
 const byRequestDesc = (a: { requestedAt: number; id: string }, b: { requestedAt: number; id: string }) =>
   b.requestedAt - a.requestedAt || (a.id < b.id ? 1 : -1);
 
-export function testRunRows(items: readonly Timed<TestRun>[], now: number): TestRunRow[] {
+/** The test runs (module comment), newest request first; `sizes`: the hub's cores and memory of each size. */
+export function testRunRows(items: readonly Timed<TestRun>[], now: number, sizes: Sizes): TestRunRow[] {
   const rows = [...latest(items, (run) => run.run_id).values()].map((run): TestRunRow => {
-    const [cpus, memoryMib] = SIZE_CAPACITY[run.size]!;
+    const capacity = sizes[run.size];
     const started = parseTime(run.started_at);
     return {
       runId: run.run_id,
@@ -113,8 +107,8 @@ export function testRunRows(items: readonly Timed<TestRun>[], now: number): Test
       runMs: run.state === 'running' ? Math.max(0, now - started) : run.duration_ms,
       result: run.state === 'error' && run.reason === 'vm_lost' ? LOST : run.state,
       size: run.size,
-      cpus,
-      memoryMib,
+      cpus: capacity?.cpus ?? null,
+      memoryMib: capacity?.memoryMib ?? null,
     };
   });
   return rows.sort((a, b) => byRequestDesc({ ...a, id: a.runId }, { ...b, id: b.runId }));
@@ -205,31 +199,17 @@ export function stillRunning(
   );
 }
 
-const reserved = (cpus: number, memoryMib: number, ms: number): readonly [number, number] => [
-  (cpus * ms) / HOUR_MS,
-  ((memoryMib / 1024) * ms) / HOUR_MS,
-];
-
 /** The test runs, the jobs and their summary (module comment). */
 export function machines(
   runs: readonly Timed<TestRun>[],
   jobs: readonly Timed<WorkvmRun>[],
   states: readonly Timed<WorkvmState>[],
   now: number,
+  sizes: Sizes,
 ): Machines {
-  const testRuns = testRunRows(runs, now);
+  const testRuns = testRunRows(runs, now, sizes);
   const vms = vmTimes(states, now);
   const found = jobRows(jobs, vms, now);
-  let core = 0;
-  let gib = 0;
-  for (const [cpus, memory, ms] of [
-    ...testRuns.map((run) => [run.cpus, run.memoryMib, run.runMs] as const),
-    ...[...vms.values()].map((vm) => [vm.cpus, vm.memoryMib, vm.upMs] as const),
-  ]) {
-    const [c, g] = reserved(cpus, memory, ms);
-    core += c;
-    gib += g;
-  }
   const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
   return {
     testRuns,
@@ -244,8 +224,6 @@ export function machines(
       jobWaitingMs: sum(found.map((job) => job.waitingMs)),
       jobRunMs: sum(found.map((job) => job.runMs)),
       lost: [...testRuns, ...found].filter((row) => row.result === LOST).length,
-      reservedCoreHours: core,
-      reservedGibHours: gib,
     },
   };
 }

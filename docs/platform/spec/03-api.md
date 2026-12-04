@@ -614,11 +614,16 @@ Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the 
 
 `GET /v1/tasks/{task}/consumption` (task:read, read log `read.task.consumption`; [ADR-477](../adr/477-what-every-task-has-consumed.md)):
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
-input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, value_micro_usd,
-value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null, memory|null}, models: [{model_id|null, …the
-AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id, depth, role: main|subagent, state,
-model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd, cost_basis, charged_micro_usd, cpu,
-memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu, memory}], truncated?}`. `cpu`
+input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, cache_tokens,
+context_share|null, value_micro_usd, value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null,
+memory|null}, models: [{model_id|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
+depth, role: main|subagent, state, model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
+cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
+memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`. The summary carries the figures
+of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
+`context_share` (the share of its context window the last request of the current main session - the newest session
+of depth 0 - filled; null without its counter or a known window); `value_bases` are sorted. `sizes` is the capacity
+each work VM size reserves (the hub's one table), so a client shows a test run's size without a table of its own. `cpu`
 `{core_seconds, mean_cores, peak_cores, measured_seconds}` and `memory` `{mean_bytes, peak_bytes, gib_hours,
 measured_seconds}` are null when never measured. `value_micro_usd` is the comparison value of the usage counters
 (`cost_basis`), never money spent; `charged_micro_usd` the real charges. The summary covers every session and work VM
@@ -628,7 +633,9 @@ equivalent at market prices `{total_micro_usd, tokens_micro_usd, resources: [{re
 unit, quantity, amount_micro_usd, unpriced_quantity}], held_ms, unpriced}` - the tokens' comparison value plus the
 capacity the session's VMs reserved over the time they were held and the network egress of the session and its work
 VMs (in GiB; the buckets not folded yet added live), each part at the market price of its time; a quantity without a
-price is named and left out of the total. A comparison value, never money spent.
+price is named and left out of the total. A comparison value, never money spent. The `vcpu` and `memory` quantities of
+the task's `equivalent` (vCPU-hours and GiB-hours) are the task's one reserved-capacity figure; no client computes its
+own.
 
 #### 4.11a Market prices
 
