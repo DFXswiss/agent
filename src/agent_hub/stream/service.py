@@ -361,7 +361,7 @@ class StreamService:
         if self.is_closing():  # the hub began to shut down during the read: never register after `close_all`
             raise HubError("unavailable")
         if len(self.by_user.get(user_id, ())) >= MAX_STREAMS_PER_USER:
-            # counted with no await before `_add`; a stream whose client is gone ends at its next heartbeat at the latest
+            # counted with no await before `_add`; a stream whose client is gone ends at its next heartbeat
             raise HubError("rate_limited", headers={"Retry-After": str(max(1, math.ceil(self.heartbeat_seconds)))})
         stream = BrowserStream(user_id, query, scopes, buffer=self.buffer, key_id=key_id, browsers=query.browsers)
         self._add(stream)
