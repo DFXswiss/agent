@@ -541,17 +541,19 @@ def test_a_child_held_by_a_credit_or_model_pause_is_not_woken(rig: Rig, monkeypa
 
 def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_back_its_result(rig: Rig) -> None:
     """A person types into the child's pane at once after its instruction's turn ended, before the end was handled
-    (inside `GRACE_S` and the settle time): the result is still the instruction's answer, kept when the journal reported
-    the end, and the parent is pinged for it while the typed turn still runs - not after it."""
+    (inside `GRACE_S` and the settle time), even before the guest wrote the instruction's last message: the result is
+    still the instruction's answer - the last message of its own transcript turn -, and the parent is pinged for it
+    while the typed turn still runs, not after it."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child, first = await full_child(found)
-        await found.output(child, "Looking.", "msg_0")
+        await found.output(child, "Looking.", "msg_0", turn=1)
         await turn_ends(found, child)
-        await found.output(child, "Answer.", "msg_a")  # the guest writes the last message once the transcript is quiet
-        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # typed at once
-        await found.output(child, "Typed answer, still running.", "msg_b")
+        # typed at once: its acceptance is journaled before the guest wrote the instruction's last message
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))
+        await found.output(child, "Answer.", "msg_a", turn=1)
+        await found.output(child, "Typed answer, still running.", "msg_b", turn=2)
         assert (await found.stored(child)).state == "working"
         await settle_turn(found)
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
@@ -561,6 +563,15 @@ def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_b
         assert (await result(found, parent, child))["final_text"] == "Answer."
         await settle_turn(found)  # handled once: no second ping while the typed turn runs on
         assert len(found.pinged) == 1
+        # the end handled with the tick's older row of the instruction: the row is read again, the result stays
+        turns_of = found.controller.turns
+        (newest,) = await rows(found, child)
+        key = turns_of.key(child, newest)
+        turns_of.turned.discard(key)
+        turns_of.texts.clear()
+        stale = dataclasses.replace(newest, turn_floor=None, result_message=None)
+        await turns_of._turn_ended(await found.stored(child), stale, key)
+        assert turns_of.texts[key] == "Answer."
 
     run(rig, body)
 
@@ -576,6 +587,11 @@ def test_a_last_message_that_comes_after_the_turns_end_is_its_result(rig: Rig) -
         await found.output(child, "Looking.", "msg_0")
         await turn_ends(found, child)
         await found.output(child, "The answer.", "msg_a")
+        async with env.pool.connection() as conn:  # the floor of the first instruction: its messages from turn 1 on
+            cur = await conn.execute(
+                "SELECT turn_floor FROM runner.subagent_instruction WHERE operation_id = %s", (first,)
+            )
+            assert await cur.fetchone() == (1,)
         await settle_turn(found)
         found.controller.turns.texts.clear()
         answer = await result(found, parent, child)
@@ -601,7 +617,7 @@ def test_a_turn_typed_into_the_pane_is_never_the_result_of_the_instruction(rig: 
         await turn_ends(found, child)
         await settle_turn(found)
         await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # text typed into the pane
-        await found.output(child, "Typed answer.", "msg_b")
+        await found.output(child, "Typed answer.", "msg_b", turn=2)
         await turn_ends(found, child)
         answer = await result(found, parent, child)
         assert (answer["final_text"], answer["instruction_id"]) == ("Answer.", first)

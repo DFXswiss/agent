@@ -427,11 +427,15 @@ class Turns:
             return
         self.turned.add(key)
         if newest is not None:
-            # the result is fixed now: a turn a person types into the pane later never becomes it (KONZEPT E-56)
+            # the result is kept now, from the instruction's own transcript turn (KONZEPT E-56); its row is read again
+            # here, not taken from the tick's survey
             async with self.env.transaction() as conn:
-                text, message = await results.final(conn, self.env.storage_key, child, newest.result_message)
-                await instructions.result_message(conn, newest.operation_id, message)
-            self.texts[key] = text
+                current = await instructions.get(conn, newest.operation_id) or newest
+                found = await results.final(
+                    conn, self.env.storage_key, child, current.result_message, current.turn_floor
+                )
+                await instructions.result_message(conn, newest.operation_id, found[1])
+            self.texts[key] = found[0]
         instruction = "-" if newest is None else newest.operation_id
         self.c.line(f"turn_ended child_session_id={child.id} instruction_id={instruction}")
         await self.c.notify_parent(child, None if newest is None else ping_id(child.id, newest.operation_id))
@@ -525,7 +529,7 @@ class Turns:
         return {
             "session_id": child_id,
             "state": "suspended" if row.state in SUSPENDED else "idle",
-            "final_text": await self._text(key, row, newest.result_message),
+            "final_text": await self._text(key, row, newest),
             "finished_at": time_text(newest.ended_at.timestamp()),
             "instruction_id": instruction_id,
         }
@@ -537,8 +541,8 @@ class Turns:
         finished = time_text(row.ended_at.timestamp())
         if row.state == "failed":
             return {"session_id": row.id, "state": "failed", "finished_at": finished}
-        # the newest instruction's answer: the message its turn ended with, when that was kept (a typed turn is none)
-        text = await self._text(row.id, row, newest.result_message)
+        # the newest instruction's answer: the last message of its own turn (a turn typed into the pane later is none)
+        text = await self._text(row.id, row, newest)
         return {
             "session_id": row.id,
             "state": "stopped",
@@ -547,14 +551,16 @@ class Turns:
             "instruction_id": newest.operation_id,
         }
 
-    async def _text(self, key: str, row: LocalSession, message: str | None = None) -> str:
+    async def _text(self, key: str, row: LocalSession, newest: Instruction) -> str:
         """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
-        (`_turn_ended`), else - after a restart of the daemon - from the message the turn ended with (`message`, kept
-        on the instruction), so a turn typed into the pane later is never this instruction's result
-        (`results.final`); without one the child's newest message, as before."""
+        (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
+        `result_message` and `turn_floor`), so a turn typed into the pane later is never this instruction's result;
+        an instruction from before these columns has the child's newest message, as before."""
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:
-                text = await results.final_text(conn, self.env.storage_key, row, message)
+                text = await results.final_text(
+                    conn, self.env.storage_key, row, newest.result_message, newest.turn_floor
+                )
             self.texts[key] = text
         return text

@@ -1005,6 +1005,42 @@ def test_without_osacompile_no_handler_is_installed_and_the_person_is_told(tmp_p
     assert mac.calls == []
 
 
+def test_a_program_path_with_umlauts_reaches_terminal_as_it_is(tmp_path: Path) -> None:
+    """AppleScript string literals know no `\\uXXXX`: the Terminal command keeps non-ASCII characters as they are."""
+    mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
+    local = mac.make()
+    local.program = "/Users/zoë/Programme/agent-platform"
+    window.window_url(local, LINK)
+    script = mac.calls[0][2]
+    assert script == (
+        'tell application "Terminal" to do script "\'/Users/zoë/Programme/agent-platform\' window open'
+        f' {LINK_TASK} --session {CHILD}"'
+    )
+    assert "\\u" not in script
+
+
+@pytest.mark.parametrize(
+    "plist",
+    [
+        b'<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key>',
+        b'<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>When</key><date>no date</date>'
+        b"</dict></plist>",
+        b"bplist00garbage",
+    ],
+)
+def test_a_cut_off_or_malformed_plist_is_no_handler_of_ours(tmp_path: Path, plist: bytes) -> None:
+    """A bundle whose `Info.plist` is cut off or holds a bad value is not ours: it is left alone with the step that
+    names it, never an unhandled error."""
+    _mac, local = handler_mac(tmp_path)
+    app = tmp_path / "home" / "Applications" / window.HANDLER_APP
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents" / "Info.plist").write_bytes(plist)
+    assert window._plist(app) is None
+    with pytest.raises(PlatformError) as foreign:
+        window.install_handler(local)
+    assert (foreign.value.code, foreign.value.fields["reason"]) == ("handler_failed", "foreign_app")
+
+
 def test_a_program_path_with_a_line_break_is_no_applescript() -> None:
     assert window._applescript('/opt/a "b"\\c') == '"/opt/a \\"b\\"\\\\c"'
     with pytest.raises(PlatformError):

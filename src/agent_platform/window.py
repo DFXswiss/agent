@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import os
 import plistlib
 import re
@@ -66,6 +65,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.parsers.expat import ExpatError
 
 from agent_platform import sessions, tasks, terminal
 from agent_platform.account import Account
@@ -381,7 +381,8 @@ def _plist(app: Path) -> dict[str, Any] | None:
     try:
         with (app / "Contents" / "Info.plist").open("rb") as file:
             found = plistlib.load(file)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+    except (OSError, ValueError, ExpatError, AttributeError, TypeError, OverflowError):
+        # missing, unreadable, not a plist (`InvalidFileException` is a `ValueError`), cut-off XML, a bad value
         return None
     return found if isinstance(found, dict) else None
 
@@ -474,7 +475,8 @@ def _in_terminal(local: Local, command: str) -> dict[str, Any]:
     shows an alert (`HANDLER_SCRIPT`)."""
     if not local.exists(OSASCRIPT):
         return {"opened": "none", "open": command}
-    script = f'tell application "Terminal" to do script {json.dumps(command)}'
+    # an AppleScript string literal: non-ASCII characters stay as they are (JSON's `\uXXXX` is none)
+    script = f'tell application "Terminal" to do script {_applescript(command)}'
     done = local.run(
         [OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'],
         capture_output=True,
