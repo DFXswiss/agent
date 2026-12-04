@@ -13,7 +13,7 @@ KONZEPT §1 lists as "proposals, not yet decided": one-time codes, expiry times,
 All three proposals are adopted:
 1. **Single use.** A code is consumed by the first valid `accept` (hub marks `used_at`; clients accept only one `accept` per `invite_id`, rule L7). Platform invitations are consumed in the `POST /v1/orgs` genesis transaction.
 2. **Expiry.** Defaults: user invitations 72 h, device invitations 24 h; selectable up to 30 days. The hub refuses expired invitations (`invite_expired`); the lookup endpoint answers `invite_unknown` for unknown/used/revoked/expired codes alike.
-3. **Revocation and unpairing.** Admins revoke open invitations (`invite_revoke` log entry; package deleted). Members are removed and devices unpaired with `remove` / `device_unassign`, always in one atomic batch with `rotate` of every affected scope and new wraps (`04-crypto.md` §4.7, §5.10). Platform devices are decertified in the platform log; affected orgs get `rotation_pending`.
+3. **Revocation and unpairing.** Admins revoke open invitations (`invite_revoke` log entry; package deleted). An invitation ends with its creator's admin right: the `remove` or demotion (`role`) of the admin that created it revokes it in the same entry (`04-crypto.md` §4.7; package deleted). Members are removed and devices unpaired with `remove` / `device_unassign`, always in one atomic batch with `rotate` of every affected scope and new wraps (`04-crypto.md` §4.7, §5.10). Platform devices are decertified in the platform log; affected orgs get `rotation_pending`.
 - Codes: 128 bit, base32 `XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX`, user links carry the code only in the URL fragment.
 
 ## Consequences
