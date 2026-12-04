@@ -9,7 +9,8 @@ Pure functions on plaintext, deterministic, no network and no `git`:
   `.lock`; not `@` or `HEAD`; at most 200 characters), after removing a leading `refs/heads/`;
 - `ref_valid`: a branch or tag name by the branch rules, or a commit SHA of 7-64 lower-case hex digits (an
   abbreviation of 7 or more digits, or a full object ID of a SHA-1 (40) or a SHA-256 (64) repository; `FULL_SHA_RE`
-  accepts only those two full forms);
+  accepts only those two full forms, and a SHA of 40 or 64 digits is taken as a full ID as given: a 40-digit
+  abbreviation of a SHA-256 ID is not resolved);
 - `path_valid`: repository-relative paths (no empty, `.`, `..` or `.git` segment - the latter case-insensitively -,
   no control character or backslash, at most 4096 characters);
 - `protected`: fnmatch-style match of a normalised branch against the workgroup's patterns (`*` matches any

@@ -84,7 +84,7 @@
     ]
   },
   "ref": {
-    "description": "github.checkout ref and github.create_branch from: a branch or tag name (branch rules) or a commit SHA (7-64 lower-case hex digits: an abbreviation, or the full object ID of a SHA-1 (40) or SHA-256 (64) repository)",
+    "description": "github.checkout ref and github.create_branch from: a branch or tag name (branch rules) or a commit SHA (7-64 lower-case hex digits: an abbreviation, or the full object ID of a SHA-1 (40) or SHA-256 (64) repository; 40 or 64 digits are taken as a full ID as given, so a 40-digit abbreviation of a SHA-256 ID is not resolved)",
     "sha_pattern": "^[0-9a-f]{7,64}$",
     "valid": [
       "main",

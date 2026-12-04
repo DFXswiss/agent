@@ -21,6 +21,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.github import commit, gitobj, gitwire, merge3, merge_base, rebase, signing
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.subagents import guest_features
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, TOKEN, GitHub
@@ -128,6 +129,43 @@ async def bundled_and_cloned(r: R10, sid: str, tmp_path: Path, *, head: str, bas
     assert git(cloned, "rev-parse", "--verify", f"{base}^{{commit}}") == base
     assert git(cloned, "status", "--porcelain", "--untracked-files=all") == ""
     assert (cloned / README).read_text() == "changed\n"
+
+
+def test_a_guest_without_the_change_gets_a_failed_answer_instead_of_sha256_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guest_features.without_sha256` and `answer_for`: a guest without the change `SHA256` (ADR-491) validates the
+    `sha` fields against 40 digits; an answer that names a 64-digit ID in one of them becomes a failed answer it
+    accepts, every other answer (40 digits, a 64-digit digest in another field, a failure) stays."""
+    long, short = "c" * 64, "a" * 40
+    checked = {"verified": True, "reason": "valid"}
+    pushed = {
+        "operation_id": "op",
+        "status": "succeeded",
+        "result": {"branch": "b", "sha": long, "commits": [{"sha": long, "verification": checked}]},
+    }
+    older = {
+        "operation_id": "op",
+        "status": "failed",
+        "error": {"code": "upstream_error", "message": guest_features.OLDER_SHA256},
+    }
+    assert guest_features.without_sha256(pushed) == older
+    nested = {"operation_id": "op", "status": "succeeded", "result": {"commits": 1, "written": [{"sha": long}]}}
+    assert guest_features.without_sha256(nested) == older
+    for kept in (
+        {"operation_id": "op", "status": "succeeded", "result": {"branch": "b", "sha": short}},
+        {"operation_id": "op", "status": "succeeded", "result": {"digest": long}},
+        {"operation_id": "op", "status": "failed", "error": {"code": "not_found"}},
+    ):
+        assert guest_features.without_sha256(kept) == kept
+    assert guest_features.SHA256.name == "SHA256-REPOS"
+    changes: dict[str, list[str]] = {"vm-old": ["FIX-03", "HOT-52-waiting"], "vm-new": ["FIX-03", "SHA256-REPOS"]}
+
+    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    nothing: Any = None
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-old", pushed)) == older
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", pushed))["result"] == pushed["result"]
 
 
 class BlobAnswers:
@@ -245,9 +283,10 @@ def test_the_double_refuses_a_fetch_in_another_object_format(start_github: Any) 
 def test_merge_base_merge_commit_and_push_of_a_sha256_repository(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """`github.merge_base` (the guest's import of changes refuses 64-digit blobs, so the runner imports the whole
-    tree), the merge commit with both parents and its push. The workspace holds the checkout of `main`, not the pull
-    request's head: the workspace protection accepts it as the state the checkout remembered (its SHA-256 digest)."""
+    """`github.merge_base` - the guest takes the import of only the changes, its expected blobs in SHA-256, so a file
+    the merge leaves alone is not written again - the merge commit with both parents and its push. The workspace holds
+    the checkout of `main`, not the pull request's head: the workspace protection accepts it as the state the checkout
+    remembered (its SHA-256 digest)."""
     data = merge_world()
     data["repositories"][0]["object_format"] = "sha256"
     github = start_github(world=data)
@@ -259,8 +298,11 @@ def test_merge_base_merge_commit_and_push_of_a_sha256_repository(
         sid = await r.session()
         checkout = await r.run(sid, "github.checkout", {"repo": REPO, "ref": "main"})
         assert checkout.state == "succeeded", checkout.answer
+        untouched = (r.guest.work(sid) / "repos" / "octo-org" / "hello" / README).stat().st_ino
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
+        assert r.guest.changes == [(sid, "repos/octo-org/hello")]
+        assert (r.guest.work(sid) / "repos" / "octo-org" / "hello" / README).stat().st_ino == untouched
         assert op.result is not None
         assert SCHEMAS.errors("ops/github.merge_base.result.json", op.result) == []
         assert (op.result["head_sha"], op.result["base_sha"]) == (head, tip)

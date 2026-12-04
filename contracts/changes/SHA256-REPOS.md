@@ -24,6 +24,13 @@ Producer: the session (parameters) and the runner (results); consumers: the hub 
 Roll-out: the hub first (it then accepts 64-digit parameters and results); a runner of this change sends them only
 for SHA-256 repositories, which an older runner could not work on at all. An older runner keeps sending 40 digits.
 
-No guest contract changes: the guest version stays. The guest's import of changes (`files/import?changes=true`) still
-names SHA-1 blobs only; for a SHA-256 repository it refuses the request (`request_invalid`) and the runner imports the
-whole tree instead (`checkout.CHANGES_REFUSALS`).
+## Guest
+
+The `sha` definition is part of the contracts the guest validates against (`contracts/mcp/objects.json` references the
+operation results), so the guest has a new version: the change file `src/agent_guest/contract_changes/SHA256-REPOS.json`
+(HOT-23, ADR-491). The runner's gate is `guest_features.SHA256`. A guest without the change (an older golden) would
+refuse an answer whose `sha` fields hold 64 digits, so it gets a failed answer with `upstream_error` and a message
+naming the reason instead (`guest_features.without_sha256`); every other answer stays as it is. A guest with the change
+also takes 64-digit expected blobs in an import of changes (`files/import?changes=true`, `agent_guest.files`) and hashes
+them in SHA-256; an older guest refuses such an import (`request_invalid`) and the runner imports the whole tree instead
+(`checkout.CHANGES_REFUSALS`).
