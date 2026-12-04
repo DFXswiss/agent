@@ -699,10 +699,10 @@ describe('the identity of a task', () => {
   });
 
   it.each([
-    ['a team', false, ['Automatic', expect.stringContaining('Company account of')]],
-    ['a private', true, ['Automatic']],
+    ['a team', false, ['Automatic', 'octo-cat', expect.stringContaining('Company account of')]],
+    ['a private', true, ['Automatic', 'octo-cat']],
   ])(
-    'lets a writer clear a stored choice the task may no longer use in %s organization (ADR-628)',
+    'keeps a stored choice that is not offered until a writer clears it in %s organization (ADR-628)',
     async (_kind, isPrivate, options) => {
       const { t } = await taskPage(
         { github_identity: OWN, owner_id: '01930001-0000-7000-8000-0000000000ff' },
@@ -718,7 +718,15 @@ describe('the identity of a task', () => {
             .map((option) => option.textContent),
         ).toEqual(options),
       );
-      expect(select).toHaveValue('');
+      expect(select).toHaveValue(OWN);
+      // saving without a change sends nothing and keeps the stored choice
+      fireEvent.click(screen.getByTestId('task.identity.save'));
+      expect(await screen.findByTestId('task.identity.change')).toBeVisible();
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(0);
+      expect(screen.queryByTestId('task.identity.automatic')).toBeNull();
+      // choosing "Automatic" clears it
+      fireEvent.click(screen.getByTestId('task.identity.change'));
+      fireEvent.change(await screen.findByTestId('task.identity.select'), { target: { value: '' } });
       fireEvent.click(screen.getByTestId('task.identity.save'));
       await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(1));
       expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)[0]!.body).toEqual({ identity_id: null });
