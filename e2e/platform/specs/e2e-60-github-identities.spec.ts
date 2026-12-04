@@ -3,8 +3,8 @@
 // - Migration of an existing connection and a further account: the owner's first account is stored through the
 //   endpoints of before (settings "Use an existing token", `PUT /v1/device/credentials/{user}/github`) and is the
 //   primary identity - also for `GET /v1/me/credentials/github`; a second own account is added as a further identity.
-// - The owner's private organization offers no company account (ADR-113 section 1: every GitHub write there uses the
-//   own account of the person who gave the instruction); the owner creates a team organization (org switcher), the
+// - The owner's private organization offers no company account (ADR-113 section 1 as amended by ADR-628: every GitHub
+//   write there uses the task owner's own account); the owner creates a team organization (org switcher), the
 //   operator grants it platform access and the owner assigns the platform device to its workgroup.
 // - A company account of the team organization, connected by the admin with a signing key (`github.connect` with
 //   `org_id`; the admin's client seals the body for the organization's devices) and enabled for the workgroup
@@ -608,7 +608,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
       await expectAnswerInChat(bob.page, 'Issue #3 is filed kz53-answer-op-g1r5.');
       const issues = (await githubRepo(orchestrator, REPO)).issues;
       expect(issues.map((issue) => [issue.number, issue.user])).toEqual([
-        [1, ACCOUNTS.company.login],
+        [1, ACCOUNTS.adaMain.login], // the member's issue in the owner's task: the owner's account (ADR-628)
         [3, ACCOUNTS.operator.login],
       ]);
       const rows = await operations(orchestrator, own);
