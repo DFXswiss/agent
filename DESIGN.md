@@ -262,6 +262,8 @@ da ist Post id <activity-uuid>
 
 The agent then `SELECT`s that id from local Postgres. The script never puts the body on the TUI.
 
+The hub accepts session mail only under a lowercase UUID `row_id` (400 otherwise). The knock types only a lowercase UUID; a wake under any other id is marked delivered without typing anything.
+
 Knock state machine (observable states only):
 
 | State | Action |
