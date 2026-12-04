@@ -226,6 +226,14 @@ def _tell(port: int, password: str, viewer: str | None) -> None:
     print(f"agent-platform: the viewer opens {HOST}:{port}; enter the one-time password {password}", file=sys.stderr)
 
 
+async def _paired(socket: Socket, pair_seconds: float) -> bool:
+    """Whether the hub pairs the device in time: its pairing message, not the end of the socket or another message."""
+    try:
+        return await asyncio.wait_for(socket.recv(), pair_seconds) == PAIRED
+    except (TimeoutError, SocketClosed):
+        return False
+
+
 async def bridge(
     url: str,
     headers: Mapping[str, str],
@@ -273,11 +281,7 @@ async def bridge(
     _tell(port, password, opener(port))
     try:
         async with connect(url, dict(headers)) as socket:
-            try:
-                paired = await asyncio.wait_for(socket.recv(), pair_seconds)
-            except (TimeoutError, SocketClosed):
-                return "unpaired"
-            if paired != PAIRED:
+            if not await _paired(socket, pair_seconds):
                 return "unpaired"
             device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
             try:
