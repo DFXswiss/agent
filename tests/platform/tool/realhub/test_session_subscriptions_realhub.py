@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from agent_hub.subscriptions.outbox import slot_of
 from agent_platform import subscriptions
 from agent_runner.crypto.ids import uuid7
 from tests.platform.hub.orgs.support import new_id
@@ -40,8 +41,8 @@ def _served(real: RealHub, record: str, *, owner: str, user: str, session: str, 
         connection.execute(
             "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
             " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) SELECT %s, %s, %s, org_id, id,"
-            " date_trunc('hour', %s::timestamptz), 1, %s, 0, 0, 0 FROM hub.session WHERE id = %s",
-            (record, owner, user, real.harness.clock(), tokens, session),
+            " %s, 1, %s, 0, 0, 0 FROM hub.session WHERE id = %s",
+            (record, owner, user, slot_of(real.harness.clock()), tokens, session),
         )
 
 

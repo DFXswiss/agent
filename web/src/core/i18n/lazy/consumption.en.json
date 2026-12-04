@@ -89,8 +89,5 @@
   "subscriptions.none": "now on no subscription ({access})",
   "subscriptions.unattributed": "{tokens} tokens without a subscription",
   "subscriptions.unknown": "Subscriptions: not reported by the hub",
-  "access.subscription": "subscription",
-  "access.api_key": "API key",
-  "access.platform": "platform access",
   "access.none": "not started"
 }

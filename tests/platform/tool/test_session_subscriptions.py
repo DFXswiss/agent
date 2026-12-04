@@ -71,9 +71,30 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         _block("subscription", {"owner_id": account.id}),
         _block("subscription", {"subscription_id": own}),
         _block(7, None),  # type: ignore[arg-type]
+        _block("subscription", None, unattributed=-1),
+        _block("subscription", None, "x"),  # type: ignore[arg-type]
+        *(_block("subscription", None, {**mine, name: value}) for name, value in MALFORMED),
     ):
         sessions_of(hub).served[session] = broken
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
+
+
+MALFORMED: tuple[tuple[str, object], ...] = (
+    ("primary", "no"),
+    ("requests", -1),
+    ("input_tokens", 1.5),
+    ("output_tokens", True),
+    ("cache_read_tokens", None),
+    ("cache_write_tokens", "3"),
+    ("tokens", -100),
+    ("first_at", "today"),
+    ("last_at", 7),
+    ("token_share", 1.5),
+    ("token_share", -0.1),
+    ("token_share", True),
+    ("token_share", "half"),
+)
+"""One malformed field each of a served entry (the web refuses the same, `sessionSubscriptions`)."""
 
 
 def _session_row(session: str, served: Json | None) -> Json:
@@ -162,10 +183,17 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
     tool.run("subscriptions", "usage", "--period", "week", "--task", task, "--session", session)
     assert state_of(hub).usage_queries[-1] == {"period": "week", "session": session, "task": task}
     assert tool.run("subscriptions", "usage", "--task", "nope")[1]["error"] == "invalid_argument"
+    broken: Any
     for broken in (
         [{"session_id": session}],
         [{**_use(session, 7, None)}],  # type: ignore[arg-type]
         [{**_use(session, task, None), "wg_id": 7}],
+        [{**_use(session, task, None), "readable": "yes"}],
+        *(
+            [{**_use(session, task, wg), name: value}]
+            for name, value in MALFORMED
+            if name not in ("primary", "token_share")
+        ),
         "x",
     ):
         person = {**_person(account.id), "by_session": broken}

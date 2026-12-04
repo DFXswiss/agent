@@ -77,6 +77,7 @@ BY_SESSION = (
     " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s"
     " AND (%(session)s::uuid IS NULL OR u.session_id = %(session)s::uuid)"
     " AND (%(task)s::uuid IS NULL OR s.task_id = %(task)s::uuid)"
+    " AND (%(user)s::uuid IS NULL OR u.user_id = %(user)s::uuid)"
     " GROUP BY u.user_id, u.session_id, s.task_id, s.wg_id"
 )
 BY_SESSION_MAX = 500
@@ -133,11 +134,25 @@ def narrowed(session: str | None, task: str | None) -> Narrow:
 
 
 def _by_session(
-    connection: Connection, record: UUID, bounds: tuple[datetime, datetime], narrow: Narrow, caller: UUID
+    connection: Connection,
+    record: UUID,
+    bounds: tuple[datetime, datetime],
+    narrow: Narrow,
+    *,
+    caller: UUID,
+    own: bool,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Per person the sessions that used the record in the span, the latest use first (then the session ID); `readable`
-    tells whether the caller reads the session's workgroup (`wg_access`: a pure read, no support release is noted)."""
-    params = {"record": record, "since": bounds[0], "until": bounds[1], "session": narrow.session, "task": narrow.task}
+    """Per person the sessions that used the record in the span, the latest use first (then the session ID); only the
+    caller's own sessions on another owner's record (`own` false); `readable` tells whether the caller reads the
+    session's workgroup (`wg_access`: a pure read, no support release is noted)."""
+    params = {
+        "record": record,
+        "since": bounds[0],
+        "until": bounds[1],
+        "session": narrow.session,
+        "task": narrow.task,
+        "user": None if own else caller,
+    }
     readable: dict[UUID, bool] = {}
     found: dict[str, list[dict[str, Any]]] = {}
     for row in connection.execute(BY_SESSION, params).fetchall():
@@ -214,7 +229,7 @@ def subscription_usage(
         total = _figures(tuple(sums[name] for name in COUNTS), int(sessions[0]))
     else:
         people = [person for person in people if person["user_id"] == str(caller)]
-    detail = _by_session(connection, record, bounds[1:], narrow, caller) if people else {}
+    detail = _by_session(connection, record, bounds[1:], narrow, caller=caller, own=own) if people else {}
     for person in people:
         rows = detail.get(person["user_id"], [])
         person["by_session"] = rows[:BY_SESSION_MAX]

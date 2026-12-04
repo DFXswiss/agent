@@ -33,6 +33,9 @@ from agent_hub.subscriptions.outbox import COUNTS, SLOT
 
 Connection = psycopg.Connection[Any]
 TOKENS = COUNTS[1:]
+SERVED_MAX = 1000
+"""The records listed per session, the latest use first (the contract's bound; a session is served by the few records
+that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
     "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
@@ -77,7 +80,7 @@ def served(connection: Connection, sessions: Mapping[UUID, tuple[str | None, int
             "current": None
             if newest is None
             else {key: newest[key] for key in ("subscription_id", "owner_id", "primary")},
-            "served": entries,
+            "served": entries[:SERVED_MAX],
             "unattributed_tokens": max(tokens - sum(entry["tokens"] for entry in entries), 0),
         }
     return answer

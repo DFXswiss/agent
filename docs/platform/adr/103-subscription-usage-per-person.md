@@ -63,6 +63,13 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - **Every person** sees their own use of other people's subscriptions: such a subscription is listed when the caller
   used it in the span, with the caller's row only and no total.
 - Organizations and admins see nothing more here. Numbers only.
+- Since 2026-12-04 (section 5) every reader of a task (`task:read`) also sees, per session of that task, which
+  subscription records served it - their IDs and owners and the session's figures on each -, also a record of another
+  person; the owner's task of that day sets this rule ("the task's readers see its sessions' subscription names and
+  figures; never a token or credential"). The name of a record stays sealed: a reader's client names only the reader's
+  own records and calls another person's "subscription of <owner>". The overview of this section is unchanged; its
+  per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task title only where
+  the caller reads the workgroup.
 
 ### 4. Where
 
@@ -98,7 +105,9 @@ although `hub.subscription_usage` keeps every row per session.
   `subscriptions list` do (opened only when an own record served), another person's by its owner, and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup. `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
-  every session row of the tab "Consumption".
+  every session row of the tab "Consumption" and, below each person, the sessions on the sub-page "Who used how much".
+  The tab "Sessions" shows no second copy: the tab "Consumption" is the usage view of the task's sessions (06-web.md
+  §12.3b, one presentation per piece of information).
 - **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
   the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests
@@ -106,7 +115,10 @@ although `hub.subscription_usage` keeps every row per session.
   access key the last resolution stored (`runner.session.model_label`/`model_key`, runner migration
   `0068_session_model_label`), which survive the binding, a pause and a restart; a session resolved before those
   columns keeps the former rule. Rows lost before this change are not restored; `unattributed_tokens` shows them per
-  session.
+  session. The record is still taken when a request is handed over, not when it was sent: a request of the pool period
+  handed over after the session moved to another access counts for the access it moved to (before: for none).
+- `hub.subscription_usage` gains an index on `session_id` (hub migration `0078_subscription_usage_session`), so the
+  session and task reads do not scan the table.
 
 ## Consequences
 

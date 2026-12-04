@@ -3,7 +3,7 @@
 // only when an own record served a session), another person's as "Subscription of <person>" - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
-import { screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionSubscriptions, taskConsumption } from '../../src/core/consumption/consumption';
 import { setPhase } from '../../src/core/store/slices/session';
@@ -101,7 +101,7 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
-      'Subscriptions: none reported · now on no subscription (platform access) · 6,500 tokens without a subscription',
+      'Subscriptions: none reported · now on no subscription (DFX access over OpenRouter) · 6,500 tokens without a subscription',
     );
     expect(t.client.of(`GET /v1/subscriptions/${SUB}`).length).toBe(1);
   });
@@ -132,6 +132,54 @@ describe('the subscriptions of every session', () => {
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscriptions: subscription: 10 tokens (100%)'));
     expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
+  });
+
+  it('names an access no catalog knows as the hub sends it', async () => {
+    await world((w) =>
+      body(
+        { access: 'future_kind', current: null, served: [served(OTHER, w.me.id, 1, 1)], unattributed_tokens: 0 },
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (future_kind)'));
+  });
+
+  it.each([
+    ['answered', () => ({ subscriptions: [] })],
+    [
+      'refused',
+      () => {
+        throw new Error('offline');
+      },
+    ],
+  ])('forgets own records %s after the tab closed', async (_name, answer) => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = false;
+    t.client.on('GET /v1/me/subscriptions', async () => {
+      asked = true;
+      await held;
+      return answer();
+    });
+    putTasks(t.store, [taskRow(t, { task_id: TASK, state: 'stopped' }) as TaskRow]);
+    const own = {
+      access: 'subscription',
+      current: null,
+      served: [served(SUB, t.me.id, 10, 1)],
+      unattributed_tokens: 0,
+    };
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, undefined));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+    await waitFor(() => expect(asked).toBe(true));
+    cleanup();
+    release();
+    await held;
+    expect(screen.queryByTestId('consumption.session')).toBeNull();
   });
 });
 

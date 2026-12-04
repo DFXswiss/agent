@@ -525,7 +525,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
   (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
   of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
-  own subscription used by several people. A note says that the share is an estimate (the provider measures per
+  own subscription used by several people. Below each person the same table lists the person's sessions on the
+  subscription (`subusage.session`, ADR-103 §5), the latest use first: session, first and last use, the task's title
+  where the user reads its workgroup (loaded like a linked task's; "a task you do not read", "task no longer known"
+  otherwise), the four token counts, the total and the requests; a line says when the hub listed only the latest 500.
+  A note says that the share is an estimate (the provider measures per
   subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
   shows the user's own row only. Below, the usage through DFX access per person of the active organization (the
   `people` of `GET /v1/orgs/{org}/billing`, ADR-083 §2) and a link to the settings section "Credit and usage". Data:

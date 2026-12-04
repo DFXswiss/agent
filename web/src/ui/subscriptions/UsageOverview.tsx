@@ -7,8 +7,10 @@
 // sees their own row only. People are named by the names of the active organization (an agent as "Agent of …"),
 // oneself as "you". Below, the usage through DFX access per person is taken from the organization's billing (ADR-083)
 // with a link to the settings section "Credit and usage". Numbers only, no content. The tables scroll sideways on a
-// phone; the page itself never does.
-import { useCallback, useEffect, useState } from 'react';
+// phone; the page itself never does. Below each person the table lists the person's sessions on the subscription
+// (ADR-103 section 5): session, first and last use, the task's title where the user reads its workgroup, tokens and
+// requests.
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { loadOrgBilling, type OrgBilling } from '../../core/billing/billing';
 import { requestErrorCode } from '../../core/requests/client';
@@ -22,6 +24,7 @@ import {
   PERIODS,
   rangeOf,
   type PersonUsage,
+  type SessionUse,
   type SubscriptionUsage,
   type UsageAnswer,
   type UsageFigures,
@@ -29,6 +32,7 @@ import {
 } from '../../core/subscriptions/usage';
 import { useStore } from '../hooks/useStore';
 import { personName } from '../names/names';
+import { useTaskTitle } from '../pulls/hooks';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { PeopleUsage } from '../task-tabs/people';
@@ -114,6 +118,67 @@ function PersonRow({ person, name }: { readonly person: PersonUsage; readonly na
   );
 }
 
+/** The task of a session row: its title where the user reads the workgroup (loaded like a linked task's), else what
+ * the user may know of it. */
+function SessionTask({ use }: { readonly use: SessionUse }) {
+  const { t } = useTexts();
+  if (use.taskId === null) return <>{t('subusage.session.gone')}</>;
+  if (!use.readable) return <>{t('subusage.session.unreadable')}</>;
+  return <ReadableTask task={use.taskId} />;
+}
+
+function ReadableTask({ task }: { readonly task: string }) {
+  const { t } = useTexts();
+  const title = useTaskTitle(task);
+  if (title.status === 'verified') return <>{title.text}</>;
+  return <>{title.status === 'missing' ? t('subusage.session.loading') : t('subusage.session.unverifiable')}</>;
+}
+
+/** The rows of a person's sessions below the person (ADR-103 section 5), the latest use first. */
+function SessionRows({ person }: { readonly person: PersonUsage }) {
+  const { t, locale } = useTexts();
+  const when = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+  return (
+    <>
+      {person.bySession.map((use) => (
+        <tr
+          key={use.sessionId}
+          className="text-gray-700"
+          data-testid="subusage.session"
+          data-session={use.sessionId}
+          data-user={person.userId}
+        >
+          <th scope="row" className="py-1 pr-2 pl-6 text-left font-normal">
+            {t('subusage.session', {
+              session: use.sessionId.slice(0, 8),
+              first: when(use.firstAt),
+              last: when(use.lastAt),
+            })}{' '}
+            <span data-testid="subusage.session.task">
+              <SessionTask use={use} />
+            </span>
+          </th>
+          <td className={CELL}>{formatTokens(use.inputTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.outputTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.cacheReadTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.cacheWriteTokens, locale)}</td>
+          <td className={CELL}>{formatTokens(use.tokens, locale)}</td>
+          <td className={CELL} colSpan={3}>
+            {t('subusage.session.requests', { requests: use.requests })}
+          </td>
+        </tr>
+      ))}
+      {person.bySessionTruncated && (
+        <tr data-testid="subusage.session.cut">
+          <td colSpan={COLUMNS.length + 1} className="py-1 pr-2 pl-6 text-sm text-gray-700">
+            {t('subusage.session.cut')}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 function UsageTable({
   usage,
   title,
@@ -148,7 +213,10 @@ function UsageTable({
         </thead>
         <tbody>
           {usage.people.map((person) => (
-            <PersonRow key={person.userId} person={person} name={name(person.userId)} />
+            <Fragment key={person.userId}>
+              <PersonRow person={person} name={name(person.userId)} />
+              <SessionRows person={person} />
+            </Fragment>
           ))}
         </tbody>
         {usage.total !== null && usage.people.length > 1 && (

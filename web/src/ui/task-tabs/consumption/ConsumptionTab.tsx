@@ -14,7 +14,7 @@
 // reads at most `MACHINE_PAGES` pages; when older events remain, a line says the figures miss them. A figure that was
 // never measured says "not measured", never 0. Every session row also names the Claude subscriptions that served it
 // (ADR-103 section 5, `servedText`): an own one as "My subscriptions" names it, another person's by its owner.
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
   type Cpu,
@@ -213,12 +213,18 @@ export function servedText(
       name: name(served),
       now: served.subscriptionId === found.current ? t('consumption.subscriptions.now') : '',
       tokens: formatNumber(served.tokens, locale),
-      share: `${Math.round(served.tokenShare * 1000) / 10}%`,
+      share: new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(served.tokenShare),
       first: when(served.firstAt),
       last: when(served.lastAt),
     }),
   );
-  const access = t(`consumption.access.${found.access ?? 'none'}`);
+  // the names of the access kinds the notifications use; an access no catalog names yet shows as the hub sends it
+  const access =
+    found.access === null
+      ? t('consumption.access.none')
+      : ACCESS_KINDS.includes(found.access)
+        ? t(`notifications.access.${found.access}`)
+        : found.access;
   const lines = [
     parts.length > 0
       ? t('consumption.subscriptions', { list: parts.join('; ') })
@@ -235,7 +241,7 @@ export function servedText(
  * as "subscription of <person>". */
 export function useServedName(orgId: string, sessions: readonly SessionRow[]): ServedName {
   const { app } = useAppEnv();
-  const { t, rowName } = useTexts();
+  const { t, rowName, locale } = useTexts();
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(orgId), app.store);
   const own = sessions.some((row) => row.subscriptions?.served.some((served) => served.ownerId === me) === true);
@@ -251,11 +257,17 @@ export function useServedName(orgId: string, sessions: readonly SessionRow[]): S
       live = false;
     };
   }, [app, own, rows]);
-  return (served) => {
-    if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
-    const row = rows?.get(served.subscriptionId);
-    return row === undefined ? t('subscriptions.unnamed') : rowName(row);
-  };
+  // one namer while what it names by stays the same, so the breakdown is not rebuilt on every render
+  return useCallback<ServedName>(
+    (served) => {
+      if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
+      const row = rows?.get(served.subscriptionId);
+      return row === undefined ? t('subscriptions.unnamed') : rowName(row);
+    },
+    // `t` and `rowName` are new functions on every render and change only with the locale
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [me, directory, rows, locale],
+  );
 }
 
 function BreakdownRow({ item }: RowProps<Item>) {
@@ -333,6 +345,8 @@ interface MachineView {
 }
 
 const NO_SESSIONS: readonly SessionRow[] = [];
+/** The access kinds the notifications name (`notifications.access.*`). */
+const ACCESS_KINDS: readonly string[] = ['subscription', 'api_key', 'platform'];
 const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
 
 function useMachines(

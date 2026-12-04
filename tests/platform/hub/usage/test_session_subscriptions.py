@@ -110,7 +110,7 @@ def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -
     assert _get(writer, f"/v1/tasks/{task}/consumption")["sessions"][0]["subscriptions"] == gone
 
 
-def test_equal_uses_are_ordered_by_tokens_then_id(meter: Meter) -> None:
+def test_equal_uses_are_ordered_by_tokens_then_id(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
     """The latest use first, then most tokens, then the ID; a session without counted tokens has shares of 0."""
     writer = meter.scene.writer
     records = sorted(_record(meter, writer, primary=False) for _ in range(4))
@@ -135,6 +135,14 @@ def test_equal_uses_are_ordered_by_tokens_then_id(meter: Meter) -> None:
     assert [item["subscription_id"] for item in found["served"]] == [records[2], records[0], records[1], records[3]]
     assert {item["token_share"] for item in found["served"]} == {0.0}
     assert (found["current"]["subscription_id"], found["unattributed_tokens"]) == (records[2], 0)
+    # the guard of the contract's bound keeps the latest uses
+    monkeypatch.setattr(sessions, "SERVED_MAX", 2)
+    with meter.hub.pool.connection() as connection:
+        cut = sessions.served_one(connection, UUID(session), "subscription", 200)
+    assert ([item["subscription_id"] for item in cut["served"]], cut["unattributed_tokens"]) == (
+        records[2:3] + records[:1],
+        61,
+    )
 
 
 KEY = "01930050-0000-7000-8000-000000000060"

@@ -542,6 +542,9 @@
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_hub/subscriptions/sessions.py": {
+   "SERVED_MAX": "answer"
+  },
   "src/agent_hub/subscriptions/usage.py": {
    "BY_SESSION_MAX": "page"
   },

@@ -35,5 +35,12 @@
   "dfx.title": "Usage through DFX access",
   "dfx.intro": "What ran through DFX access is taken from the organization's credit (last 30 days, per person).",
   "dfx.link": "Open credit and usage",
-  "dfx.none": "No organization chosen."
+  "dfx.none": "No organization chosen.",
+  "session": "Session {session}, {first} to {last}:",
+  "session.requests": "requests: {requests}",
+  "session.loading": "loading the task…",
+  "session.unverifiable": "task title not verifiable",
+  "session.unreadable": "a task you do not read",
+  "session.gone": "task no longer known",
+  "session.cut": "Only the latest 500 sessions of this person are listed; the figures above cover all."
 }

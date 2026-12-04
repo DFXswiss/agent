@@ -977,16 +977,43 @@ class OwnNames:
 
 
 SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
+FIGURES = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "tokens")
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _figures_valid(item: dict[str, Any]) -> bool:
+    """The requests and token counts of a row: non-negative integers; its times in the API form."""
+    return all(_count(item.get(name)) for name in FIGURES) and all(
+        isinstance(item.get(name), str) and TIME_RE.fullmatch(item[name]) for name in ("first_at", "last_at")
+    )
+
+
+def _served_entry_valid(item: object) -> bool:
+    share = item.get("token_share") if isinstance(item, dict) else None
+    return (
+        isinstance(item, dict)
+        and all(isinstance(item.get(k), str) for k in SERVED_TEXTS)
+        and isinstance(item.get("primary"), bool)
+        and _figures_valid(item)
+        and isinstance(share, (int, float))
+        and not isinstance(share, bool)
+        and 0 <= share <= 1
+    )
 
 
 def _served_valid(block: dict[str, Any]) -> bool:
+    """`subscriptions` of a session as `contracts/api/objects.json` `session_subscriptions` describes it."""
     current, entries = block.get("current"), block.get("served")
     return (
         isinstance(entries, list)
-        and all(isinstance(item, dict) and all(isinstance(item.get(k), str) for k in SERVED_TEXTS) for item in entries)
+        and all(_served_entry_valid(item) for item in entries)
         and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
         and (current is None or isinstance(current.get("owner_id"), str))
         and (block.get("access") is None or isinstance(block.get("access"), str))
+        and _count(block.get("unattributed_tokens"))
     )
 
 
@@ -1026,12 +1053,14 @@ def _usage_entry(item: object) -> dict[str, Any]:
 
 
 def _by_session_valid(rows: object) -> bool:
+    """`by_session` of a person as `contracts/api/subscriptions-usage.response.json` `session_use` describes it."""
     return isinstance(rows, list) and all(
         isinstance(row, dict)
         and isinstance(row.get("session_id"), str)
         and (row.get("task_id") is None or isinstance(row.get("task_id"), str))
         and (row.get("wg_id") is None or isinstance(row.get("wg_id"), str))
         and isinstance(row.get("readable"), bool)
+        and _figures_valid(row)
         for row in rows
     )
 

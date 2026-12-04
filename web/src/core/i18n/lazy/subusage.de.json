@@ -35,5 +35,12 @@
   "dfx.title": "Verbrauch über DFX-Zugang",
   "dfx.intro": "Was über DFX-Zugang lief, geht vom Guthaben der Organisation ab (letzte 30 Tage, je Person).",
   "dfx.link": "Guthaben und Verbrauch öffnen",
-  "dfx.none": "Keine Organisation gewählt."
+  "dfx.none": "Keine Organisation gewählt.",
+  "session": "Session {session}, {first} bis {last}:",
+  "session.requests": "Anfragen: {requests}",
+  "session.loading": "Aufgabe wird geladen…",
+  "session.unverifiable": "Titel der Aufgabe nicht prüfbar",
+  "session.unreadable": "eine Aufgabe, die du nicht liest",
+  "session.gone": "Aufgabe nicht mehr bekannt",
+  "session.cut": "Nur die letzten 500 Sessions dieser Person sind aufgeführt; die Zahlen oben umfassen alle."
 }
