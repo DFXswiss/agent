@@ -2770,7 +2770,8 @@ class WorkVms:
         }
 
     async def fetch_file(self, env: Any, vm: WorkVm, session: LocalSession, vm_path: str, target: str) -> None:
-        """Bring one file of the VM into the workspace at `target` (its directory is merged, nothing else changes)."""
+        """Bring one file of the VM into the workspace at `target` (its directory is merged, nothing else changes): a
+        pack that holds anything but that one file is refused and nothing is imported."""
         directory, _, name = target.rpartition("/")
         shell = self.deps.shell_for(vm)
         async with bulkio.scratch_dir(self.deps.scratch) as scratch:
@@ -2788,7 +2789,7 @@ class WorkVms:
             await _export(env, session, root, workspace, missing_ok=True)
             if not workspace.exists():
                 _empty_export(workspace)
-            await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged)
+            await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged, only=name)
             await _import(env, session, root, merged)
 
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:

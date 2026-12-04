@@ -53,6 +53,10 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   or changed against the workspace, `deleted` = workspace files dropped, `skipped` = refused VM members + excluded
   entries + listed files missing from the archive; a file whose execute bit alone changed counts in `files`. The result
   obeys the guest import's limits (`MAX_ENTRIES` members, `MAX_BYTES`).
+* `merge_from_vm(..., only=name)` merges the pack of one requested file (`workvm-job packfile`, a browser download or
+  screenshot): the pack must hold exactly the regular file `name` and nothing else - no other file, no directory, no
+  excluded or skipped entry, the listed file present - or it is refused (`manifest_invalid`) before anything is
+  written.
 
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
@@ -620,12 +624,16 @@ def merge_from_vm(
     out_path: Path | str,
     *,
     now: Callable[[], float] = time.time,
+    only: str | None = None,
 ) -> MergeResult:
-    """Merge the VM's pack into the workspace export as one canonical tar (see the module docstring)."""
+    """Merge the VM's pack into the workspace export as one canonical tar (see the module docstring); with `only` the
+    pack must hold exactly that one file."""
     workspace, offsets = _scan_export(workspace_tar_path)
     if workspace.omitted:
         raise _invalid("content_mismatch")
     pack = _scan_pack(vm_tar_path)
+    if only is not None and (set(pack.files) != {only} or pack.dirs or pack.excluded or pack.excluded_dirs):
+        raise _invalid("manifest_invalid")
     mirrored = pushed or {}
     vm_dirs = set(pack.dirs)
     for item in pack.files:
