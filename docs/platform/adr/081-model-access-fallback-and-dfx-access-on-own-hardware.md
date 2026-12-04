@@ -243,8 +243,9 @@ operator needs one of an organization account.)
   `dfx_keys.requests: [{request_id, org_id, device_id, device_kem}]` (`device_kem` from the hub's device registry).
   Before creating, the issuer deletes a key named for the same request that a crash left behind (lookup by name). It
   creates one key per org device (`name` = `dfx-` + the request ID – its first characters are the time part of a
-  UUIDv7 and would not tell requests apart –, `limit` = the request's `headroom_usd` when the hub names one, else 0
-  until the first poll sets it), seals it with HPKE to `device_kem` (info binds request, org, device, `device_kem` and key reference),
+  UUIDv7 and would not tell requests apart –, `limit` = `min(headroom_usd, AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD)`, at
+  most the issuer's room left of the day; a request without room, or while that room is used up, gets no key, see
+  "Bounding the cost"), seals it with HPKE to `device_kem` (info binds request, org, device, `device_kem` and key reference),
   signs the envelope with its device signing key, forgets the key and sends `dfx_key_issued {request_id, org_id,
   device_id, key_ref, envelope}`. The hub stores the envelope (ciphertext only) in `hub.dfx_key` and delivers it in the
   org device's state (`dfx_key_held`).
@@ -275,8 +276,9 @@ operator needs one of an organization account.)
   1000) keys in total, those being revoked included until they are deleted (further requests are refused), and at
   most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
   key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
-  restarts; beyond it limits stay where they are until the next day). An exhausted organization gets `disabled: true` (switched off at the provider); a device that leaves the organization
-  or is removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
+  restarts; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
+  organization gets `disabled: true` (switched off at the provider); a device that leaves the organization or is
+  removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
 - **Controlled stop on own hardware**: the credit pause of ADR-062 §6 now also acts on an org device for every
   session whose access is `platform` (a DFX key); sessions on own access there are never touched.
 - **Operator subscriptions stay on platform devices** (open question F2; ADR-052 §2): no token of the operator's pool

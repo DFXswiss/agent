@@ -2010,8 +2010,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   the key count against `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state`
   `dfx_key_granted`; a raise counts before the change): beyond it a request is refused and a raise takes only what is
   left, until the next day. Each platform device with the management key is an issuer with its own bounds.
-  `disabled` switches the key off at the provider, `revoke` reads the final spend, reports it and deletes the key. The credit pause of ADR-062 §6 acts on an org device's `platform`
-  sessions; sessions on own access there are never touched.
+  `disabled` switches the key off at the provider, `revoke` reads the final spend, reports it and deletes the key. The
+  credit pause of ADR-062 §6 acts on an org device's `platform` sessions; sessions on own access there are never
+  touched.
 - **Accepted limit**: the hub learns a key's spend only from the issuer's poll, so a key may spend up to its limit
   between two polls (at most one poll interval of overspend per key, bounded by its headroom) before it is disabled
   or its limit is lowered; that spend is booked at the next report.
