@@ -29,11 +29,12 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   the restart: the new daemon executes nothing before it is healthy.
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
-  - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3, and so does one
-  whose new runner reached the hub or ran without a readable status (its store is kept, never rewound). A switch to
-  the commit `current` already names is green only when the daemon runs and its store records a hub connection (it
-  then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green
-  or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
+  - old `current`, start, health, drain ended - and exit 2; the store goes back to the clone only when the new daemon
+  was never started (else it stays: forward-only, the clone kept for a restore by hand); a failed way back exits 3. A
+  switch to the commit `current` already names is green only when the daemon runs and its store records a hub
+  connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
+  it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
+  (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
   command, each only when the plan builds it, then recorded in `BUILT`; only once the release's runner runs or when the
   release keeps the runner (`not_switched`). The daemon serves with the ready golden meanwhile; a failed build keeps it
@@ -95,6 +96,8 @@ PLAN_BOOT = (
 )
 """Runs `components.py` of the release commit (the rules of the release decide) as the runner account."""
 STORE_CLONE = "pg.before-release"
+STORE_ASIDE = "pg.after-release"
+"""Where the way back puts the store while the clone moves in (`restore_clone`)."""
 SWITCH_PENDING = ".switch-pending"
 """Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back. While it
 exists every switch is red `switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so
@@ -110,12 +113,12 @@ STOP_S = 30
 PG_STOP_S = 30
 """How long `pg_ctl stop` waits for the cluster (`-t`; a window of this script)."""
 MARGIN_S = 60
-PROBE_S = MARGIN_S / 2
-"""The longest one health probe may take (`healthy`), bounded further by the time left."""
 """Clone, link, start and one health probe (a window of this script). `DRAIN_WAIT_S` + `STOP_S` + `PG_STOP_S` +
 `HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S` (`load_conf`), and the health check of a switch also ends early
 enough for the way back - `STOP_S` + `PG_STOP_S` + this - to stop the new daemon before the marker expires
 (`switch`)."""
+PROBE_S = MARGIN_S / 2
+"""The longest one health probe may take (`healthy`), bounded further by the time left before the deadline."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 DEFAULTS = {
@@ -144,14 +147,24 @@ class Done:
 
 
 def _probe(argv: Sequence[str], timeout: float) -> Done:
-    """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124."""
-    try:
-        found = subprocess.run(
-            list(argv), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=timeout
-        )
-    except subprocess.TimeoutExpired:
-        return Done(124, "", "timeout")
-    return Done(found.returncode, found.stdout, found.stderr)
+    """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124, and its
+    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs)."""
+    with subprocess.Popen(
+        list(argv),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            return Done(124, "", "timeout")
+    return Done(process.returncode, stdout, stderr)
 
 
 def _run(argv: Sequence[str]) -> Done:
@@ -278,8 +291,6 @@ class Device:
     plist: Path
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
-    ran: set[str] = field(default_factory=set)
-    """Releases whose daemon launchd reported running in this run (`healthy`)."""
 
     @property
     def current(self) -> Path:
@@ -635,18 +646,19 @@ def resume(device: Device, release: Path, drained: str) -> None:
 def healthy(device: Device, sha: str, before: str, until: float | None = None) -> bool:
     """The daemon runs and reports a hub connection newer than `before` within `HEALTH_TIMEOUT_S` (the rule and the
     window of `install/update.py` `wait_healthy`, ADR-074 section 6), and not after `until` (clock time): every probe
-    must end within the time left (at most `PROBE_S`), so a probe that hangs cannot hold the switch past the drain. A
-    daemon launchd reported running is noted in `Device.ran` (the way back reads it)."""
+    must end within the time left (at most `PROBE_S`), so a probe that hangs cannot hold the switch past the drain."""
     deadline = device.system.clock() + device.conf.health_timeout_s
     if until is not None:
         deadline = min(deadline, until)
+
+    def left() -> float:
+        return max(1.0, min(PROBE_S, deadline - device.system.clock()))
+
     while True:
-        left = max(1.0, min(PROBE_S, deadline - device.system.clock()))
-        state = device.system.probe(["launchctl", "print", f"system/{LABEL}"], left)
-        if state.returncode == 0 and "state = running" in state.stdout:
-            device.ran.add(sha)
+        state = device.system.probe(["launchctl", "print", f"system/{LABEL}"], left())
+        if state.returncode == 0 and "state = running" in state.stdout and device.system.clock() < deadline:
             try:
-                if last_connect(device, device.release(sha), left) not in ("never", before):
+                if last_connect(device, device.release(sha), left()) not in ("never", before):
                     return True
             except Red:
                 pass
@@ -702,9 +714,10 @@ def switch(device: Device, sha: str) -> None:
         device.must(device.as_user(["/usr/bin/touch", str(pending)]), "switch_record")
     except Red as red:
         keep_old(device, old, drained, red)
-    reason = "unhealthy"
+    reason, started_new = "unhealthy", False
     try:
         switch_link(device, sha)
+        started_new = True  # from here the new daemon may run and reach the hub, also when its bootstrap is refused
         start(device)
         ok = healthy(device, sha, before, until)
     except Red as red:
@@ -714,12 +727,13 @@ def switch(device: Device, sha: str) -> None:
         device.system.run(device.as_user(["/bin/rm", "-rf", str(clone)]))
         link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
         # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
-        device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))
+        if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
+            device.system.out(f"release.switch record_left={pending}")
         device.facts["previous"] = previous
         device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
         return
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
-    rollback(device, sha, previous, clone, before)
+    rollback(device, sha, previous, clone, before, rewind=not started_new)
     resume(device, old, drained)
     device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
     raise Red(reason, EXIT_ROLLED_BACK)
@@ -737,29 +751,43 @@ def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
     raise red
 
 
-def rollback(device: Device, sha: str, previous: str, clone: Path, before: str) -> None:
-    """The way back after the switch: old store (the clone of the moment before), old `current`, start, health. Only
-    while the new runner never reached the hub: read after its stop (its PostgreSQL still runs), a connection newer than
-    `before` means it may have pushed - the clone would then rewind what the hub already has, so exit 3."""
+def rollback(device: Device, sha: str, previous: str, clone: Path, before: str, *, rewind: bool) -> None:
+    """The way back after the switch: old `current`, start, health. A new daemon that was started may have reached the
+    hub (its WebSocket, or pushes and registrations over HTTP), so its store stays - the runner store is forward-only
+    (ADR-504 section 8) - and the previous release starts on it; the clone (`STORE_CLONE`) stays for a restore by hand.
+    Only when the new daemon was never started (`rewind`) does the clone go back, the store moved aside first."""
     try:
         stop(device)
-        try:
-            connected = last_connect(device, device.release(sha), PROBE_S)
-        except Red:
-            if sha in device.ran:  # it ran and may have pushed: never rewind on an unread store
-                raise Red("way_back_unknown", EXIT_BROKEN) from None
-            connected = before  # it never ran: it cannot have reached the hub
-        if connected not in ("never", before):
-            raise Red("way_back_after_connect", EXIT_BROKEN)
+        base = before if rewind else connection(device, previous, sha)
         stop_store(device)
-        device.must(device.as_user(["/bin/rm", "-rf", str(device.store)]), "store_restore")
-        device.must(device.as_user(["/bin/mv", str(clone), str(device.store)]), "store_restore")
+        if rewind:
+            restore_clone(device, clone)
         switch_link(device, previous)
         start(device)
     except Red as red:
         raise Red(red.reason, EXIT_BROKEN) from None
-    if not healthy(device, previous, before):
+    if not healthy(device, previous, base):
         raise Red("way_back_unhealthy", EXIT_BROKEN)
+
+
+def connection(device: Device, previous: str, sha: str) -> str:
+    """The last hub connection in the store, read after the new daemon's stop (its PostgreSQL still runs): the base the
+    previous release must connect past. Read with the previous release, else the new one; neither: exit 3."""
+    for release in (previous, sha):
+        with contextlib.suppress(Red):
+            return last_connect(device, device.release(release), PROBE_S)
+    raise Red("way_back_unknown", EXIT_BROKEN)
+
+
+def restore_clone(device: Device, clone: Path) -> None:
+    """The clone as the store; the store moves aside first and comes back when the clone does not move in."""
+    aside = device.store.with_name(STORE_ASIDE)
+    device.must(device.as_user(["/bin/rm", "-rf", str(aside)]), "store_restore")
+    device.must(device.as_user(["/bin/mv", str(device.store), str(aside)]), "store_restore")
+    if device.system.run(device.as_user(["/bin/mv", str(clone), str(device.store)])).returncode != 0:
+        device.system.run(device.as_user(["/bin/mv", str(aside), str(device.store)]))
+        raise Red("store_restore")
+    device.system.run(device.as_user(["/bin/rm", "-rf", str(aside)]))
 
 
 def images(device: Device, sha: str) -> None:
@@ -853,7 +881,8 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             # a switch only when `current` moved to the release in this run (not `unchanged`, not already current)
             switching, switched = False, before != sha and active(device) == sha
             previous = device.facts.get("previous", previous)
-        if args.phase in ("images", "cleanup", "all") and switch_pending(device):
+        # (a switch that ended green in this run is finished even when its record could not be removed: exit 4 rules)
+        if args.phase in ("images", "cleanup", "all") and not switched and switch_pending(device):
             # `current` may name a release nobody checked and `previous` not yet the way back: neither build into its
             # store nor remove the release the unfinished switch came from
             raise Red("switch_unfinished", EXIT_BROKEN)
