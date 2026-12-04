@@ -38,6 +38,7 @@ connection of the release command drops, the step runs to its end and the log sa
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import plistlib
@@ -98,15 +99,10 @@ def _run(argv: Sequence[str]) -> Done:
 def _out(line: str) -> None:
     """A line to the device's release log (`LOG_PATH`) and to the caller. A caller that went away (the SSH connection
     of the release command dropped) costs nothing: the step goes on and its lines stay in the log."""
-    try:
-        with LOG_PATH.open("a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    except OSError:
-        pass
-    try:
+    with contextlib.suppress(OSError), LOG_PATH.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+    with contextlib.suppress(OSError):
         print(line, flush=True)
-    except OSError:
-        pass
 
 
 def detach() -> None:
@@ -323,10 +319,13 @@ def prepare(device: Device, sha: str) -> None:
     device.say("prepare", started, commit=sha[:12], state="prepared")
 
 
+def drain_supported(device: Device, release: Path) -> bool:
+    """Whether `release` has `agent-runner operations drain` (a release before it has not)."""
+    return device.runner(release, ["operations", "--help"]).returncode == 0
+
+
 def drain(device: Device, release: Path) -> str:
-    """Drain the operations of the running daemon with its own release; `unsupported` for a release before it."""
-    if device.runner(release, ["operations", "--help"]).returncode != 0:
-        return "unsupported"
+    """Drain the operations of the running daemon with its own release: `drained` or `busy`."""
     document = device.document(release, ["operations", "drain", "--wait", str(device.conf.drain_wait_s)])
     found = next(iter(facts(document, "operations.drain")), {})
     state = str(found.get("state", "unknown"))
@@ -423,9 +422,11 @@ def switch(device: Device, sha: str) -> None:
     old = device.release(previous)
     before = last_connect(device, old)
     clone = device.store.with_name(STORE_CLONE)
-    drained = "unsupported"
+    # `unknown` until the drain answered: a drain whose answer is unreadable may have set its marker, so it is ended
+    drained = "unknown" if drain_supported(device, old) else "unsupported"
     try:
-        drained = drain(device, old)
+        if drained == "unknown":
+            drained = drain(device, old)
         stop(device)
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
