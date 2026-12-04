@@ -112,7 +112,6 @@ class Run:
     want: tuple[str, str] | None = None
     """The status to post: `(state, description)`."""
     posted: tuple[str, str] | None = None
-    audited: bool = False
 
 
 @dataclass
@@ -122,7 +121,7 @@ class Head:
     repository: Repository
     number: int
     sha: str
-    attribution: Attribution | None
+    attribution: Attribution
     runs: list[Run] = field(default_factory=list)
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
@@ -428,7 +427,7 @@ class Controller:
                 fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
             except (LinkDown, LinkRefused):
                 fits[size] = False
-        if not fits[size] or head.archive is None or head.attribution is None:
+        if not fits[size] or head.archive is None:
             self.metrics.deferred += 1
             return
         fits.pop(size)  # this check takes the room: the next one asks again
@@ -486,9 +485,7 @@ class Controller:
         await self._audit_end(head, run, duration_ms=duration_ms, workvm_id=workvm if isinstance(workvm, str) else None)
 
     async def _audit_end(self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None) -> None:
-        if run.audited or head.attribution is None:
-            return
-        run.audited = True
+        """Audit the end of a check: once, since both callers end a run that is not final yet and leave it final."""
         await self._audit(
             head.attribution.owner.task_id,
             target_of(head.number, head.sha, run.check.name),
@@ -503,7 +500,7 @@ class Controller:
 
     async def _post(self, head: Head) -> None:
         """Post every status of the head that GitHub does not have yet (module docstring)."""
-        link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
+        link = self.config.link(head.attribution.owner.task_id)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
