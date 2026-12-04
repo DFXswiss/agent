@@ -115,7 +115,9 @@ class PluginManager:
         self.registered.append((plugin, name))
 
 
-@pytest.mark.parametrize(("report", "worker", "registered"), [("", False, 0), ("r.json", True, 0), ("r.json", False, 1)])
+@pytest.mark.parametrize(
+    ("report", "worker", "registered"), [("", False, 0), ("r.json", True, 0), ("r.json", False, 1)]
+)
 def test_only_the_controlling_process_reports(
     monkeypatch: pytest.MonkeyPatch, report: str, worker: bool, registered: int
 ) -> None:
