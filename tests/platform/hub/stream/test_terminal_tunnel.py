@@ -1,0 +1,226 @@
+"""U-HUB-terminal (routes): `GET /v1/sessions/{session}/terminal/{request}` and `GET /v1/device/terminal/{request}` on a
+real uvicorn server with `websockets` clients (KONZEPT E-56, ADR-544): the request's user and the addressed device are
+paired, both told the session and the access the hub granted - `write` for a person who may write the task, `read`
+for a reader -, and their records relayed unchanged; another user, a person without a right on the task, a session
+that ended, is unknown or runs on another device, another kind, a follow-up and a closed request are refused before
+anything is relayed; the audit rows carry no content. A request the person's agent signed is the person's (E-49)."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.sync.client import ClientConnection
+from websockets.sync.client import connect as ws_connect
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.requests import store
+from agent_hub.terminal import routes
+from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.stream.support import LiveHub, signed_headers
+
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL1zAy4DaGQwe6tcrfvuk1uhNDuVspQa3YsijqpZhV04"
+
+
+@pytest.fixture
+def desk(world: World) -> Desk:
+    return Desk.build(world)
+
+
+def _request(desk: Desk, user: Actor, session: str, *, device: Actor | None = None, **options: Any) -> str:
+    window = str(uuid7())
+    body = {"session": session, "window": window, "public_key": KEY}
+    envelope = desk.request(user, device or desk.scene.device, "terminal.attach", body=body, **options)
+    response = user.browser.post("/v1/device-requests", json={"envelope": envelope, "slot": window})
+    assert response.status_code == 200, response.text
+    return str(envelope["header"]["id"])
+
+
+def _connect(live: LiveHub, key: SigningKey, path: str) -> ClientConnection:
+    opener = ws_connect(
+        f"ws://127.0.0.1:{live.port}{path}",
+        additional_headers=signed_headers(key, live.clock, path),
+        open_timeout=10,
+        max_size=2**20,
+    )
+    socket = opener.__enter__()
+    live.opened.append(socket.close)
+    return socket
+
+
+def _device(desk: Desk, device: Actor | None = None) -> SigningKey:
+    key = desk.client(device or desk.scene.device).key
+    assert key is not None
+    return key
+
+
+def _user(user: Actor) -> SigningKey:
+    key = user.browser.key
+    assert key is not None
+    return key
+
+
+def _audit(hub: HubHarness, request_id: str) -> list[tuple[str, dict[str, Any]]]:
+    with hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT action, detail FROM hub.audit WHERE target_id = %s AND action LIKE 'terminal.%%' ORDER BY seq",
+            (request_id,),
+        ).fetchall()
+    for action, detail in rows:
+        contracts_registry().validate(f"audit/{action}.json", detail)
+    return [(str(action), dict(detail)) for action, detail in rows]
+
+
+def _settled(hub: HubHarness, request_id: str, count: int) -> list[tuple[str, dict[str, Any]]]:
+    rows = _audit(hub, request_id)
+    for _ in range(200):
+        if len(rows) == count:
+            break
+        rows = _audit(hub, request_id)
+    return rows
+
+
+@pytest.mark.parametrize(("person", "access"), [("writer", "write"), ("reader", "read")])
+def test_the_person_and_the_device_are_paired_with_the_access_the_hub_grants(
+    hub: HubHarness, live: LiveHub, desk: Desk, person: str, access: str
+) -> None:
+    user = getattr(desk.scene, person)
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, user, session)
+    paired = json.dumps({"type": "paired", "session": session, "access": access}, separators=(",", ":"))
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _connect(live, _user(user), f"/v1/sessions/{session}/terminal/{request_id}")
+    for end in (device_end, client_end):
+        message = end.recv(timeout=10)
+        assert message == paired
+        contracts_registry().validate("ws/terminal/record.json", json.loads(message))
+    device_end.send(b"ssh-bytes-from-the-vm")
+    assert client_end.recv(timeout=10) == b"ssh-bytes-from-the-vm"
+    client_end.send(b"ssh-bytes-from-the-person")
+    assert device_end.recv(timeout=10) == b"ssh-bytes-from-the-person"
+    client_end.close()
+    with pytest.raises(ConnectionClosed):
+        device_end.recv(timeout=10)
+    rows = _settled(hub, request_id, 2)
+    assert [action for action, _ in rows] == ["terminal.connect", "terminal.close"]
+    assert rows[0][1] == {"session_id": session, "access": access}
+    assert rows[1][1]["reason"] == "client_left"
+    assert rows[1][1]["bytes"] == len(b"ssh-bytes-from-the-vm") + len(b"ssh-bytes-from-the-person")
+    assert "ssh-bytes" not in json.dumps(rows)
+
+
+def test_the_client_end_may_join_first(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    writer = desk.scene.writer
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, writer, session)
+    client_end = _connect(live, _user(writer), f"/v1/sessions/{session}/terminal/{request_id}")
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    expected = json.dumps({"type": "paired", "session": session, "access": "write"}, separators=(",", ":"))
+    assert client_end.recv(timeout=10) == expected
+    assert device_end.recv(timeout=10) == expected
+    device_end.close()
+    with pytest.raises(ConnectionClosed):
+        client_end.recv(timeout=10)
+    assert _settled(hub, request_id, 2)[1][1]["reason"] == "device_left"
+
+
+def _refused(live: LiveHub, key: SigningKey, path: str) -> None:
+    with pytest.raises(InvalidStatus) as refused:
+        _connect(live, key, path)
+    assert refused.value.response.status_code == 403
+
+
+def test_nobody_else_and_nothing_else_joins(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    writer, reader, device = desk.scene.writer, desk.scene.reader, desk.scene.device
+    _task, session = desk.scene.start_session(device)
+    request_id = _request(desk, writer, session)
+    path = f"/v1/sessions/{session}/terminal/{request_id}"
+    _refused(live, _user(reader), path)  # another user's request
+    _refused(live, _device(desk, desk.scene.other_device), f"/v1/device/terminal/{request_id}")  # another device
+    _refused(live, _user(writer), f"/v1/sessions/not-a-session/terminal/{request_id}")
+    _refused(live, _user(writer), f"/v1/sessions/{uuid7()}/terminal/{request_id}")  # an unknown session
+    _refused(live, _user(writer), f"/v1/sessions/{session}/terminal/not-a-request")
+    _refused(live, _device(desk), "/v1/device/terminal/not-a-request")
+    _other_task, elsewhere = desk.scene.start_session(desk.scene.other_device)
+    _refused(live, _user(writer), f"/v1/sessions/{elsewhere}/terminal/{request_id}")  # on another device
+    vnc = desk.request(writer, device, "vnc.open", body={"kind": "login", "id": uuid7()})
+    assert desk.send(writer, vnc).status_code == 200
+    _refused(live, _user(writer), f"/v1/sessions/{session}/terminal/{vnc['header']['id']}")  # another kind
+    _refused(live, _device(desk), f"/v1/device/terminal/{vnc['header']['id']}")
+    follow = desk.request(writer, device, "terminal.attach", follows=request_id, body={"session": session})
+    assert desk.send(writer, follow).status_code == 200
+    _refused(live, _user(writer), f"/v1/sessions/{session}/terminal/{follow['header']['id']}")  # a follow-up
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", (session,))
+    _refused(live, _user(writer), path)  # the session ended
+    assert _audit(hub, request_id) == []
+
+
+def test_a_person_who_lost_the_right_on_the_task_is_refused(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    reader = desk.scene.reader
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, reader, session)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", (desk.scene.wg, reader.id)
+        )
+    _refused(live, _user(reader), f"/v1/sessions/{session}/terminal/{request_id}")
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device_request SET state = 'answered' WHERE id = %s", (request_id,))
+    _refused(live, _device(desk), f"/v1/device/terminal/{request_id}")  # closed
+
+
+def test_an_open_tunnel_ends_when_the_person_loses_the_right(
+    hub: HubHarness, live: LiveHub, desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub checks the person's right again while the tunnel is open: a reader removed from the workgroup is cut
+    off at the next check instead of keeping the tunnel until the request expires."""
+    monkeypatch.setattr(routes, "RECHECK_SECONDS", 0.2)
+    reader = desk.scene.reader
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, reader, session)
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _connect(live, _user(reader), f"/v1/sessions/{session}/terminal/{request_id}")
+    assert json.loads(client_end.recv(timeout=10))["access"] == "read"
+    assert json.loads(device_end.recv(timeout=10))["access"] == "read"
+    device_end.send(b"still-allowed")
+    assert client_end.recv(timeout=10) == b"still-allowed"
+    time.sleep(0.6)  # checks that find the right unchanged keep the tunnel
+    device_end.send(b"still-there")
+    assert client_end.recv(timeout=10) == b"still-there"
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", (desk.scene.wg, reader.id)
+        )
+    with pytest.raises(ConnectionClosed):
+        client_end.recv(timeout=10)
+    with pytest.raises(ConnectionClosed):
+        device_end.recv(timeout=10)
+
+
+def test_a_request_of_the_persons_agent_is_the_persons(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """E-49: the window is the person's agent tool; the hub stores its request under the person, and the person's
+    access counts (unlike a screen taken over by VNC, which only the person's own identity may)."""
+    writer = desk.scene.writer
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, writer, session)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device_request SET envelope = jsonb_set(envelope::jsonb, '{header,user}', to_jsonb(%s::text))"
+            "::text WHERE id = %s",
+            (str(uuid7()), request_id),
+        )
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _connect(live, _user(writer), f"/v1/sessions/{session}/terminal/{request_id}")
+    assert json.loads(client_end.recv(timeout=10))["access"] == "write"
+    assert json.loads(device_end.recv(timeout=10))["access"] == "write"
+
+
+def test_the_pairing_message_and_the_request_lifetime() -> None:
+    assert routes.paired("s", "read") == '{"type":"paired","session":"s","access":"read"}'
+    assert store.TTL_BY_KIND["terminal.attach"].total_seconds() == 12 * 3600
