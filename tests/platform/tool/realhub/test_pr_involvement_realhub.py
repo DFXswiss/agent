@@ -142,7 +142,7 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
     assert len(stored) == 7
     assert "DFXswiss" not in str(stored)
     assert "544" not in str([row[3] for row in stored])
-    # a person asks task 2 to resolve conflicts: recorded as `asked`
+    # a person asks the first task to resolve conflicts: recorded as `asked`
     sent = run_ok(ada.tool, "pr", "fix-conflicts", ADDRESS, "--task", first, "--anyway")
     assert sent["asked"] == {"recorded": True, "code": None}
     asked = run_ok(ada.tool, "pr", "show", ADDRESS, "--no-status")["involved"]["tasks"][0]["asked"]

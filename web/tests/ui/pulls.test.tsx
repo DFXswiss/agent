@@ -828,6 +828,8 @@ describe('Who worked on it (ADR-650)', () => {
     const first = await screen.findByTestId('pulls.item');
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
+    // the request goes out after the tag is computed: release the answer only once the hub was asked
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(1));
     act(() => release(null));
     expect(await within(first).findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
     // a failed read can be repeated
