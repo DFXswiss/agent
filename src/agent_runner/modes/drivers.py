@@ -209,7 +209,8 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     when it must wait for a later pass. `actor`: the person who chose the mode, stored with the wake; while that person
     no longer writes in the session's workgroup the wake is held (module docstring, step 1). The person is checked in
     the transaction that stores the wake, under the session's lock, before the session is resumed for it; a hold
-    leaves the session as it is and stores nothing."""
+    stores the wake for nobody (`acting.continuation` clears the person of a wake an earlier pass stored but could not
+    hand over), leaves the session as it is and hands nothing over."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
@@ -219,9 +220,10 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     prompt_id = stable_ping_id("mode.wake", ref)
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
-            if actor is not None and await acting.still_acting(context, conn, session_id, actor) is None:
-                return False
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=CAUSE)
+            acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
+            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=CAUSE)
+            if acts != actor:
+                return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await _wake_vm(deliverer, session_id)
         if row is None:
             return False

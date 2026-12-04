@@ -171,14 +171,21 @@ def test_a_mode_whose_chooser_no_longer_writes_in_the_workgroup_is_held(
         rig = Rig(pool, Hub(), [])
         async with pool.connection() as conn:
             await session(conn)
-            await records.update(conn, MAIN, state="suspended")
         await rig.store(section())
+        stored = "SELECT actor_id::text FROM runner.platform_prompt WHERE prompt_id = %s"
+        held = stable_ping_id("mode.wake", ref)
+        env.failure = RunnerError("guest_unreachable", "x")
+        assert not await drivers.wake(rig.context, MAIN, ref, CHOOSER)  # stored for the chooser, not handed over
+        assert await rig.rows(stored, held) == [(CHOOSER,)]
+        env.failure = None
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="suspended")
         gone.add(CHOOSER)
         assert await drivers.run_once(rig.context, now=NOW) == 0
         assert await rig.rows("SELECT count(*) FROM runner.operation") == [(0,)]
         assert await rig.rows("SELECT count(*) FROM runner.mode_driver") == [(0,)]
         assert not await drivers.wake(rig.context, MAIN, ref, CHOOSER)  # a wake left from before is held as well
-        assert await rig.rows("SELECT count(*) FROM runner.platform_prompt") == [(0,)]
+        assert await rig.rows(stored, held) == [(None,)]  # and its stored person is cleared
         assert env.prompts == []
         assert deliverer.resumed == []  # a held wake leaves the paused session as it is
         gone.clear()  # writes again (or the mode was chosen anew): the driver goes on from where it stood
@@ -187,7 +194,7 @@ def test_a_mode_whose_chooser_no_longer_writes_in_the_workgroup_is_held(
         assert actor == CHOOSER
         assert [sent for _sid, sent, _text in env.prompts] == [stable_ping_id("mode.wake", op_id)]
         assert deliverer.resumed == [MAIN]
-        assert await rig.rows("SELECT actor_id::text FROM runner.platform_prompt") == [(CHOOSER,)]
+        assert await rig.rows(stored, stable_ping_id("mode.wake", op_id)) == [(CHOOSER,)]
 
     _run(store_dsn, body)
 
@@ -446,7 +453,7 @@ def test_the_wake_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: 
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: None)
         assert not await drivers.wake(None, MAIN, ref)
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)
-        assert not await drivers.wake(None, MAIN, ref)  # no such session
+        assert not await drivers.wake(None, MAIN, ref, CHOOSER)  # no such session
         async with pool.connection() as conn:
             await session(conn)
         assert await drivers.wake(None, MAIN, ref, CHOOSER)
