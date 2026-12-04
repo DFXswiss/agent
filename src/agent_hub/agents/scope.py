@@ -8,10 +8,11 @@ body or query; the user's own rights apply in every handler, so an agent is neve
 Equality is the default: a browser route added later is open to agents without any change here.
 
 The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator, and
-the client end of a VNC tunnel, which only the person opens (E-39); each entry of `EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
-too, and its handler decides: for an account with a passkey its essence is the person's passkey approval (concept
-idea 34), so an agent gets `403 forbidden` there; the agent of an account without a passkey (an account of an agent
-alone, rule E-27, KOR-62) replaces its main orchestrator itself. Where the web client needs a passkey gesture
+the client end of a VNC tunnel, which only the person opens (E-39); each entry of `EXCEPTIONS` names its reason. The
+confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted too, and its handler decides: for an account
+with a passkey its essence is the person's passkey approval (concept idea 34), so an agent gets `403 forbidden` there;
+the agent of an account without a passkey (an account of an agent alone, rule E-27, KOR-62) replaces its main
+orchestrator itself. Where the web client needs a passkey gesture
 (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent (paired, not yet
 claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067); agents also have
 their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks every
