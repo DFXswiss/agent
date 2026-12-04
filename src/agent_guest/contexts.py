@@ -790,10 +790,8 @@ def _target(claude: int, inner: Sequence[str], *, create: bool) -> int:
 def _check(claude: int, inner: Sequence[str]) -> None:
     """Refuse a link or a file at a part of ``inner`` below the open Claude directory without creating anything; a
     missing part is created later."""
-    try:
+    with contextlib.suppress(FileNotFoundError):
         os.close(_target(claude, inner, create=False))
-    except FileNotFoundError:
-        pass
 
 
 def _move_into(source: str, target: int, name: str, trash: str) -> None:
