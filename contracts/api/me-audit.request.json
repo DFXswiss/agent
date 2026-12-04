@@ -10,6 +10,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "only rows at or after this time (inclusive; the hub applies it, rule E-57)"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "only rows at or before this time, to the millisecond a row's at is shown with (inclusive)"
     }
   },
   "additionalProperties": false

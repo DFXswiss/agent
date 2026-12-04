@@ -226,3 +226,26 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     assert tool.run("audit", "--org", org, "--verify")[1]["reason"] == "response_invalid"
     hub.hooks[("GET", "/v1/me/audit")] = lambda body, request: (200, {"rows": [{"seq": 1}], "next_before": "n"})
     assert tool.run("audit")[1] == {"ok": True, "org_id": None, "rows": [], "next_before": "n"}
+
+
+def test_audit_time_window(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """`--from`/`--to` go to the hub as header times; the hub applies them (rule E-57), the tool filters nothing."""
+    _other, _bob, org, _wg = reader(tool, hub, tmp_path)
+    views(hub).audit += [
+        audit_row(org, account.id, action="a.early", at="2026-11-21T11:59:59.999Z"),
+        audit_row(org, account.id, action="a.start", at="2026-11-21T12:00:00.000Z"),
+        audit_row(org, account.id, action="a.end", at="2026-11-21T12:59:59.999Z"),
+        audit_row(org, account.id, action="a.late", at="2026-11-21T13:00:00.000Z"),
+        audit_row(None, account.id, action="auth.login", at="2026-11-21T12:30:00.000Z"),
+    ]
+    window = ("--from", "2026-11-21T13:00:00+01:00", "--to", "2026-11-21T12:59:59.999Z")
+    code, shown = tool.run("audit", "--org", org, "--action", "a", *window)
+    assert code == 0, shown
+    assert [row["action"] for row in shown["rows"]] == ["a.end", "a.start"]
+    sent = next(request for request in reversed(hub.requests) if request.path == f"/v1/orgs/{org}/audit")
+    assert (sent.query["from"], sent.query["to"]) == ("2026-11-21T12:00:00.000Z", "2026-11-21T12:59:59.999Z")
+    # the account audit takes the window without an org
+    assert [row["action"] for row in tool.run("audit", "--from", "2026-11-21T12:00:00Z")[1]["rows"]] == ["auth.login"]
+    assert tool.run("audit", "--to", "2026-11-21T12:00:00Z")[1]["rows"] == []
+    for bad in ("yesterday", "2026-11-21T12:00:00"):
+        assert tool.run("audit", "--org", org, "--from", bad)[1]["error"] == "invalid_argument", bad

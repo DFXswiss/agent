@@ -3,6 +3,7 @@ validation (03-api.md section 4.11, 06-web.md section 9.2; R-6.7, R-8.9)."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -10,24 +11,35 @@ import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import decode_before, encode_before
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
 
 
-def add(watch: Watch, action: str, actor: Actor, *, wg: str | None = None, org: str | None = None, **ids: str) -> int:
-    """One audit row of the org (`mine` unless `org`); its `seq`."""
+def add(
+    watch: Watch,
+    action: str,
+    actor: Actor,
+    *,
+    wg: str | None = None,
+    org: str | None = None,
+    at: datetime | None = None,
+    account: bool = False,
+    **ids: str,
+) -> int:
+    """One audit row of the org (`mine` unless `org`; none for an `account` row) at `at` (default now); its `seq`."""
     with watch.hub.pool.connection() as connection:
         stored = append_audit(
             connection,
             AuditRow(
-                at=watch.now(),
+                at=at or watch.now(),
                 actor_kind=actor.kind,
                 actor_id=UUID(actor.id),
                 action=action,
                 result="ok",
-                org_id=UUID(org or watch.mine.id),
+                org_id=None if account else UUID(org or watch.mine.id),
                 wg_id=None if wg is None else UUID(wg),
                 task_id=UUID(ids["task"]) if "task" in ids else None,
                 session_id=UUID(ids["session"]) if "session" in ids else None,
@@ -129,6 +141,58 @@ def test_filters(watch: Watch) -> None:
     assert seqs(rows(watch, watch.member, wg=watch.hidden)) == [failed]
 
 
+def test_the_time_window(watch: Watch) -> None:
+    """`from`/`to` are applied in SQL (rule E-57), both inclusive to the millisecond a row's `at` is shown with."""
+    base = watch.now().replace(microsecond=0) - timedelta(hours=1)
+    ms = timedelta(milliseconds=1)
+    early = add(watch, "operation.received", watch.admin, at=base - ms)
+    start = add(watch, "operation.accepted", watch.admin, at=base)
+    # stored with microseconds, shown as ...:01.999: inside `to` = ...:01.999
+    end = add(watch, "operation.executing", watch.admin, at=base + timedelta(seconds=1, microseconds=999_600))
+    late = add(watch, "operation.succeeded", watch.admin, at=base + timedelta(seconds=2))
+    window = {"from": format_time(base), "to": format_time(base + timedelta(seconds=1, milliseconds=999))}
+    assert seqs(rows(watch, watch.admin, action="operation", **window)) == [end, start]
+    assert seqs(rows(watch, watch.admin, action="operation", **{"from": window["from"]})) == [late, end, start]
+    assert seqs(rows(watch, watch.admin, action="operation", to=window["to"])) == [end, start, early]
+    # combined with the other filters and with paging
+    assert seqs(rows(watch, watch.admin, action="operation.executing", **window)) == [end]
+    path = f"/v1/orgs/{watch.mine.id}/audit"
+    first = watch.admin.browser.get(path, params={"limit": "1", "action": "operation", **window}).json()
+    assert seqs(first["rows"]) == [end]
+    params = {"limit": "1", "action": "operation", "before": first["next_before"], **window}
+    second = watch.admin.browser.get(path, params=params).json()
+    assert (seqs(second["rows"]), second["next_before"]) == ([start], None)
+    # `from` after `to` matches nothing
+    assert rows(watch, watch.admin, action="operation", **{"from": window["to"], "to": window["from"]}) == []
+    # a member sees the window of the rows the member may read
+    hidden = add(watch, "operation.failed", watch.own, wg=watch.hidden, at=base)
+    assert hidden in seqs(rows(watch, watch.admin, action="operation", **window))
+    assert hidden not in seqs(rows(watch, watch.member, action="operation", **window))
+
+
+def test_the_time_window_of_the_account_audit(watch: Watch) -> None:
+    base = watch.now().replace(microsecond=0) - timedelta(hours=1)
+    before = add(watch, "auth.login", watch.admin, account=True, at=base - timedelta(seconds=1))
+    inside = add(watch, "auth.login", watch.admin, account=True, at=base)
+    after = add(watch, "auth.login", watch.admin, account=True, at=base + timedelta(seconds=1))
+
+    def mine(**query: str) -> list[int]:
+        response = watch.admin.browser.get("/v1/me/audit", params={"limit": "200", **query})
+        assert response.status_code == 200, response.text
+        return [seq for seq in seqs(response.json()["rows"]) if seq in (before, inside, after)]
+
+    assert mine() == [after, inside, before]
+    assert mine(**{"from": format_time(base), "to": format_time(base)}) == [inside]
+    assert mine(**{"from": format_time(base)}) == [after, inside]
+    assert mine(to=format_time(base)) == [inside, before]
+    for query, pointer in (({"from": "now"}, "/from"), ({"to": "2026-11-21T12:00:00Z"}, "/to")):
+        response = watch.admin.browser.get("/v1/me/audit", params=query, extensions={"contract": False})
+        assert (response.status_code, response.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+        )
+
+
 def test_paging(watch: Watch) -> None:
     added = [add(watch, "operation.accepted", watch.admin, wg=watch.mine.default_wg) for _ in range(5)]
     client = watch.admin.browser
@@ -153,6 +217,8 @@ def test_paging(watch: Watch) -> None:
         ({"task": "01930014-0000-7000-8000-00000000001A"}, "/task"),
         ({"session": "1"}, "/session"),
         ({"wg": ""}, "/wg"),
+        ({"from": "yesterday"}, "/from"),
+        ({"to": "2026-11-21T12:00:00Z"}, "/to"),
     ],
 )
 def test_invalid_queries(watch: Watch, query: dict[str, str], pointer: str) -> None:

@@ -3,7 +3,8 @@
 (`org:admin`). Semantics in `agent_hub.audit.query`; unknown, malformed and forbidden orgs are `404 not_found`. The
 read log (`read.org.audit`, `read.org.audit.verify`) is written by the pipeline, after the response - a verification
 does not see its own read row. Verifications run one at a time per process (they recompute the whole chain).
-`GET /v1/me/audit` (`user`, KOR-24): the caller's account audit (`read.me.audit`).
+`GET /v1/me/audit` (`user`, KOR-24): the caller's account audit (`read.me.audit`). Both lists take the time window
+`from`/`to` (`agent_hub.audit.query.parse_window`, rule E-57).
 """
 
 from __future__ import annotations
@@ -11,8 +12,11 @@ from __future__ import annotations
 import asyncio
 import functools
 import threading
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
+
+from fastapi import Query
 
 from agent_hub.audit import query
 from agent_hub.events.routes import parse_count
@@ -27,10 +31,17 @@ _VERIFYING = threading.Lock()
 
 
 def _list(
-    context: HubContext, user: UUID, org: UUID, *, filters: dict[str, Any], before: str | None, limit: int
+    context: HubContext,
+    user: UUID,
+    org: UUID,
+    *,
+    filters: dict[str, Any],
+    window: dict[str, datetime],
+    before: str | None,
+    limit: int,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_audit(connection, org, user, filters=filters, before=before, limit=limit)
+        return query.list_audit(connection, org, user, filters=filters, before=before, limit=limit, window=window)
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
@@ -54,15 +65,18 @@ async def get_audit(
     session: str | None = None,
     wg: str | None = None,
     on_behalf_of: str | None = None,
+    start: str | None = Query(default=None, alias="from"),
+    end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     org_id = path_id(org)
     count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
     filters = query.parse_filters(
         {"action": action, "actor": actor, "task": task, "session": session, "wg": wg, "on_behalf_of": on_behalf_of}
     )
+    window = query.parse_window(start, end)
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
-        functools.partial(_list, context, user, org_id, filters=filters, before=before, limit=count)
+        functools.partial(_list, context, user, org_id, filters=filters, window=window, before=before, limit=count)
     )
 
 
@@ -72,15 +86,24 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
     return await asyncio.to_thread(_verify, context, user, path_id(org))
 
 
-def _account(context: HubContext, user: UUID, before: str | None, limit: int) -> dict[str, Any]:
+def _account(
+    context: HubContext, user: UUID, before: str | None, limit: int, window: dict[str, datetime]
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_account_audit(connection, user, before=before, limit=limit)
+        return query.list_account_audit(connection, user, before=before, limit=limit, window=window)
 
 
 @router.get("/v1/me/audit", auth="browser", right="user", read_resource="me.audit")
 async def get_account_audit(
-    context: Context, principal: CurrentPrincipal, *, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    start: str | None = Query(default=None, alias="from"),
+    end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     """The caller's account audit (`agent_hub.audit.query.list_account_audit`, KOR-24)."""
     count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
-    return await asyncio.to_thread(_account, context, cast(UUID, principal.principal_id), before, count)
+    window = query.parse_window(start, end)
+    return await asyncio.to_thread(_account, context, cast(UUID, principal.principal_id), before, count, window)

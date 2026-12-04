@@ -27,6 +27,7 @@ from .test_inbox import audit_row
 from .test_tasks import default_wg
 
 CASES = Path(__file__).resolve().parents[3] / "contracts" / "tasks" / "agent-name.json"
+HANDLES = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/org-audit.response/valid/agent-handles.json"
 TITLE = "Fix the login bug and add the tests now"
 AUTOMATIC = "Fix the login bug and"
 
@@ -54,9 +55,34 @@ def test_shown_texts_and_handles() -> None:
     assert agentnames.shown(given, None) == "Login doctor"
     assert agentnames.shown(agentnames.AgentName(None, "unverifiable"), 42) == "#42"
     assert (agentnames.handle(True), agentnames.handle("1"), agentnames.handle(4, "1.2")) == (None, None, "#4.1.2")
-    sub = {"number": 42, "agent_path": "1"}
+    assert (agentnames.labeled(given, "#7"), agentnames.labeled(given, None)) == ("Login doctor #7", "Login doctor")
+    # the audit's actor texts take the handles the hub sent (rule E-57), not the number and path
+    sub = {"number": 1, "agent_path": "9", "handle": "#42.1", "main_handle": "#42"}
     assert agentnames.actor_text("subagent", sub, None, "Wendy") == "Subagent #42.1 of #42 on behalf of Wendy"
     assert agentnames.actor_text("main_agent", sub, "Doc #42", None) == "Main agent Doc #42 (no single person)"
+    assert agentnames.actor_text("main_agent", sub, None, None) == "Main agent #42 (no single person)"
+
+
+def test_audit_prints_the_handles_of_the_shared_fixture(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """`contracts/fixtures/api/org-audit.response/valid/agent-handles.json`, the page the hub test checks the hub
+    produces, printed by the tool with the texts the web client's test renders from it (web/tests/ui/audit.test.tsx)."""
+    _other, _bob, org, _wg = reader(tool, hub, tmp_path)
+    page = json.loads(HANDLES.read_text(encoding="utf-8"))
+    hub.hooks[("GET", f"/v1/orgs/{org}/audit")] = lambda body, request: (200, page)
+    code, shown = tool.run("audit", "--org", org)
+    assert code == 0, shown
+    assert [row["actor_text"] for row in shown["rows"]] == [
+        "Main agent #42 (no single person)",
+        "Subagent #42.1 of #42 (no single person)",
+        "Subagent #42.1.2 of #42 (no single person)",
+    ]
+    # an entry without the hub's handles (the form before rule E-57) or with a malformed one names no agent
+    for broken in ({"handle": None}, {"main_handle": "#42.1"}, {"handle": "42"}, {"task_id": "x"}):
+        page["actors"] = {key: {**value, **broken} for key, value in page["actors"].items()}
+        assert [row.get("actor_text") for row in tool.run("audit", "--org", org)[1]["rows"]] == [None] * 3, broken
+        page["actors"] = json.loads(HANDLES.read_text(encoding="utf-8"))["actors"]
 
 
 def names_of(hub: HubFake, wg: str) -> list[dict[str, Any]]:
