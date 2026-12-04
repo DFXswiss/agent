@@ -48,6 +48,7 @@ jobs:
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       PYTEST_SHARD: ${{ matrix.shard }}/12
+      PYTEST_SHARD_REPORT: shard-times-${{ matrix.shard }}.json
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -73,10 +74,20 @@ jobs:
       - run: pip install -e ".[platform,platform-test,login]"
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
-      - run: >-
+      - name: Platform tests of this shard
+        # its own limit below the job's, so a shard that runs too long still uploads what it measured
+        timeout-minutes: 5
+        run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
           -m "not linux and not live" tests/platform
+      - name: Measured seconds per test file (scripts/shard_times.py)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-times-runner-${{ matrix.shard }}
+          path: shard-times-*.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-runner-${{ matrix.shard }}
