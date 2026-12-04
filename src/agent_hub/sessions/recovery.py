@@ -18,11 +18,15 @@ decides; `start(...)` creates the attempt after the failure is stored:
   (`agent_hub.sessions.model_retry`, ADR-079).
 - **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
-  accepted prompt again first - stored once as `redeliver_event_id` of the failed session, and the attempt is marked
-  `failover_of` that session with the newest checkpoint of the task pinned (`restore_object`), so the runner hands that
-  prompt over once more and does not wait for a final checkpoint of a session whose VM may be gone. Nothing to take
-  (no instruction is unanswered): no attempt - a session without an instruction would only wait; the next follow-up
-  starts a session that restores the context, as before.
+  accepted prompt again first - also when the platform had cut that turn off before the failure (`cut_by_platform`:
+  the runner found the session's VM stopped or gone and paused it, reason `device_restart` or `vm_lost`; the failure
+  then comes from its resume or from the guest's report of its ended agent, 2026-12-04; not when a later prompt
+  reached the hub after the cut, which replaces it) - stored once as
+  `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
+  checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
+  for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
+  attempt - a session without an instruction would only wait; the next follow-up starts a session that restores the
+  context, as before.
 - **A chain of attempts.** When the failed session itself continued an earlier one (`failover_of` set: an earlier
   attempt, or the successor after a device failure) and delivered nothing before it failed, the instruction to repeat
   can still be accepted by that earlier session on the device: the runner hands an accepted row only to the session
@@ -95,6 +99,10 @@ CAUSES = frozenset(
 here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
 `budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`), what has its own next attempt
 (`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
+CUT_REASONS = frozenset({"device_restart", "vm_lost"})
+"""Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it
+(`working` -> `idle` -> `suspended`, `agent_runner.sessions.service.vms_stopped` and `vm_lost`): the turn did not end,
+the platform cut it off."""
 MAX_ATTEMPTS = 3
 """Automatic attempts in a row before the task counts as stuck (module docstring)."""
 BACKOFF_SECONDS = (30, 120, 600)
@@ -158,6 +166,34 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return cause != MODEL_ACCESS or _model_credential(connection, task.owner_id)
 
 
+def cut_by_platform(connection: Connection, session_id: UUID) -> datetime | None:
+    """When the platform cut off the newest turn of the session, None when that turn was not cut off: the transition
+    right after its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone
+    and paused it, `agent_runner.sessions.service`); the time the hub received that transition. A newest `working` with
+    no transition after it yet is a turn that runs: not cut (None). Such a session fails
+    later (its resume, or the guest's report of its ended agent) in a state that is not `working`, and its interrupted
+    instruction is still unanswered (module docstring)."""
+    row = connection.execute(
+        "SELECT n.state, n.reason, n.received_at FROM hub.session_transition w LEFT JOIN hub.session_transition n"
+        " ON n.session_id = w.session_id AND n.seq = w.seq + 1"
+        " WHERE w.session_id = %s AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if row is None or row[0] != "idle" or row[1] not in CUT_REASONS:
+        return None
+    return cast(datetime, row[2])
+
+
+def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Routed) -> bool:
+    """Whether the instruction of a turn the platform cut off is still the one to continue (`cut_by_platform`): no
+    prompt reached the hub for the session after the cut. A later prompt replaces it - a successful resume would have
+    handed over only that one, so the attempt does too (an instruction like "forget that, do Y" is never undone)."""
+    cut_at = cut_by_platform(connection, session_id)
+    if cut_at is None:
+        return False
+    return not any(prompt.received_at > cut_at for prompt in (*routed.delivered, *routed.pending))
+
+
 def attempt_number(connection: Connection, task_id: UUID) -> int:
     """The number the next attempt of the task gets: 1 + the number of the last attempt in the current row (module
     docstring, "Limit against loops")."""
@@ -185,7 +221,8 @@ def planned(
     if stopped or was == STOPPING:
         return None
     routed = prompts.routing(connection, [task.id])[str(session_id)]
-    again = routed.delivered[-1:] if was == WORKING and not interrupted else ()
+    cut = was == WORKING or _repeats_cut(connection, session_id, routed)
+    again = routed.delivered[-1:] if cut and not interrupted else ()
     if not again and not routed.pending:
         return None
     attempt = attempt_number(connection, task.id)

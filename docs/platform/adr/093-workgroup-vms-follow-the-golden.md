@@ -66,7 +66,7 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
 
 | `reason` | Who holds | Ends when |
 |---|---|---|
-| `session_active` | a session that is not paused (`session_id`), also the orchestrator session | it is paused, stopped or failed |
+| `session_active` | a session that is not paused (`session_id`), also the orchestrator session; since the addendum of 2026-12-04 also a paused session whose agent unit still runs in the VM (`session_id`), or - without `session_id` - a VM whose agent units cannot be read at the stop | it is paused, stopped or failed; its unit ended; the read answers or `MAX_UNREAD` passes went by |
 | `subagent` | a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088). Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place | its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached |
 | `checkpoint_due` | a paused session whose checkpoint is still due (`session_id`) | it is taken |
 | `checkpoint_missing` | a paused session without checkpoint or without its local object (`session_id`) | a checkpoint is taken |
@@ -435,3 +435,46 @@ the VM (HOT-38 point 1), which the children prevented.
   request by hand (`vm replace`) with a working child first, the retire hooks, and the end in the subagents area with
   what the parent reads afterwards, nested children in either order, a parent kept by a waiting prompt, an
   interrupted credit or model pause or a due retry continuation, every ancestor that must rest, and a held lock.
+
+## Addendum (2026-12-04): the last check before the stop
+
+### Finding
+After release 49 a device built golden 0.36.0; a workgroup VM on 0.33.0 was closed for new sessions and is now
+`stopped`. Three main sessions that worked on it ended between 09:09 and 09:17 UTC: at 09:13 UTC the runner found the VM
+stopped while the store still showed them `working` and paused them (`device_restart`, 05-runner.md section 6.3);
+afterwards they failed `agent_exited` twice (the guest's report of the agents the stop had ended) and `sandbox_failed`
+once (a resume). With the store showing them `working`, section 1 holds the VM (`session_active`), and idle stop and
+LRU need no active session: the evidence points to a stop the runner found rather than one it made (an instance found
+not running by `reconcile`). Which step stopped the VM is open until the device's runner log of that morning is read
+(`vm.reconciled`, `vm.golden_switch*`, `vm.unhealthy_*`, `vm.idle_stopped`, `vm.lru_stop`). The restart of the
+sessions themselves is ADR-371's (its addendum of the same day). What step 1 of section 2 does not guard against today:
+it relies on the session store alone, which follows the guest's journal; an agent that still runs while the store shows
+its session paused would be ended by `limactl stop`.
+
+### Decision
+1. **The last check (hardening).** `VmManager.stop_for_switch` takes a check (`still`) that runs after the final
+   checkpoints and right before `limactl stop`; the switch passes `GoldenSwitch._still_free`. It reads the agent units
+   that run in the VM past the session store (`VmManager.active_agents`, the read of the liveness check of HOT-51). A
+   unit of a session on the VM that has not ended (`records.sessions_on`), or a VM that does not answer that read,
+   keeps the VM **running**: the switch reports `waiting` with `session_active` (with the session ID when it is known),
+   logs `vm.golden_stop_held {vm_id, reason: agent_running|agent_unknown, holds}`, and the next pass of task `vm-pool`
+   tries again. Idle sessions paused before stay paused (their next prompt resumes them); nothing is ended. The store
+   itself is not judged again there: every start or resume on the VM waits for the workgroup lock the switch holds.
+   A VM without a live session is not read at all. A read that fails is counted per VM: after `MAX_UNREAD` (3) passes
+   in a row the next pass stops the VM on the store's judgement alone (`vm.golden_stop_unread {vm_id, passes}`), so a
+   probe that keeps failing never pins a VM on its old golden, also not against a request by hand. A VM left running
+   keeps its mark of an unhealthy restart (the health pass still stops it for good the next time).
+2. **Units of ended sessions hold nothing.** A unit can outlive its session (`vm_unreachable` fails sessions without
+   stopping their guest sessions; other stops are not waited for). Such a unit, or one of a session the store does not
+   know, is logged `vm.golden_stop_strays {vm_id, units}` and ends with the stop, so it never keeps a VM for ever.
+3. The same path serves the automatic switch, a request by hand (`vm_switch`) and `agent-runner vm replace`
+   (HOT-38 point 7), so a VM closed by `vm cordon`/`vm replace` is never stopped under a running agent either.
+
+### Consequences
+- A retired VM is stopped only when no agent of a live session runs in it; the switch may take one pass (60 s) longer.
+- Contract text only: the description of `vm_upgrade_hold` names the new cases of `session_active`
+  (`contracts/changes/VM-STOP-CHECK.md`); no schema, enum, vector or fixture change, and `session_active` without
+  `session_id` was already allowed.
+- Tests (`tests/platform/runner/vm/test_golden_switch_busy.py`): an agent unit the store shows paused, a VM that
+  cannot be asked (held `MAX_UNREAD` passes, then stopped), a VM without live sessions that is not asked, units of a
+  failed and of an unknown session, the kept mark of an unhealthy restart, and a resting child that does not hold.
