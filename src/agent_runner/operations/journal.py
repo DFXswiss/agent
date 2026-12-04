@@ -9,6 +9,10 @@ the session's turn at this point of the journal (`credentials.acting.stamp`, HOT
 runner_operation`, which reaches the pipeline's listener after the commit. Everything else - checks, registration,
 execution, the answer - happens in the pipeline, never in the journal transaction.
 
+An operation of a session whose task's gate a cut decision closed, or that leaves with a released main session
+(ADR-631, `sessions.moving`), is remembered as refused when it is recorded; the pipeline ends it without registering
+it.
+
 `local_check:"rejected"` is binding: the guest already answered `rejected` with its `local_error`, so the runner
 registers the operation as rejected with that error and never executes it. A rejection without a well-formed error
 is recorded as `params_invalid`.
@@ -27,6 +31,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations import records
 from agent_runner.operations.extensions import known_code
 from agent_runner.sessions.journal import JournalRecordInvalid
+from agent_runner.sessions.moving import moves_of
 
 CHANNEL = "runner_operation"
 KIND = "operation.request"
@@ -117,6 +122,10 @@ async def operation_request(journal: Any, conn: AsyncConnection[Any], record: Jo
     if session is None:
         return
     fields = parse(record.body)
+    moves = moves_of(journal.env.context)
+    if moves.closed(session.task_id, session.id):
+        # the task moves (ADR-631): the pipeline ends it unregistered with `moving.MOVING`, a cut does not count it
+        moves.refuse(fields["operation_id"])
     stored = await records.insert(
         conn,
         session_id=session.id,

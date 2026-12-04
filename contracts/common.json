@@ -285,7 +285,8 @@
         "device_failed",
         "repo_read_only",
         "mode_not_instructed",
-        "mode_needs"
+        "mode_needs",
+        "device_short"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -328,7 +329,7 @@
     },
     "release_request": {
       "type": "object",
-      "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns",
+      "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns; prompt_event_id - with cut only and required there: the queue prompt the hub will deliver again (its redeliver_event_id), which must have started the running turn",
       "properties": {
         "reason": {
           "$ref": "#/$defs/move_reason"
@@ -340,6 +341,9 @@
         },
         "cut": {
           "type": "boolean"
+        },
+        "prompt_event_id": {
+          "$ref": "#/$defs/uuid"
         }
       },
       "required": [
@@ -347,6 +351,25 @@
         "within_s",
         "cut"
       ],
+      "if": {
+        "properties": {
+          "cut": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "prompt_event_id"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "prompt_event_id"
+          ]
+        }
+      },
       "additionalProperties": false
     },
     "release_outcome": {

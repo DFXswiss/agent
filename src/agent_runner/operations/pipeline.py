@@ -17,6 +17,10 @@
    (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
    `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
 
+0. **A move** (ADR-631, `sessions.moving`): an operation the gate of a cut decision or the leaving mark of a released
+   session refused when it was recorded (`operations.journal`) ends `expired` before any check or registration
+   (`_moving`): the hub never knows it, the session gets `failed` `upstream_error`, retryable, with `MOVING`.
+
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
    = the request plus `HOLD_S`, and one `session.status` event `{state:"waiting", waiting_for:"github_connection",
@@ -146,6 +150,7 @@ from agent_runner.profiles import state as profile_state
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
+from agent_runner.sessions.moving import MOVING, moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import reader
 from agent_runner.subagents import guest_features
@@ -439,6 +444,12 @@ class Pipeline:
         if op is None:
             return
         self.elapsed(op)
+        if (
+            op.state == "received"
+            and op.registration is None
+            and moves_of(self.env.context).refuses(op.id, op.session_id)
+        ):
+            op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)
         if op.state == "accepted" and op.age >= ACCEPTED_EXPIRY_S:
@@ -1013,6 +1024,14 @@ class Pipeline:
         return await self._final(
             op, "expired", answer, error_code=code, retryable=True, event=known, transition=transition
         )
+
+    async def _moving(self, op: Operation) -> Operation:
+        """An operation the gate or the leaving mark of a move refused (ADR-631, `sessions.moving`): `expired` before
+        its registration, so the hub never knows it (no event, no transition), and retryable for the session with
+        `MOVING` - nothing of it ran."""
+        error = {"code": "upstream_error", "message": MOVING, "retryable": True}
+        answer = {"operation_id": op.id, "status": "failed", "error": error}
+        return await self._final(op, "expired", answer, error_code="upstream_error", retryable=True, event=False)
 
     # -- execution -----------------------------------------------------------------------------------------------
 

@@ -115,6 +115,7 @@ OPERATION_ERROR_CODES = (
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -190,6 +191,7 @@ OperationErrorCode = Literal[
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 ]
 
 

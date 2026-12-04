@@ -12,7 +12,8 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   typed into its pane, no prompt the runner delivered (KONZEPT E-52, E-56): the hub counts only the other `working`
   transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an instruction;
   a repeated state with a new
-  `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
+  `claude_session_id` only updates the ID, decisions/GST-05.md item 8); the accepted prompt of a main session is
+  remembered as its running turn with that reason (`sessions.moving`, the cut of ADR-631 section 6);
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
@@ -58,6 +59,7 @@ from agent_runner.model import gateways
 from agent_runner.sessions import records
 from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
+from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import outbox as deferred
 
@@ -233,6 +235,18 @@ async def turn_reason(conn: AsyncConnection[Any], session: LocalSession, prompt_
     return None if delivered else TYPED_TURN
 
 
+async def _turn_began(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, prompt_id: object, kind: str | None
+) -> None:
+    """The new turn of a main session for a cut (`sessions.moving`, ADR-631 section 6): its prompt, how it began and
+    the store time of this transaction - the time an operation journaled after it in the same page is stamped with as
+    well, so none of them is taken for an earlier one."""
+    cur = await conn.execute("SELECT extract(epoch FROM now())::float8")
+    row = await cur.fetchone()
+    assert row is not None
+    moves_of(journal.env.context).turn_began(session.id, prompt_id, kind, float(row[0]))
+
+
 UNREADABLE = "guest_unreachable"
 """The failure reason of a session whose guest report could not be read or applied: the guest did not answer in a
 form the runner understands (`15-prerequisites.md`)."""
@@ -254,7 +268,10 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
         target = "working" if state == "prompt_accepted" else state
         if state == "prompt_accepted":
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
-            reason = await turn_reason(conn, session, record.body.get("prompt_id")) or reason
+            kind = await turn_reason(conn, session, record.body.get("prompt_id"))
+            reason = kind or reason
+            if session.depth == 0:
+                await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None

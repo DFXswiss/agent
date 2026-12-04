@@ -48,13 +48,17 @@ async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None)
     return outcome
 
 
-async def _stopped(env: SessionEnv, session_id: str) -> None:
+async def _stopped(env: SessionEnv, session_id: str, reason: str | None = None) -> None:
     async with env.transaction() as conn:
-        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at())
+        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason)
 
 
-async def stop_session(env: SessionEnv, session_id: str, reason: str | None = None) -> bool:
-    """Stop the session; True when it ended `stopped`, False when it is unknown, already ended or still `stopping`."""
+async def stop_session(
+    env: SessionEnv, session_id: str, reason: str | None = None, *, ended: str | None = None
+) -> bool:
+    """Stop the session; True when it ended `stopped`, False when it is unknown, already ended or still `stopping`.
+    `ended` is the reason of the `stopped` transition (`device_short` of a session released for a move, ADR-631
+    section 3 step 3); without it `stopped` carries none."""
     async with env.transaction() as conn:
         await records.advance(conn, env.outbox, session_id, "stopping", at=env.at(), reason=reason)
         session = await records.get(conn, session_id)
@@ -67,6 +71,6 @@ async def stop_session(env: SessionEnv, session_id: str, reason: str | None = No
     if outcome == "pending":
         env.line(f"stop_pending session_id={session_id} code={code}")
         return False
-    await _stopped(env, session_id)
+    await _stopped(env, session_id, ended)
     env.line(f"stopped session_id={session_id}" + (" guest=absent" if outcome == "absent" else ""))
     return True

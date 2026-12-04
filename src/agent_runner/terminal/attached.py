@@ -3,6 +3,10 @@
 `agent_runner.terminal.requests` counts each connection while it is joined; the idle suspension of the prompt delivery
 (`prompts.deliver.Deliverer.suspend_idle`, `pause`) leaves such a session alone: a person who reads or thinks in front
 of Claude Code is not idle, and a suspension would end the pane under the person's eyes.
+
+The release decision of a move (`prompts.release`, ADR-631 section 3 step 2) keeps a record of its own: it compares
+the number of attaches of a session (`attaches`, never emptied) with the number when it read the request, so it never
+consumes `SEEN`, which `touched` empties for the idle suspension.
 """
 
 from __future__ import annotations
@@ -15,12 +19,15 @@ COUNTS: Counter[str] = Counter()
 SEEN: set[str] = set()
 """Sessions a terminal attached to since the idle suspension last looked (`touched`): an attach that begins and ends
 between two of its rounds still restarts the session's idle time."""
+ATTACHES: Counter[str] = Counter()
+"""Every attach per session since the daemon started (`attaches`)."""
 
 
 @contextmanager
 def held(session_id: str) -> Iterator[None]:
     """Count the session as attached while the block runs."""
     COUNTS[session_id] += 1
+    ATTACHES[session_id] += 1
     SEEN.add(session_id)
     try:
         yield
@@ -40,3 +47,8 @@ def touched() -> frozenset[str]:
     found = frozenset(SEEN) | frozenset(COUNTS)
     SEEN.clear()
     return found
+
+
+def attaches(session_id: str) -> int:
+    """How often a terminal attached to the session since the daemon started (read only: nothing is emptied)."""
+    return ATTACHES[session_id]

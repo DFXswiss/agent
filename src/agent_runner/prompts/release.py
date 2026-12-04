@@ -1,0 +1,501 @@
+"""The release of a main session for a move off this device, and the cut of a turn that waits for a work VM (ADR-631
+sections 3 and 6, implementation step 2; contracts/changes/ADR-631.md).
+
+The hub asks with `release {reason, within_s, cut, prompt_event_id?}` on a main session of the device state - only a
+hub that sends `capacity_move`; before that the device answers nothing and sends nothing new (`parse_requests`).
+Reconcile step 62 (`apply`) answers each request once with the outbox item `session_release {session_id, outcome,
+at}`, in the order of the desired sessions:
+
+- **Locks** (`_take`): the `Deliverer.lock` of the main session (prompt delivery), the `Turns.lock` of every live
+  subagent of the task on this device (an instruction is handed over under it) and the per-VM lock of every work VM of
+  the task (`WorkVms.vm_lock`), in this order, never the device's `slot_lock`. None is waited for: a lock that is held,
+  or that a waiter is about to take, is `busy` at once. Taking a free `asyncio.Lock` does not yield, so the checks and
+  the taking are one step of the event loop.
+- **Between turns** (`cut` false, section 3 step 2): `releasing` only when, at that moment, `within_s` has not passed
+  since this daemon read the request; the main session is `idle` or `suspended`; it is not the main orchestrator's;
+  no terminal is attached to it and none attached since the request was read (`terminal.attached.attaches`: the
+  record of the idle suspension is not consumed); it has no open delivery row and accepted no prompt since the
+  request was read; no subagent of the task is working, resuming or starting, has an instruction waiting or accepted
+  one since; the runner holds no continuation of it (`subagents.turns.kept_parents`); no operation of the task is
+  open; no work VM start of the task is in flight, no call runs in its VMs (`Calls.running`, `WorkVms.calls`) and no
+  job (also one started with `wait_seconds` 0). Otherwise `busy`.
+- **The cut** (`cut` true, section 6 step 3): the gate of the task closes first (`sessions.moving`, no `await` before
+  it), so no work VM call, browser action or operation of the task begins during the decision. `cutting` only when
+  `within_s` has not passed; the main session is `working` on the turn that the queue prompt `prompt_event_id` started
+  (not a `platform_prompt`, not a `typed_prompt`, not a later turn; a turn this daemon did not see begin is not known);
+  a work VM request of the task waits in the queue and none clones or boots; no call runs, and none with an effect
+  outside the platform began since the turn began (`moving.effect_of`); no operation of the task's sessions recorded
+  since then is of a class other than `read` (`contracts/ops/classes.json`, `READ_TYPES`) in any state but `rejected`
+  and `denied` - the executing `workvm.request` or `browser.open` of the main session whose start waits aside, and
+  those the gate refused; no other session of the task works, resumes or starts; and none of the cases of section 5
+  (orchestrator, a terminal, a held continuation). Otherwise `busy`, and the gate opens again.
+- **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
+  and operations are refused from now on), the main session moves to `stopping` with `device_short` - the Deliverer
+  refuses a session in that state, a child's instruction is an operation and refused, and a typed turn needs the
+  pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, a cut takes the task's waiting requests out
+  of the queue (`WorkVms.withdraw`: the `workvm.request` ends `failed` `device_short`, the slot goes to the others) and
+  interrupts the turn (`Deliverer.control`), and the item is written; then the locks are let go. The session then ends
+  `stopped` with `device_short` (`sessions.stop.stop_session`, in the background), its subagents with it (the
+  controller ends the children of an ended parent), its work VMs as `session_ended` and its final checkpoint as at
+  every end (the observers of the guest's `stopped`). The leaving mark of a session goes once it ended.
+
+Each request is answered once (`answered`, per session until the hub lists no request for it); a request whose
+session this daemon does not run, or that ended or is ending, gets no answer (the hub's `RELEASE_TIMEOUT` ends it).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol, cast
+
+from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.prompts import queue
+from agent_runner.reconcile import wire
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
+from agent_runner.sessions.moving import Moves, moves_of
+from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.stop import stop_session
+from agent_runner.subagents import instructions
+from agent_runner.subagents.turns import continued, kept_parents
+from agent_runner.terminal import attached
+
+ATTRIBUTE = "prompt_releaser"
+ITEM = "session_release"
+REASON = "device_short"
+MOVE_REASONS = frozenset({REASON})
+"""`contracts/common.json#/$defs/move_reason`."""
+RELEASING, CUTTING, BUSY = "releasing", "cutting", "busy"
+RELEASE_KEYS = frozenset({"reason", "within_s", "cut", "prompt_event_id"})
+WITHIN_MAX = 3600
+RELEASABLE = frozenset({"idle", "suspended"})
+"""States of a main session that is between its turns."""
+ENDING = frozenset({"stopping", *records.FINAL})
+TURNING = frozenset({"working", "resuming", *records.START_CHAIN})
+"""States of a subagent that has, or is about to begin, a turn."""
+START_TYPES = frozenset({"workvm.request", "browser.open"})
+"""The operations whose start may be the one a cut turn waits for."""
+READ_TYPES = frozenset(
+    {
+        "dfx.debug",
+        "github.bundle",
+        "github.checkout",
+        "github.get_checks",
+        "github.get_issue",
+        "github.get_pull_request",
+        "github.list_commits",
+        "github.list_identities",
+        "github.list_issues",
+        "github.list_pull_requests",
+        "github.list_repositories",
+        "github.list_reviews",
+        "github.request_connection",
+        "mail.find",
+    }
+)
+"""The operation types of class `read` (`contracts/ops/classes.json`, a test compares them): no effect outside the
+platform. Every other type - also one this list does not know - is an effect."""
+WITHDRAW_S = 10.0
+"""How long a cut waits for the withdrawn requests to leave the queue (they leave at their next look, at once)."""
+
+
+@dataclass(frozen=True)
+class Request:
+    """One `release` of the device state."""
+
+    session_id: str
+    reason: str
+    within_s: int
+    cut: bool
+    prompt_event_id: str | None
+
+
+@dataclass(frozen=True)
+class Seen:
+    """When this daemon first read a request: its clock, the wall time and the attaches of the session then."""
+
+    clock: float
+    wall: float
+    attaches: int
+
+
+class Locks(Protocol):
+    def lock(self, session_id: str) -> asyncio.Lock: ...
+
+
+class Interrupts(Locks, Protocol):
+    async def control(self, session_id: str, action: str) -> bool: ...
+
+
+def parse_requests(desired: Mapping[str, Any]) -> list[Request]:
+    """The release requests of the desired sessions - none from a hub that does not send `capacity_move`; a malformed
+    one fails the step like any malformed field of the device state."""
+    if desired.get("capacity_move") is None:
+        return []
+    found = []
+    for item in wire.array(desired.get("sessions", []), "sessions"):
+        data = wire.obj(item, "sessions")
+        if data.get("release") is None:
+            continue
+        body = wire.obj(data["release"], "sessions")
+        reason, within, cut, prompt = (body.get(key) for key in ("reason", "within_s", "cut", "prompt_event_id"))
+        valid = (
+            set(body) <= RELEASE_KEYS
+            and reason in MOVE_REASONS
+            and type(within) is int
+            and 1 <= within <= WITHIN_MAX
+            and type(cut) is bool
+            and (prompt is None) != cut
+        )
+        if not valid:
+            raise wire.ResponseInvalid("sessions")
+        found.append(
+            Request(
+                session_id=wire.uuid_text(data.get("session_id"), "sessions"),
+                reason=str(reason),
+                within_s=cast(int, within),
+                cut=bool(cut),
+                prompt_event_id=None if prompt is None else wire.uuid_text(prompt, "sessions"),
+            )
+        )
+    return found
+
+
+def _free(lock: asyncio.Lock) -> bool:
+    """Neither held nor about to be taken by a waiter: `acquire` takes it without yielding."""
+    waiters = getattr(lock, "_waiters", None) or ()
+    return not lock.locked() and all(waiter.cancelled() for waiter in waiters)
+
+
+class Releaser:
+    def __init__(
+        self,
+        env: SessionEnv,
+        *,
+        deliverer: Interrupts,
+        turns: Locks | None,
+        workvms: Any,
+        calls: Any,
+        end: Callable[[str], Awaitable[bool]] | None = None,
+    ) -> None:
+        self.env = env
+        self.moves: Moves = moves_of(env.context)
+        self.deliverer = deliverer
+        self.turns = turns
+        """The subagent controller's turns (`Turns.lock`); None on a device without subagents."""
+        self.workvms = workvms
+        """The device's `WorkVms`; None without work VMs."""
+        self.calls = calls
+        """The daemon's `workvm.journal.Calls` (`running` per session)."""
+        self.end = end or self._stop
+        self.seen: dict[str, Seen] = {}
+        self.answered: set[str] = set()
+        self.ending: set[asyncio.Task[None]] = set()
+
+    def line(self, text: str) -> None:
+        self.env.log(f"runner.prompts {text}")
+
+    async def _stop(self, session_id: str) -> bool:
+        return await stop_session(self.env, session_id, REASON, ended=REASON)
+
+    # -- the step ------------------------------------------------------------------------------------------------
+
+    async def apply(self, desired: Mapping[str, Any]) -> None:
+        """Reconcile step 62: every request of the device state once, then the marks of ended sessions go."""
+        requests = parse_requests(desired)
+        wanted = {request.session_id for request in requests}
+        for session_id in [known for known in self.seen if known not in wanted]:
+            del self.seen[session_id]
+        self.answered &= wanted
+        for request in requests:
+            await self.handle(request)
+        await self.prune()
+
+    async def handle(self, request: Request) -> str | None:
+        """Answer one request (module docstring); the outcome, None when it gets no answer (now or again)."""
+        if request.session_id in self.answered:
+            return None
+        async with self.env.transaction() as conn:
+            session = await records.get(conn, request.session_id)
+        if session is None or session.depth != 0 or session.state in ENDING:
+            return None
+        seen = self.seen.setdefault(session.id, Seen(self.env.clock(), self.env.wall(), attached.attaches(session.id)))
+        outcome = await (self._cut(session, request, seen) if request.cut else self._release(session, request, seen))
+        self.answered.add(session.id)
+        return outcome
+
+    async def prune(self) -> None:
+        """The leaving marks and turns of sessions that ended here (or are gone from the store) go."""
+        known = set(self.moves.leaving) | set(self.moves.turns)
+        if not known:
+            return
+        async with self.env.transaction() as conn:
+            live = {session.id for session in await records.listed(conn)}
+        self.moves.forget([session_id for session_id in known if session_id not in live])
+
+    async def settle(self) -> None:
+        """Until every end begun here finished (tests, shutdown)."""
+        while self.ending:
+            await asyncio.gather(*list(self.ending), return_exceptions=True)
+
+    # -- between turns -------------------------------------------------------------------------------------------
+
+    async def _release(self, session: LocalSession, request: Request, seen: Seen) -> str:
+        children, vms = await self._scope(session)
+        locks = await self._take(session, children, vms)
+        if locks is None:
+            return await self._answer(session, BUSY, "locked")
+        try:
+            why = await self._between_turns(session, request, seen, children, vms)
+            if why is not None:
+                return await self._answer(session, BUSY, why)
+            await self._leave(session, children)
+            return await self._answer(session, RELEASING)
+        finally:
+            for lock in reversed(locks):
+                lock.release()
+            self._end_later(session)
+
+    async def _between_turns(  # noqa: PLR0911 - one return per reason
+        self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], vms: list[Any]
+    ) -> str | None:
+        """Why the session cannot be released now (module docstring), None when it can."""
+        sid, ids = session.id, [child.id for child in children]
+        if (why := self._common(session, request, seen)) is not None:
+            return why
+        if session.state not in RELEASABLE:
+            return "state"
+        async with self.env.transaction() as conn:
+            if sid in await orchestrator_store.session_ids(conn):
+                return "orchestrator"
+            if sid in await queue.sessions_with_open_rows(conn):
+                return "prompt"
+            accepted = await queue.last_accepted(conn, sid)
+            if accepted is not None and accepted.timestamp() >= seen.wall:
+                return "prompt"
+            if any(child.state in TURNING for child in children) or await self._instructed(conn, ids, seen):
+                return "subagent"
+            if sid in await kept_parents(conn):
+                return "kept"
+            if await self._open_operations(conn, session.task_id):
+                return "operation"
+        return await self._workvm_busy(session, ids, vms, cut=False)
+
+    # -- the cut -------------------------------------------------------------------------------------------------
+
+    async def _cut(self, session: LocalSession, request: Request, seen: Seen) -> str:
+        self.moves.gated.add(session.task_id)  # the gate first: no await before it
+        try:
+            children, vms = await self._scope(session)
+            locks = await self._take(session, children, vms)
+            if locks is None:
+                return await self._answer(session, BUSY, "locked")
+            try:
+                why = await self._cuttable(session, request, seen, children, vms)
+                if why is not None:
+                    return await self._answer(session, BUSY, why)
+                await self._leave(session, children)
+                return await self._cutting(session)
+            finally:
+                for lock in reversed(locks):
+                    lock.release()
+                self._end_later(session)
+        finally:
+            # `busy`: the task's calls and operations go on; `cutting`: the leaving mark refuses them from now on
+            self.moves.gated.discard(session.task_id)
+
+    async def _cuttable(  # noqa: PLR0911 - one return per reason
+        self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], vms: list[Any]
+    ) -> str | None:
+        """Why the turn cannot be cut now (module docstring), None when it can."""
+        sid, task_id, ids = session.id, session.task_id, [child.id for child in children]
+        if (why := self._common(session, request, seen)) is not None:
+            return why
+        if session.state != "working":
+            return "state"
+        turn = self.moves.turns.get(sid)
+        if turn is None or turn.prompt_id != request.prompt_event_id:
+            return "turn"
+        if turn.reason is not None:
+            return turn.reason  # `platform_prompt` or `typed_prompt`: the hub has no prompt event to deliver again
+        if any(child.state in TURNING for child in children):
+            return "subagent"
+        async with self.env.transaction() as conn:
+            if sid in await orchestrator_store.session_ids(conn):
+                return "orchestrator"
+            if sid in await continued(conn):
+                return "kept"
+            if await self._effect_operations(conn, session, turn.at):
+                return "operation"
+        if self.moves.effects.get(task_id, float("-inf")) >= turn.at:
+            return "effect"
+        if self.workvms is None or not self.workvms.waiting(task_id) or self.workvms.booting(task_id):
+            return "no_start"
+        return await self._workvm_busy(session, ids, vms, cut=True)
+
+    async def _cutting(self, session: LocalSession) -> str:
+        """The cut under the locks (the session is `stopping` already): the waiting requests out of the queue, the
+        turn interrupted, `cutting` written."""
+        waiting = self.workvms.withdraw(session.task_id)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.gather(*(waiter.left.wait() for waiter in waiting)), WITHDRAW_S)
+        await self.deliverer.control(session.id, "interrupt")
+        return await self._answer(session, CUTTING)
+
+    # -- shared --------------------------------------------------------------------------------------------------
+
+    def _common(self, session: LocalSession, request: Request, seen: Seen) -> str | None:
+        """The checks of both kinds that need no store: the time, and a person's terminal."""
+        if self.env.clock() - seen.clock > request.within_s:
+            return "late"
+        if session.id in attached.sessions() or attached.attaches(session.id) != seen.attaches:
+            return "terminal"
+        return None
+
+    async def _scope(self, session: LocalSession) -> tuple[list[LocalSession], list[Any]]:
+        """The other live sessions of the task on this device and the task's work VMs."""
+        async with self.env.transaction() as conn:
+            local = await records.listed(conn)
+        children = [other for other in local if other.task_id == session.task_id and other.id != session.id]
+        vms = [] if self.workvms is None else await self.workvms.task_vms(session.task_id)
+        return children, vms
+
+    async def _take(
+        self, session: LocalSession, children: list[LocalSession], vms: list[Any]
+    ) -> list[asyncio.Lock] | None:
+        """Every lock of the decision when all are free (module docstring), else None; nothing is waited for: a free
+        lock's `acquire` returns without yielding, so no other task runs between the look and the last one taken."""
+        locks = [self.deliverer.lock(session.id)]
+        if self.turns is not None:
+            locks += [self.turns.lock(child.id) for child in children]
+        if self.workvms is not None:
+            locks += [self.workvms.vm_lock(vm.id) for vm in vms]
+        if not all(_free(lock) for lock in locks):
+            return None
+        for lock in locks:
+            await lock.acquire()
+        return locks
+
+    async def _workvm_busy(self, session: LocalSession, ids: Sequence[str], vms: list[Any], *, cut: bool) -> str | None:
+        """Calls, starts and jobs of the task's work VMs; a cut's own waiting start is no reason (`_cuttable`)."""
+        if any(self.calls.running.get(sid, 0) for sid in (session.id, *ids)):
+            return "workvm"
+        if self.workvms is None:
+            return None
+        if self.workvms.calls_in(vms):
+            return "workvm"
+        if not cut and self.workvms.in_flight(session.task_id, {session.id, *ids}):
+            return "workvm"
+        if not cut and await self.workvms.jobs_running(vms):
+            return "workvm"
+        return None
+
+    async def _instructed(self, conn: Any, child_ids: list[str], seen: Seen) -> bool:
+        """An instruction to a subagent waits to be handed over or to be accepted, or was accepted since the request
+        was read."""
+        if not child_ids:
+            return False
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
+            f" AND ((i.accepted_at IS NULL AND {instructions.LIVE}) OR i.accepted_at >= %s) LIMIT 1",
+            (child_ids, datetime.fromtimestamp(seen.wall, UTC)),
+        )
+        return await cur.fetchone() is not None
+
+    async def _open_operations(self, conn: Any, task_id: str) -> bool:
+        cur = await conn.execute(
+            "SELECT id::text FROM runner.operation WHERE task_id = %s"
+            " AND state IN ('received', 'accepted', 'executing')",
+            (task_id,),
+        )
+        return any(str(row[0]) not in self.moves.refused for row in await cur.fetchall())
+
+    async def _effect_operations(self, conn: Any, session: LocalSession, since: float) -> bool:
+        """An operation of the task recorded since the turn began that may have had an effect (module docstring)."""
+        cur = await conn.execute(
+            "SELECT id::text, type, state, session_id::text FROM runner.operation WHERE task_id = %s"
+            " AND created_at >= to_timestamp(%s) AND state NOT IN ('rejected', 'denied')",
+            (session.task_id, since),
+        )
+        for operation_id, op_type, state, session_id in await cur.fetchall():
+            if op_type in READ_TYPES or str(operation_id) in self.moves.refused:
+                continue
+            if op_type in START_TYPES and state == "executing" and str(session_id) == session.id:
+                continue  # the request whose start waits: the cut withdraws it
+            return True
+        return False
+
+    async def _leave(self, session: LocalSession, children: list[LocalSession]) -> None:
+        """The leaving mark on the task's sessions here, then the main session `stopping` with `device_short`."""
+        for leaving in (session, *children):
+            self.moves.leaving[leaving.id] = leaving.task_id
+        try:
+            async with self.env.transaction() as conn:
+                await records.advance(conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON)
+        except BaseException:
+            for leaving in (session, *children):
+                self.moves.leaving.pop(leaving.id, None)
+            raise
+
+    async def _answer(self, session: LocalSession, outcome: str, why: str | None = None) -> str:
+        """The item `session_release` (once per request) and its log line."""
+        body = {"session_id": session.id, "outcome": outcome, "at": self.env.at()}
+        async with self.env.transaction() as conn:
+            await self.env.outbox.enqueue(conn, ITEM, body)
+        self.line(f"release session_id={session.id} outcome={outcome}" + ("" if why is None else f" why={why}"))
+        return outcome
+
+    def _end_later(self, session: LocalSession) -> None:
+        """After `releasing` or `cutting` (the session is leaving): end it in the background."""
+        if self.moves.leaving.get(session.id) is None:
+            return
+        task = asyncio.ensure_future(self._ended(session.id))
+        self.ending.add(task)
+        task.add_done_callback(self.ending.discard)
+
+    async def _ended(self, session_id: str) -> None:
+        try:
+            stopped = await self.end(session_id)
+        except Exception as exc:  # the session stays `stopping`: the session area's reconcile ends it
+            self.line(f"release_end_failed session_id={session_id} error={type(exc).__name__}")
+            return
+        self.line(f"release_ended session_id={session_id} stopped={int(stopped)}")
+
+
+def existing(context: Any) -> Releaser | None:
+    found = getattr(context, ATTRIBUTE, None)
+    return found if isinstance(found, Releaser) else None
+
+
+def install(context: Any, releaser: Releaser) -> Releaser:
+    setattr(context, ATTRIBUTE, releaser)
+    return releaser
+
+
+def releaser_for(context: Any) -> Releaser | None:
+    """The daemon's releaser over the prompt delivery, the subagent controller and the work VMs; None while the
+    device is not enrolled."""
+    found = existing(context)
+    if found is not None:
+        return found
+    from agent_runner.prompts.deliver import deliverer_for  # noqa: PLC0415 - the delivery imports this area
+    from agent_runner.subagents.controller import controller_for  # noqa: PLC0415
+    from agent_runner.workvm.journal import calls_for  # noqa: PLC0415
+    from agent_runner.workvm.service import workvms_for  # noqa: PLC0415
+
+    deliverer = deliverer_for(context)
+    if deliverer is None:
+        return None
+    controller = controller_for(context)
+    built = Releaser(
+        deliverer.env,
+        deliverer=deliverer,
+        turns=None if controller is None else controller.turns,
+        workvms=workvms_for(context),
+        calls=calls_for(context),
+    )
+    return install(context, built)
