@@ -19,7 +19,8 @@ against a bare clone. Every rule names what the component is built or loaded fro
 - `golden` (base: the commit the device's ready golden was built from): the golden bundle
   (`agent_runner/vm/golden.py` `_bundle_members`) - `images/`, `src/agent_guest/`, the JSON contracts the guest
   validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
-  orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a runner change is a golden change as well).
+  orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a change below `src/agent_runner/` or
+  `src/agent_platform/` is a golden change as well; one only through other modules or dependencies is not).
 - `workvm` (base: the commit the device's ready work image was built from): its bundle (`agent_runner/workvm/image.py`),
   `images/`, and that builder itself (`WORKVM_BUILDER`).
 - `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): the operator's

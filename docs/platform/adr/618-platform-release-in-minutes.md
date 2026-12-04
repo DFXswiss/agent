@@ -102,8 +102,8 @@ does not change a bundle builds no image; one that changes neither the hub nor i
 device decides for itself against its own `current` and the commits its images were built from, so a device that
 missed a release or a failed image build catches up with the next one. The decision is printed per component with the
 first changed path. Two couplings stay by design: the golden carries the orchestrator tool's sources
-(`src/agent_runner/`), so a runner change also builds a golden; and a hub left on an older commit is the same hub as
-the release's, because nothing it is built from differs.
+(`src/agent_runner/`, `src/agent_platform/`), so a change there also builds a golden; and a hub left on an older commit
+is the same hub as the release's, because nothing it is built from differs.
 
 ## Consequences
 
