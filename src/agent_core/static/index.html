@@ -156,7 +156,8 @@
       <button class="secondary" id="logout" type="button">Sign out</button>
     </div>
     <div id="pair-box" class="hidden">
-      <p>Confirm pairing this device.</p>
+      <p>Enter the pairing code that <code>agent pair</code> printed on the device you are pairing.</p>
+      <label>Pairing code <input id="pair-code" autocomplete="off" spellcheck="false"></label>
       <label>Pair as <select id="pair-as"></select></label>
       <button type="button" id="confirm-pair">Pair this device</button>
       <p id="pair-msg"></p>
@@ -337,8 +338,8 @@
       if (choices.includes(selected)) select.value = selected;
     }
 
-    function pairConfirmPayload(challenge, selected, login) {
-      const payload = { challenge };
+    function pairConfirmPayload(challenge, code, selected, login) {
+      const payload = { challenge, pair_code: code };
       if (selected && selected !== login) payload.as_login = selected;
       return payload;
     }
@@ -1094,7 +1095,12 @@
       location.href = "/";
     };
     document.getElementById("confirm-pair").onclick = async () => {
-      const payload = pairConfirmPayload(challenge, document.getElementById("pair-as").value, window.__login);
+      const payload = pairConfirmPayload(
+        challenge,
+        document.getElementById("pair-code").value,
+        document.getElementById("pair-as").value,
+        window.__login,
+      );
       const res = await fetch("/pair/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

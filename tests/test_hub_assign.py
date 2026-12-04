@@ -438,7 +438,11 @@ def test_pair_sends_a_new_challenge_instead_of_the_stored_one(monkeypatch, capsy
             challenge = json.loads(request.content)["challenge"]
             prepared.append(challenge)
             return httpx.Response(
-                200, json={"pair_url": f"https://hub.example/pair?challenge={challenge}"}
+                200,
+                json={
+                    "pair_url": f"https://hub.example/pair?challenge={challenge}",
+                    "pair_code": "ABCD-EFGH",
+                },
             )
         assert request.url.path == "/pair/wait"
         if request.url.params["challenge"] == "expired-challenge":
@@ -457,5 +461,45 @@ def test_pair_sends_a_new_challenge_instead_of_the_stored_one(monkeypatch, capsy
     assert store.values["pair_challenge"] == prepared[0]
     assert store.values["device_token"] == "device-token"
     assert store.values["github_login"] == "worker-bot"
-    assert capsys.readouterr().out.endswith("paired as worker-bot device=device-1\n")
+    out = capsys.readouterr().out
+    assert out.startswith(
+        f"pairing code: ABCD-EFGH (enter it on the pair page)\nhttps://hub.example/pair?challenge={prepared[0]}\n"
+    )
+    assert out.endswith("paired as worker-bot device=device-1\n")
+    client.close()
+
+
+@pytest.mark.parametrize("answer", [{}, {"pair_code": ""}, {"pair_code": 7}])
+def test_pair_stops_when_the_hub_returns_no_pair_code(monkeypatch, answer):
+    class PairStore:
+        def __init__(self) -> None:
+            self.values = {"device_id": "device-1"}
+
+        def meta(self, key: str):
+            return self.values.get(key)
+
+        def set_meta(self, key: str, value: str) -> None:
+            self.values[key] = value
+
+        def device_id(self) -> str:
+            return self.values["device_id"]
+
+        def close(self) -> None:
+            return None
+
+    store = PairStore()
+    opened: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/pair/prepare"
+        return httpx.Response(200, json={"pair_url": "https://hub.example/pair?challenge=x", **answer})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("agent_cli.main.open_store", lambda: store)
+    monkeypatch.setattr("agent_cli.main.Hub", lambda url: Hub(url, client=client))
+    monkeypatch.setattr("agent_cli.main.webbrowser.open", opened.append)
+    with pytest.raises(SystemExit, match="pair response missing pair_code"):
+        main(["pair", "--hub", "https://hub.example", "--timeout", "5"])
+    assert opened == []
+    assert "device_token" not in store.values
     client.close()

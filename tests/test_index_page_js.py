@@ -947,9 +947,9 @@ process.stdout.write(JSON.stringify({{
   kept,
   dropped,
   noAgents,
-  self: pairConfirmPayload("c1", "alice", "alice"),
-  agent: pairConfirmPayload("c2", "zetabot", "alice"),
-  empty: pairConfirmPayload("c3", "", "alice"),
+  self: pairConfirmPayload("c1", "ABCD-EFGH", "alice", "alice"),
+  agent: pairConfirmPayload("c2", "JKLM-NPQR", "zetabot", "alice"),
+  empty: pairConfirmPayload("c3", "", "", "alice"),
 }}));
 """
     result = subprocess.run(
@@ -960,9 +960,11 @@ process.stdout.write(JSON.stringify({{
     assert out["kept"] == "zetabot"
     assert out["dropped"] == "alice"
     assert out["noAgents"] == ["bob"]
-    assert out["self"] == {"challenge": "c1"}
-    assert out["agent"] == {"challenge": "c2", "as_login": "zetabot"}
-    assert out["empty"] == {"challenge": "c3"}
+    assert out["self"] == {"challenge": "c1", "pair_code": "ABCD-EFGH"}
+    assert out["agent"] == {"challenge": "c2", "pair_code": "JKLM-NPQR", "as_login": "zetabot"}
+    assert out["empty"] == {"challenge": "c3", "pair_code": ""}
+    assert 'document.getElementById("pair-code").value' in html
+    assert '<input id="pair-code"' in html
 
 
 def test_open_session_ignores_a_superseded_answer() -> None:

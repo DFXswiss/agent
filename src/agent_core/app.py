@@ -75,6 +75,9 @@ PING_KINDS = frozenset({"review-request", "ping", "question"})
 CONTROL_ACTIONS = frozenset({"start", "stop", "input", "resize"})
 CONTROL_KEYS = frozenset({"enter", "ctrl-c", "tab"})
 PAIR_TTL_SECONDS = 600
+# The pairing code: shown only by the device that prepared the pairing, entered on the pair page.
+PAIR_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIR_CODE_LENGTH = 8
 TERMINAL_RING_SIZE = 64
 TERMINAL_CHUNK_MAX = 8192
 MATCH_PATHS = frozenset({"type", "payload.repo", "payload.issue_key", "payload.to_session"})
@@ -546,12 +549,20 @@ def create_app(
         pending = hub.store.query_one("SELECT COUNT(*) AS n FROM pending_pair")
         if pending is not None and int(pending["n"]) >= 200:
             raise HTTPException(status_code=429, detail="too many pending pairing challenges")
-        hub.store.execute(
-            "INSERT OR REPLACE INTO pending_pair (challenge, device_id, device_name, created_at, token, github_login) "
-            "VALUES (?, ?, ?, ?, NULL, NULL)",
-            (challenge, device_id, name, utcnow()),
+        code = "".join(secrets.choice(PAIR_CODE_ALPHABET) for _ in range(PAIR_CODE_LENGTH))
+        inserted = hub.store.execute(
+            "INSERT INTO pending_pair "
+            "(challenge, device_id, device_name, created_at, token, github_login, pair_code) "
+            "VALUES (?, ?, ?, ?, NULL, NULL, ?) ON CONFLICT (challenge) DO NOTHING",
+            (challenge, device_id, name, utcnow(), code),
         )
-        return {"challenge": challenge, "pair_url": f"{cfg.public_url}/pair?challenge={challenge}"}
+        if inserted.rowcount != 1:
+            raise HTTPException(status_code=409, detail="challenge is already in use")
+        return {
+            "challenge": challenge,
+            "pair_url": f"{cfg.public_url}/pair?challenge={challenge}",
+            "pair_code": f"{code[:4]}-{code[4:]}",
+        }
 
     @app.get("/pair/wait")
     def pair_wait(device_id: str, challenge: str) -> dict[str, Any]:
@@ -572,6 +583,7 @@ def create_app(
     def pair_confirm(request: Request, body: dict[str, Any]) -> dict[str, str]:
         login = hub.session_login(request)
         challenge = _require_str(body, "challenge")
+        entered = re.sub(r"[\s-]", "", _require_str(body, "pair_code")).upper()
         paired_login = login.strip().lower()
         if body.get("as_login") is not None:
             as_login = _require_str(body, "as_login").lower()
@@ -589,6 +601,9 @@ def create_app(
         created = pending["created_at"]
         if _age_seconds(created) > PAIR_TTL_SECONDS:
             raise HTTPException(status_code=410, detail="pairing challenge expired")
+        expected = pending["pair_code"]
+        if not isinstance(expected, str) or not secrets.compare_digest(entered.encode(), expected.encode()):
+            raise HTTPException(status_code=403, detail="pairing code does not match")
         token_id = str(uuid.uuid4())
         token = issue(cfg.session_secret, paired_login, pending["device_id"], token_id)
         hub.store.execute(
