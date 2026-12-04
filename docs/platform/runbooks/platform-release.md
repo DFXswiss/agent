@@ -53,7 +53,10 @@ or `all`. `plan` fetches the commit into `<base>/repo.git` and runs its `compone
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
 restart) when the runner does not change, `images` builds only the images whose bundle changed and records each in
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
-builds it again). Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
+builds it again). A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
+daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
+the record wrong - remove its entry, and the next release builds it. A changed `EXTRAS` takes effect with the next
+release that switches the runner. Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build failed (the new runner runs with the previous
 golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only once the

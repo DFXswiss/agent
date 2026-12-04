@@ -14,8 +14,10 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 
 ## Build (on each runner device, as the runner account)
 
-A release runs these steps on every platform device by itself, after the switch and only when the inputs changed
-([platform-release.md](platform-release.md), phase images); the steps below are the way by hand.
+A release runs these steps on every platform device by itself, only when the image's bundle changed since the commit
+it was built from ([platform-release.md](platform-release.md), phase images); the steps below are the way by hand. A
+build by hand on a platform device makes that device's record wrong: remove the image's entry from
+`<base>/components.json`, and the next release builds it again.
 
 1. Update the agent checkout of the runner installation to the release commit; `agent-runner doctor` must be green
    except `golden` (Lima ≥ 2.3, `vz`, store, hub).

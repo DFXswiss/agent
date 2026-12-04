@@ -76,6 +76,9 @@ PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
+TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
+"""The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
+release's own `images/`, so a build is the one `BUILT` records."""
 MARKER = ".release-prepared"
 BUILT = "components.json"
 """Below the base: the commit each image was last built from, `{"golden": <sha>, "workvm": <sha>}` (`record_built`).
@@ -288,14 +291,16 @@ class Device:
             raise Red(reason, code)
         return done
 
-    def with_env(self, argv: Sequence[str]) -> list[str]:
-        """`argv` as the runner account with the daemon's environment only (its `PATH` finds PostgreSQL and Lima)."""
-        assignments = [f"{key}={value}" for key, value in sorted(self.env.items())]
+    def with_env(self, argv: Sequence[str], extra: dict[str, str] | None = None) -> list[str]:
+        """`argv` as the runner account with the daemon's environment only (its `PATH` finds PostgreSQL and Lima),
+        `extra` over it."""
+        assignments = [f"{key}={value}" for key, value in sorted({**self.env, **(extra or {})}.items())]
         return self.as_user(["/usr/bin/env", "-i", *assignments, *argv])
 
-    def runner(self, release: Path, args: Sequence[str]) -> Done:
+    def runner(self, release: Path, args: Sequence[str], extra: dict[str, str] | None = None) -> Done:
         """`agent-runner <args>` of `release` as the runner account with the daemon's environment."""
-        return self.system.run(self.with_env([str(release / ".venv/bin/python"), "-m", "agent_runner", *args]))
+        python = str(release / ".venv/bin/python")
+        return self.system.run(self.with_env([python, "-m", "agent_runner", *args], extra))
 
     def document(self, release: Path, args: Sequence[str]) -> dict[str, object]:
         """The JSON document of a runner command. Red when it printed none (`unreadable`) or the command was refused
@@ -426,6 +431,9 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
     """Which of the runner and the configured images the release commit changes, each against the commit it runs or
     was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
     started = device.system.clock()
+    if (device.conf.base / SWITCH_PENDING).exists():
+        # a device an earlier switch left unfinished is never `keep`: the release must not pass it by as unchanged
+        raise Red("switch_unfinished", EXIT_BROKEN)
     cached = device.plans.get(sha)
     if cached is None:
         fetch(device, sha)
@@ -701,12 +709,15 @@ def images(device: Device, sha: str) -> None:
         raise Red("not_switched")
     if not (device.release(sha) / MARKER).is_file():
         raise Red("not_prepared")
+    # from the templates of the release itself, whatever the daemon's settings name: the build is what `BUILT` records
+    tree = device.release(sha) / "images"
+    templates = {f"AGENT_RUNNER_{key}": str(tree / file) for key, file in TEMPLATES.items()}
     for name, build in wanted.images.items():
         step = device.system.clock()
         if not build:
             device.say(f"images.{name}", step, state="unchanged")
             continue
-        done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]))
+        done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]), templates)
         device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
         if done.returncode != 0:
             raise Red(f"image_{name}_failed", EXIT_IMAGES)

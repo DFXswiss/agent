@@ -399,6 +399,10 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         "release.green phase=all",
     ]
     assert len(device.plans) == 1  # decided once per run
+    golden_build = next(call for call in device.calls if call[-3:] == ["agent_runner", "image", "build"])
+    tree = device.base / "releases" / NEW / "images"
+    assert f"AGENT_RUNNER_GOLDEN_TEMPLATE={tree / 'golden.yaml'}" in golden_build  # the release's own templates
+    assert f"AGENT_RUNNER_WORKVM_TEMPLATE={tree / 'workvm.yaml'}" in golden_build
     # the same release again: nothing is prepared, switched or built twice
     device.lines.clear()
     assert main(device, "all", "--commit", NEW) == 0
@@ -576,7 +580,7 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
         assert device.lines[-1] == "release.red phase=switch reason=switch_unfinished exit=3"
         assert device.calls[calls:] == []  # nothing stopped, started or resumed
     releases = sorted(path.name for path in (device.base / "releases").iterdir())
-    for phase in ("images", "cleanup"):  # no build into an unchecked store, the way back is not removed
+    for phase in ("plan", "images", "cleanup"):  # never `keep`, no build into an unchecked store, the way back stays
         calls = len(device.calls)
         assert main(device, phase, "--commit", NEW) == 3
         assert device.lines[-1] == f"release.red phase={phase} reason=switch_unfinished exit=3"

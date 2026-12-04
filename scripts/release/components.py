@@ -6,14 +6,16 @@ commit as the runner account (`runner_update.py plan`), and the operator's relea
 against a bare clone. Every rule names what the component is built or loaded from:
 
 - `hub` (base: the hub's `RELEASE_COMMIT`): `src/agent_hub/`, `src/agent_core/` (the hub image copies only these),
-  `web/` without its tests (the web build of the image), the `hub` extra and the build metadata of `pyproject.toml`,
-  the model catalog. The web build reads no `contracts/` (tests/platform/release/test_components.py checks it).
+  `web/` without its tests and the files outside `web/` its build reads (`WEB_INPUTS`, the agent guide), the `hub`
+  extra and the build metadata of `pyproject.toml`, the model catalog. tests/platform/release/test_components.py
+  resolves every path the web build names outside `web/` and finds it in this rule.
 - `web`, `model_catalog`, `hub_migrations` (base as `hub`): the parts of `hub` named on their own - `web/` without its
   tests, `contracts/model-catalog.example.json` (copied to the hub's `model-catalog.json`),
   `src/agent_hub/db/migrations/` (the hub's migration plan counts what is pending).
 - `runner` (base: the device's `current`): every module the daemon can import - all of `agent_runner` and,
   transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - the data files of those
-  packages, and what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
+  packages, the files of its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template, the pins), and
+  what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
 - `golden` (base: the commit the device's ready golden was built from): the golden bundle
   (`agent_runner/vm/golden.py` `_bundle_members`) - `images/`, `src/agent_guest/`, the JSON contracts the guest
   validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
@@ -73,9 +75,16 @@ CONTRACT_TOP_SKIP = frozenset({"tools", "changes"})
 OWN_DEVICE_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 HUB_PACKAGES = ("src/agent_hub", "src/agent_core")
 WEB_SKIP = ("web/tests", "web/e2e", "web/node_modules")
+WEB_INPUTS = ("src/agent_platform/guide.md",)
+"""Files outside `web/` the web build reads (`web/build/guide.ts`: the guide served as `/agents.md`); the test resolves
+every path the build names outside `web/` and finds it here."""
 MODEL_CATALOG = "contracts/model-catalog.example.json"
 HUB_MIGRATIONS = "src/agent_hub/db/migrations"
 RUNNER_PACKAGE = "agent_runner"
+RUNNER_TREE_FILES = ("images/workvm.yaml", "images/versions.json")
+"""Files of its own tree the daemon reads while it runs: the work VM template its slots clone from
+(`workvm/service.py` `default_template`) and the pins its doctor compares (`doctor/checks.py`, `golden.load_source`)."""
+BUNDLE_SKIP = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 PYPROJECT = "pyproject.toml"
 
 
@@ -86,9 +95,7 @@ def under(path: str, top: str) -> bool:
 def hidden(path: str) -> bool:
     """A hidden file or directory, or a cache: never part of a bundle (`golden.BUNDLE_SKIP`, names with a `.` first)."""
     parts = PurePosixPath(path).parts
-    return any(part.startswith(".") or part.endswith("_cache") or part == "__pycache__" for part in parts) or (
-        path.endswith(".pyc")
-    )
+    return any(part.startswith(".") or part in BUNDLE_SKIP for part in parts) or path.endswith(".pyc")
 
 
 def in_golden(path: str) -> bool:
@@ -107,7 +114,7 @@ def in_workvm(path: str) -> bool:
 
 
 def in_web(path: str) -> bool:
-    return under(path, "web") and not any(under(path, skip) for skip in WEB_SKIP)
+    return (under(path, "web") and not any(under(path, skip) for skip in WEB_SKIP)) or path in WEB_INPUTS
 
 
 def in_hub(path: str) -> bool:
@@ -263,19 +270,21 @@ class Repo:
         return self.git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
     def names(self, *args: str) -> list[str]:
-        return [line for line in self.git(*args).stdout.decode().splitlines() if line]
+        """Paths NUL-separated (`-z`): git quotes an unusual name otherwise, and a quoted name matches no rule."""
+        return [name for name in self.git(*args).stdout.decode("utf-8", "surrogateescape").split("\0") if name]
 
     def changed(self, base: str, to: str) -> list[str]:
-        return self.names("diff", "--name-only", "--no-renames", base, to)
+        return self.names("diff", "--name-only", "-z", "--no-renames", base, to)
 
     def files(self, sha: str, top: str) -> list[str]:
-        return self.names("ls-tree", "-r", "--name-only", sha, "--", top)
+        return self.names("ls-tree", "-r", "-z", "--name-only", sha, "--", top)
 
     def read(self, sha: str, paths: Sequence[str]) -> dict[str, str]:
         """The texts of `paths` at `sha` (one `git cat-file --batch`); a missing path is left out."""
         if not paths:
             return {}
-        out = self.git("cat-file", "--batch", data="".join(f"{sha}:{path}\n" for path in paths).encode()).stdout
+        request = "".join(f"{sha}:{path}\n" for path in paths).encode("utf-8", "surrogateescape")
+        out = self.git("cat-file", "--batch", data=request).stdout
         texts: dict[str, str] = {}
         at = 0
         for path in paths:
@@ -343,6 +352,8 @@ def _belongs(name: str, path: str, closure: tuple[set[str], set[str], set[str]] 
     if name == "runner":
         assert closure is not None
         modules, reached_packages, packages = closure
+        if path in RUNNER_TREE_FILES:
+            return True
         if path.endswith(".py"):
             return path in modules or (under(path, "src/" + RUNNER_PACKAGE))
         # a data file belongs to the runner when its package is one the runner loads (`contract_changes/` of the guest)

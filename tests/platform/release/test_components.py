@@ -175,6 +175,7 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         ({"web/src/app.ts": "export const app = 2;\n"}, expect("hub", "web")),
         ({"web/.nvmrc": "25\n"}, expect("hub", "web")),
         ({"web/tests/app.test.ts": "other\n"}, expect()),
+        ({"src/agent_platform/guide.md": "the guide\n"}, expect("hub", "web", "golden", "own_device")),
         (
             {"src/agent_runner/cli.py": BASE_FILES["src/agent_runner/cli.py"] + "Z = 1\n"},
             expect("runner", "golden", "own_device"),
@@ -195,6 +196,12 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             expect("hub", "model_catalog", "golden", "own_device"),
         ),
         ({"images/workvm/provision.sh": "echo 2\n"}, expect("golden", "workvm", "own_device")),
+        # the daemon reads these of its own tree while it runs: the slot template and the doctor's pins
+        ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "golden", "workvm", "own_device")),
+        ({"images/versions.json": "{}\n"}, expect("runner", "golden", "workvm", "own_device")),
+        ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
+        # not a skipped cache: data of a package the runner loads
+        ({"src/agent_guest/prompt_cache/a.txt": "x\n"}, expect("runner", "golden", "own_device")),
         ({"images/golden.yaml": "golden 2\n"}, expect("golden", "workvm", "own_device")),
         ({"images/.DS_Store": "x", "src/agent_runner/__pycache__/cli.cpython-312.pyc": "x"}, expect()),
         ({"scripts/macos-package/build.sh": "echo 2\n"}, expect("own_device")),
@@ -314,10 +321,16 @@ def test_imports_resolve_relative_and_from_names() -> None:
 def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
     from agent_runner.install import build  # noqa: PLC0415 - the runner package, for the check
     from agent_runner.vm import golden  # noqa: PLC0415
+    from agent_runner.workvm import image  # noqa: PLC0415
 
     assert (comp.TOOL_PARTS, comp.TOOL_FILES) == (golden.TOOL_PARTS, golden.TOOL_FILES)
     assert (comp.CONTRACT_SKIP, comp.CONTRACT_TOP_SKIP) == (golden.CONTRACT_SKIP, golden.CONTRACT_TOP_SKIP)
+    assert comp.BUNDLE_SKIP == golden.BUNDLE_SKIP
     assert comp.OWN_DEVICE_PARTS == build.GOLDEN_PARTS
+    members = [name for name, _ in image.bundle_members(ROOT / "images")]
+    workvm = {name if name.startswith("images/") else f"images/{name}" for name in members}
+    images = git(ROOT, "ls-files", "images").splitlines()
+    assert workvm == {name for name in images if comp.in_workvm(name)}
     source = golden.load_source(root=ROOT)
     members = [name for name, _ in golden._bundle_members(source)]
     assert members
@@ -326,19 +339,42 @@ def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
     assert {name for name in tracked if comp.in_golden(name)} <= {*members, *golden.TOOL_FILES}
 
 
-def test_the_web_build_reads_no_contracts() -> None:
-    """The hub's rule leaves `contracts/` out because the web build imports none of it (the web code mirrors what it
-    needs); an import from `contracts/` would make those files part of the hub image."""
-    pattern = re.compile(r"""(?:from|import)\s*\(?\s*['"][^'"]*contracts/""")
+def test_every_file_the_web_build_reads_outside_web_is_part_of_the_hub() -> None:
+    """The web build is part of the hub image: every path its sources and configuration name outside `web/` (an import
+    `../../x`, a `new URL('../../x', import.meta.url)`) must count for the hub, or a release that changes only that file
+    would keep the hub on the old build. Today that is the agent guide; `contracts/` is not read (the web code mirrors
+    what it needs)."""
+    reference = re.compile(r"""['"`]((?:\.\./)+[^'"`\s]+)['"`]""")
+    skip = {"tests", "e2e", "node_modules", "static", "dist"}
     sources = [
         path
-        for top in ("src", "build", "scripts")
-        for path in (ROOT / "web" / top).rglob("*")
-        if path.is_file() and path.suffix in (".ts", ".tsx", ".js", ".mjs")
+        for path in (ROOT / "web").rglob("*")
+        if path.is_file()
+        and path.suffix in (".ts", ".tsx", ".js", ".mjs", ".json")
+        and not skip.intersection(path.relative_to(ROOT / "web").parts)
     ]
-    assert sources
-    found = [str(path) for path in sources if pattern.search(path.read_text(encoding="utf-8", errors="replace"))]
-    assert found == []
+    outside = set()
+    for path in sources:
+        for found in reference.findall(path.read_text(encoding="utf-8", errors="replace")):
+            target = (path.parent / found.split("?")[0]).resolve()
+            relative = target.relative_to(ROOT).as_posix() if target.is_relative_to(ROOT) else str(target)
+            if not comp.under(relative, "web"):
+                outside.add(relative)
+    assert "src/agent_platform/guide.md" in outside
+    assert {path for path in outside if not comp.in_hub(path)} == set()
+
+
+def test_the_tree_files_the_daemon_reads_count_for_the_runner() -> None:
+    """A file of its own tree the daemon reads at runtime (`Path(__file__).resolve().parents[3] / ...`) is part of the
+    runner: a release that changes it must restart the daemon. The doctor's pins come through `golden.load_source`."""
+    reads = re.compile(r"""parents\[3\]((?:\s*/\s*"[^"]+")+)""")
+    found = {
+        "/".join(re.findall(r'"([^"]+)"', match))
+        for path in (ROOT / "src" / "agent_runner").rglob("*.py")
+        for match in reads.findall(path.read_text(encoding="utf-8"))
+    }
+    assert "images/workvm.yaml" in found
+    assert found | {"images/versions.json"} <= set(comp.RUNNER_TREE_FILES)
 
 
 def test_the_runner_closure_of_this_tree() -> None:
