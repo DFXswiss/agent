@@ -95,9 +95,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/pulls/Involved.tsx': {
+    count: 4,
+    reason:
+      'the tasks of one pull request (at most 100), their sessions (at most 200) and the roles of each (ADR-650), shown only on request',
+  },
   'src/ui/pulls/PullRow.tsx': {
-    count: 2,
-    reason: 'findings and overlapping pull requests of one migration check (one per migration file, HOT-54)',
+    count: 3,
+    reason:
+      'late migrations, findings and overlapping pull requests of one migration check (one per migration file, HOT-54)',
   },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
