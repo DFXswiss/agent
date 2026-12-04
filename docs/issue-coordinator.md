@@ -2044,7 +2044,8 @@ Coordinator A38 mode does not implement policy migrations; a changed
 `.github/workflows/` fails loudly before a suite or inventory waiver can publish
 evidence against old base policy. The sole exception is
 `.github/workflows/a38-guard.yml` in an independently confirmed guard-docs change
-set. This blocker is non-recoverable and has no reply checkpoint. A
+set; the guard still requires maintainer policy approval on the current head for
+a bytes change of that file. This blocker is non-recoverable and has no reply checkpoint. A
 legacy same-head report without `base_sha` or `policy_revision` is invalidated
 at readiness and routes the task back to `tests` for current base-bound
 measurement and publication.
