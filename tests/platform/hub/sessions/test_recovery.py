@@ -16,8 +16,13 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.scheduler.core import NoPlacement
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts, recovery
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import AGENT_KINDS, CODEX_AGENT_KIND, create_main_session, task_agent_kind
+from agent_hub.sessions.taskstate import Actor as SessionActor
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.failover.test_sweep import context_object
@@ -109,6 +114,57 @@ def test_a_new_main_session_drops_the_former_context_share_at_once(world: World,
     placed = [item for item in frames(published, "session") if item["session"]["session_id"] == attempt["id"]]
     assert placed
     assert all("task_usage" not in item for item in placed)
+
+
+def test_create_main_session_refuses_a_different_or_unknown_agent_kind(desk: Desk) -> None:
+    task_id, _session_id = desk.started()
+    writer = desk.scene.writer
+    captured_id = new_id()
+    captured = desk.create(writer, captured_id, events=desk.task_events(writer, captured_id)[:1])
+    assert captured.status_code == 200, captured.text
+
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        task = lock_task(connection, task_id)
+        assert task is not None
+        assert task_agent_kind(connection, task.id) == "claude-code"
+        assert CODEX_AGENT_KIND in AGENT_KINDS
+        assert "no-such-kind" not in AGENT_KINDS
+
+        for agent_kind in (CODEX_AGENT_KIND, "no-such-kind"):
+            with pytest.raises(ValueError, match=r"^agent kind differs from the task's pinned runtime$"):
+                create_main_session(
+                    connection,
+                    task,
+                    UUID(new_id()),
+                    NoPlacement("device_offline"),
+                    desk.hub.clock(),
+                    actor=SessionActor("user", UUID(writer.id)),
+                    effects=Effects(),
+                    agent_kind=agent_kind,
+                )
+
+        captured_task = lock_task(connection, captured_id)
+        assert captured_task is not None
+        with pytest.raises(ValueError, match=r"^agent kind differs from the task's pinned runtime$"):
+            create_main_session(
+                connection,
+                captured_task,
+                UUID(new_id()),
+                NoPlacement("device_offline"),
+                desk.hub.clock(),
+                actor=SessionActor("user", UUID(writer.id)),
+                effects=Effects(),
+                agent_kind="no-such-kind",
+            )
+
+        count = connection.execute(
+            "SELECT count(*) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
+        ).fetchone()
+        assert count == (1,)
+        captured_count = connection.execute(
+            "SELECT count(*) FROM hub.session WHERE task_id = %s AND depth = 0", (captured_task.id,)
+        ).fetchone()
+        assert captured_count == (0,)
 
 
 def test_a_start_the_runner_could_not_make_is_made_again(
