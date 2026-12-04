@@ -56,13 +56,69 @@ def test_pair_without_keychain_keeps_the_key_file(tool: Tool, hub: HubFake) -> N
     assert tool.run("status")[0] == 0
 
 
-def test_pair_again_replaces_the_old_agent(tool: Tool, hub: HubFake) -> None:
+def journal(tool: Tool) -> list[dict[str, object]]:
+    """The lines of `replacements.jsonl` (ADR-082 section 9.14)."""
+    path = tool.home / "replacements.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_pair_again_is_refused_unless_replaced_on_purpose_with_a_reason(tool: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: a second `pair` on a paired computer never replaces its agent silently."""
     user = hub.add_user()
     first = pair_user(tool, hub, user)
-    second = pair_user(tool, hub, user)
-    assert first["agent_id"] != second["agent_id"]
+    pairings, state = len(hub.bodies), (tool.home / "state.json").read_text()
+    refused = tool.run("pair", "--hub", hub.origin, "--name", "Claude Code")[1]
+    assert (refused["error"], refused["agent_id"]) == ("already_paired", first["agent_id"])
+    assert "--replace" in refused["next"]
+    # nothing reached the hub and nothing changed here
+    assert (len(hub.bodies), (tool.home / "state.json").read_text()) == (pairings, state)
+    assert hub.agents[first["agent_id"]].state == "active"
+    for extra in (
+        ["--replace"],
+        ["--reason", "new keychain"],
+        ["--replace", "--reason", ""],
+        ["--replace", "--reason", "two\nlines"],
+        ["--replace", "--reason", "x" * (pairing.REASON_MAX + 1)],
+        # each fits on its own, but the reason in front of the message makes the request's message too long
+        ["--replace", "--reason", "r" * 150, "--message", "m" * 400],
+    ):
+        wrong = tool.run("pair", "--hub", hub.origin, *extra)[1]
+        assert (wrong["error"], wrong["reason"]) == ("invalid_argument", "replace_reason"), extra
+        assert "--reason" in wrong["next"]
+    # on purpose: the page shows the reason before the personal message, the journal keeps it
+    run, link = start_pair(tool, hub, "--replace", "--reason", "new keychain", "--message", "hi")
+    assert link["t"] == "Replaces the agent paired on this computer: new keychain | hi"
+    assert post_form(int(link["c"]), browser_confirms(hub, user, link))[0] == 303
+    second = run.join()
+    assert second["ok"] is True, second
     assert not (tool.keychain / f"agent-platform__{first['agent_id']}").exists()
     assert json.loads((tool.home / "state.json").read_text())["agent_id"] == second["agent_id"]
+    [line] = journal(tool)
+    assert {key: line[key] for key in ("replaced", "agent_id", "reason")} == {
+        "replaced": first["agent_id"],
+        "agent_id": second["agent_id"],
+        "reason": "new keychain",
+    }
+    assert stat.S_IMODE((tool.home / "replacements.jsonl").stat().st_mode) == 0o600
+    # a damaged state is still a pairing of this computer: refused without an agent ID, replaced on purpose
+    (tool.home / "state.json").write_text("{not json")
+    damaged = tool.run("pair", "--hub", hub.origin)[1]
+    assert damaged["error"] == "already_paired"
+    assert "agent_id" not in damaged
+    third = pair_user(tool, hub, user, "--replace", "--reason", "state damaged")
+    assert json.loads((tool.home / "state.json").read_text())["agent_id"] == third["agent_id"]
+    # journaled as well, with the reason; the damaged state named no agent
+    last = journal(tool)[-1]
+    assert (last["replaced"], last["agent_id"], last["reason"]) == (None, third["agent_id"], "state damaged")
+
+
+def test_reason_rules_and_the_message_of_a_replacement() -> None:
+    assert pairing.valid_reason("a" * pairing.REASON_MAX)
+    assert not pairing.valid_reason("tab\there")
+    assert not pairing.valid_reason("del\x7f")
+    assert pairing.with_reason(None, None) is None
+    assert pairing.with_reason("hi", None) == "hi"
+    assert pairing.with_reason(None, "why") == "Replaces the agent paired on this computer: why"
 
 
 def test_no_browser_prints_the_link(tool: Tool, hub: HubFake, capsys: pytest.CaptureFixture[str]) -> None:
@@ -322,6 +378,15 @@ def test_parse_form() -> None:
     )
     assert pairing.parse_form(b"\xff", pairing_id) is None
     assert pairing.parse_form(b"p", pairing_id) is None
+
+
+def test_a_pairing_with_a_reason_remembers_the_agent_stored_when_it_started(tmp_path: Path) -> None:
+    """`Pairing.replacing` (ADR-082 section 9.14): the only agent the pairing may later journal as replaced."""
+    home = Home(tmp_path / "h", "/nonexistent", False)
+    assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h", reason="new key").replacing is None
+    home.save({"agent_id": "a1", "key_store": "file"})
+    assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h").replacing is None
+    assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h", reason="new key").replacing == "a1"
 
 
 def test_listener_binds_loopback_only(tmp_path: Path) -> None:

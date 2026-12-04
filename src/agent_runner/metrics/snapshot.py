@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_runner.github.quota import Sample
+from agent_runner.metrics import vmdisk
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.parsers import GuestService
@@ -84,6 +85,9 @@ class VmEntry:
     cordoned: bool = False
     """Closed for new sessions by an operator (`agent-runner vm cordon`, a requested `vm replace`;
     `records.cordoned`)."""
+    disk: vmdisk.Judged | None = None
+    """Free disk inside the VM against `VM_DISK_FREE_MIN_MIB` (`agent_runner.metrics.vmdisk`, ADR-539); None while
+    the guest did not answer."""
 
 
 @dataclass(frozen=True)

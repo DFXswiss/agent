@@ -268,13 +268,10 @@ def test_a_model_sign_in_the_platform_could_not_use(desk: Desk) -> None:
     assert mains(desk, other)[-1]["recovery_cause"] == "model_access_unavailable"
 
 
-@pytest.mark.parametrize(
-    "case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing", "local"]
-)
+@pytest.mark.parametrize("case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing"])
 def test_what_is_not_started_again(desk: Desk, case: str) -> None:
     """A user's stop, a session that was ending, a closed task, a child session, a main session a follow-up replaced,
-    a turn a user interrupted with nothing waiting, an idle session with nothing waiting, and a local session on its
-    starter's Mac."""
+    a turn a user interrupted with nothing waiting, and an idle session with nothing waiting."""
     task, first = desk.started()
     session = first
     if case == "stopping":
@@ -306,10 +303,8 @@ def test_what_is_not_started_again(desk: Desk, case: str) -> None:
         desk.hub.clock.advance(1)
         response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "interrupt"})
         assert response.status_code == 200, response.text
-    elif case == "nothing":
-        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     else:
-        desk.execute("UPDATE hub.session SET local_session = true WHERE id = %s", first)
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     before = len(mains(desk, task))
     desk.transition(session, "failed", "agent_exited")
     assert len(mains(desk, task)) == before

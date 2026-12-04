@@ -67,6 +67,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   Catching up with the base fixes no finding: a `findings` notice that could not be handed over is told late unless
   the branch fixed its findings meanwhile. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.
+  Amended by ADR-504 §7: on a branch that repairs a duplicate of the base the notice never asks to undo the rename;
+  until `released.txt` can be trusted it says "repair of a duplicate: the review decides which files are unreleased".
 - **A pull request from the identity's fork** (step 7, `keeper.watch`): the keeper never merges into a fork, so before
   this nothing told such a task of a conflict. Every round reads GitHub's `mergeable` of the pull request; when GitHub
   reports that it no longer merges, the row `conflict` is written for the base tip and the notice - naming

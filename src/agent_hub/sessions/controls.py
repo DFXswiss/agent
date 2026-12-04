@@ -88,7 +88,7 @@ def undelivered(
     """The control of `session` (its API row) that has not taken effect two online windows after the hub accepted
     it, with its reason (module docstring); None when there is none."""
     session_id, state = session.get("session_id"), session.get("state")
-    if session_id is None or session.get("local_session"):
+    if session_id is None:
         return None
     if state == STOPPING:
         action, at = "stop", _stopped_by_hub(connection, session_id)

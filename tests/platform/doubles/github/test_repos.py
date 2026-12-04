@@ -125,6 +125,22 @@ def test_patches_and_binary_changes() -> None:
     assert changes["added"].patch == "@@ -0,0 +1 @@\n+a\n\\ No newline at end of file"
 
 
+def test_an_exact_rename_is_one_renamed_file() -> None:
+    """GitHub reports a removed and an added file with the same content as one renamed file (ADR-504 section 7 reads
+    `changes` 0 as a rename that keeps the bytes); an edited rename stays a removed and an added file."""
+    store = ObjectStore()
+    one, two = store.put_blob(b"one\n"), store.put_blob(b"two\n")
+    old = store.build({"d/0058_a.sql": (FILE_MODE, one), "d/0058_b.sql": (FILE_MODE, one), "d/x.sql": (FILE_MODE, two)})
+    new = store.build({"d/0059_a.sql": (FILE_MODE, one), "d/0060_b.sql": (FILE_MODE, one), "d/y.sql": (FILE_MODE, one)})
+    changes = diff_trees(store, old, new)
+    assert [(c.path, c.status, c.previous, c.additions + c.deletions, c.patch) for c in changes] == [
+        ("d/0059_a.sql", "renamed", "d/0058_a.sql", 0, None),
+        ("d/0060_b.sql", "renamed", "d/0058_b.sql", 0, None),
+        ("d/x.sql", "removed", None, 1, "@@ -1 +0,0 @@\n-two"),
+        ("d/y.sql", "added", None, 1, "@@ -0,0 +1 @@\n+one"),
+    ]
+
+
 def test_ref_resolution_and_history() -> None:
     world = world_with(
         {

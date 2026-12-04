@@ -85,15 +85,16 @@ chooses such a VM (the steps above leave it out), the golden switch leaves it al
 closed or its sessions ended.
 
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
-reason (`full`, `unmeasured`, `size`, `golden`, `cordoned`) and the reason of the choice: `runner.vm.placement wg_id=
-vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib=
-load_pct= passed_over= [from= via=] [stay=] [cordoned=] [code=]` - `moved` names the full (or closed) preferred VM
-left (`from=`) and how the new one was found (`via=`), `stay=` why a session stayed on a preferred VM without room
-or closed, `cordoned=` that the chosen VM is closed for new sessions. Such a placement (`fits=no|unknown`)
-also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay= fits= ...`. Placements are counted for
-the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result; `agent_runner_vm_placements_total{reason}`,
-`agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a test task is logged like any other
-(`preferred` for the task's own, `new_vm` for a fresh one).
+reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`; `disk`: the guest's free disk is below
+`VM_DISK_FREE_MIN_MIB`, ADR-539 - a VM without room like a full one) and the reason of the choice:
+`runner.vm.placement wg_id= vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib=
+fits= available_mib= need_mib= load_pct= disk_free_mib= passed_over= [from= via=] [stay=] [cordoned=] [code=]` -
+`moved` names the full (or closed) preferred VM left (`from=`) and how the new one was found (`via=`), `stay=` why a
+session stayed on a preferred VM without room or closed, `cordoned=` that the chosen VM is closed for new sessions.
+Such a placement (`fits=no|unknown`) also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay=
+fits= ...`. Placements are counted for the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result;
+`agent_runner_vm_placements_total{reason}`, `agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a
+test task is logged like any other (`preferred` for the task's own, `new_vm` for a fresh one).
 
 The choice runs under an
 asyncio lock per `wg_id`, and the session row names its VM (`records.assign_session`) before the lock is released, so
@@ -216,8 +217,8 @@ class Placement:
     `capacity_exhausted`, before the other VMs of an older golden; never a closed VM."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
-        """Count one room check (`room`, `full`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM passed
-        over."""
+        """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
+        passed over."""
         env.room_checks[result] = env.room_checks.get(result, 0) + 1
         if result != "room":
             self.checked.append(f"{vm_id}:{result}")
@@ -586,7 +587,8 @@ class VmManager:
 
     async def _room_on(self, row: VmRow, placement: Placement) -> bool:
         """Measure the room of the running VM `row` for a new task (`vm.room`, HOT-32); True (and the placement's
-        reason `room`) when the task fits there, else the VM is passed over as `full` or `unmeasured`."""
+        reason `room`) when the task fits there, else the VM is passed over as `full`, `disk` (its free disk is below
+        `VM_DISK_FREE_MIN_MIB`, ADR-539) or `unmeasured`."""
         env = self.env
         room = await env.session_room(row)
         if room.fits:
@@ -594,7 +596,7 @@ class VmManager:
             placement.reason, placement.room = "room", room
             await self.touch(row.id)
             return True
-        placement.check(env, row.id, "full" if room.measured else "unmeasured")
+        placement.check(env, row.id, room.result)
         return False
 
     async def _from_stopped_or_new(
@@ -677,12 +679,12 @@ class VmManager:
                     # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
                     room = placement.rooms[found.id] = await self.env.session_room(found)
                     takes = room.fits and not closed
-                    why = None if takes else await self._stays(found, bond)
+                    why = None if takes else await self._stays(found, bond, disk=room.disk_low)
                     if takes or why is not None:
                         placement.room, placement.stay = room, why
                         await self.touch(found.id)
                         return found, lost
-                    result = "cordoned" if closed else "full" if room.measured else "unmeasured"
+                    result = "cordoned" if closed else room.result
                 elif result == "golden":
                     placement.outdated.append(found)
                 self._leave(found, result, placement)
@@ -729,19 +731,21 @@ class VmManager:
             return "golden"
         return None
 
-    async def _stays(self, row: VmRow, bond: Bond | None) -> str | None:
+    async def _stays(self, row: VmRow, bond: Bond | None, *, disk: bool = False) -> str | None:
         """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a new subagent
         may, like a new task (its sandbox is new on any VM, ADR-075 addendum 9); a resumed child keeps its own VM (a
         child has no context checkpoint, ADR-072); another session of its task that works there keeps the task
         together; a resume leaves its own VM only with a complete checkpoint to continue from (the golden switch's
-        rule, ADR-093)."""
+        rule, ADR-093). On a VM short of disk (`disk`, ADR-539) a working session of the task ties nothing: a new
+        sandbox there would fail at once (`sandbox_failed`, 2026-12-03); only what exists on that VM alone - a resumed
+        child, a resume without a complete checkpoint - stays."""
         if bond is None:
             return "unbound"
         if bond.new_child:
             return None
         if bond.depth > 0 and row.id == bond.vm_id:
             return "subagent"
-        if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
+        if not disk and await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
             return "task_active"
         if row.id != bond.vm_id:
             return None

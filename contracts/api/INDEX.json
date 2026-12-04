@@ -884,44 +884,6 @@
       "owner": "CTR-01"
     },
     {
-      "method": "POST",
-      "path": "/v1/sessions/{session}/input",
-      "name": "session-input",
-      "section": "4.6",
-      "auth": "browser",
-      "rights": [
-        "task:write"
-      ],
-      "path_params": {
-        "session": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/session-input.request.json",
-      "response": "api/session-input.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "LCL-01"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/sessions/{session}/local",
-      "name": "session-local",
-      "section": "4.6",
-      "auth": "browser",
-      "rights": [
-        "task:write"
-      ],
-      "path_params": {
-        "session": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/session-local.request.json",
-      "response": "api/session-local.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "LCL-01"
-    },
-    {
       "method": "GET",
       "path": "/v1/sessions/{session}",
       "name": "session-get",
