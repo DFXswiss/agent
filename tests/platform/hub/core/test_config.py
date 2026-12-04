@@ -427,6 +427,29 @@ def test_catalog_validation_equals_the_schema() -> None:
     assert checked > 500
 
 
+def test_a_withheld_model_is_never_an_allowed_one() -> None:
+    """ADR-641 section 5: the catalog names labels, retirement days and the models the provider withholds; a withheld
+    model may be no default and no allowed model, and a catalog without labels or withheld models stays valid."""
+    base = example_catalog()
+    catalog = parse_model_catalog(base)
+    assert catalog.models()["claude-opus-4-5"]["retires"] == "2027-01-22"
+    assert catalog.withheld()["claude-mythos-5-2"] == {
+        "label": "Claude Mythos 5.2",
+        "reason": "verified_organizations_only",
+    }
+    assert (catalog.offered("claude-opus-4-8"), catalog.offered("claude-mythos-5-2")) == (True, False)
+    allowed = base["access"]["subscription"]["allowed"][0]
+    clash = {**base, "withheld": {allowed: {"label": "Clash", "reason": "retired"}}}
+    with pytest.raises(CatalogInvalid, match="withheld model must not be a default or an allowed model"):
+        parse_model_catalog(clash)
+    plain = {key: value for key, value in base.items() if key != "withheld"}
+    plain["models"] = {
+        model: {key: value for key, value in entry.items() if key not in ("label", "retires")}
+        for model, entry in base["models"].items()
+    }
+    assert parse_model_catalog(plain).withheld() == {}
+
+
 def test_catalog_fixtures() -> None:
     fixtures = contracts_registry().fixtures("model-catalog.json")
     for path in fixtures["valid"]:
