@@ -710,6 +710,41 @@ def test_merge_counts_listed_files_missing_from_the_pack_as_skipped(tmp_path: Pa
     assert contents(members) == {"vanished": b"v"}
 
 
+def test_merge_of_one_requested_file_takes_that_file(tmp_path: Path) -> None:
+    export = write_export(tmp_path / "ws.tar", {"logo.png": b"old", "keep.txt": b"keep"})
+    pack = write_pack(tmp_path / "p.tar", {"logo.png": b"new!"})
+    out = tmp_path / "merged.tar"
+    result = sync.merge_from_vm(export, pack, None, out, now=lambda: NOW, only="logo.png")
+    assert result == sync.MergeResult(files=1, bytes=4, deleted=0, skipped=0)
+    assert contents(read_tar(out)) == {"keep.txt": b"keep", "logo.png": b"new!"}
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda p: write_pack(p, {"logo.png": b"1", "extra.py": b"2"}),
+        lambda p: write_pack(p, {"logo.png": b"1", "sub/run.sh": b"2"}),
+        lambda p: write_pack(p, {"logo.png": b"1", "keep.txt/x": b"2"}),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_dir(a, "sub")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_dir(a, "./")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_special(a, ".", tarfile.SYMTYPE, "x")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_file(a, "unlisted", b"2")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_special(a, "sym", tarfile.SYMTYPE, "x")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, excluded=["keep.txt"]),
+        lambda p: write_pack(p, {"logo.png": b"1"}, excluded=["sub/"]),
+        lambda p: write_pack(p, {}, listing={"files": ["logo.png"], "excluded": []}),
+        lambda p: write_pack(p, {"other.png": b"1"}),
+        lambda p: write_pack(p, {}),
+    ],
+)
+def test_merge_of_one_requested_file_refuses_any_other_member(tmp_path: Path, build: Callable[[Path], Path]) -> None:
+    export = write_export(tmp_path / "ws.tar", {"keep.txt": b"keep", "main.py": b"main"})
+    out = tmp_path / "merged.tar"
+    call = partial(sync.merge_from_vm, export, build(tmp_path / "p.tar"), None, out, only="logo.png")
+    assert refused(call) == (INVALID, "manifest_invalid")
+    assert not out.exists()
+
+
 def test_merge_respects_the_guest_import_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sync, "MAX_BYTES", 15)
     pack = write_pack(tmp_path / "p.tar", {"vm": b"0123456789"})
