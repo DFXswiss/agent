@@ -29,14 +29,15 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
   read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
   `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
-- `hardware_only` (rule E-55, ADR-538 section 6): a runner device is only hardware. Ok `clean` when nothing of a
-  credential function is left on the device; warn `credential_functions` otherwise, the value naming each item left
+- `hardware_only` (rule E-55, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
+  below is left on the device; warn `credential_functions` otherwise, the value naming each item left
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
   in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` in the daemon's
   `PATH` (the plist's, without a plist the caller's), `extra:login` while the `login` extra is importable,
   `browser:chromium` while `<home>/ms-playwright` (`login.profile.BROWSERS_DIR`) exists, and `store:<table>` for every
   table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key. It warns until
-  the strip of ADR-538 step P6 and is the proof of that strip.
+  the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere or a login program
+  outside that `PATH`; the strip procedure checks those by hand (runner-installation.md section 7).
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
@@ -172,6 +173,10 @@ CREDENTIAL_SETTINGS = (
     "GITHUB_CLIENT_ID",
     "GITHUB_OAUTH_CLIENT_ID",
     "GITHUB_APP_SLUG",
+    "MODEL_UPSTREAM_ANTHROPIC",
+    "MODEL_UPSTREAM_OPENROUTER",
+    "GITHUB_API_URL",
+    "GITHUB_WEB_URL",
 )
 """The settings of credential functions that ADR-538 section 6 moves to the central executor."""
 LOGIN_PROGRAMS = ("claude",)
@@ -183,14 +188,16 @@ CREDENTIAL_TABLES = (
     "subscription_cache",
     "subscription_renewal",
     "operator_binding",
+    "operator_origin",
     "operator_github_user",
     "mailbox_seen",
+    "access_limit",
     "dfx_key",
     "dfx_key_issued",
 )
-"""Store tables that hold credentials or the state of a credential function (tokens, records, bindings of the operator
-pool, the operator's GitHub users, the seen mailbox records, DFX keys); with them the `scope_key` rows of the scopes
-`cred` and `platform` (ADR-538 section 6)."""
+"""Store tables that hold credentials or the state of a credential function (tokens, records, bindings and origins of
+the operator pool, the operator's GitHub users, the seen mailbox records, used-up and blocked accesses, DFX keys); with
+them the `scope_key` rows of the scopes `cred` and `platform` (ADR-538 section 6)."""
 _MS_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z")
 
 

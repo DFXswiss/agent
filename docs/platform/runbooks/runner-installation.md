@@ -228,7 +228,8 @@ lose model access.
 
 1. The central executor is live and answers subscription logins, renewal and quota measurement (P2); new sessions and
    renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug` and GitHub connect run
-   centrally (P4); the hub no longer wraps the platform key for runner devices and a new epoch exists without them (P5).
+   centrally (P4); the operator created the platform-key epoch of P5 with `agent-hub platform key`, wrapped only for
+   the central executors, and neither the operator CLI nor any holding device wraps it for runner devices (P5).
 2. The operator's subscriptions, the operator's GitHub token, the OpenRouter key and the management key exist as
    central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
    and removed on the operator's computer, so nothing writes them again.
@@ -242,30 +243,34 @@ lose model access.
    `OPENROUTER_MANAGEMENT_KEY_FILE`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `OPERATOR_SUBSCRIPTION_DIR`,
    `OPERATOR_SUBSCRIPTION_ORGS`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`,
    `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`,
-   `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`.
-   Note the paths the file settings named.
+   `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`,
+   `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`. Write down the paths
+   the file settings name (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`, `OPERATOR_SUBSCRIPTION_DIR`,
+   `OPERATOR_GITHUB_TOKEN_FILE`): `doctor` cannot see these files once their settings are gone.
 2. Install the service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
    running sessions are suspended with `device_restart` and resume on the central relay with their next prompt).
-3. Delete the files the removed settings named, as the runner account: the directory of the operator's subscription
-   token files with every file in it, the operator's GitHub token file, the OpenRouter key file and the management key
-   file (`rm -f <file>`, `rm -rf <directory>`).
+3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
+   files with every file in it, the operator's GitHub token file, the OpenRouter key file and the management key file
+   (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
+   directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from
    the directory of the service `PATH` where §1 installed it).
 5. Check as the runner account with the service `PATH`:
    - `<venv>/bin/agent-runner doctor` prints `runner.doctor.check name=hardware_only result=ok detail=clean`; any other
      value names what is left – remove it and run `doctor` again;
-   - `command -v claude` prints nothing;
-   - the plist names none of the settings of step 1 (exact names; `GUEST_OPERATOR_ROOT`, `MODEL_UPSTREAM_*` and
-     `GITHUB_API_URL`/`GITHUB_WEB_URL` stay):
+   - `command -v claude` prints nothing, and as the administrator `mdfind -name claude | grep -E '/claude$'` and
+     `ls -d /opt/homebrew/bin/claude /usr/local/bin/claude` find no Claude Code anywhere on the host;
+   - the plist names none of the settings of step 1 (exact names; `GUEST_OPERATOR_ROOT` stays, it concerns the VMs):
 
      ```sh
      sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist | grep -E \
-       'AGENT_RUNNER_(OPENROUTER_KEY_FILE|OPENROUTER_MANAGEMENT_KEY_FILE|DFX_KEY_MAX_HEADROOM_USD|DFX_KEY_MAX_PER_ORG|OPERATOR_SUBSCRIPTION_DIR|OPERATOR_SUBSCRIPTION_ORGS|OPERATOR_GITHUB_TOKEN_FILE|OPERATOR_GITHUB_USERS|OPERATOR_GITHUB_ORG|LOGIN_ARGV|SUBSCRIPTION_LOGIN_ARGV|LOGIN_AUTOMATION|LOGIN_SANDBOX|CLAUDE_TOKEN_URL|CLAUDE_OAUTH_CLIENT_ID|ANTHROPIC_USAGE_URL|GITHUB_CLIENT_ID|GITHUB_OAUTH_CLIENT_ID|GITHUB_APP_SLUG)\b'
+       'AGENT_RUNNER_(OPENROUTER_KEY_FILE|OPENROUTER_MANAGEMENT_KEY_FILE|DFX_KEY_MAX_HEADROOM_USD|DFX_KEY_MAX_PER_ORG|OPERATOR_SUBSCRIPTION_DIR|OPERATOR_SUBSCRIPTION_ORGS|OPERATOR_GITHUB_TOKEN_FILE|OPERATOR_GITHUB_USERS|OPERATOR_GITHUB_ORG|LOGIN_ARGV|SUBSCRIPTION_LOGIN_ARGV|LOGIN_AUTOMATION|LOGIN_SANDBOX|CLAUDE_TOKEN_URL|CLAUDE_OAUTH_CLIENT_ID|ANTHROPIC_USAGE_URL|GITHUB_CLIENT_ID|GITHUB_OAUTH_CLIENT_ID|GITHUB_APP_SLUG|MODEL_UPSTREAM_ANTHROPIC|MODEL_UPSTREAM_OPENROUTER|GITHUB_API_URL|GITHUB_WEB_URL)\b'
      ```
 
      prints nothing;
-   - `find <runner home> -maxdepth 3 \( -name '*.token' -o -name ms-playwright \)` prints nothing;
+   - `find <runner home> -maxdepth 3 \( -name '*.token' -o -name ms-playwright \)` and, as the runner account,
+     `ls -d ~/Library/Caches/ms-playwright` (Playwright's default browser cache) find nothing;
    - `agent-runner status` shows the hub connection, the pool and the sessions as before.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.

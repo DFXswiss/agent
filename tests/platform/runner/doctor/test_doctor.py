@@ -783,8 +783,10 @@ STORE_ROWS = {
     "github_minted": "INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (gen_random_uuid(), %s)",
     "operator_github_user": "INSERT INTO runner.operator_github_user (user_hmac) VALUES (%s)",
     "mailbox_seen": "INSERT INTO runner.mailbox_seen (id, owner_id, version) VALUES (gen_random_uuid(), %s, 1)",
+    "operator_origin": "INSERT INTO runner.operator_origin (session_id) VALUES (%s)",
 }
-"""A row of three credential tables (`checks.CREDENTIAL_TABLES`) of different columns."""
+"""A row of four credential tables (`checks.CREDENTIAL_TABLES`) of different columns."""
+UUID_VALUED = frozenset({"mailbox_seen", "operator_origin"})
 
 
 @pytest.mark.parametrize("table", sorted(STORE_ROWS))
@@ -804,7 +806,7 @@ def test_credentials_in_the_store_are_left_over(case: Case, table: str) -> None:
     )
     assert hardware_only(case)[1] == [("warn", "credential_functions", "store:scope_key")]
     case.sql("DELETE FROM runner.scope_key")
-    value = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358" if table == "mailbox_seen" else "a" * 64
+    value = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358" if table in UUID_VALUED else "a" * 64
     case.sql(insert, value)
     assert hardware_only(case)[1] == [("warn", "credential_functions", f"store:{table}")]
     with psycopg.connect(case.dsn) as conn:

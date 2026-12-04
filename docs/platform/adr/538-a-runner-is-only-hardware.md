@@ -1,8 +1,9 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
-Status: Accepted (2026-12-03; rule E-55 of the owner). Supersedes in part ADR-011, ADR-015, ADR-052, ADR-053,
-ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-100, ADR-465 (the `login` part of the platform profile) and
-ADR-470 §2 and §3 (who holds the platform key); section 10 lists each part.
+Status: Accepted (2026-12-03; rule E-55 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
+ADR-052, ADR-053, ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099, ADR-100, ADR-110 §1,
+ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-55](../KONZEPT.md#e-55), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -52,8 +53,8 @@ request, `adr/README.md`.)
   credential, calls no provider with a credential and runs no login program. Claude Code and Chromium are not
   installed on its host. `GUEST_OPERATOR_ROOT` stays: it concerns the VMs only ([ADR-465](465-operator-profiles.md)
   §6).
-- **Central executor.** A principal of the platform that runs on a host the platform operates – the hub host, under its
-  own service account and process, or a service VM there – never on a runner device. It is the only holder of the
+- **Central executor.** A principal of the platform that runs on a host the platform operates – never on a runner
+  device; which host is open decision D-538-2 (recommendation: a host of its own, not the hub host). It is the only holder of the
   platform key and runs every function of section 2. It is enrolled and certified in the platform log exactly as a
   platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
   key holder treats it as one (ADR-471 self-join, wraps of §6.3). Its **role** is named in addition by a root-signed
@@ -140,8 +141,12 @@ request, `adr/README.md`.)
   imports the current token of the file into such a record with the operator CLI, which seals it to the platform key's
   public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
-- Before the strip (step P5 of section 7) the platform key moves to a new epoch without the runner devices; the strip
-  (P6) then deletes the epochs and `CK` they still hold from their stores. Until then a runner device that held `CK`
+- Before the strip (step P5 of section 7) the platform key moves to a new epoch without the runner devices. The epoch
+  rule of ADR-470 §2 counts decertifications only, and runner devices stay certified, so P5 extends it: `agent-hub
+  platform key` also creates the next epoch when the set of devices named in current central certificates changes
+  (section 1), and from P5 on the operator CLI and every holding device wrap the platform key only for those devices
+  (the "missing" list of the hub, too, names only them); an epoch is usable only when its wraps went to central
+  executors alone. The strip (P6) then deletes the epochs and `CK` the runner devices still hold from their stores. Until then a runner device that held `CK`
   of persons keeps the epochs it held (ADR-470 §5); a rotation of the affected users' `CK` is recommended and stays a
   later step of ADR-470.
 
@@ -151,18 +156,22 @@ request, `adr/README.md`.)
   `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`,
   `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`,
   `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`,
-  `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`. They become settings of the central executor.
+  `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `MODEL_UPSTREAM_ANTHROPIC`,
+  `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL` (after P3 and P4 the runner calls no provider and no
+  GitHub API). They become settings of the central executor.
 - Removed from the runner: the `login` area, the quota, renewal and DFX key issuer tasks, the credential cache, the
   platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login` extra in the install
   profile, the download of Claude Code for the host (`install/hosttools.py`) and the `claude-code` entry of the signed
   manifest of the own-device package (ADR-074), whose update removes the copy it installed. A store migration deletes
   every row of the credential tables (`credential_cache`, `github_identity_cache`, `github_minted`,
-  `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_github_user`, `mailbox_seen`, `dfx_key`,
-  `dfx_key_issued`) and the scope keys of the scopes `cred` and `platform` at the first start of that release.
+  `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`,
+  `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`) and the scope keys of the scopes `cred` and `platform` at
+  the first start of that release.
 - `doctor` has no `login_cli` check after the strip; until then it stays, because the login still runs on the device.
   The check `hardware_only` (added in P0) reports every credential setting set, every login program on the service
-  `PATH`, every login tool left in the runner home and every credential table of the store with a row; it warns while
-  anything is left and fails from the release of step P6 on.
+  `PATH`, the `login` extra and its Chromium in the runner home, and every credential table of the store with a row; it
+  warns while anything is left and fails from the release of step P6 on. It cannot see a file once its setting is gone,
+  a Chromium elsewhere or a login program outside the service `PATH`: the strip procedure checks those by hand.
 
 ### 7. Rollout – the central path first, the runner devices last
 
@@ -180,7 +189,9 @@ path is removed only after every running session moved over by itself.
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The operator's secrets are imported as records; the pool serves from records only.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug` and `github.connect` run centrally.
-6. **P5 platform key**: the hub stops wrapping the platform key for runner devices; a new epoch without them.
+6. **P5 platform key**: the epoch rule and the wrap recipients of section 5: the operator creates the next epoch with
+   `agent-hub platform key`, wrapped only for the central executors; the operator CLI and the holding devices no longer
+   wrap it for runner devices.
 7. **P6 strip**: the runner code of section 6 is removed, the settings are refused, `hardware_only` fails on anything
    left, and every existing runner device is stripped with the runbook
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
@@ -200,7 +211,12 @@ path is removed only after every running session moved over by itself.
   and ADR-471, now on one host the operator hardens instead of on every device. Organization devices stay outside
   (section 4a). Mitigation: decertification of the central executor (its certificate, a new platform-key epoch and
   rotation of the organization keys by their holders), the hardening of its host and D-538-2.
-- *Hub*: unchanged; it never holds the platform key, `CK` or a credential.
+- *Hub application*: unchanged; it never holds the platform key, `CK` or a credential.
+- *Compromised hub host*: today it yields ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003). A central
+  executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
+  give whoever controls the host the platform key, every `CK` and the keys of every organization with platform access.
+  That would deviate from §5 and is why D-538-2 recommends a host of its own; if the owner chooses the hub host, the
+  deviation goes into KONZEPT part D with that decision.
 
 ### 9. Open decisions
 
@@ -208,13 +224,25 @@ path is removed only after every running session moved over by itself.
   credential sealed end to end to the guest gateway of the organization device (the runner carries it and cannot open
   it), so the content of the customer's sessions does not pass DFX's central executor. Recommendation: (b) for
   organization devices, because their purpose is that the content stays on the customer's hardware.
-- **D-538-2** Where the central executor runs: a process under its own account on the hub host, or a service VM on the
-  hub host. Recommendation: a service VM, so that the hub application and the central executor share no kernel.
+- **D-538-2** Where the central executor runs: (a) a process under its own account on the hub host, (b) a service VM
+  on the hub host, or (c) a host of its own that the platform operates (neither the hub host nor a runner device).
+  Recommendation: (c), because with (a) or (b) a compromised hub host would reach every credential and every
+  organization key (section 8), against [§5](../KONZEPT.md#k-5).
 
 ### 10. Superseded parts
 
+- [ADR-007](007-devices-receive-org-key.md), [ADR-075](075-resource-choice.md),
+  [ADR-471](471-platform-devices-serve-every-organization.md): runner devices no longer receive organization and
+  workgroup keys once session content is sealed to the guest (section 4a, P7); the central executor joins and receives
+  them like a platform device.
+- [ADR-010](010-model-access-and-gateway.md): the gateway in the VM no longer injects a provider credential; it forwards
+  to the central model relay, which does (section 3).
 - [ADR-011](011-claude-subscription-login.md): "both run on the execution device host" – they run in the central
   executor.
+- [ADR-074](074-own-device-without-terminal.md): the signed manifest of the own-device package no longer carries
+  Claude Code for the host (section 6).
+- [ADR-099](099-mailboxes-read-by-the-platform.md), [ADR-110](110-dfx-debug-queries-by-the-platform.md) §1:
+  `mail.find` and `dfx.debug` are executed by the central executor, not by the runner on the device (section 4).
 - [ADR-015](015-github-app-device-flow-rest-only.md): the device flow and every GitHub REST call run in the central
   executor, not on the runner device.
 - [ADR-052](052-operator-subscriptions.md): the token files and their settings are replaced by further subscriptions
@@ -230,7 +258,7 @@ path is removed only after every running session moved over by itself.
 - [ADR-465](465-operator-profiles.md): the platform profile no longer installs the `login` extra and Chromium;
   `GUEST_OPERATOR_ROOT` stays.
 - [ADR-470](470-platform-key.md) §2 and §3: the platform key is wrapped for central executors only, and only they seal
-  `CK` for it.
+  `CK` for it; the epoch rule also counts changes of the central executors (section 5).
 
 ## Consequences
 
