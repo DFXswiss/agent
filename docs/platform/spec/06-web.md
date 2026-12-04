@@ -444,10 +444,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
   Amber at 30 % left or less, red at 10 % or
   less, a reading older than 60 minutes marked old. Data: `GET /v1/me/subscriptions` and every record opened in the
-  browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
-  token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
-  fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
-  stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
+  browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
+  /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
+  not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
+  token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
+  listed again – the record's row stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
   `/subscriptions`: the same three levels with the switch "Fable only (5h, week and week of Fable)" at the top (off by
@@ -457,7 +458,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied; the card counts as the page
-  with it off) and "least free first" (providers, and the subscriptions of each list, by their net free; unknown last).
+  with it off) and the control "Sorted by" ("Sortiert nach", 2026-12-04, sorting only: "alphabetical" – the default,
+  the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
+  usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
   (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
   level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
@@ -471,20 +474,21 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
   (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
-  the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
+  the sum, the count and the subscriptions left out and why (the hub's `factors` and the `subscriptions` of each
+  total, with their parts and why one is left out). The lines open and close with a button
   (`aria-expanded`). A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
   it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
   (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
   out). The card, the page and their texts load lazily. The settings link the page.
-  **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
+  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
   the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
   x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
-  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". The browser computes every
-  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`), at the step's end – now for
+  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". Every point is the hub's
+  (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
   the step that holds now, so its point is the total the categories show; a record used up until a release that has
-  passed by then is usable again, as the page's list computes it –; a step in which no subscription of a line was
-  measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
+  passed by then is usable again –; a step in which no subscription of a line was measured in the step or at most 30
+  minutes before its end (now for the current step) is a gap. Read when shown, when
   the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the card and the page what is to be done, with its button
@@ -507,14 +511,14 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (ADR-091 §3c) has next to its range switch the switch "Preview next 7 days", on by default. On, the chart continues
   right of a line "now" over the next 168 hours on the same linear time axis, on a light background with the caption
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
-  release of an exhausted subscription), a dot where it reaches 100 % – the page's own total (`sections`) at each later
+  release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free ("from 14:05 (in 1 h 30 min)" as a release is written, "already now", "not within 7 days"). The
   tooltip, the legend and the data table mark the foreseen values ("· preview", now "· now"); a phone's sparkline draws
   the preview the same way, labelled with each line's value at "now" (the figure the list shows) and the caption. Off,
-  the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no route of its own; the
-  agent tool's `subscriptions history --preview` gives the same.
+  the chart is the course alone. Computed by the hub (`preview` of `GET /v1/me/subscriptions/summary`, ADR-091 §3e);
+  the agent tool's `subscriptions history --preview` and `subscriptions summary` give the same.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same

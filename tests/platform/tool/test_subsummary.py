@@ -3,9 +3,10 @@
 sends only what the hub cannot know (the records that do not verify, the keys of the names) and sorts as the control
 "Sorted by" of the page does.
 
-The double serves the shared fixture `contracts/fixtures/subscriptions-summary/answer.json`, an answer of the real hub
-for fixed readings (`tests/platform/hub/models/test_subscription_summary.py`); `shown.json` beside it is what the page
-and the tool must show of it, and the web test checks the page against the same file."""
+The double serves the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`,
+an answer of the real hub for fixed readings (`tests/platform/hub/models/test_subscription_summary.py`);
+`subscriptions-summary.shown.json` beside that test is what the page and the tool must show of it, and the web test
+checks the page against the same file."""
 
 from __future__ import annotations
 
@@ -23,9 +24,11 @@ from .fakes.subscriptions import KIND, add, state_of
 from .hubfake import HubFake, Json, User
 from .test_subscriptions import body, sealed
 
-FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "subscriptions-summary"
-ANSWER: Json = json.loads((FIXTURES / "answer.json").read_text())
-SHOWN: Json = json.loads((FIXTURES / "shown.json").read_text())
+FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
+ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
+SHOWN: Json = json.loads(
+    (Path(__file__).resolve().parents[1] / "hub" / "models" / "subscriptions-summary.shown.json").read_text()
+)
 PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
 NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 

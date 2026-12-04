@@ -18,9 +18,9 @@ checks `org:member`):
   organization's devices holds a live per-device DFX key.
 
 There is no count here (ADR-091 section 3b): it listed only the own subscription and the token files, never the
-further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the provider line of "My
-subscriptions", over every subscription of `GET /v1/me/subscriptions` and the token files of this answer, by the
-states below.
+further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
+/v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription and
+the token files of this answer (`operator_subscriptions`), by the states below.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
 subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's

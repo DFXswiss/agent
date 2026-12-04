@@ -3,10 +3,11 @@ running hub with a real PostgreSQL against fixed readings - the own records with
 client's verdicts and name keys, the token files of a granted organization for the holder of the platform role
 `operator`, the course from the stored samples, the rights and the read log.
 
-The answer of the fixed scene is the shared fixture `contracts/fixtures/subscriptions-summary/answer.json`, and what the
-page and the agent tool must show of it is `shown.json` beside it (`shown`): the web test renders the page from the one
-and checks the other, the tool's test prints the summary from the one and checks the other, so page and tool show the
-same figures for the same readings. `AGENT_WRITE_FIXTURES=1` writes both files again (after a change of the rule).
+The answer of the fixed scene is the shared fixture
+`contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`, and what the page and the agent tool
+must show of it is `subscriptions-summary.shown.json` beside this test (`shown`): the web test renders the page from
+the one and checks the other, the tool's test prints the summary from the one and checks the other, so page and tool
+show the same figures for the same readings. `AGENT_WRITE_FIXTURES=1` writes both files again (after a change of the rule).
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 
-FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "subscriptions-summary"
+FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
+SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
 PRIMARY = "0193002d-0000-7000-8000-0000000000a1"
 POOL = "0193002d-0000-7000-8000-0000000000a2"
 NAMED = "0193002d-0000-7000-8000-0000000000a3"
@@ -165,8 +167,7 @@ def shown(answer: dict[str, Any]) -> dict[str, Any]:
     return {"variants": variants}
 
 
-def _fixture(name: str, value: Any) -> None:
-    path = FIXTURES / name
+def _fixture(path: Path, value: Any) -> None:
     text = json.dumps(value, indent=2, sort_keys=True) + "\n"
     if os.environ.get("AGENT_WRITE_FIXTURES") == "1":
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -226,8 +227,8 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     fable = {item["key"]: item for item in answer["fable"]["subscriptions"]}
     assert fable[PRIMARY]["figure"]["free_percent"] == 60 * 20 / 100
     assert [item["mark"] for item in general["preview"]["lines"][0]["milestones"]] == [50, 75, 100]
-    _fixture("answer.json", answer)
-    _fixture("shown.json", shown(answer))
+    _fixture(FIXTURES / "valid" / "fixed-readings.json", answer)
+    _fixture(SHOWN, shown(answer))
     assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")
 
 

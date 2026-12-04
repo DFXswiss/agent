@@ -15,7 +15,11 @@
       "$ref": "#/$defs/variant"
     }
   },
-  "required": ["at", "general", "fable"],
+  "required": [
+    "at",
+    "general",
+    "fable"
+  ],
   "additionalProperties": false,
   "$defs": {
     "percent": {
@@ -45,7 +49,10 @@
     },
     "category": {
       "type": "string",
-      "enum": ["workspace", "view"]
+      "enum": [
+        "workspace",
+        "view"
+      ]
     },
     "provider": {
       "type": "string",
@@ -66,7 +73,11 @@
           "$ref": "#/$defs/time_or_null"
         }
       },
-      "required": ["window", "used_percent", "resets_at"],
+      "required": [
+        "window",
+        "used_percent",
+        "resets_at"
+      ],
       "additionalProperties": false
     },
     "factor": {
@@ -94,7 +105,14 @@
           "type": "boolean"
         }
       },
-      "required": ["window", "used_percent", "resets_at", "free", "reset", "binds"],
+      "required": [
+        "window",
+        "used_percent",
+        "resets_at",
+        "free",
+        "reset",
+        "binds"
+      ],
       "additionalProperties": false
     },
     "subscription": {
@@ -107,7 +125,10 @@
         },
         "source": {
           "type": "string",
-          "enum": ["record", "operator"]
+          "enum": [
+            "record",
+            "operator"
+          ]
         },
         "category": {
           "$ref": "#/$defs/category"
@@ -117,7 +138,11 @@
         },
         "verdict": {
           "type": "string",
-          "enum": ["verified", "unverifiable", "unloaded"]
+          "enum": [
+            "verified",
+            "unverifiable",
+            "unloaded"
+          ]
         },
         "measured_at": {
           "$ref": "#/$defs/time_or_null"
@@ -129,7 +154,11 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["usable", "exhausted", "other"]
+              "enum": [
+                "usable",
+                "exhausted",
+                "other"
+              ]
             },
             {
               "type": "null"
@@ -154,7 +183,11 @@
                   "$ref": "#/$defs/time_or_null"
                 }
               },
-              "required": ["free_percent", "usable", "at"],
+              "required": [
+                "free_percent",
+                "usable",
+                "at"
+              ],
               "additionalProperties": false
             },
             {
@@ -196,10 +229,13 @@
       ],
       "additionalProperties": false
     },
-    "totals": {
-      "description": "the totals of a set of subscriptions: the headline (the mean of the figures of the subscriptions of its category, how many it counts, the oldest reading it counts) or null, how many counted ones are unreadable, how many count (`counted`: neither only to look at nor not verifiable), how many are only to look at and not verifiable, how many of the counted ones are usable now, the next release; and every subscription it holds with its part in the headline (`free_percent`, or why it is `left` out)",
+    "group": {
       "type": "object",
+      "description": "the totals of one provider: the totals of a set of subscriptions: the headline (the mean of the figures of the subscriptions of its category, how many it counts, the oldest reading it counts) or null, how many counted ones are unreadable, how many count (`counted`: neither only to look at nor not verifiable), how many are only to look at and not verifiable, how many of the counted ones are usable now, the next release; and every subscription it holds with its part in the headline (`free_percent`, or why it is `left` out)",
       "properties": {
+        "provider": {
+          "$ref": "#/$defs/provider"
+        },
         "headline": {
           "anyOf": [
             {
@@ -216,7 +252,11 @@
                   "$ref": "../common.json#/$defs/time"
                 }
               },
-              "required": ["free_percent", "accounts", "measured_at"],
+              "required": [
+                "free_percent",
+                "accounts",
+                "measured_at"
+              ],
               "additionalProperties": false
             },
             {
@@ -262,7 +302,13 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "enum": ["category", "unverifiable", "unmeasured", "unreadable", "no-figure"]
+                    "enum": [
+                      "category",
+                      "unverifiable",
+                      "unmeasured",
+                      "unreadable",
+                      "no-figure"
+                    ]
                   },
                   {
                     "type": "null"
@@ -270,37 +316,124 @@
                 ]
               }
             },
-            "required": ["key", "free_percent", "left"],
+            "required": [
+              "key",
+              "free_percent",
+              "left"
+            ],
             "additionalProperties": false
           },
           "maxItems": 1040
         }
       },
-      "required": ["headline", "unreadable", "counted", "view_only", "unverifiable", "usable", "next_release", "subscriptions"]
-    },
-    "group": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/totals"
-        }
+      "required": [
+        "provider",
+        "headline",
+        "unreadable",
+        "counted",
+        "view_only",
+        "unverifiable",
+        "usable",
+        "next_release",
+        "subscriptions"
       ],
-      "properties": {
-        "provider": {
-          "$ref": "#/$defs/provider"
-        }
-      },
-      "required": ["provider"],
-      "unevaluatedProperties": false
+      "additionalProperties": false
     },
     "section": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/totals"
-        }
-      ],
+      "type": "object",
+      "description": "the totals of one category of the page and its providers: the totals of a set of subscriptions: the headline (the mean of the figures of the subscriptions of its category, how many it counts, the oldest reading it counts) or null, how many counted ones are unreadable, how many count (`counted`: neither only to look at nor not verifiable), how many are only to look at and not verifiable, how many of the counted ones are usable now, the next release; and every subscription it holds with its part in the headline (`free_percent`, or why it is `left` out)",
       "properties": {
         "category": {
           "$ref": "#/$defs/category"
+        },
+        "headline": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "free_percent": {
+                  "$ref": "#/$defs/percent"
+                },
+                "accounts": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "measured_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "free_percent",
+                "accounts",
+                "measured_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unreadable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "view_only": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unverifiable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_release": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "free_percent": {
+                "$ref": "#/$defs/percent_or_null"
+              },
+              "left": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "category",
+                      "unverifiable",
+                      "unmeasured",
+                      "unreadable",
+                      "no-figure"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "free_percent",
+              "left"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1040
         },
         "groups": {
           "type": "array",
@@ -311,8 +444,19 @@
           "maxItems": 8
         }
       },
-      "required": ["category", "groups"],
-      "unevaluatedProperties": false
+      "required": [
+        "category",
+        "headline",
+        "unreadable",
+        "counted",
+        "view_only",
+        "unverifiable",
+        "usable",
+        "next_release",
+        "subscriptions",
+        "groups"
+      ],
+      "additionalProperties": false
     },
     "variant": {
       "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the providers over every subscription (`providers`: the card of the home page, the ones only to look at counted apart), the preview of the next 7 days and, when asked for, the course",
@@ -344,7 +488,10 @@
               "maxItems": 1040
             }
           },
-          "required": ["least_free", "usable_again"],
+          "required": [
+            "least_free",
+            "usable_again"
+          ],
           "additionalProperties": false
         },
         "sections": {
@@ -406,13 +553,20 @@
                           "properties": {
                             "mark": {
                               "type": "integer",
-                              "enum": [50, 75, 100]
+                              "enum": [
+                                50,
+                                75,
+                                100
+                              ]
                             },
                             "at": {
                               "$ref": "#/$defs/time_or_null"
                             }
                           },
-                          "required": ["mark", "at"],
+                          "required": [
+                            "mark",
+                            "at"
+                          ],
                           "additionalProperties": false
                         },
                         "minItems": 3,
@@ -424,13 +578,23 @@
                     ]
                   }
                 },
-                "required": ["category", "provider", "values", "milestones"],
+                "required": [
+                  "category",
+                  "provider",
+                  "values",
+                  "milestones"
+                ],
                 "additionalProperties": false
               },
               "maxItems": 16
             }
           },
-          "required": ["from", "to", "x", "lines"],
+          "required": [
+            "from",
+            "to",
+            "x",
+            "lines"
+          ],
           "additionalProperties": false
         },
         "history": {
@@ -476,13 +640,23 @@
                         "maxItems": 401
                       }
                     },
-                    "required": ["category", "provider", "values"],
+                    "required": [
+                      "category",
+                      "provider",
+                      "values"
+                    ],
                     "additionalProperties": false
                   },
                   "maxItems": 16
                 }
               },
-              "required": ["since", "until", "step", "x", "lines"],
+              "required": [
+                "since",
+                "until",
+                "step",
+                "x",
+                "lines"
+              ],
               "additionalProperties": false
             },
             {
@@ -491,7 +665,14 @@
           ]
         }
       },
-      "required": ["subscriptions", "orders", "sections", "providers", "preview", "history"],
+      "required": [
+        "subscriptions",
+        "orders",
+        "sections",
+        "providers",
+        "preview",
+        "history"
+      ],
       "additionalProperties": false
     }
   }
