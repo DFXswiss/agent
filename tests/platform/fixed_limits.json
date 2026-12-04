@@ -1706,6 +1706,7 @@
    "/$defs/price_list_token_amount/anyOf/0/maximum": "integer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
+   "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer"
   },
