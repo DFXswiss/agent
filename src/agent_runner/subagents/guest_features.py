@@ -211,6 +211,7 @@ def without_sha256(answer: Mapping[str, Any]) -> dict[str, Any]:
     error = {"code": "upstream_error", "message": OLDER_SHA256}
     return {"operation_id": answer.get("operation_id"), "status": "failed", "error": error}
 
+
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = (
     "SELECT g.guest_version, g.guest_changes FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version"

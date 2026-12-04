@@ -18,14 +18,14 @@ import pytest
 
 from agent_doubles.github import gitpack
 from agent_guest.schema import SchemaSet
-from agent_runner.github import commit, gitobj, gitwire, merge3, merge_base, rebase, signing
+from agent_runner.github import bundle, commit, gitobj, gitwire, merge3, merge_base, rebase, signing
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.subagents import guest_features
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, TOKEN, GitHub
-from .run10_kit import R10, run10, world
+from .run10_kit import R10, refused, run10, world
 from .test_bundle import clone, git, needs_git
 from .test_merge_base import APP, advance
 from .test_merge_base import world as merge_world
@@ -261,6 +261,28 @@ def test_a_replayed_text_merge_is_checked_in_the_repository_s_format() -> None:
     with pytest.raises(OperationFailed) as failed:
         asyncio.run(merged(gitobj.blob_sha))
     assert failed.value.code == "tree_mismatch"
+
+
+def test_a_bundle_of_a_head_and_a_base_of_two_formats_is_an_invalid_answer(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One repository has one object format: a base GitHub answers with 40 digits for a SHA-256 head is refused in the
+    pre-check (`upstream_error`) before anything is fetched."""
+    github = start_github(world=sha256_world())
+    real = bundle._resolve
+
+    async def resolve(client: Any, name: str, ref: str) -> str:
+        return "a" * 40 if ref == "feature" else await real(client, name, ref)
+
+    monkeypatch.setattr(bundle, "_resolve", resolve)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "main", "base": "feature"})
+        assert refused(op) == "upstream_error"
+        assert not any(line.endswith("git-upload-pack") for line in r.journal())
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 def test_the_double_refuses_a_fetch_in_another_object_format(start_github: Any) -> None:

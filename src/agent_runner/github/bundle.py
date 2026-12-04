@@ -10,7 +10,8 @@ contains the base commit (`docs/a38.md`). A bundle is one regular file: it cross
 mirror like any other file, and `git clone` in the work VM makes the repository from it.
 
 Pre-check: `GET /repos/{r}` (access; the default branch when `ref` is absent), then `ref` and the optional `base` are
-resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`). The resolved SHAs are the executor's.
+resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`); a base of another object format than the
+head (40 against 64 hex digits) is an invalid answer (`upstream_error`). The resolved SHAs are the executor's.
 
 Executor: one fetch over Git's smart HTTP protocol, version 2, with the token of the resolved identity
 (`GitHubClient.upload_pack`: to the configured web host only, never redirected): every object reachable from the head
@@ -87,6 +88,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         base = request.params.get("base")
         if base is not None:
             data["base_sha"] = await _resolve(github, repo, str(base))
+            # one repository has one object format: a base of another format is GitHub's fault (`upstream_error`)
+            if gitobj.object_format(data["base_sha"]) != gitobj.object_format(data["head_sha"]):
+                raise ops.invalid()
     return PrecheckResult(data=data)
 
 
