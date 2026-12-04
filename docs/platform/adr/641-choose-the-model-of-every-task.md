@@ -85,9 +85,11 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
 6. **Quota and billing follow the model.** A required model on a subscription counts the subscription's week of that
    model (`weekly:<model>` whose model names the model's family: Fable, Opus, Sonnet, Haiku) besides the whole windows:
    an own subscription or an operator file whose reading shows that week used up is skipped for the model until its
-   reset, and that reset is a release time of the wait (a used-up week without a known reset blocks until the next
-   reading); a running session on a required model whose week fills up is paused or moved like one whose whole
-   subscription is used up, never left to Claude Code, which would change the model itself. The hub's state of a subscription for a model is the same rule
+   reset, and that reset is a release time of the wait. A used-up week without a known reset blocks until its
+   reading's time plus `PROBE_S` (900 s), the time the runner takes for every unknown release; a newer reading that
+   still shows the week used up blocks again, so the session may be tried once per reading interval in between. A
+   running session on a required model whose week fills up is paused or moved like one whose whole subscription is
+   used up, never left to Claude Code, which would change the model itself. The hub's state of a subscription for a model is the same rule
    (`quotas.subscription_state(..., family=...)`, generalizing the Fable switch of ADR-091 section 3a). Billing already
    counts per model (`usage_model_counter`, ADR-477) at the catalog's list prices, which now exist for every model. The
    urgency rule of task 01a2421b (pull request #639: pause by urgency when the remaining quota falls low) applies per

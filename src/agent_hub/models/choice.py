@@ -21,7 +21,9 @@
   * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
   `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
-  `GET /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`); nothing here is a list of its own.
+  "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
+  latest limit, `agent_hub.subscriptions.store.reading_of`) and of `GET /v1/orgs/{org}/quotas` for the DFX
+  subscriptions and DFX access (`agent_hub.models.quotas`); nothing here is a list of its own.
 """
 
 from __future__ import annotations
@@ -43,8 +45,8 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
 from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
-from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
 ACCESSES = ("subscription", "operator", "api_key", "platform")
@@ -135,7 +137,9 @@ def _record(connection: Connection, user: UUID, kind: str) -> bool:
 def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
     if not held:
         return _entry("subscription", available=False, reason=NO_ACCESS)
-    windows = quota_rows(connection, user)
+    # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
+    reading = reading_of(connection, user, user, primary=True)
+    windows = [] if reading is None else reading["windows"]
     release = quotas.own_release(connection, user, windows, now, family=quotas.model_family(model))
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
 

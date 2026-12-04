@@ -166,6 +166,25 @@ def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
     assert limited == (False, "quota_used_up", None)  # the latest limit without a release
 
 
+def test_a_stale_row_of_another_device_does_not_count(keys: Keys) -> None:
+    """The own subscription is judged over the reading "My subscriptions" shows - the newest measuring device's windows -
+    never over a stale row another device reported earlier."""
+    writer = keys.bill.scene.writer
+    now = keys.hub.clock()
+    _record(keys, writer.id, "claude_subscription")
+    _quota(keys, writer.id, "five_hour", 20, now + timedelta(hours=1))
+    _quota(keys, writer.id, "seven_day", 40, now + timedelta(days=2))
+    keys.execute(
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+        " VALUES (%s, 'weekly:Fable', 100, %s, NULL, %s, %s)",
+        writer.id,
+        now + timedelta(days=3),
+        now - timedelta(hours=1),
+        keys.issuer.id,
+    )
+    assert _access(_models(keys), "claude-fable-5-2")["subscription"] == (True, None, None)
+
+
 def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     now = keys.hub.clock()
     soon, later = now + timedelta(hours=1), now + timedelta(days=2)
