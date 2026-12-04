@@ -2,8 +2,8 @@
 browser and the loopback handover.
 
 The link names the pairing and the listener's port and is never a program argument, as for `register` (below): the
-browser opens a redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards
-to the link (`write_redirect`). `--no-browser` prints the link on stderr instead.
+browser opens a redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only
+content forwards to the link (`redirect_path`, `write_redirect`). `--no-browser` prints the link on stderr instead.
 
 The listener binds `127.0.0.1` on a port the OS draws. It accepts exactly one kind of request: `POST /agent-pairing`
 with `Host: 127.0.0.1:<port>` and a form body (`application/x-www-form-urlencoded`, the fields `p`, `r`, `k` once
@@ -55,6 +55,7 @@ from __future__ import annotations
 import hmac
 import html
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -511,7 +512,7 @@ def pair(
     pairing.register()
     opened: list[str] = []
 
-    redirect = home.path / f"pair-{pairing.pairing_id}.html"
+    redirect = redirect_path(home, "pair")
 
     def ready(port: int) -> None:
         url = pairing.link(port)
@@ -572,7 +573,7 @@ def register(
     pairing.register()
     code_text = invite_format.format_code(code)
 
-    redirect = home.path / f"invite-{pairing.pairing_id}.html"
+    redirect = redirect_path(home, "invite")
 
     def ready(port: int) -> None:
         url = f"{origin}/invite#{code_text}&{pairing.fragment(port)}&u={quote(member, safe='')}"
@@ -592,6 +593,12 @@ def register(
         raise pairing.failure
     assert pairing.result is not None
     return {**pairing.result, "hub": origin, "scope": lookup.get("scope")}
+
+
+def redirect_path(home: Home, kind: str) -> Path:
+    """Where `write_redirect` puts the page of one wait: a random name, so the browser's argument names nothing of the
+    link (neither the pairing nor the invitation)."""
+    return home.path / f"{kind}-{secrets.token_hex(16)}.html"
 
 
 def write_redirect(home: Home, path: Path, url: str) -> None:

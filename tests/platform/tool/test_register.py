@@ -56,6 +56,10 @@ def test_register_opens_the_invitation_with_the_pairing_and_name(tool: Tool, hub
     params = {key: values[0] for key, values in parse_qs(rest).items()}
     assert set(params) == {"p", "f", "c", "a", "h", "u"}
     assert (params["a"], params["h"], params["u"]) == ("Claude Code", "mac", "Ada Lovelace")
+    # the browser's argument names nothing of the link: neither the invitation nor the pairing
+    [argument] = tool.opened()
+    assert argument == redirect.as_uri()
+    assert all(part not in argument for part in (text, params["p"], f"c={params['c']}"))
     user = hub.add_user(display_name="Ada Lovelace")
     status, headers = post_form(int(params["c"]), browser_confirms(hub, user, params))
     assert status == 303
