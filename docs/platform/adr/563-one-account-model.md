@@ -171,7 +171,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    public material, the slot name and the hash of the slot ciphertext, user). The hub verifies it against the
    registered identity; only a client holding the unlocked identity can make it, so no server path can grant
    decryption. This also closes today's gap that `PUT /v1/me/bundles/passkey:<credential>` accepts any session
-   (a hub could overwrite a slot – denial of service – but never gain decryption).
+   (a hub could overwrite a slot – denial of service – but never gain decryption). The hub requires it on the paths of
+   the new methods from AUTH-03 and on the legacy passkey and recovery writes from AUTH-07 (`04-crypto.md` §4.18).
 2. **Fresh proof.** Adding, replacing or removing a method, replacing the recovery code and confirming a new main
    orchestrator need a fresh proof of a method of the account: a session whose login finished at most 300 s ago, or a
    proof ceremony `POST /v1/me/proof/begin` (the `recovery_rotate` ceremony of KOR-01, generalised to every method:

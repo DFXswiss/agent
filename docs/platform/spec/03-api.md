@@ -132,11 +132,15 @@ request signed by an access key (`key.<hex>`). Formats and steps: `04-crypto.md`
 
 Changed with these packages (each reuses the existing endpoint): `GET /v1/me` gains `methods`
 (`[{method_id,kind,created_at,last_used_at,method_sig,handle?,verified?,prf_seen?,passphrase?,fingerprint?}]`; `passkeys`
-stays for one release); `PUT /v1/me/bundles/{slot}` takes every slot of `04-crypto.md` §4.1 and requires `method_sig`
-and a fresh proof (AUTH-03); `POST /v1/passkeys/register/finish` takes `method_id` and `method_sig` (and
-`recovery.method_sig` for a first passkey); `POST /v1/recovery/finish` takes an optional `session_pub` and then answers
-`{key_id,expires_at}`, a session that adds the new method through the endpoints above (`04-crypto.md` §5.14.6); a
-session row names its method (`method_id`) instead of requiring a passkey; `DELETE /v1/me/registration` is no longer used for a passkey without PRF (AUTH-06). New error codes,
+stays for one release); `PUT /v1/me/bundles/{slot}` takes every slot of `04-crypto.md` §4.1 and requires a fresh proof
+(AUTH-03) and `method_sig` (timing below); `POST /v1/passkeys/register/finish` takes `method_id` and `method_sig` (and
+`recovery.method_sig` for a first passkey); `method_sig` is required on every write path of the new methods from
+AUTH-03 and on the legacy passkey and recovery paths from AUTH-07 (`409 client_outdated` then; `04-crypto.md` §4.18);
+`POST /v1/recovery/finish` takes an optional `session_pub` and then answers `{key_id,expires_at}` of a recovery
+session – no method (`method_id` null, origin `recovery`), not renewable, ending after 300 s or with the first method
+it adds, limited to `GET /v1/me`, `GET /v1/me/bundles/recovery`, the method-add endpoints, `passkeys/register/*` and
+`PUT /v1/me/bundles/recovery` (`04-crypto.md` §5.14.6); every other session row names its method (`method_id`) instead
+of requiring a passkey; `DELETE /v1/me/registration` is no longer used for a passkey without PRF (AUTH-06). New error codes,
 added to §11 and the contracts with their packages: `login_failed`, `handle_invalid`, `handle_taken`, `code_invalid`,
 `last_method`, `fresh_proof_required`, `key_file_invalid` (client only). New audit actions: `auth.method_add`,
 `auth.method_remove`, `auth.email_verify`; `auth.register` and `auth.login` carry the method kind and, for a passkey,

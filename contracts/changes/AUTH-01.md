@@ -20,3 +20,5 @@ and announces what the packages AUTH-02 … AUTH-08 change. Each of them writes 
   (AUTH-07).
 - Compatibility: additive until AUTH-07. Older clients keep the passkey endpoints; an older hub refuses the new
   endpoints with `404` and the new fields with `400 request_invalid`, and the clients then offer the passkey only.
+  `method_sig` is required on the write paths of the new methods from AUTH-03 and on the legacy passkey and recovery
+  writes only from AUTH-07, which refuses an old form with `409 client_outdated` (04-crypto.md section 4.18).

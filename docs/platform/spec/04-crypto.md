@@ -579,11 +579,16 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   names the method of its passkey; `recovery` is no method and uses the empty string `""`.
 - **Every slot write carries one**, the first ones included: a registration (any method) sends `method_sig` for its
   method's slot and `recovery.method_sig` (kind `recovery`) for the recovery slot, unset or real, since the client
-  holds the new identity; a passkey registration sends both from AUTH-03 on (optional before, so older clients keep
-  working until AUTH-07).
-- The hub accepts a new method, a new slot or a replaced slot only with a `method_sig` that verifies under the
-  account's registered identity (`401 signature_invalid`); a new access key also signs the same text with its own
-  Ed25519 key (`pop`). Clients show a method whose `method_sig` does not verify as "not added by you".
+  holds the new identity.
+- **When the hub requires it (one rule).** From AUTH-03 the hub verifies every `method_sig` it receives under the
+  account's registered identity (`401 signature_invalid`) and requires it on every write path of the new methods
+  (password, passphrase, access key, `PUT` of `password`, `passphrase:` and `key:` slots, the recovery session). On
+  the legacy paths – `POST /v1/passkeys/register/finish` and `PUT /v1/me/bundles/{slot}` for `passkey:` and `recovery`
+  slots – it still accepts a write without one until AUTH-07, so older clients keep working; from AUTH-07 such a write
+  is refused with `409 client_outdated`. A new access key also signs the method-add text with its own Ed25519 key
+  (`pop`). Clients show a method whose `method_sig` does not verify as "not added by you"; a passkey without one (made
+  before AUTH-03 or on a legacy path) is shown as before, and the next client that unlocks the identity signs it
+  (`PUT` of its slot with `method_sig`).
 - **Proof text** (access key in a proof ceremony, §5.14.5): `P‖"method-proof\0"‖canonical({"ceremony":ceremony_id,
   "challenge":b64u(32 B),"key_id":key_id,"user":user_id})`, signed by the access key.
 
@@ -813,7 +818,8 @@ refresh), epoch key availability, decrypt. Failures yield the error codes of §8
 Three equal methods – `passkey`, `password`, `key` – each register, sign in, unlock, manage methods and finish a
 recovery on its own; the web client and the agent tool run the same steps against the same endpoints
 (`03-api.md` §4.1a). Every session that a method creates is an ordinary browser session (P-256 key ID `session.<hex>`,
-renewal and sign-out of §5.4 step 5); only the passkey session carries a certificate.
+renewal and sign-out of §5.4 step 5) that names its method; only the passkey session carries a certificate. The one
+session without a method is the short recovery session of §5.14.6.
 
 #### 5.14.1 Registration
 
@@ -908,10 +914,14 @@ self-wrap; the hub stores what §5.1 step 4 stores; the unfinished registration 
 
 §5.5 steps 1–2 unchanged. Step 3: `POST /v1/recovery/finish {user_id, challenge, proof, session_pub?}` either
 returns the registration options of a new passkey (without `session_pub`, as today), or – with `session_pub`, a fresh
-P-256 key of the client – creates a session of the account (`{key_id, expires_at}`) whose recovery counts as the
-fresh proof for 300 s. With that session the client adds the new method through the ordinary endpoints of §5.14.5
-(`me/methods/password/begin|finish` followed by §5.14.3 before the password signs in, or `me/methods/key`) and replaces
-the used recovery code (`PUT /v1/me/bundles/recovery` with `method_sig`), as §5.5 requires. The agent variant of
+P-256 key of the client – creates a **recovery session** (`{key_id, expires_at}`): `method_id` null with origin
+`recovery`, not renewable (§5.4 step 5 does not apply), ending after 300 s or with the first method it adds, whichever
+comes first; its recovery is its fresh proof. It may call only `GET /v1/me`, `GET /v1/me/bundles/recovery`,
+`POST /v1/me/methods/password/begin|finish`, `POST /v1/me/methods/key`, `POST /v1/passkeys/register/begin|finish` and
+`PUT /v1/me/bundles/recovery`; anything else is `403 forbidden`. With it the client replaces the used recovery code
+(`PUT /v1/me/bundles/recovery` with `method_sig`, as §5.5 requires) and adds the new method through the ordinary
+endpoints of §5.14.5 (`me/methods/password/begin|finish`, then §5.14.3 before the password signs in, or
+`me/methods/key`); the new method then signs in normally (§5.14.2). The agent variant of
 `recovery/finish` (`11-agent-access.md` §4) becomes this form with an access key; the tool signs the session's
 requests with the P-256 session key like a browser.
 
