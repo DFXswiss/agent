@@ -1,0 +1,138 @@
+# ADR-626: Device placement follows the real CPU load
+
+Status: Accepted (2026-12-04). Amends ADR-471 §4 and ADR-075 §3 (the order of the devices).
+
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
+- Deviates from DESIGN.md: no
+- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every other device and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
+
+## Context
+
+Three platform devices on 2026-12-04 (36, 36 and 12 cores; names left out):
+
+| Time | Device A (36 cores) | Device B (36 cores) | Device C (12 cores, 32 GB) |
+|---|---|---|---|
+| 15:39 | 97 % (bound 94 %), 47 sessions, 26 work VMs | 72 % | 12 %, 0 sessions |
+| A's VMs closed by hand | 27 % | 140 %, 107 sessions, 0 free slots, 13 minutes later | 17-20 sessions at 20-31 %, 3 VMs, no slot |
+
+The load is the runner's `cpu_load_pct`, the 1-minute load average per core; the bound `cpu_load_max_pct` is the
+admission's (`vm.capacity.host_cpu_ratio`: 34 of 36 cores = 94 %, 11 of 12 = 92 %). Work VMs and test runs - the main
+consumers of CPU - run on the device of their session (13-work-vm.md), so the session's placement decides where the
+CPU is spent. An operator balanced the devices by hand with `agent-runner vm cordon`: all of A's VMs closed, then part
+of them opened again and all of B's closed.
+
+The order of `agent_hub.scheduler.core.ranked` before this ADR: last resort, catching up, the capacity warning
+(`capacity_low`: CPU over the bound **or** memory short), the free RAM in steps of 8 GiB from the best device, then
+the level (a running VM of the workgroup first), slots, VM memory, device ID. Three faults follow from it:
+
+1. **One bit for two causes, at the bound only.** Below its bound a device's CPU does not count at all: A at 93 % with
+   a running VM of the workgroup (level 1) wins against B at 72 % whenever their free RAM is within one VM. Above it,
+   A ties with every device that carries the warning for the *memory* - as B does while it has a queue of work VMs
+   (`memory_free_mib` less the queued RAM, 2026-12-03) and C with its three VMs - and among those the RAM and the
+   level decide again, where A wins (most RAM, a running VM of nearly every workgroup). The 1-minute load of a device
+   near its bound also crosses it back and forth between heartbeats, and each crossing below gives A the level-1 win.
+2. **The load lags the placements.** The 1-minute load holds a session only once it works and its work VMs run; the
+   sessions placed in the last minutes are not in it. A burst of placements on the device that ranks first all lands
+   there before its load says it is full: B went from 72 % to 140 % in 13 minutes.
+3. **RAM before CPU.** C (32 GB) is always several VM steps behind A and B (hundreds of GB) in free RAM, so it ranks
+   last even while idle; it only took sessions once A and B were closed by hand.
+
+## Which signal (analysis)
+
+| Signal | A / B / C at 15:39 | Verdict |
+|---|---|---|
+| `cpu_load_pct` against `cpu_load_max_pct` | 97/94, 72/94, 12/92 | **Used.** Per core and against each device's own bound, so a 12-core and a 36-core device compare directly; it is the admission's own verdict (`cpu_percents`). |
+| Sessions working (`sessions_active`) | 47 / about 35 / 0 | Not as a load: a session costs 0.17 cores on C (about 3.1 cores for 18 sessions, no room for work VMs) and 0.74 on A (34.9 cores for 47 sessions with 26 work VMs); 107 sessions on B were 0.47 each. A count is no load. |
+| Work VMs running (`work_vms_running`) | 26 on A | Not as a load: an idle work VM uses next to nothing and a test run all its vCPUs. Their CPU is in the load average. |
+| Sessions placed that do not work yet | (hub: `hub.session` states `requested` … `prompt_delivering`, `resuming`) | **Used** for what the load does not hold yet: each counts 0.75 cores (`SESSION_LOAD_PCT`, A's measured 0.74 rounded up) over the device's `cpus`: 2.1 points on 36 cores, 6.3 on 12. They are the hub's own rows, so a placement counts at once - within a re-scheduling round as well (`reschedule.booked`). |
+| A longer smoothing (e.g. 5 minutes) | - | **Not used.** The 1-minute load is already an exponential average over about a minute; a longer one reacts later and lets more placements land on a device that is already full - the lag of fault 2 grows. A smoothing at the hub needs a history across heartbeats, which a restart of the hub loses and two hubs would hold differently: the order would no longer follow from the current inputs alone. |
+
+What jitters is held off by steps, not by a time average: the headroom counts in steps of 20 points measured from the
+best device. One session moves a device of 36 cores by about 2 points, so ten sessions are needed before two such
+devices change order; two devices within one step rank alike and there the RAM and the level decide (a running VM of
+the workgroup, no new VM elsewhere), as with the RAM step of ADR-471.
+
+**Where.** In the hub's order only. The hub knows every candidate; the runner knows only itself. The runner keeps its
+refusal path unchanged: its admission starts no VM over the CPU bound (05-runner.md §3.8) and a full VM refuses a new
+task with `capacity_exhausted` (§3.3.1), which the hub answers with an attempt elsewhere (ADR-049). A runner refusal for
+the device's CPU alone would only delay the task when every device is over its bound (the attempt is held back
+`AGENT_HUB_REFUSAL_HOLD_SECONDS` after three refusals) and would add nothing while another device is under its bound,
+because the hub sends the session there already.
+
+## Decision
+
+### 1. The order
+
+`ranked` sorts the usable candidates by, the first key that differs deciding:
+
+1. last resort (level 4) after all others - unchanged;
+2. catching up after not - unchanged;
+3. **CPU over the bound** with the starts in flight (`Candidate.cpu_over`) after not;
+4. **memory short** (`Capacity.memory_short`, the memory half of the former warning) after not;
+5. **CPU headroom** (`cpu_load_max_pct - cpu_load_pct - ceil(starting x 75 / cpus)`) below the best device's, in
+   steps of 20 points (`CPU_STEP_PCT`);
+6. free host RAM below the best device's in steps of 8 GiB - unchanged (ADR-471);
+7. level, free slots, free VM memory, device ID - unchanged.
+
+A runner that does not report its load and bound counts as on its bound (headroom 0, not over); one without `cpus`
+adds nothing for its starts. A device a person chose (`placement`) is the only candidate, so the order does not apply;
+the reasons for waiting, the refusal path (level 4, `refused`), the keys rule (`keys_pending`) and the inbox catch-up
+are unchanged, and the result still follows from the inputs alone (no clock, no randomness).
+
+So level 1 never wins on a device over its CPU bound while another device is under its own, and when every device is
+over its bound the least loaded one takes the session.
+
+### 2. The placement log
+
+Every placement writes `scheduler.placed session=<id> device=<id> level=<n> new_vm=yes|no
+cpu=<reported>+<starts>/<bound> starting=<n> memory_free_mib=<n> passed_over=<device>:<key>,...` (`Placement.detail`,
+`agent_hub.sessions.lifecycle.place`): for every other usable device the first key of section 1 it lost on
+(`cpu_over`, `memory_short`, `cpu_step`, `ram_step`, `level`, ...). The text is not part of the decision.
+
+### 3. No stored figure changes
+
+The order is computed at every placement from the current capacity and session rows; nothing is stored under the old
+order (no samples, no history), so nothing needs converting. The device lists keep `capacity_low` as before
+(`Capacity.low`, the runner's rule).
+
+### 4. The size of a session VM on small devices
+
+A session VM serves one workgroup. C (32 GB) holds three VMs of 8 GiB (budget 28 GiB above the 4 GiB reserve, 8.2 GiB
+per VM with its host share), so it serves three workgroups at once whatever its CPU: on 2026-12-04 it took 17-20
+sessions at 20-31 % of its cores with no slot free. Measured use: about 11 GB on the host for a VM of about 17
+sessions (0.65 GB per session with the guest's own share), 0.35-0.51 GB per session in the guest (2026-11-26,
+05-runner.md §3.3.1). A VM of 2 vCPUs takes 4-5 sessions at 85 % (0.39 cores per session, §3.3.2), about 3 GB - a VM
+of 4 GiB holds them. So the VM could be smaller on a small device: 2 vCPUs and 4 GiB on C give six VMs, six
+workgroups at once with the same sessions per core.
+
+This ADR does not derive the size from the device: the size is one runner setting per device (`VM_CPUS`,
+`VM_MEMORY_MIB`), a change applies to new VMs only (05-runner.md §3.3.2), and the client decided on one small size
+(2026-11-27). An operator may set 2 vCPUs and 4 GiB on a device whose RAM holds fewer than six VMs of the default size;
+05-runner.md §3.3.2 says so. A size the runner derives itself stays open until measurements of such a device show the
+sessions per VM.
+
+## Simulation
+
+`tests/platform/hub/scheduler/test_balance.py` runs the case above through the real `choose`: A 47 sessions, B 35, C
+none; each session 0.74 cores once it works, two ticks after its placement; one new session of the next of 14
+workgroups per tick and the oldest session ending; a runner that takes a session on a VM of its workgroup with room
+(9 sessions per VM) or starts a VM in a free slot under its CPU bound, else refuses (the hub then places the attempt
+elsewhere); 120 ticks. Results:
+
+SIMULATION_RESULTS
+
+## Consequences
+
+- No operator step balances the devices any more; `vm cordon` stays for a VM that must drain.
+- A workgroup may get a VM on a second device when the first device is a step of CPU headroom behind: one VM of 8 GiB
+  for at least 20 points of CPU, the same trade as the RAM step of ADR-471.
+- The hub reads one more count per candidate (sessions of the device in a starting state) in the same query.
+
+## Not chosen
+
+- **The load alone, without the starts in flight:** fault 2 stays (B: 72 % to 140 %).
+- **A per-session figure from each device** (its load over its sessions): C's 0.17 cores per session would make it look
+  cheap because it has no room for work VMs, not because its sessions are.
+- **A refusal by the runner for its CPU** (above, "Where").
+- **A weighted sum of CPU and RAM:** a weight is a number without a measured reason; the steps keep each resource
+  explainable in the log.

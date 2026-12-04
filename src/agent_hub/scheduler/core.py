@@ -31,8 +31,8 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   that does not report `memory_free_mib` counts as having none), then (level, most free slots, most free VM memory
   budget, smallest device ID); the first one wins. A runner that does not report its CPU load and bound counts as on
   its bound (headroom 0, not over). Every placement names the facts of the chosen device and, for every other usable
-  device, the first key it lost on (`Placement.detail`, the hub's placement log). Before that order, a device whose inbox
-  is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
+  device, the first key it lost on (`Placement.detail`, the hub's placement log). Before that order, a device whose
+  inbox is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
   new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
   devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
   skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task

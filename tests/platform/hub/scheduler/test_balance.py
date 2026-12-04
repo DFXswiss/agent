@@ -177,8 +177,9 @@ def simulate(decide: Callable[[list[Candidate]], object] = choose, ticks: int = 
 
 def test_the_three_devices_balance_without_an_operator() -> None:
     result = simulate()
-    # A starts over its bound: it takes no new session while B or C has headroom
-    assert A not in result.trace[:30]
+    # A starts over its bound: the first new sessions go to the idle small device, then to B, none to A
+    assert result.trace[:3] == (C, C, C)
+    assert A not in result.trace[:5]
     # after the first 30 ticks no device runs over its bound while another has 20 points of headroom
     assert result.imbalanced_ticks(30) == 0
     # and none runs far over its bound (the old order let one device reach 140 %)
