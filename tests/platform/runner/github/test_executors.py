@@ -474,6 +474,43 @@ def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_earlier_attem
     asyncio.run(main())
 
 
+def test_create_pull_request_on_a_retry_without_a_readable_account_answer(store_dsn: str) -> None:
+    pull = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True, "title": "T"}
+    listed = {**pull, "body": "B", "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}}
+    accounts = [
+        # GitHub fails or answers what cannot be read: the operation fails with GitHub's error, it keeps nothing
+        httpx.Response(502, json={"message": "Bad Gateway"}),
+        httpx.Response(200, json=[{"id": 42}]),
+        # an account answer without the account's number, or with another type: not this operation's
+        httpx.Response(200, json={"login": "octo"}),
+        httpx.Response(200, json={"login": "octo", "id": "42"}),
+        httpx.Response(200, json={"login": "octo", "id": True}),
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/user":
+            return accounts.pop(0)
+        return httpx.Response(200, json=[listed])
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "body": "B", "draft": True}
+            retry = {"attempt": 2, "created_at": datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)}
+            server = await fails(env, "github.create_pull_request", params, **retry)
+            assert (server.code, server.retryable) == ("upstream_error", True)
+            unreadable = await fails(env, "github.create_pull_request", params, **retry)
+            assert (unreadable.code, unreadable.retryable) == ("upstream_error", False)
+            for _ in range(3):
+                found = await execute(env, "github.create_pull_request", params, **retry)
+                assert found == {"number": 9, "url": pull["html_url"], "id": 90, "draft": True, "existing": True}
+            assert accounts == []
+
+    asyncio.run(main())
+
+
 def test_comment_posts_once_and_unknown_numbers_are_not_found(store_dsn: str, github: GitHub) -> None:
     async def body(env: Env) -> None:
         result = await execute(env, "github.comment", {"repo": REPO, "number": 1, "body": "Done."})
