@@ -1,8 +1,8 @@
 """Daemon task `contexts` (ADR-072 sections 4 and 8; review KOR-33 no. 2): three loops side by side, so a long upload
 never delays an export -
 
-- exports: due checkpoints (`checkpoint.Checkpointer.round`) and the pull-request registrations (`prlinks.round`),
-  every `POLL_S` or at once when a checkpoint became due (`ContextEnv.wake`);
+- exports: due checkpoints (`checkpoint.Checkpointer.round`), the pull-request registrations (`prlinks.round`) and
+  the operations that touched a pull request (`involvement.round`, ADR-650), every `POLL_S` or at once when a checkpoint became due (`ContextEnv.wake`);
 - uploads: sealed objects to the hub and the cache (`Checkpointer.upload_round`), every `POLL_S` or at once when an
   object was sealed (`ContextEnv.upload_wake`);
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
@@ -17,7 +17,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_runner.contexts import outcomes, prlinks
+from agent_runner.contexts import involvement, outcomes, prlinks
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.env import ContextEnv, contexts_for
 from agent_runner.identity import ensure_private_dir
@@ -56,6 +56,7 @@ async def loop(
     async def exports() -> None:
         await worker.round()
         await prlinks.round(env)
+        await involvement.round(env)
 
     async def pull_outcomes() -> None:
         await outcomes.round(env)

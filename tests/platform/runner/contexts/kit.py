@@ -138,6 +138,9 @@ class HubContexts:
     link_pointers: list[str] | None = None
     """A hub that refuses a registration with `request_invalid` at these pointers when it carries `sealed` (an older
     hub names `/sealed`, ADR-084 section 1)."""
+    involved: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """`POST /v1/device/pr-involvement` (ADR-650) by operation: the first body is kept, a repeat with the same tag and
+    role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -163,10 +166,24 @@ class HubContexts:
         self.links.append(body)
         return 200, {"replayed": False}
 
+    def _involve(self, body: Any) -> tuple[int, dict[str, Any]]:
+        self.hub.check("api/device-pr-involvement-post.request.json", body)
+        refused = self._refused("involve")
+        if refused is not None:
+            return refused
+        stored = self.involved.setdefault(body["operation_id"], body)
+        if stored is not body and (stored["tag"], stored["role"]) != (body["tag"], body["role"]):
+            return 409, {"error": "id_conflict"}
+        answer = {"replayed": stored is not body}
+        self.hub.check("api/device-pr-involvement-post.response.json", answer)
+        return 200, answer
+
     def route(self, method: str, path: str, body: Any) -> tuple[int, dict[str, Any]] | None:  # noqa: PLR0911
         parts = path.split("/")
         if path == "/v1/device/pr-links" and method == "POST":
             return self._link(body)
+        if path == "/v1/device/pr-involvement" and method == "POST":
+            return self._involve(body)
         if parts[:4] != ["", "v1", "device", "contexts"] or len(parts) < 5:
             return None
         object_id = parts[4]

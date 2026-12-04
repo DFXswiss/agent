@@ -1912,6 +1912,63 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/pr-involvement",
+      "name": "device-pr-involvement-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-involvement-post.request.json",
+      "response": "api/device-pr-involvement-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
+      "name": "workgroup-pr-involvement",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-pr-involvement.request.json",
+      "response": "api/workgroup-pr-involvement.response.json",
+      "read_resource": "workgroup.pr_involvement",
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-involvement",
+      "name": "workgroup-pr-involvement-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-involvement-post.request.json",
+      "response": "api/workgroup-pr-involvement-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-650"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
       "section": "6.1",

@@ -10,6 +10,8 @@
   logs of test runs and work VM jobs (`kind` `log`, KOR-43, ADR-080 section 3; `objects_of_task` lists only
   checkpoints).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
+- `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
+  (`involvement_work`, `pull_of_branch`, `read_before`, `involvement_state`).
 
 A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
 `mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
@@ -584,4 +586,107 @@ async def pr_link_state(
         " epoch = COALESCE(EXCLUDED.epoch, runner.context_pr_link.epoch),"
         " tag = COALESCE(EXCLUDED.tag, runner.context_pr_link.tag)",
         (operation_id, state, 1 if state == "pending" else 0, next_at, epoch, tag),
+    )
+
+
+# -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------
+
+INVOLVEMENT_TYPES = (
+    "github.create_pull_request",
+    "github.push",
+    "github.rebase",
+    "github.merge_base",
+    "github.comment",
+    "review.verdict",
+    "github.update_pull_request",
+    "github.merge",
+    "github.get_pull_request",
+    "github.list_commits",
+    "github.list_reviews",
+)
+"""The operation types that touch a pull request (`contexts.involvement`)."""
+
+
+@dataclass(frozen=True)
+class Touch:
+    """A succeeded operation of this device that may have touched a pull request."""
+
+    operation_id: str
+    session_id: str
+    task_id: str
+    wg_id: str
+    type: str
+    params: dict[str, Any]
+    result: dict[str, Any]
+    created_at: datetime
+    attempts: int
+
+
+async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
+    """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
+    before ADR-650 (the back-fill)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
+        " o.wg_id::text AS wg_id, o.type, o.params,"
+        " CASE WHEN jsonb_typeof(o.result) = 'object' THEN o.result ELSE '{}'::jsonb END AS result, o.created_at,"
+        " COALESCE(i.attempts, 0) AS attempts"
+        " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
+        " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
+        " ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, limit),
+    )
+    return [Touch(**row) for row in await cursor.fetchall()]
+
+
+async def pull_of_branch(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> int | None:
+    """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
+    it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
+    (`github.merge_base`); those of the task first, then the newest."""
+    named = (
+        "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
+        " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'"
+    )
+    union = " UNION ALL ".join(
+        named.format(number=number, type=kind, branch=head, typed=typed)
+        for kind, number, head, typed in (
+            ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
+            ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
+            ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
+        )
+    )
+    cur = await conn.execute(
+        f"SELECT number FROM ({union}) found ORDER BY task_id = %(task)s DESC, created_at DESC LIMIT 1",  # noqa: S608
+        {"branch": branch, "repo": repo, "task": task_id},
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+READ_TYPES = ("github.get_pull_request", "github.list_commits", "github.list_reviews")
+
+
+async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, number: int) -> bool:
+    """Whether the session read the same pull request before (`contexts.involvement` registers the first read)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.operation WHERE session_id = %s AND type = ANY(%s) AND state = 'succeeded'"
+        " AND lower(params->>'repo') = lower(%s) AND params->'number' = to_jsonb(%s::bigint)"
+        " AND (created_at, id) < (%s, %s) LIMIT 1",
+        (touch.session_id, list(READ_TYPES), repo, number, touch.created_at, touch.operation_id),
+    )
+    return await cur.fetchone() is not None
+
+
+async def involvement_state(
+    conn: AsyncConnection[Any], operation_id: str, state: str, *, next_at: datetime | None = None
+) -> None:
+    """The registration's state (`pending` counts an attempt)."""
+    await conn.execute(
+        "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts, next_at)"
+        " VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (operation_id) DO UPDATE SET state = EXCLUDED.state, next_at = EXCLUDED.next_at,"
+        " attempts = runner.context_pr_involvement.attempts + EXCLUDED.attempts, updated_at = now()",
+        (operation_id, state, 1 if state == "pending" else 0, next_at),
     )
