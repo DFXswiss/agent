@@ -3,7 +3,8 @@ twin of `web/src/core/tasks/vmswitch.ts`).
 
 - `wg vm-switch --wg W --vm V --preview`: the VM's status as its device reported it (`GET /v1/workgroups/{wg}`):
   `golden_version`, `upgrade` (null: current; else the golden it moves to, `waiting` or `switching`, the holds - who or
-  what keeps it, since when - and the paused sessions that move with it);
+  what keeps it, since when - and the paused sessions that move with it, with the hub's `status` and
+  `without_state`, printed as the hub sends them: KONZEPT E-57, the tool computes neither);
 - `wg vm-switch --wg W --vm V`: asks the device to switch now (`POST /v1/workgroups/{wg}/vms/{vm}/switch`, members with
   administration rights; the hub refuses others with `forbidden`). The answer is the preview and `requested`
   (false: the VM is current, nothing was asked). The device applies its own rules: never with a working session,

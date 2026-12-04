@@ -1,8 +1,8 @@
 // Slice `agents` (06-web.md section 8.3, 11-agent-access.md section 4): the user's connected AI agents as
 // `core/agents/list.ts` last loaded them from `GET /v1/me/agents` – state, times, the agent each one replaced, and name
 // and computer opened from the sealed label (null when the label does not open: an unknown agent). The list is the
-// hub's, never the `?agent=` hint of a pairing. A user has one main orchestrator at a time (concept idea 34): the
-// newest confirmed or active agent (`mainOrchestrator`); confirming a new one replaces it.
+// hub's, never the `?agent=` hint of a pairing. A user has one main orchestrator at a time (concept idea 34): the entry
+// the hub marks `main` (`mainOrchestrator`; the hub's rule alone, KONZEPT E-57); confirming a new one replaces it.
 import type { AgentLabel } from '../../crypto/agent';
 import type { Slice, Store, StoreState } from '../store';
 
@@ -35,6 +35,8 @@ export interface AgentEntry {
   readonly revokedReason: string | null;
   /** The platform session the agent runs in (the orchestrator on DFX hardware, ADR-082 section 6), else null. */
   readonly sessionId: string | null;
+  /** The user's main orchestrator as the hub decides it (`main`); false when the hub does not say. */
+  readonly main: boolean;
 }
 
 export interface AgentsState {
@@ -71,9 +73,9 @@ export function agentName(state: StoreState, agentId: string): string | null {
   return state.agents.entries?.find((entry) => entry.agentId === agentId)?.label?.name ?? null;
 }
 
-/** The user's main orchestrator: the newest confirmed or active entry other than `except` (a pairing), else null. */
+/** The user's main orchestrator: the entry the hub marks `main`, unless it is `except` (a pairing), else null. */
 export function mainOrchestrator(entries: readonly AgentEntry[] | null, except?: string): AgentEntry | null {
-  return entries?.find((entry) => LIVE_STATES.includes(entry.state) && entry.agentId !== except) ?? null;
+  return entries?.find((entry) => entry.main && entry.agentId !== except) ?? null;
 }
 
 /** The main orchestrator when it runs on another computer (the shell's banner, ADR-067 section 4.4), else null. */

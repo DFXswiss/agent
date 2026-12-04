@@ -1,5 +1,5 @@
 // Settings section "Connected agents" (06-web.md section 8.3, 11-agent-access.md section 5.3): the user's main
-// orchestrator (concept idea 34: one at a time, the newest confirmed or active agent) and below it the earlier agents
+// orchestrator (concept idea 34: one at a time, the agent the hub marks `main`) and below it the earlier agents
 // from `GET /v1/me/agents`, each with name and computer (opened from the sealed label; "Unknown agent" when it does
 // not open), the agent it replaced (when that one's name is known), created, last used and state; "Disconnect" and
 // "Disconnect all agents" after a dialog that says the agent loses all access at once and keeps what it has already

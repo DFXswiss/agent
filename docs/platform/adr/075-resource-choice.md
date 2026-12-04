@@ -395,14 +395,16 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   that org until they update).
 
 ### 6. Choosing device and VM
-- `POST /v1/tasks` takes an optional `placement {device_id, vm_id?}`; without one the workgroup's default applies
+- `POST /v1/tasks` takes an optional `placement {device_id, vm_id?}` or `placement: "automatic"` (the scheduler
+  chooses and the workgroup default does not apply); without one the workgroup's default applies
   (`GET`/`PUT /v1/workgroups/{wg}/placement`, `wg:write`, audit `wg.placement`), otherwise the choice is automatic.
   Who may write the workgroup may choose (E-11): the user, and therefore the user's agent
   (`agent-platform task create … --device … [--vm …]`).
 - The device must be a candidate of the workgroup (assigned directly or through the organization, active, member):
   otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A VM must be a live VM
   of that workgroup on that device (`409 placement_invalid`). A default whose device is no longer a candidate is
-  ignored (automatic), never an error.
+  ignored (automatic), never an error. The hub alone applies this rule and serves its result as `effective_placement`
+  with `default_stale` next to the stored `placement` (addendum E-57); clients show it and never check a default.
 - The choice is stored with the task (`hub.task.placement_device_id`, `placement_vm_id`) and holds for all of its main
   sessions: the scheduler only considers that device (and, with a VM, only that VM's room); a chosen device that is
   offline or full means waiting for it, with the reasons `placement_offline` / `placement_full` and the action
@@ -462,3 +464,19 @@ whose reports lag cannot make the hub loop faster than once a minute; the task s
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
+
+## Addendum E-57 (2026-12-04): the hub serves the effective default and takes "automatic"
+
+Owner's rule E-57 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
+gehört." The web client checked a stored default against the devices and VMs it had loaded (the rule of section 6),
+and "Automatic" over a workgroup default needed a second request (`PUT /v1/tasks/{task}/placement` after
+`POST /v1/tasks`).
+
+- `GET /v1/workgroups/{wg}` and `GET`/`PUT /v1/workgroups/{wg}/placement` serve, next to the stored `placement`,
+  `effective_placement` (the default as new tasks get it, the same function the scheduler uses for a new task,
+  `agent_hub.placement.service.effective_default`) and `default_stale` (the stored default no longer holds as stored).
+  Nothing is stored for them; they follow the candidates and VMs at every read.
+- `POST /v1/tasks` takes `placement: "automatic"`; a repetition compares it with "no stored choice".
+  `PUT /v1/tasks/{task}/placement` stays for "Choose automatically" of a waiting task.
+- The web client preselects and shows `effective_placement` and sends "Automatic" as `"automatic"`; the agent tool
+  prints `effective_placement` and `default_stale` with `wg placement`. What a person sees does not change.

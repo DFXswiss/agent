@@ -11,6 +11,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { agentName, mainOrchestrator, remoteOrchestrator } from '../../../src/core/store/slices/agents';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { ensureOrg } from '../../../src/core/store/slices/orgs';
+import main from '../../../../contracts/fixtures/api/me-agents-list.response/valid/main.json';
 import { AGENT, agentWorld, OTHER, USER } from './world';
 
 const T = '2026-11-23T12:00:00.000Z';
@@ -34,10 +35,11 @@ describe('loadAgents', () => {
     const label = await sealLabel(w.identity.kemPublic(), AGENT, USER, { name: 'Claude Code', host: 'Mac' });
     const foreign = await sealLabel((await Identity.generate()).kemPublic(), OTHER, USER, { name: 'x', host: 'y' });
     agents = [
-      row(AGENT, label, { replaces: OTHER }),
-      row(OTHER, foreign, { state: 'revoked', revoked_at: T }),
+      row(AGENT, label, { replaces: OTHER, main: true }),
+      row(OTHER, foreign, { state: 'revoked', revoked_at: T, main: false }),
       row('junk', label),
       row(OTHER, label, { replaces: 'passkey' }),
+      row(OTHER, label, { main: 'yes' }),
     ];
     await loadAgents(w.context);
     const entries = w.store.getState().agents.entries!;
@@ -61,7 +63,7 @@ describe('loadAgents', () => {
     const w = await agentWorld(() => ({ agents }));
     const label = await sealLabel(w.identity.kemPublic(), AGENT, USER, { name: 'Claude Code', host: 'server' });
     agents = [
-      row(AGENT, label, { remote: true }),
+      row(AGENT, label, { remote: true, main: true }),
       row(OTHER, label, { remote: false }),
       row(USER, label, { remote: 1 }),
     ];
@@ -74,6 +76,21 @@ describe('loadAgents', () => {
     expect(remoteOrchestrator(entries)?.agentId).toBe(AGENT);
     expect(remoteOrchestrator(entries.slice(1))).toBeNull();
     expect(remoteOrchestrator(null)).toBeNull();
+  });
+
+  it('takes the main orchestrator from the hub, never from the states (KONZEPT E-57)', async () => {
+    // the shared fixture: the hub tests produce it, the agent tool prints the same `main`
+    const w = await agentWorld(() => main);
+    await loadAgents(w.context);
+    const entries = w.store.getState().agents.entries!;
+    expect(entries.map((entry) => [entry.agentId, entry.main])).toEqual(
+      main.agents.map((item) => [item.agent_id, item.main]),
+    );
+    expect(mainOrchestrator(entries)?.agentId).toBe(main.agents[0]!.agent_id);
+    expect(remoteOrchestrator(entries)?.agentId).toBe(main.agents[0]!.agent_id);
+    // an active row the hub does not mark is no main orchestrator; a hub without the field marks none
+    const unmarked = entries.map((entry) => ({ ...entry, main: false }));
+    expect(mainOrchestrator(unmarked)).toBeNull();
   });
 
   it('reads the fields of an agent with its own identity; a hub without them gives false and null (ADR-082)', async () => {

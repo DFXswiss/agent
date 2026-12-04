@@ -96,6 +96,7 @@ describe('AgentsSection', () => {
         state: 'active',
         label_ct: await sealLabel(kem, AGENT, USER, { name: 'Claude Code', host: 'Mac' }),
         replaces: THIRD,
+        main: true, // the hub names the main orchestrator (KONZEPT E-57)
       },
       {
         ...base,
@@ -104,6 +105,7 @@ describe('AgentsSection', () => {
         label_ct: await sealLabel(kem, OTHER, 'someone-else', { name: 'x', host: 'y' }),
         replaces: null,
         last_used_at: null,
+        main: false,
       },
       {
         ...base,
@@ -186,6 +188,7 @@ describe('AgentsSection', () => {
       held_identity: false,
       gen: null,
       revoked_reason: null,
+      main: agent_id === AGENT, // the hub's mark of the main orchestrator (KONZEPT E-57)
       ...extra,
     });
     agents = [

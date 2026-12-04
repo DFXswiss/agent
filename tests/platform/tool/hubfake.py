@@ -31,6 +31,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
 from agent_hub.attention.derive import OVERVIEW, overview_of
+from agent_hub.placement.service import shown as placement_shown
+from agent_hub.scheduler.load import Pin
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -133,6 +135,8 @@ class HubFake:
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
+        self.effective_placements: dict[str, Pin | None] = {}
+        """What still holds of a workgroup's stored default (`_placement_answer`; absent: all of it)."""
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.no_device: set[str] = set()
@@ -883,8 +887,17 @@ class HubFake:
     def r_candidates(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
         return 200, {"candidates": self.candidates.get(wg, [])}
 
+    def _placement_answer(self, wg: str) -> Json:
+        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-57). The
+        double does not model candidacy: a test names what still holds of a stored default in `effective_placements`
+        (absent: all of it)."""
+        stored = self.placements.get(wg)
+        pin = None if stored is None else Pin(stored["device_id"], stored["vm_id"])
+        effective = self.effective_placements.get(wg, pin)
+        return {**placement_shown(pin, effective), "vm_per_task": wg in self.vm_per_task}
+
     def r_placement_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
-        return 200, {"placement": self.placements.get(wg), "vm_per_task": wg in self.vm_per_task}
+        return 200, self._placement_answer(wg)
 
     def r_placement_put(self, request: Request, body: Json, wg: str) -> tuple[int, Any]:
         per_task = body.get("vm_per_task")
@@ -898,7 +911,8 @@ class HubFake:
         self.placements[wg] = None if body["device_id"] is None else chosen
         if per_task is not None:  # ADR-112: a test workgroup; absent: unchanged
             (self.vm_per_task.add if per_task else self.vm_per_task.discard)(wg)
-        return 200, {"placement": self.placements[wg], "vm_per_task": wg in self.vm_per_task}
+        self.effective_placements.pop(wg, None)  # a default just stored holds (the hub checked it)
+        return 200, self._placement_answer(wg)
 
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)

@@ -77,6 +77,7 @@ AGENT_FIELDS = (
     "held_identity",
     "gen",
     "revoked_reason",
+    "main",
 )
 INVITE_FIELDS = ("invite_id", "kind", "state", "created_by", "created_at", "expires_at", "registered", "used_at")
 

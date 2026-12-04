@@ -4,9 +4,13 @@
   through the organization, an active member of the org, `device.state = active`): else `403 placement_forbidden`;
   nobody chooses a device that is not assigned to the workgroup. A chosen VM must be a live VM (`hub.vm`, state not
   `deleted`) of that workgroup on that device: else `409 placement_invalid`.
-- `for_new_task(connection, wg, requested)`: the choice of `POST /v1/tasks` (checked), else the workgroup default while
-  it still holds (a default whose device is no longer a candidate is ignored, one whose VM is gone counts as the device
-  alone), else None (automatic).
+- `effective_default(connection, wg)`: the workgroup default while it still holds - a default whose device is no
+  longer a candidate is ignored (None, automatic), one whose VM is gone counts as the device alone. This rule is the
+  hub's alone (KONZEPT E-57): `view` serves it as `effective_placement` with `default_stale` (the stored default no
+  longer holds as stored) on `GET /v1/workgroups/{wg}` and `GET`/`PUT /v1/workgroups/{wg}/placement`; clients show it.
+- `for_new_task(connection, wg, requested)`: the choice of `POST /v1/tasks` (checked); `AUTOMATIC` (`placement:
+  "automatic"`) is None - the scheduler chooses, the workgroup default does not apply; without a choice the effective
+  default.
 - `set_default` / `default` (`GET`/`PUT /v1/workgroups/{wg}/placement`, audit `wg.placement`) and `set_task`
   (`PUT /v1/tasks/{task}/placement`, audit `task.placement`). A changed choice re-runs the scheduler for the
   workgroup's waiting sessions after the commit (`agent_hub.scheduler.signals`).
@@ -18,7 +22,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import psycopg
@@ -29,6 +33,10 @@ from agent_hub.scheduler.load import Pin
 from agent_hub.workgroups import read
 
 Connection = psycopg.Connection[Any]
+AUTOMATIC: Literal["automatic"] = "automatic"
+"""`placement: "automatic"` of `POST /v1/tasks` (module docstring, `for_new_task`)."""
+Requested = tuple[UUID, str | None] | Literal["automatic"] | None
+"""The choice a `POST /v1/tasks` names: a device and VM, `AUTOMATIC`, or none (the effective default)."""
 
 
 def is_candidate(connection: Connection, wg_id: UUID | str, device_id: UUID | str) -> bool:
@@ -67,11 +75,8 @@ def default(connection: Connection, wg_id: UUID) -> Pin | None:
     return None if row is None else Pin(str(row[0]), row[1])
 
 
-def for_new_task(connection: Connection, wg_id: UUID, requested: tuple[UUID, str | None] | None) -> Pin | None:
-    """The choice of a new task (module docstring)."""
-    if requested is not None:
-        return check(connection, wg_id, requested[0], requested[1], "/placement")
-    found = default(connection, wg_id)
+def _holding(connection: Connection, wg_id: UUID, found: Pin | None) -> Pin | None:
+    """What of the stored default `found` still holds (module docstring, `effective_default`)."""
     if found is None or not is_candidate(connection, wg_id, found.device_id):
         return None
     if found.vm_id is not None and not is_live_vm(connection, wg_id, found.device_id, found.vm_id):
@@ -79,9 +84,34 @@ def for_new_task(connection: Connection, wg_id: UUID, requested: tuple[UUID, str
     return found
 
 
+def effective_default(connection: Connection, wg_id: UUID) -> Pin | None:
+    """The workgroup default as new tasks get it (module docstring)."""
+    return _holding(connection, wg_id, default(connection, wg_id))
+
+
+def for_new_task(connection: Connection, wg_id: UUID, requested: Requested) -> Pin | None:
+    """The choice of a new task (module docstring)."""
+    if isinstance(requested, str):
+        return None
+    if requested is not None:
+        return check(connection, wg_id, requested[0], requested[1], "/placement")
+    return effective_default(connection, wg_id)
+
+
 def json(pin: Pin | None) -> dict[str, Any] | None:
     """The `placement` object of the API."""
     return None if pin is None else {"device_id": pin.device_id, "vm_id": pin.vm_id}
+
+
+def shown(stored: Pin | None, effective: Pin | None) -> dict[str, Any]:
+    """`placement` (the stored default), `effective_placement` and `default_stale` of the API (module docstring)."""
+    return {"placement": json(stored), "effective_placement": json(effective), "default_stale": stored != effective}
+
+
+def view(connection: Connection, wg_id: UUID) -> dict[str, Any]:
+    """`shown` for the workgroup's stored default."""
+    stored = default(connection, wg_id)
+    return shown(stored, _holding(connection, wg_id, stored))
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:

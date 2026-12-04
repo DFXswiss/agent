@@ -22,6 +22,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
 import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 
 afterEach(() => vi.useRealTimers());
 
@@ -117,7 +118,7 @@ describe('composer', () => {
     expect(first!.body).not.toHaveProperty('placement');
     expect(second!.body).toMatchObject({ placement: { device_id: d1 } });
     expect(second!.body.task_id).not.toBe(first!.body.task_id);
-    // "Automatic" without a workgroup default: the request takes no default, so nothing is released afterwards
+    // "Automatic" without a default the hub would apply: the request names no placement and nothing follows it
     await act(() => router.navigate('/'));
     await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue('auto'));
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
@@ -157,6 +158,8 @@ describe('composer', () => {
         },
       ],
       placement: { device_id: d1, vm_id: null },
+      effective_placement: { device_id: d1, vm_id: null },
+      default_stale: false,
     }));
     t.client.on('POST /v1/tasks', (body) => created(t, body));
     const puts = () => t.client.calls.filter((call) => call.method === 'PUT');
@@ -187,13 +190,20 @@ describe('composer', () => {
     expect(screen.queryByTestId('home.vm')).toBeNull();
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
     fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(puts()).toHaveLength(1));
-    const second = t.client.of('POST /v1/tasks')[1]!.body as { task_id: string };
-    expect(second).not.toHaveProperty('placement');
-    expect(puts()[0]).toMatchObject({
-      target: `/v1/tasks/${second.task_id}/placement`,
-      body: { device_id: null, vm_id: null },
-    });
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
+    // "Automatic" over the default goes with the request itself: one request, no follow-up (KONZEPT E-57)
+    expect(t.client.of('POST /v1/tasks')[1]!.body).toMatchObject({ placement: 'automatic' });
+    expect(puts()).toHaveLength(0);
+  });
+
+  it('preselects the default as the hub applies it, not as stored (KONZEPT E-57)', async () => {
+    const t = await taskWorld();
+    // the shared fixture (the hub tests produce it, the agent tool prints it): the stored VM is gone
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(derived.effective_placement.device_id));
+    expect(screen.getByTestId('home.vm')).toHaveValue('any');
   });
 
   it('prepares a new request when the prompt changed, shows the countdown while sending, says Offline offline', async () => {

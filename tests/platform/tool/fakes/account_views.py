@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from agent_hub.agents.store import is_main
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -261,6 +262,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "last_used_at": None,
                 "revoked_at": None,
                 "replaces": None,
+                "main": is_main(row.state),  # the hub's own rule (KONZEPT E-57)
             }
             for row in hub.agents.values()
             if row.user == request.user and row.label_ct is not None

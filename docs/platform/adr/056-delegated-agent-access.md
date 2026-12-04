@@ -123,7 +123,9 @@ inside the registration (§6).
   (dein Werkzeug, die API) – im ADR festhalten; kein Seitenweg an Prüfung und Audit vorbei.“
 - A user has at most one `confirmed` or `active` agent: the main orchestrator. The hub enforces it with the unique
   index `agent_one_per_user` on `hub.agent (user_id) WHERE state IN ('confirmed','active')`, and confirmations of one
-  user are serialised.
+  user are serialised. `GET /v1/me/agents` marks that agent `main: true` (a confirmed one past its claim deadline,
+  shown `expired`, is none); the clients read the mark and never derive it from the states (rule E-57 of KONZEPT,
+  2026-12-04: "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört.").
 - The passkey confirmation of a new pairing **replaces** the previous main orchestrator: in the same transaction the
   previous row is revoked (sealed identity deleted, `key_revoked` from its next request, its open live streams closed)
   and the new row records it in `replaces`. The approval page names the one it replaces ("replaces <name>", the name

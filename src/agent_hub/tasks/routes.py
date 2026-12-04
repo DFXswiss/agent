@@ -37,6 +37,7 @@ from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
@@ -67,7 +68,8 @@ class CreateTaskRequest(BaseModel):
     task_id: str
     wg_id: str
     events: list[dict[str, Any]] = Field(min_length=1, max_length=2)
-    placement: Placement | None = None
+    placement: Placement | Literal["automatic"] | None = None
+    """A device (and VM), or `"automatic"`: the scheduler chooses and the workgroup default does not apply."""
     github_identity: str | None = None
     analysis: dict[str, Any] | None = None
     modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(
@@ -157,8 +159,10 @@ def _run(context: HubContext, write: Any, *args: Any) -> dict[str, Any]:
 async def create_task(context: Context, principal: CurrentPrincipal, body: CreateTaskRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     task_id, wg_id = body_id(body.task_id, "/task_id"), body_id(body.wg_id, "/wg_id")
-    requested = None
-    if body.placement is not None:
+    requested: Requested = None
+    if isinstance(body.placement, str):
+        requested = AUTOMATIC
+    elif body.placement is not None:
         vm = body.placement.vm_id
         if vm is not None and VM_ID.fullmatch(vm) is None:
             raise HubError("request_invalid", detail={"pointers": ["/placement/vm_id"]})

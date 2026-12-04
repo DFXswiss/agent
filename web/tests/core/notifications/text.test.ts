@@ -323,6 +323,7 @@ describe('account-level notifications of an agent (11-agent-access.md section 8)
         gen: null,
         revokedReason: null,
         sessionId: null,
+        main: true,
       },
     ]);
     expect(notificationNames(store.getState(), row).agent).toBe('Claude Code');

@@ -663,7 +663,9 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - Free-text prompt field (multi-line; send with button; `Ctrl/⌘+Enter` on desktop).
 - **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
   workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
-  preselected with the workgroup's default. The choice goes into `POST /v1/tasks` as `placement`.
+  preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
+  the client never checks a stored default itself, KONZEPT E-57). The choice goes into `POST /v1/tasks` as
+  `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one request).
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -1326,14 +1328,15 @@ called "Default"/"Standard" gets the organization's name; for the founder only (
 no migration on the hub.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
-"moves as soon as its sessions are paused", "is switching" or one line per hold with its time; admins get "Switch now"
+"moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's
+`upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-57); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
 reads "Session … cannot be saved on this VM: its guest refuses to export the conversation and files, for example
 because it is older (since …).
 Without a switch by hand the VM stays on its version; a switch continues the session without the state of this VM."
-(`de`: "Sitzung … lässt sich auf dieser VM nicht sichern …"), and the confirmation lists those sessions under
-"Continue without the state of this VM (what happened there since their last save is lost)": each "from its save of
-…" (`checkpoint_at`) or "fresh – it reads the messages of its task".
+(`de`: "Sitzung … lässt sich auf dieser VM nicht sichern …"), and the confirmation lists those sessions – the hub's
+`upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
+lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 
 ### 7.3 Devices (`/o/:org/devices`)
 
@@ -1371,7 +1374,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
   it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
 - **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
-  optionally a VM; shown in the workgroup list.
+  optionally a VM; shown in the workgroup list as the hub's `effective_placement` (a default whose device is no
+  longer a candidate reads "Automatic", one whose VM is gone the device alone).
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).

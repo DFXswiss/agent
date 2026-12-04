@@ -153,6 +153,10 @@
               }
             ],
             "description": "the orchestrator session the agent runs in (stage b of ADR-082 section 6), null otherwise"
+          },
+          "main": {
+            "type": "boolean",
+            "description": "the user's main orchestrator: the one agent in state confirmed or active (ADR-056 section 4); the hub's rule alone, clients show it (KONZEPT E-57)"
           }
         },
         "required": [
@@ -172,7 +176,8 @@
           "revoked_reason",
           "pub",
           "cert",
-          "session_id"
+          "session_id",
+          "main"
         ],
         "additionalProperties": false
       }

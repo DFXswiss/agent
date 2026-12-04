@@ -30,7 +30,9 @@
             "holds": [],
             "sessions": [
               "01930003-0000-7000-8000-000000000001"
-            ]
+            ],
+            "status": "switching",
+            "without_state": []
           }
         },
         {
@@ -52,5 +54,10 @@
   "placement": {
     "device_id": "0193000d-0000-7000-8000-00000000000d",
     "vm_id": null
-  }
+  },
+  "effective_placement": {
+    "device_id": "0193000d-0000-7000-8000-00000000000d",
+    "vm_id": null
+  },
+  "default_stale": false
 }

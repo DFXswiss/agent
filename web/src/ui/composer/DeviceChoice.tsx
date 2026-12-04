@@ -1,10 +1,11 @@
 // The composer's device choice (06-web.md section 4.1, ADR-075 section 6): "Device: Automatic" or one of the devices
 // assigned to the workgroup (`GET /v1/workgroups/{wg}`), and for a chosen device "Any VM" or one of the workgroup's
-// live VMs there with its sessions ("vm-1a2b3c4d · 3 of 16 sessions"). Preselected with the workgroup's default; a
-// default whose device is no longer listed counts as automatic. Without any device the choice is not shown.
+// live VMs there with its sessions ("vm-1a2b3c4d · 3 of 16 sessions"). Preselected with the workgroup's default as the
+// hub applies it (`effective_placement`: a default whose device is no longer a candidate is automatic, KONZEPT E-57).
+// Without any device the choice is not shown.
 import { useEffect, useId, useState } from 'react';
 import { sessionsPerVm } from '../../core/org/devices';
-import { loadWorkgroupDevices, type Placement, validChoice, type WorkgroupDevices } from '../../core/tasks/placement';
+import { loadWorkgroupDevices, type Placement, type WorkgroupDevices } from '../../core/tasks/placement';
 import { useI18n } from '../i18n';
 import { useDeviceNames } from '../screens/devices/labels';
 import { useAppEnv } from '../shell/context';
@@ -109,7 +110,7 @@ export function useDeviceChoice(wg: string): {
 } {
   const devices = useWorkgroupDevices(wg);
   const [picked, setPicked] = useState<{ wg: string; placement: Placement | null } | null>(null);
-  const preselected = devices === null ? null : validChoice(devices.devices, devices.placement);
+  const preselected = devices?.effective ?? null;
   const choice = picked?.wg === wg ? picked.placement : preselected;
   return { devices, choice, setChoice: (placement) => setPicked({ wg, placement }) };
 }

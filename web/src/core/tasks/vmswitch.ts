@@ -5,9 +5,11 @@
 //   that move with it. Malformed: null (nothing shown). A hold reason this client does not know is kept as `unknown`,
 //   so a held VM never reads as "moves by itself". `checkpoint_impossible` (HOT-24) names a session that can never be
 //   saved on this VM; its `checkpoint_at` is the save it would continue from after a switch by hand (null: fresh).
-// - `withoutState`: those sessions - the ones a switch by hand continues without the state of the old VM.
+//   The hub derives the rest (KONZEPT E-57, `agent_hub.vmswitch.service.shown`), this client computes none of it:
+//   `status` - `switching`, `moves` (waiting without holds: it moves at the next pass) or `held` (an unknown value
+//   reads as `held`, so a VM never reads as "moves by itself") - and `without_state`, the sessions a switch by hand
+//   continues without the state of the old VM with the save each continues from.
 // - `outdatedVms`: the VMs of the workgroup's devices that report an upgrade, in device and VM order.
-// - `switchStatus`: `switching`, `moves` (waiting without holds: it moves at the next pass) or `held`.
 // - `requestVmSwitch`: `POST /v1/workgroups/{wg}/vms/{vm}/switch` with `{}` (members with administration rights; the
 //   hub answers `403 forbidden` otherwise): the preview as stored and whether the switch is requested.
 import { HubError } from '../net/signedFetch';
@@ -35,15 +37,35 @@ export interface VmUpgradeHold {
   readonly checkpoint_at: string | null;
 }
 
+export type SwitchStatus = 'switching' | 'moves' | 'held';
+
+/** A session a switch by hand continues without the state of the old VM, with the save it continues from. */
+export interface WithoutState {
+  readonly session_id: string;
+  readonly checkpoint_at: string | null;
+}
+
 export interface VmUpgrade {
   readonly golden_version: string;
   readonly golden_built_at: string | null;
   readonly state: 'waiting' | 'switching';
   readonly holds: readonly VmUpgradeHold[];
   readonly sessions: readonly string[];
+  readonly status: SwitchStatus;
+  readonly without_state: readonly WithoutState[];
 }
 
 const KNOWN: ReadonlySet<string> = new Set(HOLD_REASONS);
+
+const withoutOf = (value: unknown): WithoutState | null =>
+  isRecord(value) && typeof value.session_id === 'string'
+    ? {
+        session_id: value.session_id,
+        checkpoint_at: typeof value.checkpoint_at === 'string' ? value.checkpoint_at : null,
+      }
+    : null;
+
+const statusOf = (value: unknown): SwitchStatus => (value === 'switching' || value === 'moves' ? value : 'held');
 
 const holdOf = (value: unknown): VmUpgradeHold | null => {
   if (!isRecord(value) || typeof value.reason !== 'string' || typeof value.since !== 'string') return null;
@@ -69,21 +91,11 @@ export function upgradeOf(value: unknown): VmUpgrade | null {
     state: value.state,
     holds,
     sessions,
-  };
-}
-
-/** A session a switch by hand continues without the state of the old VM, with the save it continues from. */
-export interface WithoutState {
-  readonly session_id: string;
-  readonly checkpoint_at: string | null;
-}
-
-export function withoutState(upgrade: VmUpgrade): WithoutState[] {
-  return upgrade.holds.flatMap((hold) =>
-    hold.reason === 'checkpoint_impossible' && hold.session_id !== null
-      ? [{ session_id: hold.session_id, checkpoint_at: hold.checkpoint_at }]
+    status: statusOf(value.status),
+    without_state: Array.isArray(value.without_state)
+      ? value.without_state.map(withoutOf).filter((item) => item !== null)
       : [],
-  );
+  };
 }
 
 /** An outdated VM of the workgroup with its device. */
@@ -99,13 +111,6 @@ export function outdatedVms(devices: readonly WorkgroupDevice[]): OutdatedVm[] {
       vm.upgrade === undefined ? [] : [{ device_id: device.device_id, vm_id: vm.vm_id, upgrade: vm.upgrade }],
     ),
   );
-}
-
-export type SwitchStatus = 'switching' | 'moves' | 'held';
-
-export function switchStatus(upgrade: VmUpgrade): SwitchStatus {
-  if (upgrade.state === 'switching') return 'switching';
-  return upgrade.holds.length === 0 ? 'moves' : 'held';
 }
 
 /** A short form of a session ID for display (its last 8 characters). */

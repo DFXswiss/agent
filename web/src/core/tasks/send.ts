@@ -15,8 +15,9 @@
 //    for the device (`POST /v1/wraps`: the hub stores `cred` wraps only there, decision WEB-04). Anyone else, or no
 //    candidate: nothing is assigned and the task is created anyway – it waits for a device (ADR-075 section 7) and the
 //    countdown offers "Assign a device" (`assignFirstCandidate`, which refuses with `no_device_available`).
-// 3. `sendTask`: `POST /v1/tasks` with the chosen `placement` (device and optionally VM; without one the workgroup's
-//    default applies, ADR-075 section 6). The answer's rows enter the `tasks` slice, the sealed events the reader
+// 3. `sendTask`: `POST /v1/tasks` with the chosen `placement` (device and optionally VM, or `"automatic"`: the
+//    scheduler chooses; without one the workgroup's default applies, ADR-075 section 6). The answer's rows enter the
+//    `tasks` slice, the sealed events the reader
 //    (title and prompt are readable at once), and the launch is recorded for the countdown.
 //
 // `sendFollowUp` seals another `prompt` of a task (`POST /v1/tasks/{task}/prompts`, section 4.6.3); `retryPrompt` is
@@ -55,7 +56,7 @@ import {
 import type { Store } from '../store/store';
 import type { TasksContext } from './pull';
 import { pullEvents } from './pull';
-import type { Placement } from './placement';
+import type { PlacementChoice } from './placement';
 import { deriveTitle } from './title';
 
 /** Prompts are 1–65 536 characters (`contracts/events/prompt.json`). */
@@ -172,13 +173,13 @@ export interface PreparedTask {
   /** The files the prompt names (ADR-109; committed at the hub before the prompt was sealed). */
   readonly attachments: readonly AttachmentRef[];
   readonly title: string;
-  /** The chosen device and VM (null: the workgroup default, else automatic). */
-  readonly placement: Placement | null;
+  /** The chosen device and VM, or `"automatic"` (null: the workgroup default as the hub applies it). */
+  readonly placement: PlacementChoice;
   readonly body: {
     readonly task_id: string;
     readonly wg_id: string;
     readonly events: readonly unknown[];
-    readonly placement?: { readonly device_id: string; readonly vm_id?: string };
+    readonly placement?: { readonly device_id: string; readonly vm_id?: string } | 'automatic';
     /** The GitHub identity chosen for the task (ADR-078 section 3); absent for "automatic". */
     readonly github_identity?: string;
     /** Scope and period of an analysis task (ADR-097 section 1); absent for every other task. */
@@ -192,7 +193,7 @@ export interface PreparedTask {
 
 /**
  * Step 1: title, sealed `task.meta` and `prompt`, a fresh task ID (`forbidden` without `wg:write`); `placement` is the
- * chosen device and VM (null or absent: the workgroup default, else automatic); `title` replaces the derived title
+ * chosen device and VM or `"automatic"` (null or absent: the workgroup default); `title` replaces the derived title
  * (an analysis task's fixed title) and `analysis` goes into the body.
  */
 export async function prepareTask(
@@ -202,7 +203,7 @@ export async function prepareTask(
     readonly wg: string;
     readonly prompt: string;
     readonly attachments?: readonly AttachmentRef[];
-    readonly placement?: Placement | null;
+    readonly placement?: PlacementChoice;
     readonly githubIdentity?: string;
     readonly title?: string;
     readonly analysis?: TaskAnalysis;
@@ -230,10 +231,13 @@ export async function prepareTask(
       wg_id: input.wg,
       events: [meta, prompt],
       ...(input.placement && {
-        placement: {
-          device_id: input.placement.device_id,
-          ...(input.placement.vm_id !== null && { vm_id: input.placement.vm_id }),
-        },
+        placement:
+          typeof input.placement === 'string'
+            ? input.placement
+            : {
+                device_id: input.placement.device_id,
+                ...(input.placement.vm_id !== null && { vm_id: input.placement.vm_id }),
+              },
       }),
       ...(input.githubIdentity !== undefined && { github_identity: input.githubIdentity }),
       ...(input.analysis !== undefined && { analysis: input.analysis }),
