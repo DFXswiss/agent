@@ -432,7 +432,12 @@ class Turns:
             async with self.env.transaction() as conn:
                 current = await instructions.get(conn, newest.operation_id) or newest
                 found = await results.final(
-                    conn, self.env.storage_key, child, current.result_message, current.turn_floor
+                    conn,
+                    self.env.storage_key,
+                    child,
+                    current.result_message,
+                    floor=current.turn_floor,
+                    ceiling=current.turn_ceiling,
                 )
                 await instructions.result_message(conn, newest.operation_id, found[1])
             self.texts[key] = found[0]
@@ -554,13 +559,18 @@ class Turns:
     async def _text(self, key: str, row: LocalSession, newest: Instruction) -> str:
         """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
         (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
-        `result_message` and `turn_floor`), so a turn typed into the pane later is not this instruction's result;
-        an instruction from before these columns has the child's newest message, as before."""
+        `result_message`, `turn_floor` and `turn_ceiling`), so a turn typed into the pane later is not this
+        instruction's result; an instruction from before these columns has the child's newest message, as before."""
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:
                 text = await results.final_text(
-                    conn, self.env.storage_key, row, newest.result_message, newest.turn_floor
+                    conn,
+                    self.env.storage_key,
+                    row,
+                    newest.result_message,
+                    floor=newest.turn_floor,
+                    ceiling=newest.turn_ceiling,
                 )
             self.texts[key] = text
         return text

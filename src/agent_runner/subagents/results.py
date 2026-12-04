@@ -11,9 +11,10 @@ numbered item and are read first; both are read in one snapshot.
   same message (the guest writes a block that arrives after its message as `<message_id>-<n>`, `transcript.py`),
   joined by a blank line in journal order and cut to 64 KiB. A child without output has the final text `""`.
   `final` also names that message (`message_id` of its newest record). The result of an instruction is the last
-  message of its own transcript turn: the lowest turn at or above its `turn_floor` (`instructions`), because a person
-  may type into the child's pane afterwards (KONZEPT E-56, change of 2026-12-04) and that later turn's answer is no
-  instruction's result; once known, its `message_id` is kept on the instruction and read again (`message`).
+  message of its own transcript turn: the newest one of a turn at or above its `turn_floor` and below its
+  `turn_ceiling` (`instructions`), because a person may type into the child's pane afterwards (KONZEPT E-56, change of
+  2026-12-04) and that later turn's answer is no instruction's result; once known, its `message_id` is kept on the
+  instruction and read again (`message`).
 - `newest_turn`: the transcript turn of the child's newest message (each `session.output` names it, `turn`).
 - `turn_end`: `Stop` or `StopFailure` of the newest such `session.hook` record of the child (None without one).
 """
@@ -101,19 +102,22 @@ async def final(
     storage_key: bytes,
     session: LocalSession,
     message: str | None = None,
+    *,
     floor: int | None = None,
+    ceiling: int | None = None,
 ) -> tuple[str, str | None]:
     """`(text, message)`: the child's last assistant message and its `message_id` (module docstring). With `floor` (an
-    instruction's `turn_floor`) the last message of the lowest transcript turn at or above it - the instruction's own
-    turn, so a later one, such as one a person typed into the pane, is not taken while the instruction's turn wrote a
-    message (one that wrote no text at all has no answer of its own) -, and the newest message as before when no
-    message is at or above the floor. With `message` that message itself (kept on the instruction), `""` when its
-    records are gone."""
+    instruction's `turn_floor`) the newest message of a transcript turn at or above it and below `ceiling` (its
+    `turn_ceiling`, the turn of the next prompt the child accepted) - the instruction's own turn, also when the turn
+    number rose inside it, so a later one, such as one a person typed into the pane, is not taken. Without such a
+    message: `("", None)` once a later prompt bounds it (one that wrote no text at all has no answer of its own), else
+    the newest message as before. With `message` that message itself (kept on the instruction), `""` when its records
+    are gone."""
     if message is None and floor is not None:
         entries = await _outputs(conn, storage_key, session, floor, None)
-        if entries:
-            own = min(turn for _id, turn, _text in entries)
-            message = next(message_id for message_id, turn, _text in entries if turn == own)
+        message = next((m for m, turn, _text in entries if ceiling is None or turn < ceiling), None)
+        if message is None and ceiling is not None:
+            return "", None
     if message is None:
         entries = await _outputs(conn, storage_key, session, None, None)
         message = entries[0][0] if entries else None
@@ -128,10 +132,12 @@ async def final_text(
     storage_key: bytes,
     session: LocalSession,
     message: str | None = None,
+    *,
     floor: int | None = None,
+    ceiling: int | None = None,
 ) -> str:
     """The text of `final`."""
-    return (await final(conn, storage_key, session, message, floor))[0]
+    return (await final(conn, storage_key, session, message, floor=floor, ceiling=ceiling))[0]
 
 
 async def turn_end(conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession) -> str | None:

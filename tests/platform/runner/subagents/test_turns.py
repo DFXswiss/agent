@@ -569,7 +569,7 @@ def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_b
         key = turns_of.key(child, newest)
         turns_of.turned.discard(key)
         turns_of.texts.clear()
-        stale = dataclasses.replace(newest, turn_floor=None, result_message=None)
+        stale = dataclasses.replace(newest, turn_floor=None, turn_ceiling=None, result_message=None)
         await turns_of._turn_ended(await found.stored(child), stale, key)
         assert turns_of.texts[key] == "Answer."
 
@@ -602,6 +602,71 @@ def test_an_instruction_accepted_before_the_turn_before_wrote_its_message_keeps_
             )
             assert await cur.fetchone() == (2, "msg_b")
         assert (await found.stored(child)).prompt_turn == 2
+
+    run(rig, body)
+
+
+async def bounds(found: SKit, operation_id: str) -> tuple[Any, ...]:
+    (row,) = await found.env.rows(
+        "SELECT turn_floor, turn_ceiling, result_message FROM runner.subagent_instruction WHERE operation_id = %s",
+        operation_id,
+    )
+    return row
+
+
+def test_a_turn_number_that_rises_inside_the_instructions_turn_keeps_its_last_message(rig: Rig) -> None:
+    """The guest counts every user entry with text, also one inside a turn such as the summary of a compaction, so the
+    turn number may rise while one instruction runs: its result is still its last message, the newest one below the
+    turn of the next prompt the child accepted - also when a person types at once after it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        # a repeated acceptance of the instruction's own prompt does not bound it
+        await found.state(child, "prompt_accepted", prompt_id=first)
+        await found.output(child, "Working.", "msg_0", turn=1)
+        await found.output(child, "Final answer.", "msg_a", turn=2)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Final answer.", first)
+        assert await bounds(found, first) == (1, None, "msg_a")
+        # the next instruction rises inside its turn too, and a person types at once after it
+        op = await instruct(found, parent, child)
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        await found.output(child, "Working again.", "msg_1", turn=3)
+        await found.output(child, "Second answer.", "msg_b", turn=4)
+        await turn_ends(found, child)
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # typed at once
+        await found.output(child, "Typed answer.", "msg_c", turn=5)
+        await settle_turn(found)
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Second answer.", op.id)
+        # the repeated acceptance counted a turn as well (2): the next instruction's turns are 3 and up, below the typed
+        # prompt's 5, and its acceptance bounded the first instruction, whose kept message stays
+        assert await bounds(found, op.id) == (3, 5, "msg_b")
+        assert await bounds(found, first) == (1, 3, "msg_a")
+
+    run(rig, body)
+
+
+def test_an_instruction_whose_turn_wrote_no_text_has_no_answer_once_a_typed_turn_followed(rig: Rig) -> None:
+    """An instruction's turn that wrote no text at all, then a turn typed into the pane: the typed answer is not its
+    result; its result is empty and no message is kept for it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await turn_ends(found, child)
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))
+        await found.output(child, "Typed answer.", "msg_b", turn=2)
+        await settle_turn(found)
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("", first)
+        assert await bounds(found, first) == (1, 2, None)
 
     run(rig, body)
 

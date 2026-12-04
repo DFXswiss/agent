@@ -7,11 +7,13 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
 - `add`: the instruction is known (`created_at` = the receipt of its operation, the order of creation);
 - `delivered`: the guest registered its prompt (the start's initial prompt counts as registered with the start);
 - `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began, with
-  its `turn_floor` - one above the highest transcript turn of the child's messages so far (migration
-  `0070_subagent_result_message`, KONZEPT E-56 change of 2026-12-04): the instruction's messages are those of the
-  lowest turn at or above it, so a turn a person types into the pane afterwards, which is a later turn, is not its
-  result, whatever order the guest writes the messages in (`results.final`; one whose own turn wrote no text has no
-  answer of its own);
+  its `turn_floor` - the transcript turn that acceptance counted (`runner.session.prompt_turn`, migration
+  `0070_subagent_result_message`, KONZEPT E-56 change of 2026-12-04);
+- `ceiling` (the state observer, every later `prompt_accepted` of the child, a typed one too): the turn counted for
+  the next prompt becomes the `turn_ceiling` of the accepted instructions before it. The instruction's messages are
+  those of a turn at or above its floor and below its ceiling, so a turn a person types into the pane afterwards is
+  not its result, whatever order the guest writes the messages in and however often the turn number rose inside its
+  turn (`results.final`; one whose own turn wrote no text has no answer of its own);
 - `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
 - `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
 
@@ -37,7 +39,7 @@ from psycopg.rows import dict_row
 COLUMNS = (
     "operation_id::text AS operation_id, child_session_id::text AS child_session_id,"
     " parent_session_id::text AS parent_session_id, actor_id::text AS actor_id, created_at, delivered_at,"
-    " accepted_at, ended_at, turn_floor, result_message"
+    " accepted_at, ended_at, turn_floor, turn_ceiling, result_message"
 )
 LIVE = (
     "(i.delivered_at IS NOT NULL OR EXISTS (SELECT 1 FROM runner.operation o WHERE o.id = i.operation_id"
@@ -57,6 +59,8 @@ class Instruction:
     ended_at: datetime | None
     turn_floor: int | None = None
     """The lowest transcript turn the instruction's messages can have (module docstring), None before."""
+    turn_ceiling: int | None = None
+    """The turn of the next prompt the child accepted (module docstring), None while none followed."""
     result_message: str | None = None
     """The `message_id` of the result, kept once the turn's end was handled (`result_message`), None before."""
 
@@ -181,6 +185,18 @@ async def accepted(
         "UPDATE runner.subagent_instruction SET accepted_at = %s, turn_floor = %s WHERE operation_id = %s"
         " AND child_session_id = %s AND delivered_at IS NOT NULL AND accepted_at IS NULL",
         (at, turn_floor, prompt_id, child_id),
+    )
+
+
+async def ceiling(conn: AsyncConnection[Any], child_id: str, prompt_id: str, turn: int) -> None:
+    """The child accepted a prompt (`prompt_id`, any text) that began the transcript turn `turn`: the upper bound of the
+    accepted instructions before it that have none yet (module docstring). A repeated acceptance of an instruction's
+    own prompt does not bound that instruction."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET turn_ceiling = %s WHERE child_session_id = %s"
+        " AND accepted_at IS NOT NULL AND turn_floor IS NOT NULL AND turn_floor < %s AND turn_ceiling IS NULL"
+        " AND operation_id::text <> %s",
+        (turn, child_id, turn, prompt_id),
     )
 
 
