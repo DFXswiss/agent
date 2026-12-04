@@ -140,7 +140,7 @@ async def bridge(
     pair_seconds: float = PAIR_SECONDS,
 ) -> Joined:
     """Listen on the loopback, start `ssh` on the port (`start`) and join its connection with the tunnel (module
-    docstring, 3; the local end of the VNC tunnels, `agent_platform.vnc.join`): `not_opened` (ssh did not connect in
+    docstring, 3; the local end of a device tunnel, `agent_platform.vnc.join`): `not_opened` (ssh did not connect in
     time), `unpaired` (the device did not join), `refused` (no access named, or the hub refused this end), or the end
     of `splice` with the access."""
     try:
