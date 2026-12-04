@@ -11,7 +11,9 @@ implementation; the first failing check gives the code):
 2. L10 `lh` within the verified log (`log_fork`; readers call `verify.needs_refresh` and refresh first);
 3. author: an active principal of the org at `lh`, not excluded (`author_not_writer`; `excluded` =
    `PlatformState.excluded(state)`, the platform devices whose certification has ended: the hub always passes it,
-   readers for live events, and may leave it out to show the history of a device decertified later);
+   readers for live events, and may leave it out to show the history of a device decertified later); a platform
+   device's keys at `lh` come from the certification it has in the current state (`author_not_writer` otherwise:
+   assigned again under a later certification, it authors nothing with the keys of the ended one, history included);
 4. E3 `(kind, scope, author kind)` allowed (`kind_not_allowed`), then the kind's header rules (`header_invalid`);
 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
@@ -251,8 +253,11 @@ def has_right(rule: KindRule, state: OrgState, header: Mapping[str, object], sup
 
 
 def _author(
-    state: OrgState, header: Mapping[str, object], excluded: Iterable[str], support: Roster | None = None
+    state: OrgState, current: OrgState, header: Mapping[str, object], excluded: Iterable[str], support: Roster | None
 ) -> Principal:
+    """The author at `lh` (step 3). `current`: the log's current state; a platform device whose certification there is
+    not the one its keys at `lh` come from is no author (a device is certified again only after its earlier
+    certification ended, 04-crypto.md section 6.2)."""
     author = cast(str, header["author"])
     found = state.member(author)
     person = (support or {}).get(author)
@@ -260,6 +265,8 @@ def _author(
         # a support person (ADR-096): no principal of the org, keys from the root certification
         found = Principal(author, SUPPORT, SUPPORT, person.kem, person.sig, 0)
     if found is None or found.id in set(excluded):
+        fail("author_not_writer")
+    if found.platform_seq is not None and current.principals[found.id].platform_seq != found.platform_seq:
         fail("author_not_writer")
     return found
 
@@ -293,7 +300,7 @@ def check_event(
     if header["org"] != log.state.org:
         fail("header_invalid")
     state = log.state_at(cast(int, header["lh"]))
-    author = _author(state, header, excluded, support)
+    author = _author(state, log.state, header, excluded, support)
     rule = _rule(header, author)
     check_header_rules(rule, header, state)
     event_format.verify_event(event, b64u_decode(author.sig))
