@@ -185,6 +185,24 @@ _PRINT_ENVIRONMENT = "import json, os; print(json.dumps(dict(os.environ)))"
 
 
 @pytest.mark.no_pg
+@pytest.mark.parametrize(
+    ("argv", "timeout", "survive_stop", "detail"),
+    [
+        ([], 10, False, "empty argv"),
+        (["true"], 0, False, "timeout must be positive"),
+        (["true"], 10, True, "lane capture paths are required"),
+    ],
+)
+def test_run_bounded_refuses_an_unusable_call(
+    argv: list[str], timeout: int, survive_stop: bool, detail: str
+) -> None:
+    completed = run_bounded(argv, timeout=timeout, survive_stop=survive_stop, inherit_environment=False)
+    assert completed.returncode == 127
+    assert completed.stdout == ""
+    assert completed.stderr == detail
+
+
+@pytest.mark.no_pg
 def test_run_bounded_check_starts_from_the_allow_listed_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,9 +221,10 @@ def test_run_bounded_check_starts_from_the_allow_listed_environment(
     )
     assert completed.returncode == 0, completed.stderr
     child = json.loads(completed.stdout)
-    # Python adds LC_CTYPE itself under a C locale; every other variable comes from the parent.
-    parent = coordinator_exec.check_environment()
-    assert set(child) - {"LC_CTYPE"} == (set(parent) | {"AGENT_COORDINATOR_HEAD", "GH_CONFIG_DIR"}) - {"LC_CTYPE"}
+    # The interpreter may add variables of its own (LC_CTYPE under a C locale, others on macOS), so the
+    # allow-listed values are a subset of the child's environment and the markers are checked one by one.
+    kept = {key: value for key, value in coordinator_exec.check_environment().items() if key != "LC_CTYPE"}
+    assert kept.items() <= child.items()
     assert "AGENT_PG_DSN" not in child
     assert "SAMPLE_PROVIDER_KEY" not in child
     assert "GH_TOKEN" not in child
