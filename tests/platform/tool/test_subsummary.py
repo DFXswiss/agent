@@ -41,12 +41,19 @@ def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
 
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
+"""An organization the user is not a member of."""
 
 
-def operator(hub: HubFake, account: User) -> None:
-    """The platform log grants the user the role `operator` and an organization the operator's subscriptions."""
+def own_org(hub: HubFake, account: User) -> str:
+    """The user's own (private) organization."""
+    return next(org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None)
+
+
+def operator(hub: HubFake, account: User, org: str | None = None) -> None:
+    """The platform log grants the user the role `operator` and an organization (the user's own by default) the
+    operator's subscriptions."""
     grant_inviter(hub, account.id, "operator")
-    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
+    platform_entry(hub, type="org_operator_subscriptions", org=org or own_org(hub, account), granted=True)
 
 
 def seed(hub: HubFake, account: User) -> None:
@@ -109,6 +116,11 @@ def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account:
     else sends the key of a name (it would tell the hub a guessable name for nothing)."""
     seed(hub, account)
     grant_inviter(hub, account.id, "operator")  # the role, but no organization granted
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
+    # an organization is granted, but the user is not one of its members: the hub lists no token file either
+    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}

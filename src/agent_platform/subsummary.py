@@ -93,10 +93,14 @@ def query(entries: list[dict[str, Any]], *, names: bool) -> dict[str, str]:
 
 def token_files(account: Account) -> bool:
     """Whether the hub lists token files for the caller and so needs the keys of the names: the holder of the platform
-    role `operator`, with an organization the verified platform log grants the operator's subscriptions (as the page,
-    `operatorOrgs`). Nobody else sends a key: the hub would learn a guessable name for nothing."""
+    role `operator` who is a member of an organization the verified platform log grants the operator's subscriptions
+    (as the page, `operatorOrgs`, and the hub's own choice of the organizations). Nobody else sends a key: the hub would
+    learn a guessable name for nothing."""
     platform = account.platform()
-    return platform.has_role(account.user_id, OPERATOR) and any(platform.operator_subscriptions.values())
+    if not platform.has_role(account.user_id, OPERATOR):
+        return False
+    orgs = {str(item.get("org_id")) for item in account.me().get("orgs", [])}
+    return any(platform.operator_subscriptions.get(org, False) for org in orgs)
 
 
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
