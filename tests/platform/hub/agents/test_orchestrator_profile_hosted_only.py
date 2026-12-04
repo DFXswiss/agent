@@ -1,8 +1,9 @@
-"""MIG-01 for migration 0077_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
+"""MIG-01 for migration 0078_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
 with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, also one
 whose row of `hub.hosted_orchestrator` a newer hosted task replaced, or one that row names) keeps its snapshot of the
-built-in profile `orchestrator`; any other task with that snapshot keeps its operation types and read reach under
-the name `orchestrator_assigned`, which is not locked; other profiles stay."""
+built-in profile `orchestrator`, or gets it back when a writer changed or cleared it; any other task with that
+snapshot keeps its operation types and read reach under the name `orchestrator_assigned`, which is not locked; other
+profiles stay."""
 
 from __future__ import annotations
 
@@ -68,6 +69,8 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
             "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
             (uuid7(), named, AT),
         )
+        changed = _task(writer, REVIEW, hosted=True)  # a hosted task a writer gave another profile after its row moved
+        cleared = _task(writer, None, hosted=True)  # a hosted task whose profile a writer cleared
         assigned = _task(writer, SNAPSHOT, hosted=False)  # an ordinary task a writer gave the built-in profile
         unaudited = _task(writer, SNAPSHOT, hosted=None)
         narrow = _task(writer, {**SNAPSHOT, "reads": "task"}, hosted=False)
@@ -76,7 +79,8 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         profiles = {row[0]: row[1] for row in writer.execute("SELECT id, agent_profile FROM hub.task").fetchall()}
-    assert [profiles[task] for task in (replaced, current, named)] == [SNAPSHOT, SNAPSHOT, SNAPSHOT]
+    restored = (replaced, current, named, changed, cleared)
+    assert [profiles[task] for task in restored] == [SNAPSHOT] * len(restored)
     renamed = {"name": RENAMED, "operations": [], "reads": "all"}
     assert [profiles[task] for task in (assigned, unaudited)] == [renamed, renamed]
     assert profiles[narrow] == {**renamed, "reads": "task"}
@@ -84,7 +88,7 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
     # the renamed snapshot is no longer locked: its writers change it through the normal route
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         hosted.locked(writer, assigned, "review")
-        for task in (replaced, current, named):
+        for task in restored:
             with pytest.raises(HubError) as refused:
                 hosted.locked(writer, task, "review")
             assert (refused.value.code, refused.value.detail) == ("forbidden", {"reason": "orchestrator"})
