@@ -1,7 +1,8 @@
 // Settings section "Model access and quotas" of the active organization (ADR-081 section 6, `GET
 // /v1/orgs/{org}/quotas`), on the page "Model access" of the category "AI subscriptions" (ADR-642): first the link to
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
-// subscriptions" and the own subscription's windows), then the operator's subscriptions when the organization may use
+// subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
+// only), then the operator's subscriptions when the organization may use
 // them (state, what is left of the binding window – `freePercent`, as on the page "My subscriptions" – or "quota not
 // readable", release), the last observed limit time of each, and whether DFX
 // access over OpenRouter is available. Read when the organization changes and on "Reload". The organization is named
@@ -91,7 +92,7 @@ function Subscription({ row }: { readonly row: OperatorSubscription }) {
 
 function Details({ quotas }: { readonly quotas: OrgQuotas }) {
   const { t } = useI18n();
-  const { operator } = quotas;
+  const { own, operator } = quotas;
   return (
     <>
       {/* every subscription of the user with what is left, the own one included, is on the overview of the category
@@ -103,6 +104,13 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
       >
         {t('shell.link.subscriptions')}
       </Link>
+      {/* the last observed limit of the own subscription is shown here only (the overview shows its windows) */}
+      {own.limited !== null && (
+        <section className="flex flex-col gap-1" data-testid="model-quotas.own">
+          <h3 className="font-semibold">{t('model.org.own')}</h3>
+          <LimitLine limited={own.limited} testId="model-quotas.own.limited" />
+        </section>
+      )}
       <section className="flex flex-col gap-1" data-testid="model-quotas.operator">
         <h3 className="font-semibold">{t('model.org.operator')}</h3>
         {!operator.granted && (

@@ -60,8 +60,8 @@ export function formerTarget(
   org: string | null,
 ): string | null {
   const id = anchor.startsWith('settings-') ? anchor.slice('settings-'.length) : anchor;
-  const removed = REMOVED[id];
-  if (removed !== undefined) return removed;
+  // an own key only: an anchor such as `#constructor` names no section
+  if (Object.hasOwn(REMOVED, id)) return REMOVED[id]!;
   const page = sections.find((section) => section.id === id)?.page;
   if (page === undefined || page === 'account') return null;
   const path = pagePath(page, org);

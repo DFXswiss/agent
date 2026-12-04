@@ -17,7 +17,6 @@
   "state.idle": "Bereit",
   "state.failed": "Fehlgeschlagen",
   "state.closed": "Geschlossen",
-  "nav": "Tasks",
   "overview.title": "Tasks",
   "overview.intro": "Alle Tasks, die du sehen darfst, in jeder Organisation und Workgroup – erfasste und solche mit Agent.",
   "overview.empty": "Es gibt noch keine Tasks.",

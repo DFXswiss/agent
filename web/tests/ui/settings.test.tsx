@@ -108,6 +108,9 @@ describe('settings', () => {
     expect(formerTarget('passkeys', sections, 'o1')).toBeNull();
     expect(formerTarget('unknown', sections, 'o1')).toBeNull();
     expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions');
+    // the keys of every object name no section: the address stays
+    for (const anchor of ['constructor', 'toString', '__proto__', 'settings-constructor'])
+      expect(formerTarget(anchor, sections, 'o1')).toBeNull();
     expect(pagePath('billing', 'o1')).toBe('/o/o1/billing');
     expect(pagePath('billing', null)).toBeNull();
     expect(pagePath('access', null)).toBe('/subscriptions/access');

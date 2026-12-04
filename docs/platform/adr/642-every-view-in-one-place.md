@@ -92,7 +92,7 @@ other items of the top level, the settings and the security page.
 |---|---|---|---|---|
 | 1 | The subscriptions with what is left (card "My subscriptions") | Home (`/o/:org`) | `/subscriptions` | the link "Go to your AI subscriptions" |
 | 2 | The same card | settings section "Model access and quotas" (`/settings#model-quotas`) | `/subscriptions` | the link "Go to your AI subscriptions" |
-| 3 | The windows of the own subscription | "Model access and quotas" and the settings section "My own subscription" (`/settings#quotas`) | `/subscriptions` (the own subscription is a row there, its windows on the third level) | removed; `/settings#quotas` leads to `/subscriptions` |
+| 3 | The windows of the own subscription | "Model access and quotas" and the settings section "My own subscription" (`/settings#quotas`) | `/subscriptions` (the own subscription is a row there, its windows on the third level) | removed; `/settings#quotas` leads to `/subscriptions`; the last observed limit of the own subscription, which only "Model access and quotas" showed, stays there |
 | 4 | The usage through DFX access per person | "Who used how much" (`/subscriptions/usage`) | "Credit and usage" (`/o/:org/billing`) | its heading, sentence and the link |
 | 5 | The charges of a task (total and per session) | task tab "Consumption" | task tab "Costs" | removed from the summary and the rows |
 | 6 | The forms "Add a subscription" and "Add several" | `/subscriptions` and the settings section "Claude subscriptions" | "Manage subscriptions" (`/subscriptions/manage`) | the link "Add subscription" |
@@ -161,6 +161,14 @@ also opens that page of the chosen one.
   on its third level, the facts of the record without any control, with the link to the form. "Log in now" of the
   overview opens the same login dialog for a subscription that needs it (a request from "Needs a decision" or a
   notification leads there).
+- The usage strip above the chat of a task (tokens, cost with its basis and the context share of the main session,
+  live from the session frames) and the tab "Consumption": the strip is the live status line of the running
+  conversation, the tab the measured account of the task read from the hub with its breakdown.
+- The tab "Sessions" names the tokens and the cost of each session as facts of its row, by which a session is chosen;
+  the breakdown of the tab "Consumption" is the account per session.
+- "Connect GitHub" (`GithubConnect`) stands where a step needs the connection – the composer, a pull request's row,
+  the waiting card of the conversation in both looks – and on the page "Connections" (KOR-25, ADR-066): an action at
+  the place of need; the state of the connection is shown on "Connections" only.
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.

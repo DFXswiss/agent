@@ -81,7 +81,8 @@ export function SubscriptionsScreen() {
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
   const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary) ?? null;
-  // the own subscription logs in in the settings: a link to it (the hub's notification names its ID) goes there
+  // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
+  // ID) goes there
   const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
   useEffect(() => {
     if (own !== null) void navigate(loginPath(own));

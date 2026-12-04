@@ -38,6 +38,7 @@
   "org.loading": "Loading the model access…",
   "org.load-failed": "The model access could not be loaded: {reason}",
   "org.reload": "Reload",
+  "org.own": "Your subscription",
   "org.limited": "Last observed limit: {time}",
   "org.limited.until": "Last observed limit: {time} – free from {until}",
   "org.operator": "The organization's subscriptions",

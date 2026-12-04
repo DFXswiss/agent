@@ -145,7 +145,12 @@ describe('model access and quotas', () => {
     expect(screen.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions');
     expect(screen.getByTestId('model-quotas.subscriptions')).toHaveTextContent('Go to your AI subscriptions');
     expect(screen.queryByTestId('subscriptions.card')).toBeNull();
-    expect(screen.queryByTestId('model-quotas.own')).toBeNull();
+    expect(screen.queryByTestId('model-quotas.own.bars')).toBeNull();
+    // the last observed limit of the own subscription stays here, its one place
+    expect(screen.getByTestId('model-quotas.own')).toHaveTextContent('Your subscription');
+    expect(screen.getByTestId('model-quotas.own.limited')).toHaveTextContent(
+      `Last observed limit: ${clock(AT)} – free from ${clock(LATER)}`,
+    );
     expect(screen.queryByTestId('model-quotas.summary')).toBeNull();
     expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
@@ -176,6 +181,7 @@ describe('model access and quotas', () => {
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
     expect(await screen.findByTestId('model-quotas.operator.empty')).toBeVisible();
+    expect(screen.queryByTestId('model-quotas.own')).toBeNull();
     expect(screen.getByTestId('model-quotas.platform')).toHaveAttribute('data-available', 'no');
     // no own subscription, the organization does not use the operator's
     answer = () => ({

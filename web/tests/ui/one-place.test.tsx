@@ -112,6 +112,30 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
 
+/** Views that overlap with another view and are kept, with the reason (ADR-642 section 6), and the modules that render
+ *  them: the check keeps the list of their places. */
+const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the usage strip (`usage-strip.tsx`), mounted through its slot
+  UsageSlot: {
+    modules: ['src/ui/task-tabs/chat/ChatTab.tsx'],
+    reason:
+      'the live status line of the running conversation (tokens, cost and the context share of the main session ' +
+      'from the session frames); the tab "Consumption" is the measured account of the task',
+  },
+  GithubConnect: {
+    modules: [
+      'src/ui/chat-items/waiting/WaitingCard.tsx',
+      'src/ui/claude-items/parts/Waiting.tsx',
+      'src/ui/composer/Composer.tsx',
+      'src/ui/pulls/PullRow.tsx',
+      'src/ui/settings/sections/github/index.tsx',
+    ],
+    reason:
+      'the action "Connect GitHub" where a step needs the connection (KOR-25, ADR-066); the state of the ' +
+      'connection is shown on the page "Connections" only',
+  },
+};
+
 /** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names. */
 const VIEW_NAME = /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab)$/;
 
@@ -212,6 +236,10 @@ describe('the navigation tree', () => {
 describe('every view in one place', () => {
   it('renders each view in its one module only', () => {
     expect(Object.entries(VIEWS).filter(([name, module]) => renderers(name).join() !== module)).toEqual([]);
+  });
+
+  it('keeps the overlapping views of ADR-642 section 6 at their named places', () => {
+    for (const [name, kept] of Object.entries(KEPT)) expect(renderers(name), name).toEqual([...kept.modules].sort());
   });
 
   it('names every view component rendered by several modules, with the reason', () => {

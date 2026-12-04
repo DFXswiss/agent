@@ -17,7 +17,6 @@
   "state.idle": "Idle",
   "state.failed": "Failed",
   "state.closed": "Closed",
-  "nav": "Tasks",
   "overview.title": "Tasks",
   "overview.intro": "All tasks you can see, in every organization and workgroup – captured ones and those with an agent.",
   "overview.empty": "There are no tasks yet.",
