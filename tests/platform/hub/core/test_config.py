@@ -390,7 +390,8 @@ def replaced(document: Any, path: tuple[Any, ...], value: Any) -> Any:
 
 
 def schema_and_rules_accept(contracts: Contracts, document: Any) -> bool:
-    """The reference: the JSON Schema plus the two catalog rules a schema cannot state."""
+    """The reference: the JSON Schema plus the three catalog rules a schema cannot state (the third, ADR-641 section 5:
+    a withheld model is never a default or an allowed one)."""
     if contracts.errors("model-catalog.json", document):
         return False
     access = document["access"]
@@ -398,7 +399,12 @@ def schema_and_rules_accept(contracts: Contracts, document: Any) -> bool:
         access[kind]["default"] for kind in ("api_key", "subscription") if access[kind]["default"] is not None
     }
     listed |= set(itertools.chain.from_iterable(access[kind]["allowed"] for kind in access))
-    return listed <= set(document["models"]) and access["platform"]["default"] in access["platform"]["allowed"]
+    withheld = set(document.get("withheld", {})) & listed
+    return (
+        listed <= set(document["models"])
+        and access["platform"]["default"] in access["platform"]["allowed"]
+        and not withheld
+    )
 
 
 def implementation_accepts(document: Any) -> bool:

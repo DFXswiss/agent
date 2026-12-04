@@ -65,6 +65,7 @@ from agent_hub.events.store import StoredEvent, append_events, hub_error, stored
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
+from agent_hub.models.allowed import check as check_model
 from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -160,6 +161,8 @@ class Given:
     """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
     start: bool = False
     """The request named `start: true` (KONZEPT E-56): the task it repeats has its main session."""
+    model_id: str | None = None
+    """The task's model the request named (KONZEPT E-57, ADR-641 section 1): a repetition names the same."""
 
 
 def _replayed_create(
@@ -175,10 +178,15 @@ def _replayed_create(
     unchanged()
     found = connection.execute(
         "SELECT wg_id, owner_id, github_identity, placement_device_id, placement_vm_id, analysis, urgency,"
-        " assignee_id, topic_id FROM hub.task WHERE id = %s",
+        " assignee_id, topic_id, model_id FROM hub.task WHERE id = %s",
         (task_id,),
     ).fetchone()
-    if found is None or (found[0], found[1], found[2]) != (wg_id, user, given.github_identity):
+    if found is None or (found[0], found[1], found[2], found[9]) != (
+        wg_id,
+        user,
+        given.github_identity,
+        given.model_id,
+    ):
         raise HubError("id_conflict")
     if tuple(found[6:9]) != given.ticket.stored():
         raise HubError("id_conflict")
@@ -307,6 +315,7 @@ def create_task(
     ticket: Ticket | None = None,
     orchestrator: bool = False,
     start: bool = False,
+    model_id: str | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
@@ -317,7 +326,9 @@ def create_task(
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
     E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
-    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`)."""
+    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
+    (KONZEPT E-57, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
+    (`400 params_invalid` at `/model_id`, `agent_hub.models.choice.check`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -327,6 +338,7 @@ def create_task(
         ticket=fields_given,
         orchestrator=orchestrator,
         start=start,
+        model_id=model_id,
     )
     actor = Actor("user", user)
     if start and (len(events) != 1 or analysis is not None or orchestrator):
@@ -343,6 +355,7 @@ def create_task(
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
+        check_model(context.config.model_catalog, model_id)
         if github_identity is not None:
             identities.require_choice(
                 connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
@@ -367,8 +380,8 @@ def create_task(
         state = IDLE if captured else SCHEDULING
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
-            " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (id) DO NOTHING RETURNING id",
             (
                 task_id,
@@ -386,6 +399,7 @@ def create_task(
                 ),
                 fields.TODO if captured else fields.IN_PROGRESS,
                 *fields_given.stored(),
+                model_id,
             ),
         ).fetchone()
         if inserted is None:  # a concurrent create of the same task_id with other events committed first

@@ -7,6 +7,10 @@
   receive the consent as `model_consent` with the sessions and resume them. Answer `{task_id, model_consent: true}`.
 - `GET /v1/orgs/{org}/quotas` (`org:member`, read resource `org.quotas`): `agent_hub.models.quotas.org_quotas` with
   the verified platform log (ADR-079) and the hub's online window.
+- `PUT /v1/tasks/{task}/model` (`task:write`, KONZEPT E-57, ADR-641 section 1): `{model_id}` chooses the task's model
+  or clears it (null: the owner's default); `agent_hub.models.choice.set_task_model`. Answer `{}`.
+- `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`, ADR-641 section 4):
+  `agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window.
 
 Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a known task without the right: `403`).
 """
@@ -18,10 +22,11 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
-from agent_hub.auth.fields import Empty
+from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.models import choice
 from agent_hub.models.quotas import org_quotas
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -75,3 +80,47 @@ async def post_model_consent(context: Context, principal: CurrentPrincipal, task
 async def get_org_quotas(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(quotas, context, user, path_id(org))
+
+
+class ModelBody(Strict):
+    """Body of `PUT /v1/tasks/{task}/model`: the task's model, null for the owner's default (ADR-641 section 1)."""
+
+    model_id: ModelId | None
+
+
+def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | None) -> Effects:
+    """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects."""
+    with transaction(context.pool) as connection:
+        return choice.set_task_model(
+            connection, user, task_id, model_id, now=context.clock(), catalog=context.config.model_catalog
+        )
+
+
+@router.put("/v1/tasks/{task}/model", auth="browser", right="task:write")
+async def put_task_model(context: Context, principal: CurrentPrincipal, task: str, body: ModelBody) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    effects = await asyncio.to_thread(task_model, context, user, path_id(task), body.model_id)
+    effects.flush()
+    return {}
+
+
+def models(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/models` (module docstring)."""
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        platform = platform_state(connection, context.config.platform_root_key)
+        return choice.org_models(
+            connection,
+            org,
+            user,
+            now=context.clock(),
+            window=context.config.device_online_seconds,
+            platform=platform,
+            catalog=context.config.model_catalog,
+        )
+
+
+@router.get("/v1/orgs/{org}/models", auth="browser", right="org:member", read_resource="org.models")
+async def get_org_models(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(models, context, user, path_id(org))

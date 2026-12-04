@@ -9,7 +9,7 @@
       "type": "object",
       "properties": {
         "model_access": {
-          "$ref": "../common.json#/$defs/model_access"
+          "$ref": "../common.json#/$defs/model_access_pref"
         },
         "model_id": {
           "anyOf": [

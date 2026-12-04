@@ -1,0 +1,207 @@
+"""The model of a task and the list of models one may choose (KONZEPT E-57, ADR-641 sections 1 and 4).
+
+- `set_task_model(connection, user, task_id, model_id, *, now, catalog)`: `PUT /v1/tasks/{task}/model` in the caller's
+  transaction - `task:write` (`task_for_write`), the audit row `task.model {model_id}` (none for an unchanged value),
+  the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions, which give the new model to
+  the main session from its next turn (ADR-641 section 3). The pattern of `PUT /v1/tasks/{task}/github-identity`
+  (`agent_hub.github.routes.set_task_identity`).
+- `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
+  default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
+  prices and, per access, whether it offers the model now and why not:
+  * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
+    subscription, HOT-39) and `operator` (the DFX subscriptions of the platform devices the verified platform log
+    grants the organization, ADR-079): `not_offered` when the catalog does not allow the model for `subscription`,
+    `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
+    that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
+    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; an
+    operator file the device reports `blocked`, `deferred` or `ignored` offers nothing;
+  * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
+  * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
+  `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
+  `GET /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`); nothing here is a list of its own.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.recorder import unchanged
+from agent_hub.config import ModelCatalog
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.log.platform import PlatformState
+from agent_hub.models import quotas
+from agent_hub.models.allowed import check
+from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.tasks.service import task_for_write
+from agent_hub.usage.routes import quota_rows
+
+Connection = psycopg.Connection[Any]
+ACCESSES = ("subscription", "operator", "api_key", "platform")
+CATALOG_KIND = {
+    "subscription": "subscription",
+    "operator": "subscription",
+    "api_key": "api_key",
+    "platform": "platform",
+}
+"""The catalog's access kind of each access of the list (the operator's subscriptions are subscriptions)."""
+NOT_OFFERED = "not_offered"
+NO_ACCESS = "no_access"
+QUOTA = "quota_used_up"
+USABLE = "usable"
+EXHAUSTED = "exhausted"
+
+
+def set_task_model(
+    connection: Connection, user: UUID, task_id: UUID, model_id: str | None, *, now: datetime, catalog: ModelCatalog
+) -> Effects:
+    """`PUT /v1/tasks/{task}/model` in the caller's transaction (module docstring); the effects."""
+    task = task_for_write(connection, user, task_id)
+    check(catalog, model_id)  # `agent_hub.models.allowed`
+    effects = Effects()
+    current = cast(
+        tuple[Any, ...], connection.execute("SELECT model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone()
+    )
+    if current[0] == model_id:
+        unchanged()
+        return effects
+    connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
+    audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
+    effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
+    for (device,) in connection.execute(
+        "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
+        " AND state NOT IN ('stopped', 'failed') ORDER BY device_id",
+        (task.id,),
+    ):
+        effects.hint(device, "reconcile", {})
+    return effects
+
+
+def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "available": available,
+        "reason": None if available else reason,
+        "until": None if until is None else format_time(until),
+    }
+
+
+def _quota_entry(kind: str, releases: list[datetime | None], usable: bool) -> dict[str, Any]:
+    """A subscription access: offered while one of its subscriptions is usable for the model, else used up until the
+    earliest known release (`now` stands for an unknown one: no time is named), else no access."""
+    if usable:
+        return _entry(kind, available=True)
+    if not releases:
+        return _entry(kind, available=False, reason=NO_ACCESS)
+    known = [moment for moment in releases if moment is not None]
+    return _entry(kind, available=False, reason=QUOTA, until=min(known) if known else None)
+
+
+def _release(found: datetime | None, now: datetime) -> datetime | None:
+    """A release time as the list names it: None for one that is unknown (`subscription_state` answers `now`)."""
+    return None if found is None or found <= now else found
+
+
+def _record(connection: Connection, user: UUID, kind: str) -> bool:
+    return (
+        connection.execute(
+            "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", (user, kind)
+        ).fetchone()
+        is not None
+    )
+
+
+def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
+    if not held:
+        return _entry("subscription", available=False, reason=NO_ACCESS)
+    windows = quota_rows(connection, user)
+    release = quotas.own_release(connection, user, windows, now, family=quotas.model_family(model))
+    return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
+
+
+def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> dict[str, Any]:
+    if files is None:
+        return _entry("operator", available=False, reason=NO_ACCESS)
+    family = quotas.model_family(model)
+    usable, releases = False, []
+    for entry in files:
+        if entry["state"] not in (USABLE, EXHAUSTED):
+            continue  # blocked, deferred or ignored: offers nothing
+        until = None if entry["until"] is None else parse_time(entry["until"])
+        limited = entry["state"] == EXHAUSTED
+        found = quotas.subscription_state(entry["windows"], now, limited=limited, until=until, family=family)
+        if found is None:
+            usable = True
+        else:
+            releases.append(_release(found, now))
+    return _quota_entry("operator", releases, usable)
+
+
+def _model(
+    connection: Connection, model: str, info: Any, *, catalog: ModelCatalog, accesses: dict[str, Any], now: datetime
+) -> dict[str, Any]:
+    found: list[dict[str, Any]] = []
+    for kind in ACCESSES:
+        if model not in catalog.allowed[CATALOG_KIND[kind]]:
+            found.append(_entry(kind, available=False, reason=NOT_OFFERED))
+        elif kind == "subscription":
+            found.append(_own(connection, accesses["user"], model, now, accesses["subscription"]))
+        elif kind == "operator":
+            found.append(_operator(accesses["operator"], model, now))
+        else:
+            found.append(_entry(kind, available=accesses[kind], reason=NO_ACCESS))
+    return {
+        "model_id": model,
+        "label": info.get("label", model),
+        "retires": info.get("retires"),
+        "context_window": info["context_window"],
+        "max_output": info["max_output"],
+        "price_per_mtok": dict(info["price_per_mtok"]),
+        "available": any(entry["available"] for entry in found),
+        "access": found,
+    }
+
+
+def org_models(
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    *,
+    now: datetime,
+    window: int,
+    platform: PlatformState | None,
+    catalog: ModelCatalog,
+) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`."""
+    settings = connection.execute(
+        "SELECT COALESCE(model_access, 'auto'), model_id FROM hub.user_settings WHERE user_id = %s", (user,)
+    ).fetchone()
+    granted = platform is not None and platform.operator_subscribed(str(org))
+    accesses = {
+        "user": user,
+        "subscription": _record(connection, user, "claude_subscription")
+        and user not in duplicate_owners(connection, [user]),
+        "operator": quotas.operator_files(connection, org) if granted else None,
+        "api_key": _record(connection, user, "anthropic_api_key"),
+        "platform": quotas.platform_available(connection, org, now, window),
+    }
+    return {
+        "default": {
+            "model_access": "auto" if settings is None else settings[0],
+            "model_id": None if settings is None else settings[1],
+        },
+        "models": [
+            _model(connection, model, info, catalog=catalog, accesses=accesses, now=now)
+            for model, info in catalog.models().items()
+        ],
+        "withheld": [
+            {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
+            for model, entry in catalog.withheld().items()
+        ],
+    }

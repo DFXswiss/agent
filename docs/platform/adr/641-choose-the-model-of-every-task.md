@@ -82,8 +82,11 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
    the figure of the task's model, the state of this rule.
 7. **The clients.** Web: a model picker in the form "New task" and on the task page (tab "Details"), both from the list
    of section 4; the default entry is "Default (settings)". Agent tool: `--model` on `task create`, `task start` and
-   `window new`, `task model <task> <model|default>` changes it, `models [--org]` prints the list. The desktop program
-   "DFX Cloud Task" asks nothing (E-56) and uses the default.
+   `window new`, `task model --task <task> --model <model|default>` changes it (the option form of the other `task`
+   subcommands such as `task github-identity`), `models [--org]` prints the list. The tool checks only the form of a
+   model ID; the hub's refusal of an unknown one names `agent-platform models`. The hosted orchestrator keeps its
+   closed list of commands: it may pass `--model` with `task create`, the list and the change are not on it. The
+   desktop program "DFX Cloud Task" asks nothing (E-56) and uses the default.
 
 ## Alternatives
 - **A model per session only.** Rejected: a task's next main session (after a stop or a device failure) would lose it,

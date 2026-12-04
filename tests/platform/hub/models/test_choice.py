@@ -1,0 +1,197 @@
+"""U-HUB-models (KONZEPT E-57, ADR-641 sections 4 and 6): `GET /v1/orgs/{org}/models`, the one list of the models a
+person may choose for a task - every model of the catalog with, per access, whether it offers the model now and why
+not (`not_offered`, `no_access`, `quota_used_up` with the earliest known release of a window that counts for the
+model's family) - and the models the provider withholds; and the state of a subscription for a model family."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime, timedelta
+from typing import Any
+
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.models import quotas
+from tests.platform.hub.conftest import TEST_MODEL_CATALOG
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.usage.support import window
+
+CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
+CLAUDE = CATALOG["access"]["subscription"]["allowed"]
+PLATFORM = CATALOG["access"]["platform"]["allowed"]
+KINDS = ["subscription", "operator", "api_key", "platform"]
+
+
+def _models(keys: Keys, actor: Any = None) -> Json:
+    response = (actor or keys.bill.scene.writer).browser.get(f"/v1/orgs/{keys.org}/models")
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def _access(found: Json, model: str) -> dict[str, tuple[bool, str | None, str | None]]:
+    [entry] = [item for item in found["models"] if item["model_id"] == model]
+    assert [item["kind"] for item in entry["access"]] == KINDS
+    return {item["kind"]: (item["available"], item["reason"], item["until"]) for item in entry["access"]}
+
+
+def _record(keys: Keys, owner: str, kind: str) -> None:
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'user', %s, true)",
+        uuid7(),
+        owner,
+        kind,
+        secrets.token_bytes(28),
+        secrets.token_bytes(64),
+        now,
+        now,
+    )
+
+
+def _quota(keys: Keys, owner: str, name: str, used: float, resets: datetime) -> None:
+    keys.execute(
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+        " VALUES (%s, %s, %s, %s, NULL, %s, %s)",
+        owner,
+        name,
+        used,
+        resets,
+        keys.hub.clock(),
+        keys.device.id,
+    )
+
+
+def test_the_state_of_a_subscription_for_a_model_family() -> None:
+    now = parse_time("2026-12-04T12:00:00.000Z")
+    soon, later = format_time(now + timedelta(hours=1)), format_time(now + timedelta(days=2))
+    assert [
+        quotas.model_family(model) for model in ("claude-fable-5-2", "claude-opus-4-8", "deepseek/deepseek-v4-pro")
+    ] == [
+        "fable",
+        "opus",
+        None,
+    ]
+    assert [
+        quotas.week_family(name) for name in ("weekly:Opus", "weekly:claude-sonnet-5", "weekly:other", "seven_day")
+    ] == [
+        "opus",
+        "sonnet",
+        None,
+        None,
+    ]
+    opus_full = [window("five_hour", 10, soon), window("seven_day", 30, later), window("weekly:opus", 100, later)]
+    # the week of Opus counts for Opus only, besides the whole windows
+    assert quotas.subscription_state(opus_full, now, family="opus") == parse_time(later)
+    assert quotas.subscription_state(opus_full, now, family="sonnet") is None
+    assert quotas.subscription_state(opus_full, now) is None
+    # for a model a used-up window without a known reset blocks for an unknown time
+    assert quotas.subscription_state([window("weekly:Sonnet", 100, None)], now, family="sonnet") == now
+    # the Fable switch is the family `fable`
+    fable_full = [window("weekly:Fable", 100, later)]
+    assert quotas.subscription_state(fable_full, now, fable=True) == quotas.subscription_state(
+        fable_full, now, family="fable"
+    )
+
+
+def test_the_list_without_any_access(keys: Keys) -> None:
+    found = _models(keys)
+    assert found["default"] == {"model_access": "auto", "model_id": None}
+    assert [item["model_id"] for item in found["models"]] == list(CATALOG["models"])
+    assert found["withheld"] == [
+        {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
+        for model, entry in CATALOG["withheld"].items()
+    ]
+    opus = next(item for item in found["models"] if item["model_id"] == "claude-opus-4-5")
+    assert (opus["label"], opus["retires"], opus["available"]) == ("Claude Opus 4.5", "2027-01-22", False)
+    assert opus["price_per_mtok"] == CATALOG["models"]["claude-opus-4-5"]["price_per_mtok"]
+    assert (opus["context_window"], opus["max_output"]) == (1000000, 128000)
+    assert _access(found, "claude-opus-4-8") == {
+        "subscription": (False, "no_access", None),
+        "operator": (False, "no_access", None),
+        "api_key": (False, "no_access", None),
+        "platform": (False, "not_offered", None),
+    }
+    assert _access(found, PLATFORM[0]) == {
+        "subscription": (False, "not_offered", None),
+        "operator": (False, "not_offered", None),
+        "api_key": (False, "not_offered", None),
+        "platform": (False, "no_access", None),
+    }
+    assert keys.bill.scene.stranger.browser.get(f"/v1/orgs/{keys.org}/models").status_code == 404
+    assert keys.bill.scene.writer.browser.get(f"/v1/orgs/{new_id()}/models").status_code == 404
+    assert audit_rows(keys.bill.meter.desk, "read.org.models")
+
+
+def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
+    writer = keys.bill.scene.writer
+    now = keys.hub.clock()
+    soon, later = now + timedelta(hours=1), now + timedelta(days=2)
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+        " VALUES (%s, 'subscription', 'claude-opus-5-5', 'en', now())",
+        writer.id,
+    )
+    _record(keys, writer.id, "claude_subscription")
+    _record(keys, writer.id, "anthropic_api_key")
+    _quota(keys, writer.id, "five_hour", 20, soon)
+    _quota(keys, writer.id, "seven_day", 40, later)
+    _quota(keys, writer.id, "weekly:Fable", 100, later)
+    _quota(keys, writer.id, "weekly:opus", 100, soon)
+    found = _models(keys)
+    assert found["default"] == {"model_access": "subscription", "model_id": "claude-opus-5-5"}
+    fable = _access(found, "claude-fable-5-2")
+    assert fable["subscription"] == (False, "quota_used_up", format_time(later))
+    assert fable["api_key"] == (True, None, None)
+    assert _access(found, "claude-opus-4-8")["subscription"] == (False, "quota_used_up", format_time(soon))
+    assert _access(found, "claude-sonnet-5-5")["subscription"] == (True, None, None)
+    assert all(item["available"] for item in found["models"] if item["model_id"] in CLAUDE)
+    assert not any(item["available"] for item in found["models"] if item["model_id"] in PLATFORM)
+    # a used-up week of the model without a known reset: used up for an unknown time
+    keys.execute("UPDATE hub.quota_snapshot SET resets_at = %s WHERE \"window\" = 'weekly:Fable'", now - timedelta(1))
+    keys.execute(
+        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, NULL, false, %s, %s)",
+        writer.id,
+        now,
+        keys.device.id,
+        now,
+    )
+    limited = _access(_models(keys), "claude-sonnet-5-5")["subscription"]
+    assert limited == (False, "quota_used_up", None)  # the latest limit without a release
+
+
+def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
+    now = keys.hub.clock()
+    soon, later = now + timedelta(hours=1), now + timedelta(days=2)
+    keys.bill.platform(keys.issuer)
+    snapshot = [
+        _subscription("max-01", "usable", windows=[window("weekly:Fable", 100, format_time(later))]),
+        _subscription("max-02", "exhausted", readable=False, limited_at=format_time(now), until=format_time(soon)),
+        _subscription("max-03", "blocked"),
+    ]
+    assert keys.status("operator_quota", {"at": keys.bill.meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
+    assert _access(_models(keys), "claude-opus-4-8")["operator"] == (False, "no_access", None)  # not granted
+    _grant_operator_subscriptions(keys)
+    keys.online(keys.issuer)
+    found = _models(keys)
+    assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
+    assert _access(found, "claude-fable-5-2")["operator"] == (False, "quota_used_up", format_time(soon))
+    assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
+    unavailable = [item["model_id"] for item in found["models"] if not item["available"]]
+    # the week of Fable used up on max-01, max-02 used up, max-03 blocked: no Fable model is offered
+    assert unavailable == [model for model in CATALOG["models"] if "fable" in model]
+    # every file used up for an unknown time, or blocked: no time is named, or no access at all
+    unknown = [_subscription("max-04", "usable", windows=[window("seven_day", 100, None)]), snapshot[2]]
+    assert keys.status("operator_quota", {"at": keys.bill.meter.time(), "subscriptions": unknown}) == ("ok", None)
+    assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "quota_used_up", None)
+    assert keys.status("operator_quota", {"at": keys.bill.meter.time(1), "subscriptions": [snapshot[2]]}) == (
+        "ok",
+        None,
+    )
+    assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "no_access", None)
