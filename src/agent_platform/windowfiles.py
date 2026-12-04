@@ -10,7 +10,8 @@ anywhere else (KONZEPT E-46):
    the bracketed-paste markers (`ESC[200~ ... ESC[201~`) when the program in the pane asked for them (Claude Code does,
    and tmux passes it on), else as one read of plain text. A paste whose whole text is one or more absolute paths of
    regular files on this computer (`dropped`) is such a drag. Anything else - a path that does not exist, a directory,
-   text around the path, a path typed key by key - goes on unchanged.
+   text around the path, a path typed key by key - goes on unchanged; so does the first plain read after the window
+   waited for an upload or the clipboard, because the keys typed meanwhile arrive in it together.
 2. **A pasted image.** Cmd+V of an image types nothing in Terminal; Claude Code's own key for pasting an image is
    Ctrl+V, which reaches the window as the byte 0x16. With an image on this computer's clipboard (`clipboard_png`,
    `osascript`, PNG) the image is written to a private temporary file and handled like a dragged one; without one the
@@ -160,10 +161,24 @@ class Filter:
     """A private (0700) temporary directory for the clipboard's image."""
     pasting: bytearray | None = None
     """A bracketed paste being collected (from its start marker on), None outside one."""
+    waited: bool = False
+    """The last `feed` blocked (an upload, the clipboard): keys typed meanwhile come in the next read together."""
     placed: list[list[str]] = field(default_factory=list)
     """The paths in the sandbox of every drop of this connection, for the record of the tests."""
 
     def feed(self, data: bytes) -> bytes:
+        """What goes on to `ssh` for one read of the terminal. A read right after the window waited is no plain drag
+        (the keys typed meanwhile arrive in it together, also a path typed key by key); should the filter fail
+        unexpectedly, every byte not passed on yet goes on as typed (also the start of a paste it held)."""
+        held = b"" if self.pasting is None else bytes(self.pasting)
+        merged, self.waited = self.waited, False
+        try:
+            return self._feed(data, merged)
+        except Exception:
+            self.pasting = None
+            return held + data
+
+    def _feed(self, data: bytes, merged: bool) -> bytes:
         out = bytearray()
         rest = data
         while rest:
@@ -182,9 +197,9 @@ class Filter:
                 continue
             start = rest.find(PASTE_START)
             if start < 0:
-                out += self._typed(rest)
+                out += self._typed(rest, merged)
                 break
-            out += self._typed(rest[:start])
+            out += self._typed(rest[:start], merged)
             self.pasting = bytearray()
             rest = rest[start:]
         return bytes(out)
@@ -194,9 +209,10 @@ class Filter:
         found = self._drop(whole[len(PASTE_START) : -len(PASTE_END)])
         return whole if found is None else found
 
-    def _typed(self, chunk: bytes) -> bytes:
-        """Keys outside a bracketed paste: a drag typed as plain text, Ctrl+V with an image, all else as it is."""
-        if len(chunk) > 1 and _PLAIN_RE.fullmatch(chunk):
+    def _typed(self, chunk: bytes, merged: bool) -> bytes:
+        """Keys outside a bracketed paste: a drag typed as plain text (not in a read that `merged` keys typed while
+        the window waited), Ctrl+V with an image, all else as it is."""
+        if not merged and len(chunk) > 1 and _PLAIN_RE.fullmatch(chunk):
             found = self._drop(chunk)
             if found is not None:
                 return found
@@ -225,6 +241,7 @@ class Filter:
     def _clipboard(self) -> bytes | None:
         """The session's path of the clipboard's image (Ctrl+V); None without an image (the key goes on); b"" when
         this computer cannot write it into a private temporary file (said like any refusal, nothing is typed)."""
+        self.waited = True  # `osascript` takes its time
         image = self.clipboard()
         if image is None:
             return None
@@ -253,6 +270,7 @@ class Filter:
         """The files placed in the session and their paths for the pane; b"" after a refusal (nothing is typed)."""
         count = f"{len(paths)} files" if len(paths) > 1 else os.path.basename(paths[0])
         self.say(f"Putting {count} into the session on agent.dfx.swiss ...")
+        self.waited = True  # the upload and the device's answer take their time
         try:
             found = self.place(paths)
         except PlatformError as error:

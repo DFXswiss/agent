@@ -99,7 +99,8 @@ said "ja". Now:
    Terminal types the files' paths, shell-escaped or quoted, followed by a space, inside the bracketed-paste markers
    (Claude Code asks for them, tmux passes that on) or as one read of plain text. A paste whose whole text is one or
    more absolute paths of regular files on this computer is a drag; anything else goes on unchanged, also a path that
-   does not exist, a directory, text around a path and a path typed key by key. For another device nothing changes:
+   does not exist, a directory, text around a path, a path typed key by key and the first plain read after the window
+   waited for an upload or the clipboard (the keys typed meanwhile arrive in it together). For another device nothing changes:
    `ssh` runs on the terminal itself.
 2. **Pasting an image: Ctrl+V.** Cmd+V of an image types nothing in Terminal, so nothing of it reaches the window.
    Claude Code's own key for pasting an image is Ctrl+V; it reaches the window as the byte 0x16. With an image on the

@@ -168,6 +168,38 @@ def test_a_drag_without_bracketed_paste_is_one_read_of_plain_text(tmp_path: Path
     assert filtered(place, b"\xff\xfe")[0] == b"\xff\xfe"  # no text: unchanged
 
 
+def test_keys_typed_while_the_window_waited_are_no_drag(tmp_path: Path) -> None:
+    """While the window waits (an upload, the clipboard) the keys typed meanwhile arrive in the next read together: a
+    path typed key by key is then no drag, nothing is uploaded; the read after that is judged as ever."""
+    one, two = shot(tmp_path), shot(tmp_path, "notes.txt", b"n")
+    place = Placer()
+    said: list[str] = []
+    keys = windowfiles.Filter(place, said.append, clipboard=lambda: None)
+    typed = (escaped(two) + " ").encode()
+    keys.feed(windowfiles.PASTE_START + escaped(one).encode() + windowfiles.PASTE_END)  # a drag: the window waits
+    assert keys.feed(typed) == typed  # what was typed meanwhile goes on as typed
+    assert keys.feed(b"\x16") == b"\x16"  # Ctrl+V without an image: the window asked the clipboard, so it waited
+    assert keys.feed(typed) == typed
+    assert keys.feed(typed).startswith(windowfiles.PASTE_START)  # a drag again
+    assert place.given == [[str(one)], [str(two)]]
+
+
+def test_a_filter_error_lets_every_held_byte_go_on(tmp_path: Path) -> None:
+    """An unexpected error while a paste that came in several reads is placed: the bytes held for it and the read go
+    on as typed, so nothing of the paste is lost."""
+    one = shot(tmp_path)
+
+    def broken(_paths: list[str]) -> list[str]:
+        raise RuntimeError("a defect of the upload")
+
+    keys = windowfiles.Filter(broken)
+    paste = windowfiles.PASTE_START + (escaped(one) + " ").encode() + windowfiles.PASTE_END
+    first, second = keys.feed(paste[:12]), keys.feed(paste[12:])
+    assert (first, first + second) == (b"", paste)
+    assert keys.pasting is None
+    assert keys.feed(b"ab") == b"ab"
+
+
 def test_ctrl_v_with_an_image_on_the_clipboard_pastes_it_into_the_session(tmp_path: Path) -> None:
     place = Placer()
     out, said = filtered(place, b"a\x16b", clipboard=PNG)
