@@ -37,6 +37,7 @@ import psycopg
 from agent_hub.agents import orchestrator, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
 
 Connection = psycopg.Connection[Any]
 
@@ -117,7 +118,6 @@ STARTING = frozenset(
     {"requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "resuming"}
 )
 """The states of a main session on its way to run (the start chain and a resume)."""
-RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({"stopped", "failed"})
 CREDIT = frozenset({"credit_exhausted", "budget_exceeded"})
 """Pause reasons only new credit ends: a prompt would wait as well (`billing.pause`), so no resume is offered."""
@@ -135,6 +135,7 @@ class Status:
     reason: str | None = None
     until: datetime | None = None
     resumable: bool = False
+    prompt_waiting: bool = False
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -144,6 +145,7 @@ class Status:
             "reason": self.reason,
             "until": None if self.until is None else format_time(self.until),
             "resumable": self.resumable,
+            "prompt_waiting": self.prompt_waiting,
         }
 
 
@@ -159,6 +161,10 @@ class Facts:
     session_since: datetime | None = None
     wait_until: datetime | None = None
     agent_state: str | None = None
+    interrupted: bool = False
+    """The session's device failed and the platform continues it there or on another device (ADR-087)."""
+    prompt_waiting: bool = False
+    """A prompt of the task waits undelivered for the session (`sessions.prompts.holders`)."""
 
 
 def status(facts: Facts, now: datetime) -> Status:
@@ -167,37 +173,49 @@ def status(facts: Facts, now: datetime) -> Status:
     - `closed`: its task is closed; the page sets up a new one;
     - `ended`: no main session, or it `stopped`/`failed` (`reason`: its failure reason); a prompt starts a new one;
     - `stopping`: the session is being stopped; nothing to do until it ended;
+    - `waiting`: the session's device failed (`reason` `device_failed`); the platform continues it by itself;
     - `starting`: a session on its way (`step`: the session state; `reason`: the task's waiting reason while it is
       scheduled, e.g. `capacity_exhausted`);
     - `paused`: the session is suspended (`reason`: the pause reason, null for an idle suspend; `until`: when a quota
-      pause ends by itself). `resumable` unless only new credit ends it or the quota is still used up (`until` ahead);
+      pause ends by itself);
     - `connecting`: the session runs and its agent is not active yet (the page approves it in the background);
-    - `running`: the session runs and its agent is active."""
+    - `running`: the session runs and its agent is active.
+
+    `resumable`: a prompt of the user continues it now - an ended one, or a paused one unless only new credit ends the
+    pause (`CREDIT`) or the quota is still used up (`until` ahead) - and **no prompt waits for it yet**
+    (`prompt_waiting`: the page never sends a second one). A quota pause whose `until` has passed, or that the runner
+    reported ended (`wait_until` cleared, the reason stays until the next transition), is resumable: the runner ends
+    the pause at that time and then delivers the waiting prompt - an idle session paused for quota stays suspended until
+    its next prompt (`agent_runner.model.fallback`), so that prompt is what continues it."""
     session = facts.session_state
     if facts.task_state == "closed":
         return Status("closed", facts.task_since)
+    waiting = facts.prompt_waiting
     if session is None:
-        return Status("ended", facts.task_since, resumable=True)
+        return Status("ended", facts.task_since, resumable=not waiting, prompt_waiting=waiting)
     since = facts.session_since or facts.task_since
     if session in ENDED:
-        return Status("ended", since, reason=facts.session_reason, resumable=True)
+        return Status("ended", since, reason=facts.session_reason, resumable=not waiting, prompt_waiting=waiting)
+    if facts.interrupted:
+        return Status("waiting", since, reason=DEVICE_FAILED, prompt_waiting=waiting)
     return _live(facts, session, since, now)
 
 
 def _live(facts: Facts, session: str, since: datetime, now: datetime) -> Status:
-    """`status` of a session that has not ended."""
+    """`status` of a session that has not ended and is not interrupted."""
+    waiting = facts.prompt_waiting
     if session == "stopping":
-        return Status("stopping", since)
+        return Status("stopping", since, prompt_waiting=waiting)
     if session in STARTING:
-        waiting = facts.task_reason if facts.task_state == "scheduling" else None
-        return Status("starting", since, step=session, reason=waiting)
+        scheduled = facts.task_reason if facts.task_state == "scheduling" else None
+        return Status("starting", since, step=session, reason=scheduled, prompt_waiting=waiting)
     if session == "suspended":
         reason = facts.session_reason
         until = facts.wait_until if reason == QUOTA else None
         ahead = until is not None and until > now
-        return Status("paused", since, reason=reason, until=until, resumable=reason not in CREDIT and not ahead)
-    assert session in RUNNING, session
-    return Status("running" if facts.agent_state == "active" else "connecting", since)
+        resumable = reason not in CREDIT and not ahead and not waiting
+        return Status("paused", since, reason=reason, until=until, resumable=resumable, prompt_waiting=waiting)
+    return Status("running" if facts.agent_state == "active" else "connecting", since, prompt_waiting=waiting)
 
 
 def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
@@ -211,14 +229,20 @@ def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
     if row is None:
         return {"orchestrator": None}
     task_id, org_id, wg_id, task_state, created_at, task_reason, task_since = row
+    # the watchdog's "since" and the prompt routing import the session transitions, which import this module
+    from agent_hub.failover.watchdog import SINCE_SQL  # noqa: PLC0415
+    from agent_hub.sessions import prompts  # noqa: PLC0415
+
     session = connection.execute(
-        "SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
-        " COALESCE((SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.created_at)"
-        " FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
+        f"SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until, COALESCE({SINCE_SQL}, s.created_at),"
+        f" {INTERRUPTED_SQL} FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
+        " ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
         (task_id,),
     ).fetchone()
+    held = prompts.holders(prompts.routing(connection, [task_id]))
+    waiting = session is not None and any(item.session_id == str(session[0]) for _prompt, item in held.values())
     agent = None
-    facts = Facts(task_state, task_reason, task_since)
+    facts = Facts(task_state, task_reason, task_since, prompt_waiting=waiting)
     if session is not None:
         found = connection.execute(
             "SELECT id, state, expires_at FROM hub.agent WHERE session_id = %s AND user_id = %s"
@@ -236,6 +260,8 @@ def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
             session_since=session[5],
             wait_until=session[4],
             agent_state=None if agent is None else agent["state"],
+            interrupted=bool(session[6]),
+            prompt_waiting=waiting,
         )
     return {
         "orchestrator": {

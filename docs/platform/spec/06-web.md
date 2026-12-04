@@ -138,7 +138,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
+| `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |

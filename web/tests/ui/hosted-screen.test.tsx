@@ -2,6 +2,8 @@
 // real step, paused with the reason in plain words, since when and when it continues, "Continue now" where a resume is
 // possible - and never "Starting" for a session that does not start; a held page follows the status live and goes on
 // by itself once it can; a refusal offers "Try again"; a start that runs opens the orchestrator's task.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +11,14 @@ import type { Held, HostedStatus, Progress } from '../../src/core/agents/hosted'
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
-import { goesOn, HELD_POLL_MS, OrchestratorScreen } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
+import {
+  goesOn,
+  HELD_POLL_MS,
+  OrchestratorScreen,
+  REASONS,
+} from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { WEB_DIR } from '../helpers';
 
 const mocks = vi.hoisted(() => ({ startHosted: vi.fn(), loadHosted: vi.fn() }));
 vi.mock('../../src/core/agents/hosted', async (original) => ({
@@ -25,8 +33,22 @@ const SINCE = Date.parse('2026-12-02T12:56:03.000Z');
 const UNTIL = Date.parse('2026-12-02T17:50:00.000Z');
 
 function status(overrides: Partial<HostedStatus> = {}): HostedStatus {
-  return { phase: 'paused', step: null, since: SINCE, reason: null, until: null, resumable: false, ...overrides };
+  return {
+    phase: 'paused',
+    step: null,
+    since: SINCE,
+    reason: null,
+    until: null,
+    resumable: false,
+    promptWaiting: false,
+    ...overrides,
+  };
 }
+
+const catalog = (locale: string): Record<string, string> =>
+  JSON.parse(readFileSync(join(WEB_DIR, `src/core/i18n/lazy/hosted.${locale}.json`), 'utf8')) as Record<string, string>;
+const enumOf = (name: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(WEB_DIR, `../contracts/enums/${name}`), 'utf8')) as Record<string, unknown>;
 
 const QUOTA = status({ reason: 'model_quota_exhausted', until: UNTIL });
 
@@ -94,9 +116,7 @@ describe('OrchestratorScreen', () => {
     show();
     await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator ist pausiert');
-    expect(screen.getByTestId('hosted.reason')).toHaveTextContent(
-      'Pausiert, weil das Kontingent der Abos erschöpft war.',
-    );
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Weil das Kontingent der Abos erschöpft war.');
     expect(screen.getByTestId('hosted.until')).toHaveTextContent('Setzt um');
     expect(screen.getByTestId('hosted.screen')).not.toHaveTextContent('wird gestartet');
     expect(screen.queryByTestId('hosted.step')).toBeNull();
@@ -141,25 +161,50 @@ describe('OrchestratorScreen', () => {
 
   it('names an unknown reason by its code and offers "Try again" after a refusal', async () => {
     mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
-      progress('session', status({ phase: 'ended', reason: 'oom', resumable: true }));
+      progress('session', status({ phase: 'ended', reason: 'future_reason', resumable: true }));
       throw new HubError('unavailable', 0);
     });
     mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
-      progress('session', status({ phase: 'ended', reason: 'oom', resumable: true }));
+      progress('session', status({ phase: 'ended', reason: 'future_reason', resumable: true }));
       return new Promise(() => undefined);
     });
     show('en');
     await waitFor(() => expect(screen.getByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable'));
     fireEvent.click(screen.getByTestId('hosted.retry'));
-    await waitFor(() => expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Reason: oom'));
+    await waitFor(() => expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Reason: future_reason'));
   });
 
-  it('goes on when the pause ended, or became resumable before any resume prompt', () => {
+  it('goes on when the phase changed, or the pause became resumable before any resume prompt', () => {
     const held: Held = { held: QUOTA, resumed: false };
     expect(goesOn(held, status({ phase: 'running' }))).toBe(true);
     expect(goesOn(held, status({ resumable: true }))).toBe(true);
     expect(goesOn(held, QUOTA)).toBe(false);
     expect(goesOn({ ...held, resumed: true }, status({ resumable: true }))).toBe(false);
+    // a long start held for the live view goes on once its phase changes
+    const start: Held = { held: status({ phase: 'starting', step: 'vm_assigning' }), resumed: false };
+    expect(goesOn(start, status({ phase: 'starting', step: 'agent_starting' }))).toBe(false);
+    expect(goesOn(start, status({ phase: 'connecting' }))).toBe(true);
+  });
+
+  it('has words for every reason the platform reports, in both languages', () => {
+    const failures = enumOf('session-failure-reasons.json').reasons as string[];
+    const scheduling = enumOf('task-states.json').scheduling_reasons as string[];
+    for (const reason of [...failures, ...scheduling]) expect(REASONS.has(reason)).toBe(true);
+    for (const locale of ['de', 'en']) {
+      const texts = catalog(locale);
+      for (const reason of REASONS) expect(texts[`reason.${reason}`], `${locale} ${reason}`).toBeTruthy();
+    }
+  });
+
+  it('names a prompt that already waits for the orchestrator', async () => {
+    const waits = status({ reason: 'model_quota_exhausted', promptWaiting: true });
+    mocks.startHosted.mockResolvedValueOnce({ held: waits, resumed: false });
+    show();
+    await waitFor(() =>
+      expect(screen.getByTestId('hosted.prompt-waiting')).toHaveTextContent('Deine Nachricht wartet'),
+    );
+    expect(screen.queryByTestId('hosted.resume')).toBeNull();
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Weil das Kontingent der Abos erschöpft war.');
   });
 
   it('ignores the answers of a start the page left', async () => {

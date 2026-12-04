@@ -350,9 +350,28 @@ def test_a_quota_pause_names_when_it_ends_and_is_resumable_once_it_ended(world: 
     with world.hub.pool.connection() as connection:
         later = hosted.view(connection, uuid.UUID(scene.user.id), now + timedelta(hours=2))
     assert later["orchestrator"]["status"]["resumable"] is True
-    # a pause reported by a runner without a wait time (no `until`) is resumable at once
+    # the runner ended the pause (`wait_until` cleared, the reason stays until the next transition): resumable at once,
+    # because an idle session paused for quota stays suspended until its next prompt
     quota_pause(scene, None)  # type: ignore[arg-type]
-    assert status_of(scene)["resumable"] is True
+    ended = status_of(scene)
+    assert (ended["resumable"], ended["prompt_waiting"]) == (True, False)
+    # the page's resume prompt waits for the session: never offered a second time
+    wg = scene.draft.default_wg
+    event = scene.draft.event(scene.user, "prompt", scope="wg", scope_id=wg, wg=wg, task=scene.task)
+    sent = scene.user.browser.post(f"/v1/tasks/{scene.task}/prompts", json={"event": event})
+    assert sent.status_code == 200, sent.text
+    waits = status_of(scene)
+    assert (waits["phase"], waits["resumable"], waits["prompt_waiting"]) == ("paused", False, True)
+
+
+def test_an_interrupted_session_waits_for_its_failover(world: World, fleet: Fleet) -> None:
+    """A main session whose device failed is neither running nor starting: the platform continues it (ADR-087)."""
+    scene = hosted_scene(world, fleet)
+    orchestrator_of(scene)
+    assert status_of(scene)["phase"] == "running"
+    execute(world.hub, "UPDATE hub.session SET interrupted_at = %s WHERE id = %s", world.hub.clock(), scene.session)
+    waiting = status_of(scene)
+    assert (waiting["phase"], waiting["reason"], waiting["resumable"]) == ("waiting", "device_failed", False)
 
 
 def test_a_start_names_its_step_and_the_tasks_waiting_reason(world: World, fleet: Fleet) -> None:
@@ -382,6 +401,10 @@ def test_the_status_function_judges_every_phase() -> None:
     # `until` belongs to a quota pause only
     other = replace(paused, session_reason="model_switched", wait_until=now + timedelta(hours=1))
     assert (hosted.status(other, now).until, hosted.status(other, now).resumable) == (None, True)
+    # a prompt that already waits: an ended orchestrator is not prompted again either
+    assert hosted.status(replace(base, prompt_waiting=True), now).resumable is False
+    ended = replace(base, session_state="failed", session_reason="agent_exited", prompt_waiting=True)
+    assert (hosted.status(ended, now).resumable, hosted.status(ended, now).prompt_waiting) == (False, True)
     assert hosted.Status("running", now).as_json() == {
         "phase": "running",
         "step": None,
@@ -389,4 +412,5 @@ def test_the_status_function_judges_every_phase() -> None:
         "reason": None,
         "until": None,
         "resumable": False,
+        "prompt_waiting": False,
     }

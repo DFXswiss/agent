@@ -627,18 +627,19 @@ wird gestartet …" only while it starts) and runs in the background (`core/agen
 1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrator: null}` or `{task_id,
    org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent: {agent_id, state} |
    null, status}` – the newest main session of the task, that session's newest orchestrator agent (`state` as the agent
-   list shows it) and the computed `status` (`phase` `closed|ended|stopping|starting|paused|connecting|running`, the
-   `step` of a start, `since`, `reason`, `until` of a quota pause, `resumable`; `agent_hub.agents.hosted.status`).
+   list shows it) and the computed `status` (`phase` `closed|ended|stopping|waiting|starting|paused|connecting|running`,
+   the `step` of a start, `since`, `reason`, `until` of a quota pause, `resumable`, `prompt_waiting`;
+   `agent_hub.agents.hosted.status`).
 2. None (or its task is closed): `POST /v1/tasks` in the default workgroup of the user's private organization (the
    verified log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores the row of
    `hub.hosted_orchestrator` (one per user) and the task's snapshot of the built-in profile `orchestrator` in the
    creating transaction, audit `task.create` with `orchestrator: true`; `409 id_conflict` (`detail.task_id`) while
    another one is not closed, `409 orchestrator_unavailable` (`not_private`) outside the user's private organization,
    `400 request_invalid` (`/orchestrator`) for a captured task or an analysis.
-3. The page follows the status until it is `running` or `connecting`: an `ended` one gets the first prompt again, a
-   `paused` one that is `resumable` a resume prompt (once); a pause that cannot go on now, or one still paused a minute
-   after that prompt, is shown with its reason, since when and until when, followed live, and offers "Jetzt
-   fortsetzen" where a resume is possible.
+3. The page follows the status until it is `running` or `connecting`: a `resumable` one gets one prompt (the first
+   prompt again when `ended`, a resume prompt when `paused`; never while `prompt_waiting`); a pause that cannot go on
+   now, one still paused a minute after that prompt and any state that lasts longer than a start are shown with their
+   reason, since when and until when, followed live, and "Jetzt fortsetzen" stands where a resume is possible.
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
    the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session

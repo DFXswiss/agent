@@ -101,6 +101,7 @@
                     "closed",
                     "ended",
                     "stopping",
+                    "waiting",
                     "starting",
                     "paused",
                     "connecting",
@@ -144,7 +145,11 @@
                   ]
                 },
                 "resumable": {
-                  "description": "a prompt of the user continues the orchestrator now",
+                  "description": "a prompt of the user continues the orchestrator now (never while a prompt already waits for it)",
+                  "type": "boolean"
+                },
+                "prompt_waiting": {
+                  "description": "a prompt of the task waits undelivered for the session",
                   "type": "boolean"
                 }
               },
@@ -154,7 +159,8 @@
                 "since",
                 "reason",
                 "until",
-                "resumable"
+                "resumable",
+                "prompt_waiting"
               ],
               "additionalProperties": false
             }

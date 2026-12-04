@@ -72,7 +72,7 @@ type Answer = Record<string, unknown>;
 
 /** The status the hub computes (`agent_hub.agents.hosted.status`) for the answer's session and agent. */
 function statusOf(session: Answer | null, agent: Answer | null, taskState: string): Answer {
-  const base = { step: null, since: T, reason: null, until: null, resumable: false };
+  const base = { step: null, since: T, reason: null, until: null, resumable: false, prompt_waiting: false };
   if (taskState === 'closed') return { ...base, phase: 'closed' };
   const state = session?.state as string | undefined;
   if (state === undefined || state === 'stopped' || state === 'failed')
@@ -114,6 +114,7 @@ const QUOTA = {
   reason: 'model_quota_exhausted',
   until: UNTIL,
   resumable: false,
+  prompt_waiting: false,
 };
 
 interface Scene {
@@ -183,6 +184,7 @@ describe('parseHosted', () => {
       reason: null,
       until: null,
       resumable: false,
+      promptWaiting: false,
     });
     const paused = parseHosted(hosted(t, running('suspended'), ACTIVE, 'idle', QUOTA));
     expect(paused?.status).toMatchObject({
@@ -202,6 +204,7 @@ describe('parseHosted', () => {
       { orchestrator: { ...base, status: undefined } },
       { orchestrator: { ...base, status: { ...status, phase: 'sleeping' } } },
       { orchestrator: { ...base, status: { ...status, resumable: 'yes' } } },
+      { orchestrator: { ...base, status: { ...status, prompt_waiting: undefined } } },
       { orchestrator: { ...base, status: { ...status, step: 4 } } },
     ]) {
       expect(() => parseHosted(bad)).toThrow(HubError);
@@ -302,6 +305,7 @@ describe('startHosted', () => {
         reason: 'model_quota_exhausted',
         until: Date.parse(UNTIL),
         resumable: false,
+        promptWaiting: false,
       },
       resumed: false,
     });
@@ -310,6 +314,21 @@ describe('startHosted', () => {
       ['find', null],
       ['session', 'paused'],
     ]);
+  });
+
+  it('never sends a second prompt while one waits: a paused one is held, an ended one is waited for', async () => {
+    const waits = { ...QUOTA, until: null, resumable: false, prompt_waiting: true };
+    const paused = await scene();
+    paused.answers.push(hosted(paused.t, running('suspended'), ACTIVE, 'idle', waits));
+    expect(await startHosted(paused.env)).toMatchObject({ held: { promptWaiting: true }, resumed: false });
+    const ended = await scene();
+    const carried = { ...waits, phase: 'ended', reason: 'agent_exited' };
+    ended.answers.push(
+      hosted(ended.t, running('failed'), null, 'failed', carried),
+      hosted(ended.t, running('working'), ACTIVE),
+    );
+    expect(await startHosted(ended.env)).toMatchObject({ taskId: TASK });
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
   });
 
   it('continues a resumable pause with the resume prompt once and opens it when it runs', async () => {
@@ -352,10 +371,13 @@ describe('startHosted', () => {
     await expect(startHosted(lost.env)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it('gives up waiting for the session after START_MS, when the page left or when it disappears', async () => {
+  it('hands a start longer than START_MS to the live view, and stops when the page left or it disappears', async () => {
     const slow = await scene();
-    slow.answers.push(hosted(slow.t, running('starting')));
-    await expect(startHosted(slow.env)).rejects.toMatchObject({ code: 'unavailable' });
+    slow.answers.push(hosted(slow.t, running('vm_assigning')));
+    expect(await startHosted(slow.env)).toMatchObject({
+      held: { phase: 'starting', step: 'vm_assigning' },
+      resumed: false,
+    });
     expect(slow.t.clock.now - START_MS).toBeGreaterThanOrEqual(0);
     const left = await scene();
     left.answers.push(hosted(left.t, running('starting')));

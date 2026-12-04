@@ -4,9 +4,10 @@
 // or creates the user's hosted orchestrator, continues a paused or ended one, waits for its session and approves it in
 // the background (no dialog, no further passkey gesture: the unlocked identity of this browser session is the
 // approval). Then it opens the task page of the orchestrator on its tab "Claude Code" (`?tab=terminal`, ADR-105:
-// starting an agent opens it). A start that is held (paused, not resumable now; or still paused after the resume
-// prompt) shows the status and follows it live (`HELD_POLL_MS`): once it can go on the page goes on by itself, and
-// "Continue now" stands where a resume is possible. A refusal shows its message and "Try again". The route needs the
+// starting an agent opens it). A start that is held (paused and not resumable now, still paused after the resume
+// prompt, or a state that lasts longer than a start) shows the status and follows it live (`HELD_POLL_MS`): once its
+// phase changes, or it becomes resumable, the page goes on by itself, and "Continue now" stands where a resume is
+// possible; a prompt that already waits for the orchestrator is named and never sent again. A refusal shows its message and "Try again". The route needs the
 // unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -21,22 +22,49 @@ import '../../../core/i18n/lazy/hosted';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** How often a held page reads the orchestrator's status again. */
 export const HELD_POLL_MS = 15_000;
-/** The reasons with words of their own (`hosted.reason.<reason>`); every other one is named by its code. */
-const REASONS = new Set([
-  'model_quota_exhausted',
-  'credit_exhausted',
-  'budget_exceeded',
-  'capacity_exhausted',
-  'no_device',
-  'device_offline',
-  'agent_exited',
+/** The reasons with words of their own (`hosted.reason.<reason>`): every session failure reason
+ * (`contracts/enums/session-failure-reasons.json`), every scheduling reason of a task (`task-states.json`) and the
+ * pause reasons of a session; a reason a later platform adds is named by its code until it gets words. */
+export const REASONS: ReadonlySet<string> = new Set([
   'model_access_unavailable',
+  'vm_start_failed',
+  'guest_unreachable',
+  'sandbox_failed',
+  'agent_start_failed',
+  'agent_exited',
+  'prompt_refused',
+  'delivery_failed',
+  'device_offline',
+  'device_shutdown',
+  'capacity_exhausted',
+  'runtime_exceeded',
+  'budget_exceeded',
+  'credit_exhausted',
+  'oom',
+  'unassigned',
+  'hook_unavailable',
+  'model_quota_exhausted',
+  'device_failed',
+  'vm_set_aside',
+  'stalled',
+  'local_unreachable',
+  'local_session_removed',
+  'no_device',
+  'platform_access_required',
+  'wg_vm_limit',
+  'placement_full',
+  'placement_offline',
+  'keys_pending',
+  'recovering',
+  'model_switched',
+  'vm_lost',
+  'device_restart',
 ]);
 
-/** Whether the held page goes on by itself: the status left the pause, or the pause became resumable and the resume
- * prompt was not sent yet. */
+/** Whether the held page goes on by itself: the status changed its phase, or it became resumable before the page sent
+ * a prompt (after one, "Continue now" is the person's choice). */
 export function goesOn(held: Held, next: HostedStatus): boolean {
-  return next.phase !== 'paused' || (next.resumable && !held.resumed);
+  return next.phase !== held.held.phase || (next.resumable && !held.resumed);
 }
 
 function StatusLines({ status }: { readonly status: HostedStatus }) {
@@ -57,6 +85,11 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
       {reason !== null && (
         <p className="text-sm text-gray-700" data-testid="hosted.reason" data-reason={status.reason}>
           {t(`hosted.reason.${reason}`, { code: String(status.reason) })}
+        </p>
+      )}
+      {status.promptWaiting && (
+        <p className="text-sm text-gray-700" data-testid="hosted.prompt-waiting">
+          {t('hosted.prompt.waiting')}
         </p>
       )}
       <p className="text-sm text-gray-700" data-testid="hosted.since">

@@ -12,19 +12,27 @@ for model quota from 2026-12-02 on). Now the walk takes, for such a session, the
 owner** instead:
 
 - `pool_org(env, desired)` names that organization for a **main session** (depth 0) whose effective rights profile is
-  the built-in `orchestrator` (no operation type: `profiles.state.effective`) in a **private organization** of the
-  verified log (`orgs.book`) whose active user member the session's owner is: the first organization (by ID) of the
-  verified logs this device acts in where the owner is an active user member (`member`) and that the pool serves
+  the built-in `orchestrator` (no operation type: `profiles.state.effective`) in **the private organization of its
+  owner** in the verified log (`orgs.book.private_refusal`: private, the owner its only active user member - the test of
+  the main orchestrator's keys, ADR-082 section 9.6): the first organization (by ID) of the verified logs this device
+  acts in where the owner is an active user member (`orgs.book.user_member`) and that the pool serves
   (`operator.Pool.serves`: the platform log's grant, or the environment list). None otherwise - every other session,
   a device without a pool or an owner who belongs to no such organization - and the walk is the one of every session.
 - With a pool organization the walk (`model.access.walk`) leaves out the owner's own subscription and API key and the
   `platform` step (that budget is the private organization's) and takes the pool's step for the pool organization: the
   most room first, a wait on the earliest release when every entry is used up - the pool's own rules, the same as for
   every session of that organization (`model.fallback`; the pause rules of task 01a2421b apply as to them).
+- **Billing** stays the task's (KOR-31, ADR-320 section 1): usage is booked on the private organization and its credit
+  rules hold the session as before (`billing.pause.charged`: every session of a platform device); the pool
+  organization's grant decides only which subscriptions may serve the owner, as for the owner's sessions there.
 
-The hub is not trusted with this choice (00-overview.md B2): the profile only narrows the session (the built-in
-`orchestrator` allows no operation and no file tool), and everything that widens it - the private organization, the
-owner's membership and the pool's grant - comes from the verified logs of this device.
+**What the hub decides** (00-overview.md B2, stated): which session is the hosted orchestrator comes from the profile
+the hub lists - no verified record of this device marks the task. Everything else comes from this device's verified
+logs: the private organization with the owner as its only user, the owner's membership in the pool organization and
+the pool's grant. So a hub that marks another main session of that private organization as `orchestrator` moves only
+a session **of a member of the pool organization**, whose own sessions there the pool serves anyway, and that session
+then runs with the profile `orchestrator` - no operation type, no file tool, no web search (the runner and the guest
+apply that profile themselves): the most it gains is a session that can do nothing but orchestrate.
 """
 
 from __future__ import annotations
@@ -33,7 +41,7 @@ from typing import Any
 
 from agent_runner.model import operator
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
-from agent_runner.orgs.book import OrgBook, book_for
+from agent_runner.orgs.book import OrgBook, book_for, private_refusal, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import state as profiles
 from agent_runner.sessions.desired import Desired
@@ -41,14 +49,6 @@ from agent_runner.sessions.records import LocalSession
 
 ORCHESTRATOR = "orchestrator"
 """The name of the built-in profile of the hosted orchestrator's task (`agent_hub.profiles.model.ORCHESTRATOR`)."""
-
-
-def member(book: OrgBook, org: str, user: str) -> bool:
-    """`user` is an active user member of `org` in its verified log - the test of `github.identity.member`, repeated
-    here so the model access does not import the GitHub operations and their credential layer."""
-    log = book.log(org)
-    found = None if log is None else log.state.member(user)
-    return found is not None and found.kind == "user"
 
 
 def _book(context: Any) -> OrgBook | None:
@@ -79,11 +79,10 @@ async def pool_org_of(
     pool = await operator.refreshed(context)
     if pool is None or not await _orchestrator(context, session_id, parent_id):
         return None
-    log = book.log(org_id)
-    if log is None or not log.state.private or not member(book, org_id, owner_id):
+    if private_refusal(book, org_id, owner_id) is not None:
         return None
     for org in book.acting_orgs():
-        if org != org_id and member(book, org, owner_id) and pool.serves(org):
+        if org != org_id and user_member(book, org, owner_id) and pool.serves(org):
             return org
     return None
 

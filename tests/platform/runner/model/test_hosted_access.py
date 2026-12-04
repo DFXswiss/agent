@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from agent_runner.billing import pause as billing_pause
+from agent_runner.billing import state as billing_state
 from agent_runner.model import access, fallback, gateways, hosted, limits, operator
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.profiles import state as profiles
@@ -35,11 +37,13 @@ LABEL = "SELECT model_label FROM runner.session WHERE id = %s"
 
 
 def log_of(*, private: bool, members: dict[str, str]) -> Any:
-    def member(user: str) -> Any:
-        kind = members.get(user)
-        return None if kind is None else SimpleNamespace(kind=kind)
+    """A verified log's state: `members` maps a principal to its kind (`user`, `agent`)."""
+    principals = {user: SimpleNamespace(id=user, kind=kind, active=True) for user, kind in members.items()}
 
-    return SimpleNamespace(state=SimpleNamespace(private=private, member=member))
+    def member(user: str) -> Any:
+        return principals.get(user)
+
+    return SimpleNamespace(state=SimpleNamespace(private=private, member=member, principals=principals))
 
 
 @dataclass
@@ -97,6 +101,19 @@ def test_the_hosted_orchestrator_starts_on_the_pool_not_on_the_own_subscription(
         await gateways.refresh(found.kit.session_env, await found.stored(sid))
         assert found.pool.bindings == {sid: "b"}
         assert found.credentials()[-1][1]["auth_value"] == f"Bearer {token(2)}"
+
+        # billing stays the task's: the usage is the pool's (`operator`) and the private organization's credit rules
+        # hold the session, never the pool organization's
+        stored = await found.stored(sid)
+        async with found.env.pool.connection() as conn:
+            assert await billing_state.origin(conn, stored) == "operator"
+        credit = {"api": 1, "active": True, "orgs": {ORG: {"exhausted": True}, POOL_ORG: {"exhausted": False}}}
+        found.set_desired({**state(entry(1)), "billing": credit})
+        assert billing_pause.deferred(found.kit.session_env, stored) is billing_pause.charged(
+            found.kit.session_env, stored
+        )
+        found.set_desired({**state(entry(1)), "billing": {**credit, "orgs": {POOL_ORG: {"exhausted": True}}}})
+        assert billing_pause.deferred(found.kit.session_env, stored) is False
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 
@@ -158,6 +175,7 @@ async def _no_pool(_context: Any) -> None:
         "org_not_acting",
         "not_private",
         "owner_not_in_private",
+        "not_sole_user",
         "no_pool_org",
         "pool_org_agent",
     ],
@@ -186,6 +204,8 @@ def test_only_the_hosted_orchestrator_of_a_private_organization_takes_the_pool_o
             book.logs[ORG] = log_of(private=False, members={OWNER: "user"})
         if change == "owner_not_in_private":
             book.logs[ORG] = log_of(private=True, members={})
+        if change == "not_sole_user":  # a hub that marks a session of a shared "private" organization
+            book.logs[ORG] = log_of(private=True, members={OWNER: "user", OTHER_ORG: "user"})
         if change == "no_pool_org":
             found.pool.orgs = frozenset({"01930001-0000-7000-8000-00000000ffff"})
         if change == "pool_org_agent":

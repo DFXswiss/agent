@@ -10,12 +10,14 @@
 //    verified log: private, founded by the user, no other active user member, `privateOf`) with the fixed first prompt
 //    and `orchestrator: true` (`POST /v1/tasks`; the hub gives it the built-in profile `orchestrator` and refuses a
 //    second one). No private organization: `orchestrator_unavailable`.
-// 3. `session`: the page follows the status (read every `POLL_MS`) until it is `running` or `connecting`: `starting`
-//    and `stopping` are waited for (at most `START_MS`); `ended` gets the first prompt again as a follow-up, which
-//    starts a new main session; a `paused` one that is `resumable` gets the resume prompt (`resume`, once) - opening
-//    the page continues a paused orchestrator (ADR-320 section 4); a `paused` one that is not resumable (its quota or
-//    its organization's credit still used up), or one still paused `RESUME_MS` after the resume prompt, ends the start
-//    with `Held`: the page shows why and since when, when it continues by itself, and "Continue now" where possible.
+// 3. `session`: the page follows the status (read every `POLL_MS`) until it is `running` or `connecting`. A status that
+//    is `resumable` (the hub's: ended, or paused and able to go on, and no prompt waits for it yet) gets one prompt -
+//    the first prompt again for an `ended` one, which starts a new main session, the resume prompt (`resume`) for a
+//    `paused` one: opening the page continues a paused orchestrator (ADR-320 section 4). A `paused` one that is not
+//    resumable (its quota or its organization's credit still used up, a prompt already waiting), one still paused
+//    `RESUME_MS` after the prompt, and any state that lasts longer than `START_MS` (a long start, a stop, a failover)
+//    end the start with `Held`: the page shows why and since when, when it continues by itself, follows it live and
+//    offers "Continue now" where possible.
 // 4. `pairing`: unless the status is `running` (its agent `active`), the steps of ADR-082 section 6 without a dialog: the
 //    request (`requestOrchestrator`), the keys the session's device registers (`waitForPairing`), the check of the
 //    private organization, the keys' fingerprint and the device's signature under the device key of the verified
@@ -56,7 +58,16 @@ export const STEPS = ['find', 'create', 'session', 'resume', 'pairing', 'ready']
 export type Step = (typeof STEPS)[number];
 
 /** The phases of `status` (`contracts/api/me-orchestrator-get.response.json`). */
-export const PHASES = ['closed', 'ended', 'stopping', 'starting', 'paused', 'connecting', 'running'] as const;
+export const PHASES = [
+  'closed',
+  'ended',
+  'stopping',
+  'waiting',
+  'starting',
+  'paused',
+  'connecting',
+  'running',
+] as const;
 export type Phase = (typeof PHASES)[number];
 
 /** The state the hub computes for the page (ADR-320 section 1a). */
@@ -69,8 +80,10 @@ export interface HostedStatus {
   readonly reason: string | null;
   /** When a model-quota pause ends by itself, else null. */
   readonly until: number | null;
-  /** A prompt of the user continues the orchestrator now. */
+  /** A prompt of the user continues the orchestrator now (never while a prompt already waits for it). */
   readonly resumable: boolean;
+  /** A prompt of the task waits undelivered for the session. */
+  readonly promptWaiting: boolean;
 }
 
 export interface HostedSession {
@@ -100,14 +113,17 @@ const nullableText = (value: unknown): string | null => (value === null ? null :
 function parseStatus(value: unknown): HostedStatus {
   if (!isRecord(value)) fail('header_invalid');
   const phase = text(value.phase);
-  if (!(PHASES as readonly string[]).includes(phase) || typeof value.resumable !== 'boolean') fail('header_invalid');
+  const flags = [value.resumable, value.prompt_waiting];
+  if (!(PHASES as readonly string[]).includes(phase) || flags.some((flag) => typeof flag !== 'boolean'))
+    fail('header_invalid');
   return {
     phase: phase as Phase,
     step: nullableText(value.step),
     since: parseTime(value.since),
     reason: nullableText(value.reason),
     until: value.until === null ? null : parseTime(value.until),
-    resumable: value.resumable,
+    resumable: value.resumable as boolean,
+    promptWaiting: value.prompt_waiting as boolean,
   };
 }
 
@@ -203,14 +219,18 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
     const { status } = current;
     if (status.phase === 'running' || status.phase === 'connecting') return current;
     if (status.phase === 'closed') fail('unavailable'); // closed while the page waited: the next attempt creates one
-    if (status.phase === 'paused' && (!status.resumable || (prompted !== null && env.now() - prompted >= RESUME_MS)))
-      return { held: status, resumed: prompted !== null };
-    if (prompted === null && (status.phase === 'ended' || status.phase === 'paused')) {
+    if (prompted === null && status.resumable) {
+      // an ended or paused orchestrator that no prompt waits for yet (the hub's `resumable`)
       prompted = env.now();
       progress('resume', status);
       await prompt(env, current.taskId, status.phase === 'ended' ? env.prompt : env.resume);
+    } else if (status.phase === 'paused' && (prompted === null || env.now() - prompted >= RESUME_MS)) {
+      // a pause that cannot go on now (credit, quota ahead, a prompt that already waits), or one that stays
+      return { held: status, resumed: prompted !== null };
     }
-    if (env.now() >= until || env.live?.() === false) fail('unavailable');
+    if (env.live?.() === false) fail('unavailable');
+    // a long start or stop is not an error: the page shows its state and follows it live
+    if (env.now() >= until) return { held: status, resumed: prompted !== null };
     await env.sleep(POLL_MS);
     current = (await loadHosted(env.tasks.client)) ?? fail('unavailable');
     progress('session', current.status);
