@@ -584,6 +584,7 @@ def test_a_device_server_that_refuses_the_tools_handshake_is_refused_to_the_view
         assert not device.authenticated
 
 
+@pytest.mark.timing  # the hub double closes a connection whose pong is 0.1 s late (CONTRIBUTING: `timing`)
 def test_the_tunnel_is_read_while_the_person_types_so_the_hubs_pings_are_answered() -> None:
     """A hub that pings every 0.1 s and closes a connection whose pong is 0.1 s late, reached with the tool's own
     WebSocket client; the person answers the password after 0.6 s and is joined."""
