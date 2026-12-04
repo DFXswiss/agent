@@ -288,10 +288,8 @@ def set_task_profile(
     )
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
     # the effective profile of every session of the task follows (`session_row.effective_profile`)
-    for (session_id,) in connection.execute(
-        "SELECT id FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task.id,)
-    ).fetchall():
-        effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
+    for frame in rows.task_session_frames(connection, task.id):
+        effects.org_frame(task.org_id, "session", frame)
     for (device,) in connection.execute(
         "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
         " AND state NOT IN ('stopped', 'failed') ORDER BY device_id",

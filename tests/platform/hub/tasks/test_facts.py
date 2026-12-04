@@ -174,7 +174,7 @@ def test_the_effective_profile_is_served_for_every_session(desk: Desk, monkeypat
         calls.append(len(ids))
         return many(connection, ids)
 
-    monkeypatch.setattr(rows.profiles, "effective_many", counted)
+    monkeypatch.setattr(store, "effective_many", counted)
     desk.online(desk.scene.device)
     task, main = desk.started()
     # the task's snapshot as `PUT /v1/tasks/{task}/agent-profile` stores it (tests/platform/hub/profiles)
@@ -209,6 +209,16 @@ def test_the_effective_profile_is_served_for_every_session(desk: Desk, monkeypat
         assert calls == [1]
         assert rows.task_sessions(connection, new_id(), 5) == []
         assert calls == [1]
+        # the frames of a profile change: every session with its newest transition (none yet for the child)
+        calls.clear()
+        sent = rows.task_session_frames(connection, task)
+        assert calls == [2]
+        assert [frame["session"]["session_id"] for frame in sent] == [main, str(child)]
+        assert [frame["session"]["effective_profile"] for frame in sent] == [REVIEW, expected]
+        assert sent[0]["transition"] == rows.session_frame(connection, main)["transition"] is not None
+        assert sent[1]["transition"] is None
+        for frame in sent:
+            contracts_registry().validate("ws/sse/session.json", frame)
         # an unknown session is left out; the single read is the same rule
         found = store.effective_many(connection, [main, str(child), str(new_id())])
         assert {key: value.as_json() for key, value in found.items() if value is not None} == {

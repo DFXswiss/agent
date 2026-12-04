@@ -51,7 +51,7 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 - `effective_profile` of a session: the profile it works with (`agent_hub.profiles.store.effective_many`, one query for
   all rows of an answer: its own, its ancestors' and its task's snapshot intersected, named after the innermost), null
   without any (every right). A change of the task's profile sends the `session` frame of each of its sessions
-  (`agent_hub.profiles.routes.set_task_profile`).
+  (`agent_hub.profiles.routes.set_task_profile`, `task_session_frames`).
 """
 
 from __future__ import annotations
@@ -349,6 +349,24 @@ def vm_json(connection: Connection, vm_id: str | None) -> dict[str, Any] | None:
         (vm_id,),
     ).fetchone()
     return None if row is None else _zip(VM_FIELDS, row)
+
+
+def task_session_frames(connection: Connection, task_id: UUID | str) -> list[dict[str, Any]]:
+    """The data of the stream frame `session` for every session of a task (tree order), in three queries: the rows,
+    their effective profiles (`_sessions`) and their newest transitions."""
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task_id,)
+    ).fetchall()
+    newest = {
+        str(row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:])
+        for row in connection.execute(
+            "SELECT DISTINCT ON (t.session_id) t.session_id, t.seq, t.state, t.reason, t.at, t.received_at"
+            " FROM hub.session_transition t JOIN hub.session s ON s.id = t.session_id WHERE s.task_id = %s"
+            " ORDER BY t.session_id, t.seq DESC",
+            (task_id,),
+        ).fetchall()
+    }
+    return [{"session": row, "transition": newest.get(row["session_id"])} for row in _sessions(connection, found_rows)]
 
 
 def session_frame(connection: Connection, session_id: UUID | str) -> dict[str, Any]:

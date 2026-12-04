@@ -22,9 +22,10 @@ old formula.
 - `runtime_ms`, `runtime_since`: the runtime from `first_working_at` (else `created_at`) to `ended_at`; an ended session
   carries it in `runtime_ms`, a session whose clock runs (not ended, not `suspended`) its start in `runtime_since`, a
   `suspended` one neither.
-- `effective_profile`: the rights profile the session works with (`agent_hub.profiles.store.effective`; ADR-094
-  section 1), null without any. It replaces the client's walk over the loaded parents, which was wrong while an
-  ancestor was not loaded.
+- `effective_profile`: the rights profile the session works with (`agent_hub.profiles.store.effective_many`, one
+  query for all rows of an answer; ADR-094 section 1), null without any. It replaces the client's walk over the loaded
+  parents, which was wrong while an ancestor was not loaded. A change of the task's profile sends the `session` frame
+  of every session of the task with its new `effective_profile`.
 - `interrupted_at` (changed): null once the session ended. Before, an ended session kept it and every client had to
   ignore it; the stored column keeps its value (the audit and the failover read it), only the row form changed.
 

@@ -224,8 +224,18 @@ def test_runtime_of_tasks_and_sessions(tool: Tool, hub: HubFake, account: User) 
     assert tool.run("session", "show", "--session", session)[1]["device_reachable"] is None
     # an older hub sends none of the facts, a broken one malformed values: the tool shows nothing, computes nothing
     for runtime, online in (({}, {}), ({"runtime_ms": -1, "runtime_since": "yesterday"}, {"device_online": "yes"})):
-        older = {"session": {**stored, "device_id": device, **runtime}, "transitions": [], "usage": None, "vm": None}
-        hub.hooks[("GET", f"/v1/sessions/{session}")] = lambda body, request, answer=older | online: (200, answer)
+        older: dict[str, Any] = {
+            "session": {**stored, "device_id": device, **runtime},
+            "transitions": [],
+            "usage": None,
+            "vm": None,
+            **online,
+        }
+
+        def older_hub(body: Any, request: Any, answer: dict[str, Any] = older) -> tuple[int, dict[str, Any]]:
+            return 200, answer
+
+        hub.hooks[("GET", f"/v1/sessions/{session}")] = older_hub
         shown = tool.run("session", "show", "--session", session)[1]
         assert (shown["runtime_s"], shown["device_reachable"]) == (None, None)
 

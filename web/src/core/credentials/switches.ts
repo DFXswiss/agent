@@ -4,11 +4,10 @@
 // `session.model_switched` with the access kinds and models before and after, the cause and the release time of the
 // used-up access – metadata only. The task view shows the newest one as a line ("Model switched: … → …"). The hub
 // names it with the task (`model_switch` of `GET /v1/tasks/{task}`, contracts/changes/TASK-SESSION-FACTS.md; `loadTask`
-// keeps it in the store, slice `tasks`); one that does not have this form (an access or a cause outside the closed lists of the contract) counts as none.
+// keeps it in the store, slice `tasks`); one that does not have this form (an access or a cause outside the closed
+// lists of the contract) counts as none.
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
-
-export const SWITCH_ACTION = 'session.model_switched';
 
 export interface ModelSwitch {
   /** Unix ms of the switch. */
