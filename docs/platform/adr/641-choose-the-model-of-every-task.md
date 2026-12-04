@@ -1,0 +1,98 @@
+# ADR-641: Choose the cloud model of every task freely, from one list of the platform
+
+Status: Accepted (2026-12-04)
+
+- [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
+- Deviates from DESIGN.md: no
+- Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default
+  `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new
+  --model`) and changed with `PUT /v1/tasks/{task}/model`; the main session and every subagent that names no model of
+  its own run on it, as a required model, from the next turn. The models one may choose come from one list of the hub,
+  `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model
+  and access whether it is offered now and why not. Quota and billing follow the model.
+
+Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/README.md`.)
+
+## Context
+- A person's model is a setting of the person (`PUT /v1/me/settings {model_access, model_id}`, `user_settings`), sent to
+  the device as `model_id_pref` of every session of the person (`agent_hub.sessions.device_state`) and taken by the runner
+  only when the catalog allows it for the access it chose (`agent_runner.model.selection.choose_model`), else silently the
+  access's default. A task has no model of its own; the web form and the tool cannot choose one.
+- A subagent may already ask for a model (`model_id` of `subagent.request`): the runner then runs it only on an access
+  whose catalog allows that model and refuses otherwise (`Desired.model_required`, `agent_runner.model.access.serves`,
+  HOT-31), and an operator subscription that refused a model is left out for it (HOT-26).
+- The model catalog (`contracts/model-catalog.json`, ADR-010) lists only the newest Claude models. The provider still
+  serves older ones (Opus 5, Opus 4.8, 4.7, 4.6, 4.5, Sonnet 5, Sonnet 4.6, Haiku 4.5, Fable 5.1, Fable 5); it offers
+  Mythos only to organizations it verified and has retired Opus 4.1, Opus 4, Sonnet 4.5 and Sonnet 4 (the provider's
+  model overview and price list, 2026-12-04).
+- The quota of a subscription has windows of the whole subscription (5 hours, week) and weeks per model
+  (`weekly:<model>`, for example the week of Fable). The hub reads Fable's week for "My subscriptions"
+  (`agent_hub.models.quotas`, ADR-091 section 3a); the runner counts only the whole windows (`model.limits`), because
+  Claude Code changes the model itself when a model's week is used up - which a chosen model must not.
+
+## Decision
+1. **The task's model.** `hub.task.model_id` (text, null) is the model chosen for the task; null means the person's
+   default (`settings.model_id` with `settings.model_access`), as before. `POST /v1/tasks` takes `model_id` (also for a
+   captured task, which keeps it for its first start, and for `start: true`); `PUT /v1/tasks/{task}/model {model_id}`
+   (`task:write`) chooses or clears it: the audit row `task.model {model_id}` (none for an unchanged value), the `task`
+   frame and the hint `reconcile {}` to the devices of the task's live sessions (the pattern of
+   `PUT /v1/tasks/{task}/github-identity`). A model must be one the catalog allows for some access kind (the union of
+   `/v1/config.models`, the check of `PUT /v1/me/settings`): else `400 params_invalid` at `/model_id`. A repeated
+   `POST /v1/tasks` must name the same model (`409 id_conflict`). The task row carries `model_id`; the session row
+   already carries the model the session runs on (`model_id`), so both are visible on the task page and in `task show`.
+2. **To the device: a required model.** The device state names, per session, `model_id_pref` = the task's model when it
+   has one, else the person's default, and `model_required: true` when it is the task's model. The runner reads it into
+   `Desired.model_required` and resolves the access exactly as for a subagent that asked for a model: only accesses
+   whose catalog allows the model, in the order of the person's access preference; no access that serves it fails the
+   session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
+   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
+   task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
+   its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
+   of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
+   same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and
+   resumes it first. A working session finishes its turn on its model. A session a person's terminal is attached to is
+   never suspended by the runner (E-56): it gets the new model once its terminal has left and it was suspended. A
+   cleared model (back to the default) changes nothing for a running session; its next start or resume takes the
+   default.
+4. **One list: `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`).** For a task of the organization
+   it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
+   context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the
+   DFX subscriptions the organization may use), `api_key` (the caller's own), `platform` (DFX access over OpenRouter) -
+   `available` and the reason it is not: `not_offered` (the catalog does not allow the model on that access),
+   `no_access` (the caller has no such access for the organization) or `quota_used_up` with `until` (every subscription
+   of that access has used up a window that counts for the model, for Fable the week of Fable). It is built from the
+   catalog and from what `GET /v1/orgs/{org}/quotas` reads (`agent_hub.models.quotas`); the caller's own API key is the
+   presence of the caller's `anthropic_api_key` record. `withheld` lists the models the provider does not offer at all
+   with their reason (`verified_organizations_only`, `retired`): a person who asks for one learns why, and the platform
+   never runs another model in its place. The web client and the agent tool show this list; neither holds a list of
+   models of its own.
+5. **The catalog grows; labels and withheld models.** Every Claude model the provider serves is allowed for
+   `subscription` and `api_key` with its list prices; an entry may carry `label` and `retires`; the catalog's `withheld`
+   names the models the provider does not offer at all. The packaged runner catalog stays equal to
+   `contracts/model-catalog.example.json`. Older runners and hubs ignore nothing they need: the runner reads only the
+   fields it knows, and the hub that ships with this catalog reads the new ones.
+6. **Quota and billing follow the model.** A required model on a subscription counts the subscription's week of that
+   model (`weekly:<model>` whose model names the model's family: Fable, Opus, Sonnet, Haiku) besides the whole windows:
+   an own subscription or an operator file whose reading shows that week used up is skipped for the model until its
+   reset, and that reset is a release time of the wait. The hub's state of a subscription for a model is the same rule
+   (`quotas.subscription_state(..., family=...)`, generalizing the Fable switch of ADR-091 section 3a). Billing already
+   counts per model (`usage_model_counter`, ADR-477) at the catalog's list prices, which now exist for every model. The
+   urgency rule of task 01a2421b (pull request #639: pause by urgency when the remaining quota falls low) applies per
+   the figure of the task's model, the state of this rule.
+7. **The clients.** Web: a model picker in the form "New task" and on the task page (tab "Details"), both from the list
+   of section 4; the default entry is "Default (settings)". Agent tool: `--model` on `task create`, `task start` and
+   `window new`, `task model <task> <model|default>` changes it, `models [--org]` prints the list. The desktop program
+   "DFX Cloud Task" asks nothing (E-56) and uses the default.
+
+## Alternatives
+- **A model per session only.** Rejected: a task's next main session (after a stop or a device failure) would lose it,
+  and the person chooses for the work, not for one session.
+- **Typing `/model` into the running TUI.** Rejected: nothing of the runner reaches a pane (ADR-016); suspend and resume
+  is the existing way to start the same conversation with other arguments.
+- **A list of models in each client.** Rejected by the task: one source, the hub's catalog.
+
+## Consequences
+- The catalog decides what can be chosen; a model the provider adds is one catalog entry with its prices.
+- A task on a model no access of the person serves fails its start `model_access_unavailable` instead of silently
+  running another model; the list says beforehand which accesses offer which model.

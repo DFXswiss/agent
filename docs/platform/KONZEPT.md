@@ -1629,6 +1629,30 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
 
+<a id="e-57"></a>
+### E-57 – Das Cloud-Modell jedes Agenten ist frei wählbar
+
+- **Datum:** 2026-12-04
+- **Regel:** Wer einen Agenten startet – einen Task im Webformular, mit `task create` oder `task start` des
+  Agentenwerkzeugs, mit `window new` –, wählt sein Cloud-Modell frei aus allen Modellen, die die Plattform auf den
+  Zugängen der Person (eigenes Abo, DFX-Zugang, eigener API-Schlüssel) ausführen kann, ältere eingeschlossen (etwa Opus
+  4.8, Fable 5.2, Sonnet), nicht nur das heutige Standardmodell. Die Wahl gilt je Task für seine Hauptsession und jeden
+  Subagenten, der kein eigenes Modell nennt; sie ist am Task und an der Session sichtbar und ab dem nächsten Turn
+  änderbar. Ohne Wahl gilt die Voreinstellung der Person (`settings.model_id`). Die Liste der Modelle kommt von der
+  Plattform, eine Quelle für Web und Werkzeug, mit dem Zugang, auf dem jedes verfügbar ist, und dem Grund, warum eines
+  es nicht ist (ein Abo bietet es nicht an, sein Kontingent ist aufgebraucht); ein Modell, das der Anbieter gar nicht
+  anbietet, nennt die Liste mit Grund, und die Plattform setzt kein anderes an seine Stelle. Kontingent und Abrechnung
+  folgen dem gewählten Modell (etwa das Wochenfenster von Fable). Das Desktop-Programm fragt weiterhin nichts
+  ([E-56](#e-56)) und nimmt die Voreinstellung; `window new --model` wählt.
+- **Wortlaut:**
+  > Ich möchte, wenn ich einen Agent laufen lasse, das Cloud-Modell frei wählen können, also auch Opus 4.8 oder Fable
+  > 5.2 oder Sonnet, soll alles frei wählbar sein. Das bitte auch als Task erfassen und in Arbeit geben.
+- **Bezug:** folgt [E-50](#e-50) (die Wahl liegt zentral am Task, auf jedem Gerät gleich) und [E-30](#e-30) (die
+  Kontingente der Abos); lässt [E-56](#e-56) unverändert (das Desktop-Programm fragt nichts).
+- **Umsetzung:** [ADR-641](adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`,
+  die Liste `GET /v1/orgs/{org}/models` aus dem Modellkatalog und den Zugängen der Person, das Modell als verlangtes
+  Modell der Sessions ab dem nächsten Turn, Kontingent je Modell.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

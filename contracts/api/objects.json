@@ -202,6 +202,17 @@
           ],
           "description": "the GitHub identity chosen for the task (ADR-078 section 3)"
         },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model chosen for the task (ADR-641); null: the owner's default (settings.model_id)"
+        },
         "agent_profile": {
           "anyOf": [
             {
