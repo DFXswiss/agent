@@ -61,6 +61,8 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
 
     row(first, main, "created", 1)
     row(first, review_1, "reviewed", 2)
+    # the A38 comment of the same review: still review 1
+    row(first, review_1, "reviewed", 2)
     row(first, review_2, "reviewed", 3)
     pushed = row(second, other, "pushed", 4)
     result(pushed, {"status": "succeeded", "result": {"commits": [{"sha": "a" * 40}, "x"]}})
@@ -89,7 +91,7 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
     trees = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in tasks[0]["sessions"]]
     assert trees == [
         (main, "main", ["created"]),
-        (review_1, "subagent", ["reviewed"]),
+        (review_1, "subagent", ["reviewed", "reviewed"]),
         (review_2, "subagent", ["reviewed"]),
     ]
     assert tasks[0]["sessions"][2]["model_id"] == "claude-fable-5-2"
@@ -97,6 +99,7 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
     entries = found_involved["entries"]
     assert [(e["role"], e.get("review"), e.get("after_review"), e.get("commits")) for e in entries] == [
         ("created", None, None, None),
+        ("reviewed", 1, None, None),
         ("reviewed", 1, None, None),
         ("reviewed", 2, None, None),
         ("pushed", None, True, ["a" * 40]),
@@ -106,7 +109,8 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
         ("pushed", None, True, None),
         ("read", None, None, None),
     ]
-    assert entries[3]["id"] == pushed["id"]
+    assert entries[4]["id"] == pushed["id"]
+    assert found_involved["truncated"] is False
     # the hub never saw a repository or a number
     assert b"Octo" not in b"".join(hub.bodies)
 
@@ -168,7 +172,25 @@ def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account:
     path = f"/v1/workgroups/{wg}/pr-involvement/{good['epoch']}/{good['tag']}"
     hub.hooks[("GET", path)] = lambda body, request: (200, {"link": None, "involved": ["x"], "tasks": [{"x": 1}]})
     nothing = tool.run("pr", "show", REF, "--no-status")[1]
-    assert (nothing["unverified"], nothing["involved"]["platform"]) == (0, False)
+    assert (nothing["unverified"], nothing["involved"]["platform"], nothing["involved"]["truncated"]) == (
+        0,
+        False,
+        False,
+    )
+    # a hub that cut a list: the answer says it is incomplete
+    cuts: list[dict[str, Any]] = [
+        {"truncated": True},
+        {"tasks_truncated": True},
+        {"tasks": [{"task_id": task, "sessions_truncated": True}]},
+    ]
+    for cut in cuts:
+        answer: dict[str, Any] = {"link": None, "involved": [], "tasks": [], **cut}
+
+        def hook(body: Any, request: Any, answer: dict[str, Any] = answer) -> tuple[int, Any]:
+            return 200, answer
+
+        hub.hooks[("GET", path)] = hook
+        assert tool.run("pr", "show", REF, "--no-status")[1]["involved"]["truncated"] is True
     # an answer without its lists does not verify
     hub.hooks[("GET", path)] = lambda body, request: (200, {"link": None})
     assert tool.run("pr", "show", REF, "--no-status")[1]["reason"] == "response_invalid"
@@ -184,6 +206,8 @@ def test_an_older_hub_shows_the_link_alone(tool: Tool, hub: HubFake, account: Us
     [entry] = shown["involved"]["entries"]
     assert (entry["role"], entry["session_id"], entry["id"]) == ("created", main, None)
     assert (shown["involved"]["tasks"][0]["state"], shown["involved"]["tasks"][0]["sessions"]) == (None, [])
+    # a pull request the older hub has no link for: nothing
+    assert tool.run("pr", "show", "Octo/Repo#999", "--no-status")[1]["involved"]["platform"] is False
     # the link route refuses otherwise: the command fails
     single = f"/v1/workgroups/{wg}/pr-links/{link['epoch']}/{link['tag']}"
     hub.hooks[("GET", single)] = lambda body, request: (403, {"error": "forbidden"})

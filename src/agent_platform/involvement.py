@@ -5,20 +5,24 @@ The hub keeps a row per succeeded operation that touched the pull request (`GET
 /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, one read per workgroup and epoch the user holds a key of, like
 `pulls.lookup`) with the pull request's tag and a sealed body bound to the row's task and origin. Every row is opened
 with the user's key (`crypto.context.open_pr_link`, which also recomputes the tag); a row that does not open, names
-another origin than its session or person, or does not fit the row shape is left out and counted (`unverified`). An
-older hub without the route answers `404`, so the tool then reads the link alone (`GET .../pr-links/{epoch}/{tag}`).
+another origin than its session or person, or does not fit the row shape is left out and counted (`unverified`). The
+hub answers a tag nothing names with the empty form, so only an older hub without the route answers `404`; the tool
+then reads the link alone (`GET .../pr-links/{epoch}/{tag}`).
 
 `read` gives:
 
 - `entries`: every verified row, oldest first - `{task_id, session_id, user_id, role, at, id, org_id, wg_id}` plus
   `commits` (the SHAs a `pushed` or `rebased` operation brought, from its verified `operation.result` event; null when
-  the event cannot be read), `after_review` for a push after a review of the pull request (a fix of findings) and
-  `review` (1, 2, ...) for the reviews of a task in their order. The link counts as an entry too: a person's link as
-  `linked` with `user_id`, a device's link as `created` when no row of that operation says so yet.
+  the event cannot be read), `after_review` for a push after a review of the pull request (a push after a review is
+  where fixes of findings come from; the entry says only the order) and `review`: the number of the reviewing session
+  within its task (Review 1, Review 2: a session's verdict and its A38 comment are one review). The link counts as an
+  entry too: a person's link as `linked` with `user_id`, a device's link as `created` when no row of that operation
+  says so yet.
 - `tasks`: every task those name, the link's task first, with its verified title, state, roles, first and last time,
   every session (main sessions and the subagents under them, each with `kind` `main` or `subagent` and its own roles)
   and the people who asked it (`asked`).
 - `platform`: whether any platform task took part; without one, `note` says so and how a person links it.
+- `truncated`: the hub cut a list (rows, tasks or the sessions of a task), so the answer is incomplete.
 """
 
 from __future__ import annotations
@@ -167,14 +171,17 @@ def _sessions(task: dict[str, Any], entries: list[dict[str, Any]]) -> list[dict[
 
 
 def _mark(entries: list[dict[str, Any]]) -> None:
-    """`review` ordinals per task and `after_review` for a push after any review (module docstring)."""
+    """`review`, the number of the reviewing session within its task, and `after_review` for a push after any review
+    (module docstring)."""
     reviewed = False
-    counts: dict[str, int] = {}
+    reviewers: dict[str, list[object]] = {}
     for entry in entries:
         if entry["role"] == "reviewed":
             reviewed = True
-            counts[entry["task_id"]] = counts.get(entry["task_id"], 0) + 1
-            entry["review"] = counts[entry["task_id"]]
+            mine = reviewers.setdefault(entry["task_id"], [])
+            if entry["session_id"] not in mine:
+                mine.append(entry["session_id"])
+            entry["review"] = mine.index(entry["session_id"]) + 1
         if entry["role"] == "pushed":
             entry["after_review"] = reviewed
 
@@ -206,6 +213,7 @@ class _Found:
         self.rows: dict[str, dict[str, Any]] = {}
         self.order: list[str] = []
         self.skipped = 0
+        self.truncated = False
 
     def add(self, account: Account, place: tuple[str, str], at: tuple[int, str], answer: dict[str, Any]) -> None:
         """The verified link, rows and tasks of one answer of `place = (org, wg)` for the tag `at = (epoch, tag)`."""
@@ -231,6 +239,8 @@ class _Found:
         for task in rows_of(answer, "tasks"):
             if is_uuid7(task.get("task_id")):
                 self.rows[task["task_id"]] = task
+                self.truncated = self.truncated or task.get("sessions_truncated") is True
+        self.truncated = self.truncated or answer.get("truncated") is True or answer.get("tasks_truncated") is True
 
 
 def read(
@@ -269,6 +279,7 @@ def read(
         "platform": platform,
         "note": None if platform else NOTE.replace("{ref}", ref),
         "unverified": found.skipped,
+        "truncated": found.truncated,
     }
 
 

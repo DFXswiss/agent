@@ -777,7 +777,7 @@ describe('Who worked on it (ADR-650)', () => {
     t.client.on(route, () => ({
       link,
       involved: [...rows, { ...rows[0], role: 'linked' }],
-      truncated: false,
+      truncated: true,
       tasks: [{ task_id: TASK, state: 'idle', created_at: rows[0]!.at, sessions, sessions_truncated: false }],
       tasks_truncated: false,
     }));
@@ -788,15 +788,18 @@ describe('Who worked on it (ADR-650)', () => {
     const panel = await within(first).findByTestId('pulls.involved');
     const tasks = within(panel).getAllByTestId('pulls.involved.task');
     expect(tasks.map((node) => node.dataset.task)).toEqual([TASK, OTHER]);
-    expect(within(tasks[0]!).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
+    // the row names its task already: the part says "the linked task" instead of the title again
+    expect(within(tasks[0]!).getByTestId('pulls.involved.own')).toHaveTextContent('The linked task');
+    expect(within(tasks[0]!).queryByTestId('pulls.involved.task-link')).toBeNull();
     expect(within(tasks[1]!).getByTestId('pulls.involved.task-link')).toHaveTextContent('Untitled task');
     expect(within(tasks[0]!).getByTestId('pulls.involved.roles')).toHaveTextContent('Opened it, Reviewed it');
     const kinds = within(tasks[0]!).getAllByTestId('pulls.involved.session');
     expect(kinds.map((node) => node.dataset.kind)).toEqual(['main', 'subagent']);
     expect(kinds[1]).toHaveTextContent('Subagent · claude-fable-5-2');
     expect(kinds[1]).toHaveTextContent('Review 1');
-    // the other task's session is not named by the hub: its push stands under the task, as a fix after the review
-    expect(within(tasks[1]!).getByTestId('pulls.involved.unplaced')).toHaveTextContent('Pushed fixes after a review');
+    // the other task's session is not named by the hub: its push stands under the task, after the review
+    expect(within(tasks[1]!).getByTestId('pulls.involved.unplaced')).toHaveTextContent('Pushed after a review');
+    expect(within(panel).getByTestId('pulls.involved.truncated')).toBeInTheDocument();
     expect(within(panel).getByTestId('pulls.involved.unverified')).toHaveTextContent('1 entries could not be verified');
   });
 
@@ -817,5 +820,36 @@ describe('Who worked on it (ADR-650)', () => {
     expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
     act(() => release(null));
     expect(await within(first).findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('looks any pull request up by its address, also one without a link', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const tag = (await sealedRow(t, { task: TASK, ref: A })).tag;
+    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${tag}`;
+    const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+    t.client.on(route, () => empty);
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const lookup = await screen.findByTestId('pulls.involved.lookup');
+    const input = within(lookup).getByTestId('pulls.involved.lookup.input');
+    expect(within(lookup).getByTestId('pulls.involved.lookup.submit')).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'not an address' } });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    expect(await within(lookup).findByTestId('pulls.involved.lookup.invalid')).toBeInTheDocument();
+    // a pull request no platform task touched says so
+    fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/7' } });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    expect(await within(lookup).findByTestId('pulls.involved.none')).toHaveTextContent('No platform task or session');
+    expect(within(lookup).queryByTestId('pulls.involved.lookup.invalid')).toBeNull();
+    // one a session commented on without a link: its task with its title
+    const comment = await row(t, tag, TASK, DEVICE, 'commented', '2026-12-04T10:05:00.000Z');
+    t.client.on(route, () => ({ ...empty, involved: [comment] }));
+    fireEvent.change(input, { target: { value: 'Org/App#7' } });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    const task = await within(lookup).findByTestId('pulls.involved.task');
+    expect(within(task).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
+    expect(within(task).getByTestId('pulls.involved.roles')).toHaveTextContent('Commented');
   });
 });

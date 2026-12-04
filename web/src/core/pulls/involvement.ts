@@ -1,20 +1,24 @@
 // Who took part in a pull request (ADR-650; twin of `src/agent_platform/involvement.py`): every task and session that
-// touched a linked pull request, with its roles and times, for the "Who worked on it" part of a row of the
-// "Pull requests" views.
+// touched a pull request, with its roles and times, for "Who worked on it" of a row of the "Pull requests" views and
+// for a pull request looked up by its address (also one without a link).
 //
-// - `readInvolvement`: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` of the link's tag. Every row is opened
-//   with the workgroup key of the epoch, bound to the row's workgroup, epoch, tag, task and origin (`device:<session>`
-//   or, for `asked`, `user:<person>`) with its tag recomputed (`openPrLink`): a row that does not open or does not fit
-//   the row shape is left out and counted (`unverified`). The link is an entry too: a person's link `linked`, a
-//   device's link `created` unless a row of its session says so. An older hub without the route (`404`) gives the
-//   link alone. Any other failure is thrown.
-// - The tasks come in the order of their first entry (the link's task first), each with its roles, first and last
-//   time, the people who asked it and every session the hub names for it (main sessions and the subagents under them)
-//   with the roles of that session; a review carries its number within the task (`review`), a push after any review of
-//   the pull request is marked (`afterReview`, a fix of findings). The commits of a push are read in the tool (`pr
-//   show`); the task's operations show them in the browser.
+// - `readInvolvement`: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` under every epoch of the workgroup the
+//   browser holds (the tag of each epoch from the pull request; a link whose body does not open is read under its own
+//   epoch and tag only). Every row is opened with the workgroup key of the epoch, bound to the row's workgroup, epoch,
+//   tag, task and origin (`device:<session>` or, for `asked`, `user:<person>`) with its tag recomputed (`openPrLink`):
+//   a row that does not open or does not fit the row shape is left out and counted (`unverified`). A link in an answer
+//   is an entry too (`openLink`): a person's link `linked`, a device's link `created` unless a row of its session says
+//   so. The hub answers a tag nothing names with the empty form; an older hub without the route (`404`) gives nothing
+//   but the link the row already holds. Any other failure is thrown. `truncated`: the hub cut a list.
+// - The tasks come in the order of their first entry (a link's task first), each with its roles, first and last time,
+//   the people who asked it and every session the hub names for it (main sessions and the subagents under them) with
+//   the roles of that session; entries of no listed session (a person's, an older hub's) are `unplaced`. A review
+//   carries the number of its reviewing session within the task (`review`: a session's verdict and its A38 comment are
+//   one review), and a push after any review of the pull request is marked (`afterReview`; only the order is known).
+//   The commits of a push are read in the tool (`pr show`); the task's operations show them in the browser.
 // - `recordAsk`: the `asked` row of "Fix conflicts" (`fix.ts`), like `pr fix-conflicts` of the tool.
 import { openPrLink, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
+import type { Secret } from '../crypto/secret';
 import { isUuid7, uuid7 } from '../encoding/ids';
 import { epochKey, WG } from '../log/state';
 import { HubError } from '../net/signedFetch';
@@ -22,7 +26,7 @@ import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import type { PullRef } from './address';
-import { currentKey } from './links';
+import { currentKey, heldEpochs, isLinkRow, openLink } from './links';
 import type { PullLink } from './state';
 
 export const ROLES = [
@@ -45,7 +49,7 @@ export interface Entry {
   readonly userId: string | null;
   readonly role: Role;
   readonly at: string;
-  /** The number of a review within its task. */
+  /** The number of the reviewing session within its task. */
   review?: number;
   /** A push after a review of the pull request. */
   afterReview?: boolean;
@@ -74,7 +78,12 @@ export interface InvolvedTask {
 export interface Involvement {
   readonly tasks: readonly InvolvedTask[];
   readonly unverified: number;
+  /** The hub cut a list: the answer is incomplete. */
+  readonly truncated: boolean;
 }
+
+/** What to read: the pull request of a link (the rows of the views) or one named by its address. */
+export type Target = { readonly link: PullLink } | { readonly ref: PullRef };
 
 const isRole = (value: unknown): value is Role => (ROLES as readonly unknown[]).includes(value);
 
@@ -85,11 +94,14 @@ function originOf(row: Record<string, unknown>): string | null {
   return null;
 }
 
-async function openEntry(
-  link: PullLink,
-  key: Parameters<typeof prLinkKey>[0],
-  row: Record<string, unknown>,
-): Promise<Entry | null> {
+interface Place {
+  readonly wg: string;
+  readonly epoch: number;
+  readonly tag: string;
+  readonly key: Secret;
+}
+
+async function openEntry(place: Place, row: Record<string, unknown>): Promise<Entry | null> {
   const origin = originOf(row);
   if (
     origin === null ||
@@ -100,9 +112,9 @@ async function openEntry(
   ) {
     return null;
   }
-  const binding = { wgId: link.wg, epoch: link.epoch, tag: link.tag, taskId: row.task_id, origin };
+  const binding = { wgId: place.wg, epoch: place.epoch, tag: place.tag, taskId: row.task_id, origin };
   try {
-    await openPrLink(await prLinkBodyKey(key), await prLinkKey(key), binding, row.sealed);
+    await openPrLink(await prLinkBodyKey(place.key), await prLinkKey(place.key), binding, row.sealed);
   } catch {
     return null;
   }
@@ -115,12 +127,17 @@ async function openEntry(
   };
 }
 
-/** The hub's answer for the link's tag; from an older hub without the route an answer without rows. */
-async function answerOf(context: TasksContext, link: PullLink): Promise<Record<string, unknown>> {
+/** The hub's answer for one tag; an older hub without the route answers nothing (module comment). */
+async function answerOf(
+  context: TasksContext,
+  wg: string,
+  epoch: number,
+  tag: string,
+): Promise<Record<string, unknown>> {
   try {
     const body = await context.client.request(
       'GET',
-      `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-involvement/${link.epoch}/${encodeURIComponent(link.tag)}`,
+      `/v1/workgroups/${encodeURIComponent(wg)}/pr-involvement/${epoch}/${encodeURIComponent(tag)}`,
     );
     if (!isRecord(body) || !Array.isArray(body.involved) || !Array.isArray(body.tasks)) {
       throw new HubError('unavailable', 200);
@@ -130,6 +147,23 @@ async function answerOf(context: TasksContext, link: PullLink): Promise<Record<s
     if (error instanceof HubError && error.code === 'not_found') return { involved: [], tasks: [] };
     throw error;
   }
+}
+
+/** The tags to read: every held epoch of the pull request, or the link's own tag when its body did not open. */
+async function places(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
+  const keys = orgEntry(context.store.getState().orgs, org).keys;
+  const ref = 'ref' in target ? target.ref : target.link.pull;
+  if (ref === null) {
+    const link = (target as { link: PullLink }).link;
+    const key = keys.get(epochKey(WG, wg, link.epoch));
+    return key === undefined ? [] : [{ wg, epoch: link.epoch, tag: link.tag, key }];
+  }
+  const found: Place[] = [];
+  for (const epoch of heldEpochs(context.store, org, wg)) {
+    const key = keys.get(epochKey(WG, wg, epoch))!;
+    found.push({ wg, epoch, key, tag: await prLinkTag(await prLinkKey(key), ref.repo, ref.number) });
+  }
+  return found;
 }
 
 function sessionsOf(row: Record<string, unknown> | undefined, mine: readonly Entry[]): InvolvedSession[] {
@@ -149,40 +183,70 @@ function sessionsOf(row: Record<string, unknown> | undefined, mine: readonly Ent
   });
 }
 
-/** Every task and session involved in the pull request of `link` (module comment). */
-export async function readInvolvement(context: TasksContext, org: string, link: PullLink): Promise<Involvement> {
-  const key = orgEntry(context.store.getState().orgs, org).keys.get(epochKey(WG, link.wg, link.epoch)) ?? null;
-  const answer = await answerOf(context, link);
-  const rows = (answer.involved as unknown[]).filter(isRecord);
-  const entries: Entry[] = [];
-  let unverified = 0;
-  for (const row of rows) {
-    const entry = key === null ? null : await openEntry(link, key, row);
-    if (entry === null) unverified += 1;
-    else entries.push(entry);
-  }
-  if (link.linkedBy !== null) {
-    entries.push({ taskId: link.taskId, sessionId: null, userId: link.linkedBy, role: 'linked', at: link.createdAt });
-  } else if (!entries.some((entry) => entry.role === 'created' && entry.sessionId === link.sessionId)) {
-    entries.push({ taskId: link.taskId, sessionId: link.sessionId, userId: null, role: 'created', at: link.createdAt });
-  }
-  entries.sort((a, b) => a.at.localeCompare(b.at));
-  const reviews = new Map<string, number>();
+/** `review` per reviewing session within its task and `afterReview` for a push after any review (module comment). */
+function mark(entries: Entry[]): void {
+  const reviewers = new Map<string, (string | null)[]>();
   let reviewed = false;
   for (const entry of entries) {
     if (entry.role === 'reviewed') {
       reviewed = true;
-      const number = (reviews.get(entry.taskId) ?? 0) + 1;
-      reviews.set(entry.taskId, number);
-      entry.review = number;
+      const mine = reviewers.get(entry.taskId) ?? [];
+      reviewers.set(entry.taskId, mine);
+      if (!mine.includes(entry.sessionId)) mine.push(entry.sessionId);
+      entry.review = mine.indexOf(entry.sessionId) + 1;
     }
     if (entry.role === 'pushed') entry.afterReview = reviewed;
   }
-  const hubTasks = new Map(
-    (answer.tasks as unknown[]).filter(isRecord).map((row) => [row.task_id, row] as [unknown, Record<string, unknown>]),
-  );
-  const order = [...new Set([link.taskId, ...entries.map((entry) => entry.taskId)])];
+}
+
+/** The entry a link stands for, null when a row of its session says so already (module comment). */
+function linkEntry(link: PullLink, entries: readonly Entry[]): Entry | null {
+  if (link.linkedBy !== null) {
+    return { taskId: link.taskId, sessionId: null, userId: link.linkedBy, role: 'linked', at: link.createdAt };
+  }
+  if (entries.some((entry) => entry.role === 'created' && entry.sessionId === link.sessionId)) return null;
+  return { taskId: link.taskId, sessionId: link.sessionId, userId: null, role: 'created', at: link.createdAt };
+}
+
+/** Every task and session involved in the pull request of `target` in `wg` (module comment). */
+export async function readInvolvement(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  target: Target,
+): Promise<Involvement> {
+  const entries: Entry[] = [];
+  const links = new Map<string, PullLink>();
+  const hubTasks = new Map<unknown, Record<string, unknown>>();
+  let unverified = 0;
+  let truncated = false;
+  if ('link' in target) links.set(`${target.link.epoch}/${target.link.tag}`, target.link);
+  for (const place of await places(context, org, wg, target)) {
+    const answer = await answerOf(context, wg, place.epoch, place.tag);
+    if (isLinkRow(answer.link)) {
+      const link = await openLink(context.store, org, wg, place.epoch, place.tag, answer.link);
+      links.set(`${place.epoch}/${place.tag}`, link);
+    }
+    for (const row of (answer.involved as unknown[]).filter(isRecord)) {
+      const entry = await openEntry(place, row);
+      if (entry === null) unverified += 1;
+      else entries.push(entry);
+    }
+    for (const row of (answer.tasks as unknown[]).filter(isRecord)) {
+      hubTasks.set(row.task_id, row);
+      truncated ||= row.sessions_truncated === true;
+    }
+    truncated ||= answer.truncated === true || answer.tasks_truncated === true;
+  }
+  for (const link of links.values()) {
+    const entry = linkEntry(link, entries);
+    if (entry !== null) entries.push(entry);
+  }
+  entries.sort((a, b) => a.at.localeCompare(b.at));
+  mark(entries);
+  const order = [...new Set([...[...links.values()].map((link) => link.taskId), ...entries.map((e) => e.taskId)])];
   const tasks = order.map((taskId): InvolvedTask => {
+    // every task of `order` has an entry: a link gives one unless a row of its session does
     const mine = entries.filter((entry) => entry.taskId === taskId);
     const row = hubTasks.get(taskId);
     const sessions = sessionsOf(row, mine);
@@ -198,7 +262,7 @@ export async function readInvolvement(context: TasksContext, org: string, link: 
       unplaced: mine.filter((entry) => entry.sessionId === null || !listed.has(entry.sessionId)),
     };
   });
-  return { tasks, unverified };
+  return { tasks, unverified, truncated };
 }
 
 /**

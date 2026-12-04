@@ -65,7 +65,9 @@ its pull request), then it is skipped.
 
 The answer is `{link, involved, truncated, tasks, tasks_truncated}`: the link as `GET .../pr-links/{epoch}/{tag}`
 answers it (or null), every row oldest first and every task the rows name with its state and its sessions - main
-sessions and the subagents under them, with parent, depth, state and model. A tag with neither link nor row is `404`.
+sessions and the subagents under them, with parent, depth, state and model. A tag with neither link nor row answers
+the empty form, so a `404` means a hub without the route (the tool then reads the link alone). Each list is bounded
+and says when it is cut (`truncated`, `tasks_truncated`, `sessions_truncated`); the tool and the web show that.
 A reader sees only workgroups they may read: the rows are per workgroup, and a pull request has another tag in each.
 
 `agent-platform pr show` reads it under every epoch the user holds of every readable workgroup, opens each row, and

@@ -18,7 +18,8 @@ sealed anew, as a retry does; the stored body stays - is `replayed`; the operati
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
 The task must lie in the workgroup (`400` at `/task_id`) and the epoch be the workgroup's current one (`400
-epoch_stale`). The client chooses `id` (a UUIDv7): the same request again (also sealed anew) answers `created: false`
+epoch_stale`). The client chooses `id` (a UUIDv7; never the ID of an operation, whose row is the device's: `400` at
+`/id`): the same request again (also sealed anew) answers `created: false`
 with the stored row; another person, task, tag or role under that ID is `409 id_conflict`. A new row is audited
 `pr.involved {epoch, role}` (actor the user).
 
@@ -27,8 +28,9 @@ link of the tag (`link`, the `pr_link` row without epoch and tag, or null: a pul
 commented on without opening it has none), every involvement row oldest first (`involved`, at most `INVOLVED_MAX`,
 `truncated` when there are more) and every task those name (`tasks`, at most `TASKS_MAX`, the link's task first, then
 by first involvement) with its state and its sessions - the main sessions and the subagents under them, oldest first,
-at most `SESSIONS_MAX` per task (`sessions_truncated`). A tag without link and without involvement is `404
-not_found`. Only rows of the workgroup are read, so a reader sees only the workgroups they may read; a pull request
+at most `SESSIONS_MAX` per task (`sessions_truncated`). A tag without link and without involvement answers the empty
+form (`link` null, no rows, no tasks), so a `404` means only a hub without the route (a client reads the link then).
+Only rows of the workgroup are read, so a reader sees only the workgroups they may read; a pull request
 of several workgroups has a tag in each (another key) and is read once per workgroup.
 """
 
@@ -215,6 +217,8 @@ def ask(
     )
     if current[0] != epoch:
         raise HubError("epoch_stale")
+    if connection.execute("SELECT 1 FROM hub.operation WHERE id = %s", (row_id,)).fetchone() is not None:
+        raise _invalid("/id")  # the ID of an operation belongs to the device's row of that operation
     stored = connection.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)"
         f" VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING {_COLUMNS}",
@@ -260,7 +264,7 @@ def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any
 
 
 def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    """`{link, involved, truncated, tasks}` of a tag (module docstring), `404 not_found` when nothing names it."""
+    """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it."""
     link = connection.execute(
         "SELECT task_id, session_id, linked_by, sealed, created_at FROM hub.pr_link"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s",
@@ -271,8 +275,6 @@ def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str,
         " ORDER BY at, id LIMIT %s",
         (wg_id, epoch, tag, INVOLVED_MAX + 1),
     ).fetchall()
-    if link is None and not rows:
-        raise HubError("not_found")
     order = list(dict.fromkeys(([] if link is None else [link[0]]) + [row[1] for row in rows[:INVOLVED_MAX]]))
     # only tasks of the workgroup: a row's task lies in it by construction, a task of another one is never shown
     found = {

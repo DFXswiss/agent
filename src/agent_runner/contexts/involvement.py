@@ -11,7 +11,7 @@ learns the role and the time but never the repository or the number.
 |---|---|---|
 | `github.create_pull_request` | `params.repo`, `result.number` | `created` |
 | `github.push` | `params.repo` and the pull request of `params.branch` | `pushed` |
-| `github.rebase` | `result.upstream` and the pull request of `params.branch` | `rebased` |
+| `github.rebase` | `result.upstream` and the pull request of `params.branch`; not when up to date | `rebased` |
 | `github.merge_base` | `params.repo`, `params.number`; not when `result.up_to_date` | `resolved_conflicts` |
 | `github.comment` | `params.repo`, `params.number` | `reviewed` with `a38_review`, else `commented` |
 | `review.verdict` | `params.repo`, `params.number` | `reviewed` |
@@ -24,8 +24,9 @@ A read counts once per session and pull request (the first one).
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of this device names
 with that head (`store.pull_of_branch`: opened, read or merged into; the task's own first). While none does, the
 operation waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was
-made, then it is `skipped`. An operation that names no pull request (a malformed parameter, a merge preparation that
-found the branch up to date, a second read) is `skipped` at once.
+made, then it is `skipped`; this wait does not count against `MAX_ATTEMPTS`. An operation that names no pull request
+(a malformed parameter, a merge preparation or rebase that found the branch up to date, a second read) is `skipped` at
+once.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
 older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff, at most `MAX_ATTEMPTS`
@@ -59,6 +60,8 @@ NUMBERED = {
 }
 """Types whose parameters name the pull request (`repo`, `number`) and their role; `github.comment` decides its own."""
 BRANCHED = {"github.push": "pushed", "github.rebase": "rebased"}
+UNMOVED = frozenset({"github.merge_base", "github.rebase"})
+"""Types whose `result.up_to_date` means they changed nothing: no involvement."""
 
 
 def _text(value: object) -> str | None:
@@ -88,8 +91,6 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
             role = "reviewed" if params.get("a38_review") is True else "commented"
         else:
             role = NUMBERED[touch.type]
-        if touch.type == "github.merge_base" and result.get("up_to_date") is True:
-            return "up_to_date"
     if repo is None or number is None:
         return "params"
     if role == "read":
@@ -101,6 +102,8 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
 
 async def register(env: ContextEnv, touch: Touch) -> str:
     """`done`, `retry`, `skipped` or `refused`."""
+    if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
+        return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
     found = await target(env, touch)
     if isinstance(found, str):
         return await _state(env, touch, "skipped", f"pr_involvement_skipped reason={found}")
@@ -108,7 +111,7 @@ async def register(env: ContextEnv, touch: Touch) -> str:
     if number is None:
         if env.now() - touch.created_at > RESOLVE_WINDOW:
             return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
-        return await _retry(env, touch, "no_pull_request")
+        return await _retry(env, touch, "no_pull_request", capped=False)
     return await _post(env, touch, (repo, number), role)
 
 
@@ -160,8 +163,10 @@ async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
     return state
 
 
-async def _retry(env: ContextEnv, touch: Touch, why: str) -> str:
-    if touch.attempts + 1 >= MAX_ATTEMPTS:
+async def _retry(env: ContextEnv, touch: Touch, why: str, *, capped: bool = True) -> str:
+    """Due again after the backoff; a failure of the hub at most `MAX_ATTEMPTS` times, the wait for a pull request
+    (`capped` False) until `RESOLVE_WINDOW` ends (`register`)."""
+    if capped and touch.attempts + 1 >= MAX_ATTEMPTS:
         return await _state(env, touch, "refused", f"pr_involvement_refused gave_up {why}")
     next_at = env.now() + timedelta(seconds=retry_delay(touch.attempts))
     async with env.sessions.transaction() as conn:

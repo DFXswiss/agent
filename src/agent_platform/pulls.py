@@ -384,7 +384,7 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: i
         "repo": repo,
         "number": number,
         "links": links,
-        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note")},
+        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated")},
         "unverified": found["unverified"],
     }
     shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number}

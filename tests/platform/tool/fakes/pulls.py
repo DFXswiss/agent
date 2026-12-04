@@ -11,7 +11,7 @@
 - `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:read`): the row without `epoch` and `tag`, none `404`;
 - `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (`wg:read`, ADR-650): `{link, involved, truncated, tasks,
   tasks_truncated}` - the link or null, the rows oldest first, the named tasks with the sessions of `Index.sessions`;
-  neither link nor row `404`;
+  neither link nor row: the empty form;
 - `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}` (`wg:write`; the task in that
   workgroup, `400` at `/task_id`; the current epoch, `400 epoch_stale`): `201 {created: true, involvement}`.
 
@@ -224,8 +224,6 @@ def install_involvement(
             return refused
         link = find(wg, epoch, tag)
         rows = [r for r in found.involved if (r["wg"], str(r["epoch"]), r["tag"]) == (wg, epoch, tag)]
-        if link is None and not rows:
-            return 404, {"error": "not_found"}
         rows.sort(key=lambda r: (r["at"], r["id"]))
         named = list(dict.fromkeys(([] if link is None else [link["task_id"]]) + [r["task_id"] for r in rows]))
         tasks = [

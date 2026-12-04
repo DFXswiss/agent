@@ -1,11 +1,12 @@
-"""Daemon task `contexts` (ADR-072 sections 4 and 8; review KOR-33 no. 2): three loops side by side, so a long upload
-never delays an export -
+"""Daemon task `contexts` (ADR-072 sections 4 and 8; review KOR-33 no. 2): four loops side by side, so a long upload
+or a long back-fill never delays an export -
 
-- exports: due checkpoints (`checkpoint.Checkpointer.round`), the pull-request registrations (`prlinks.round`) and
-  the operations that touched a pull request (`involvement.round`, ADR-650), every `POLL_S` or at once when a
-  checkpoint became due (`ContextEnv.wake`);
+- exports: due checkpoints (`checkpoint.Checkpointer.round`) and the pull-request registrations (`prlinks.round`),
+  every `POLL_S` or at once when a checkpoint became due (`ContextEnv.wake`);
 - uploads: sealed objects to the hub and the cache (`Checkpointer.upload_round`), every `POLL_S` or at once when an
   object was sealed (`ContextEnv.upload_wake`);
+- involvement: the operations that touched a pull request (`involvement.round`, ADR-650; after the update also the
+  older ones of the store), every `POLL_S`;
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
   `outcomes.ROUND_S`.
 
@@ -57,6 +58,8 @@ async def loop(
     async def exports() -> None:
         await worker.round()
         await prlinks.round(env)
+
+    async def involved() -> None:
         await involvement.round(env)
 
     async def pull_outcomes() -> None:
@@ -65,6 +68,7 @@ async def loop(
     await asyncio.gather(
         _repeat(env, stopping, env.wake, "round", exports, poll=poll),
         _repeat(env, stopping, env.upload_wake, "upload_round", worker.upload_round, poll=poll),
+        _repeat(env, stopping, asyncio.Event(), "involvement_round", involved, poll=poll),
         _repeat(env, stopping, asyncio.Event(), "outcome_round", pull_outcomes, poll=outcome_poll),
     )
 

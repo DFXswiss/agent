@@ -25,6 +25,8 @@ REPO = "Example-Org/Example-Repo"
 TAG = context.pr_link_tag(context.pr_link_key(WK), REPO, 544)
 OTHER = context.pr_link_tag(context.pr_link_key(WK), REPO, 614)
 BODY_KEY = context.pr_link_body_key(WK)
+EMPTY: dict[str, Any] = {"link": None, "involved": [], "truncated": False, "tasks": [], "tasks_truncated": False}
+"""The answer for a pull request nothing names (a `404` means a hub without the route)."""
 
 
 @pytest.fixture(autouse=True)
@@ -100,7 +102,7 @@ def path(ops: Ops, tag: str = TAG, epoch: int = 1) -> str:
 
 def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints, ops: Ops) -> None:
     hub, scene, desk = ops.hub, ops.scene, ops.desk
-    assert error(scene.reader.browser.get(path(ops))) == (404, {"error": "not_found"})
+    assert error(scene.reader.browser.get(path(ops))) == (200, EMPTY)
     # task A opens the pull request; its review subagents review it
     first, main = ops.session()
     created = done(ops, main, "github.create_pull_request")
@@ -184,7 +186,7 @@ def test_an_unlinked_pull_request_shows_who_worked_on_it(ops: Ops) -> None:
     assert [t["task_id"] for t in found["tasks"]] == [task]
     # a pull request no platform session touched names nothing
     nothing = context.pr_link_tag(context.pr_link_key(WK), REPO, 999)
-    assert error(ops.scene.reader.browser.get(path(ops, nothing))) == (404, {"error": "not_found"})
+    assert error(ops.scene.reader.browser.get(path(ops, nothing))) == (200, EMPTY)
 
 
 @pytest.mark.parametrize(("epoch", "tag"), [("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")])
@@ -307,6 +309,9 @@ def test_refused_person_rows(ops: Ops) -> None:
     assert ask(ops, task, id=row_id)[0] == 201
     desk.execute("UPDATE hub.pr_involvement SET user_id = %s WHERE id = %s", scene.reader.id, row_id)
     assert ask(ops, task, id=row_id) == (409, {"error": "id_conflict"})
+    # the ID of an operation is its device's: a person never takes it first
+    operation, _answer = ops.decide(_session, "github.comment")
+    assert ask(ops, task, id=operation) == (400, {"error": "request_invalid", "detail": {"pointers": ["/id"]}})
 
 
 def test_the_read_is_bounded(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
