@@ -17,8 +17,8 @@ from agent_runner.github.merge import checks_state
 from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
 from agent_runner.operations import records
 from agent_runner.orgs.db import session as store_session
-from agent_runner.reviews.executors import EXECUTORS as REVIEW_EXECUTORS
 from agent_runner.reviews import store
+from agent_runner.reviews.executors import EXECUTORS as REVIEW_EXECUTORS
 from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
 
 from ..sessions.kit import WG
@@ -263,7 +263,9 @@ def test_the_commits_a_rebase_wrote_belong_to_its_session(
         head = rebased.result["new_sha"]
         written = {item["sha"] for item in rebased.result["written"]}
         assert rebased.result["commits"] == len(written) == 2
-        assert head in written and sha not in written and upstream.head_of(pull) == head
+        assert head in written
+        assert sha not in written
+        assert upstream.head_of(pull) == head
         async with store_session(r.ok.env.pool) as conn:
             assert written <= await store.session_commits(conn, writer)
             assert not written & await store.session_commits(conn, other)
