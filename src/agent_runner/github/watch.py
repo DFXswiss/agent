@@ -1,0 +1,558 @@
+"""The device's part of the central conflict watch (ADR-608; hub side `agent_hub.contexts.watch`, 05-runner.md section
+11.5).
+
+The owner on 2026-12-04: every session working on a pull request with conflicts is told, fully automatically and
+centrally. The branch keeper (`keeper`) alone saw only pull requests this device opened, only for a live main session
+and only while it was `idle` or `suspended`; it told a conflict once per base tip, so a later head that conflicted
+differently on the same tip was never told.
+
+**One round** (`run_once`, in the branch keeper's tick, before the keeper's own round):
+
+1. **Assignment**: `GET /v1/device/pr-watch` names every link of an open task whose newest main session is on this
+   device - whatever made the link (this task's `github.create_pull_request`, another task's, a person's `pr link`) -
+   with that session and its state. Each link is opened with the workgroup key of its epoch (`crypto.context.
+   open_pr_link`); a link this device cannot open (no key, a body that does not open) or whose session it does not
+   hold is left out. The links become the keeper's candidates too (`extra`), so an idle or suspended session gets its
+   notice from the keeper with the conflicting files, as before.
+2. **State**: per link, with the identity the task's operations use for the person of the session's last turn (as the
+   keeper, `keeper._client_data`), one read of the pull request (`GET /pulls/{n}`, answered `304` while unchanged) and
+   of its base tip: `conflict` when GitHub reports that it no longer merges (`mergeable` false or `mergeable_state`
+   `dirty`), `checking` while GitHub has not computed it, else `clean`. The conflict's opaque key binds the base tip
+   and the head (`crypto.prnotice.conflict_key`).
+3. **A new conflict** gets its keeper row (`runner.branch_keeper`, outcome `conflict`, per session, pull request and
+   base tip) with the conflicting files the keeper's merge computes (none for a pull request from a fork): a base tip
+   without a row, or a row of this tip whose head moved and whose conflicting files changed - then the row is renewed
+   (new head, files and time, so a new notice ID) and the keeper's memory of the candidate is dropped. The same files
+   on a new head are the same conflict: only the row's head moves and it is not told again. A row the keeper is
+   merging in (`merging`) is left alone.
+4. **Delivery** of a row that was not told, by the state of the session:
+   - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
+   - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
+     guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
+     agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
+     notice arrives at its next step. A prompt of a person that waits for the session comes first; the notice follows in
+     a later round;
+   - `failed`, `stopped`: no session of this device can take it. The notice text is sealed for the hub
+     (`crypto.prnotice.seal_notice`, with the person of the session's last turn) and reported (`notice`); the hub keeps
+     it and starts a new main session of the open task where the platform may (`agent_hub.contexts.watch`). The device
+     that gets that session hands it over (`relayed`).
+5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the row's notice reached the
+   session and its head is the current one - the session told (`told_session_id`). A conflict the hub reports as told
+   already (`told_key`) is not told again here: the session that took it handed its context on.
+6. **Relayed notices** (`notices` of the assignment): a notice for a live session of this device is opened with the
+   workgroup key, handed over like step 4 (acting for the person sealed into it) and reported as told.
+
+Every failure is logged per link and ends only that link's round; a hub that cannot be reached ends the round (the
+next tick tries again). Nothing is logged with a repository, branch or path.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from agent_runner import bulkio
+from agent_runner.billing import pause as credit
+from agent_runner.credentials import acting
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto import prnotice
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
+from agent_runner.errors import RunnerError
+from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.guestlink.errors import GuestError
+from agent_runner.operations.extensions import CheckFailed
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
+from agent_runner.sessions.records import LocalSession
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
+
+TARGET = "/v1/device/pr-watch"
+ATTRIBUTE = "github_pr_watch"
+PAGE = 100
+HELD = frozenset({"working", "agent_starting", "prompt_delivering"})
+"""States in which the guest holds a notice until the agent can take it (step 4)."""
+ENDED = records.FINAL
+CONFLICT, CLEAN, CHECKING = "conflict", "clean", "checking"
+
+
+@dataclass(frozen=True)
+class Link:
+    """One assigned link, opened (step 1)."""
+
+    wg_id: str
+    epoch: int
+    tag: str
+    task_id: str
+    session_id: str
+    repo: str
+    number: int
+    told_key: str | None
+    key: bytes
+    """`k_notice` of the link's workgroup epoch."""
+
+    @property
+    def candidate_key(self) -> tuple[str, str, int]:
+        return (self.session_id, self.repo.lower(), self.number)
+
+
+@dataclass
+class Found:
+    """What a round read of one link (step 2)."""
+
+    state: str
+    conflict_key: str | None = None
+    told: bool = False
+    notice: str | None = None
+    fork: str = ""
+
+
+@dataclass
+class Memory:
+    """What the rounds of this daemon keep between ticks."""
+
+    links: list[Link] = field(default_factory=list)
+    forks: dict[tuple[str, str, int], str] = field(default_factory=dict)
+    """Candidate key -> the fork a pull request comes from (`keeper.Candidate.fork`)."""
+
+
+def memory(context: Any) -> Memory:
+    found = getattr(context, ATTRIBUTE, None)
+    if not isinstance(found, Memory):
+        found = Memory()
+        setattr(context, ATTRIBUTE, found)
+    return found
+
+
+def _line(env: Any, text: str) -> None:
+    env.log(f"runner.github watch {text}")
+
+
+def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]:
+    """The assigned links the keeper's own query does not name, as its candidates (step 1)."""
+    known = {item.key() for item in local}
+    kept = memory(context)
+    found: list[keeper.Candidate] = []
+    for link in kept.links:
+        if link.candidate_key in known:
+            continue
+        known.add(link.candidate_key)
+        found.append(keeper.Candidate(link.session_id, link.repo, link.number, kept.forks.get(link.candidate_key, "")))
+    return found
+
+
+# -- step 1: the assignment ------------------------------------------------------------------------------------------
+
+
+async def _workgroup_key(env: SessionEnv, wg_id: str, epoch: int) -> bytes | None:
+    async with env.transaction() as conn:
+        return await load_scope_key(conn, env.storage_key, "wg", wg_id, epoch)
+
+
+async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
+    """The opened link of an assignment item, None when this device cannot open it or does not hold its session."""
+    try:
+        wg_id, epoch, tag, task = str(item["wg_id"]), int(item["epoch"]), str(item["tag"]), str(item["task_id"])
+        session, origin, sealed = str(item["session_id"]), str(item["origin"]), item["sealed"]
+        workgroup_key = await _workgroup_key(env, wg_id, epoch)
+        if workgroup_key is None:
+            return None
+        repo, number = crypto.open_pr_link(
+            crypto.pr_link_body_key(workgroup_key),
+            crypto.pr_link_key(workgroup_key),
+            wg_id=wg_id,
+            epoch=epoch,
+            tag=tag,
+            task_id=task,
+            origin=origin,
+            sealed=sealed,
+        )
+    except (CryptoError, KeyError, TypeError, ValueError):
+        return None
+    async with env.transaction() as conn:
+        local = await records.get(conn, session)
+    if local is None or local.task_id != task or local.depth != 0:
+        return None
+    told = item.get("told_key")
+    return Link(
+        wg_id,
+        epoch,
+        tag,
+        task,
+        session,
+        repo,
+        number,
+        told if isinstance(told, str) else None,
+        prnotice.notice_key(workgroup_key),
+    )
+
+
+async def assignment(deliverer: Any) -> tuple[list[Link], list[dict[str, Any]]] | None:
+    """Step 1: the opened links and the relayed notices; None while the hub cannot be asked."""
+    env: SessionEnv = deliverer.env
+    sync = runtime(env.context)
+    if sync is None:
+        return None
+    try:
+        answer = await sync.client.request("GET", TARGET)
+    except (HubRefusal, HubTransportError) as failed:
+        _line(env, f"assignment_failed error={type(failed).__name__}")
+        return None
+    items = answer.get("items") if isinstance(answer, dict) else None
+    notices = answer.get("notices") if isinstance(answer, dict) else None
+    links = [link for item in (items if isinstance(items, list) else []) if (link := await _open(env, item))]
+    return links, [item for item in (notices if isinstance(notices, list) else []) if isinstance(item, dict)]
+
+
+# -- step 4: handing a notice over -----------------------------------------------------------------------------------
+
+
+async def _ready(deliverer: Any, session_id: str) -> bool:
+    """The session may take a notice now (`_hand`): live on this device in `ACTIVE` or `HELD`, no pause holding it, no
+    prompt of a person waiting for it (that one comes first), and resumed when it was suspended."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        waiting = [] if session is None else await queue.open_rows(conn, session_id)
+    if session is None or session.state not in keeper.ACTIVE | HELD or credit.deferred(env, session):
+        return False
+    if waiting or session_id in deliverer.wanted:
+        return False
+    return session.state != "suspended" or await deliverer.resumer.resume(session) == RESUMED
+
+
+async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: str | None) -> bool:
+    """Hand a notice to a live session of this device (step 4): an `idle`/`suspended` one (resumed for it), or one in
+    `HELD`, whose guest holds it until the agent can take it. False when it must wait for a later round: a prompt of a
+    person waits, a pause holds the session, the deliverer's lock is taken, the guest refused."""
+    env: SessionEnv = deliverer.env
+    if not await _ready(deliverer, session_id):
+        return False
+    lock = deliverer.lock(session_id)
+    if lock.locked():
+        return False
+    try:
+        async with lock:
+            async with env.transaction() as conn:
+                current = await records.get(conn, session_id)
+            row = None if current is None else await vm_running(env, current)
+            if row is None:
+                return False
+            async with env.transaction() as conn:
+                await acting.continuation(
+                    conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=keeper.CAUSE
+                )
+            async with await env.client(row) as guest:
+                await speaker.register(
+                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=prompt_id, text=text, line=keeper.LINE
+                )
+    except (GuestError, RunnerError) as exc:
+        _line(env, f"notice_failed session_id={session_id} code={exc.code}")
+        return False
+    return True
+
+
+# -- steps 2 and 3: one link -----------------------------------------------------------------------------------------
+
+
+def _mergeable(found: dict[str, Any]) -> str:
+    if found.get("mergeable") is False or found.get("mergeable_state") == "dirty":
+        return CONFLICT
+    return CHECKING if found.get("mergeable") is None else CLEAN
+
+
+async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) -> list[str] | None:
+    """The conflicting files of the keeper's merge of a pull request of the repository itself, None when the merge
+    finds none (GitHub's state and the merge disagree for now: nothing is told)."""
+    pull = await keeper.read(client, item.repo, item.number)
+    if pull is None or pull.merge_base_sha == pull.base_sha:
+        return None
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
+    name = f"watch-{item.session_id}-{item.number}"
+    scratch = await bulkio.run(snapshot.fresh, env.context, name)
+    try:
+        found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
+    finally:
+        await bulkio.run(snapshot.remove, env.context, name)
+    return sorted(found.conflicts) or None
+
+
+ROW = (
+    "SELECT outcome, head_sha, conflicts, created_at, notified_at FROM runner.branch_keeper"
+    " WHERE session_id = %s AND repo = %s AND number = %s AND base_sha = %s"
+)
+
+
+async def _row(
+    env: SessionEnv, item: keeper.Candidate, base_sha: str
+) -> tuple[str, str, list[str], datetime, bool] | None:
+    async with env.transaction() as conn:
+        cur = await conn.execute(ROW, (*item.key(), base_sha))
+        found = await cur.fetchone()
+    if found is None:
+        return None
+    return str(found[0]), str(found[1]), list(found[2]), found[3], found[4] is not None
+
+
+async def _conflict_row(
+    env: SessionEnv, client: GitHubClient, item: keeper.Candidate, base_sha: str, head_sha: str
+) -> tuple[str, str, list[str], datetime, bool] | None:
+    """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
+    there is nothing to tell (a merge of the keeper in progress, or the merge finds no conflict yet)."""
+    row = await _row(env, item, base_sha)
+    if row is not None and row[0] == keeper.MERGING:
+        return None
+    if row is not None and row[1] == head_sha:
+        # this tip and head were acted on: a conflict row is the current one; any other outcome is the keeper's merge
+        # finding no conflict, which GitHub has not caught up with yet
+        return row if row[0] == keeper.CONFLICT else None
+    paths: list[str] | None = [] if item.fork else await _paths(env, client, item)
+    if paths is None:
+        return None
+    async with env.transaction() as conn:
+        if row is None:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, conflicts)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (*item.key(), base_sha, head_sha, keeper.CONFLICT, json.dumps(paths)),
+            )
+        elif row[0] == keeper.CONFLICT and sorted(row[2]) == paths:
+            # the same conflict on a new head: the session knows it, only the head moves
+            await conn.execute(
+                f"UPDATE runner.branch_keeper SET head_sha = %s WHERE {keeper.ROW_WHERE}",
+                (head_sha, *item.key(), base_sha),
+            )
+        else:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET head_sha = %s, outcome = %s, merge_sha = NULL, conflicts = %s,"
+                f" created_at = now(), notified_at = NULL, findings = NULL WHERE {keeper.ROW_WHERE}",
+                (head_sha, keeper.CONFLICT, json.dumps(paths), *item.key(), base_sha),
+            )
+    keeper.seen(env.context).pop(item.key(), None)
+    keeper.quiet_heads(env.context).pop(item.key(), None)
+    return await _row(env, item, base_sha)
+
+
+async def _actor(env: SessionEnv, session_id: str) -> str | None:
+    async with env.transaction() as conn:
+        return await acting.turn_actor(conn, session_id)
+
+
+def _text(item: keeper.Candidate, base_ref: str, branch: str, paths: list[str]) -> str:
+    pull = keeper.Pull(branch, "", base_ref, "", "")
+    return keeper.notice_text(keeper.Row(keeper.CONFLICT, None, paths, datetime.now(UTC), False), item, pull)
+
+
+async def _deliver(
+    deliverer: Any,
+    *,
+    client: GitHubClient,
+    session: LocalSession,
+    link: Link,
+    item: keeper.Candidate,
+    pull: dict[str, Any],
+    found: Found,
+) -> None:
+    """Steps 3 and 4 for a link GitHub reports as conflicting."""
+    env: SessionEnv = deliverer.env
+    head, base_ref = pulls.ref_of(pull.get("head")), str(ops.obj(pull.get("base")).get("ref"))
+    base_sha = await merge_base._tip(client, item.repo, base_ref)
+    found.conflict_key = prnotice.conflict_key(link.key, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
+    row = await _conflict_row(env, client, item, base_sha, head["sha"])
+    if row is None:
+        found.state = CHECKING  # the merge finds no conflict yet: GitHub's state is told once both agree
+        found.conflict_key = None
+        return
+    _outcome, row_head, paths, created, notified = row
+    if not notified and link.told_key == found.conflict_key:
+        # a session of the task took this conflict already (its successor holds its context): the keeper must not
+        # tell it again either
+        async with env.transaction() as conn:
+            await conn.execute(
+                f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
+                (*item.key(), base_sha),
+            )
+        return
+    if notified:
+        found.told = row_head == head["sha"]
+        return
+    if session.state in ENDED:
+        actor = await _actor(env, session.id)
+        found.notice = prnotice.seal_notice(
+            link.key,
+            wg_id=link.wg_id,
+            epoch=link.epoch,
+            tag=link.tag,
+            task_id=link.task_id,
+            actor=actor,
+            conflict=found.conflict_key,
+            text=_text(item, base_ref, head["ref"], paths),
+        )
+        return
+    if session.state not in HELD:
+        return  # idle or suspended: the keeper's round that follows hands it over (step 4)
+    notice = keeper.prompt_id(item, base_sha, created)
+    text = _text(item, base_ref, head["ref"], paths)
+    if await _hand(deliverer, session.id, notice, text, await _actor(env, session.id)):
+        async with env.transaction() as conn:
+            await conn.execute(
+                f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
+                (*item.key(), base_sha),
+            )
+        found.told = True
+        _line(env, f"told session_id={session.id} state={session.state}")
+
+
+async def _link_round(deliverer: Any, link: Link) -> Found | None:
+    """Steps 2 to 4 for one link; None when nothing could be read this round."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        session = await records.get(conn, link.session_id)
+    actor = await _actor(env, link.session_id)
+    if session is None or actor is None:
+        return None
+    operation, data, settings = await keeper._client_data(env, session, actor)
+    if not settings.allows(link.repo):
+        return None
+    caller = quota.CALLER.set(("keeper", link.session_id))
+    try:
+        async with ops.identity_client(env.context, operation, data) as client:
+            if client.low():
+                return None  # steps a person waits for keep the rest of the account's quota (HOT-52)
+            pull = await pulls.read_pull(client, link.repo, link.number)
+            if pull.get("state") != "open" or pull.get("merged") is True:
+                return None
+            head_repo = ops.obj(pull.get("head")).get("repo")
+            name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
+            fork = (
+                "" if isinstance(name, str) and name.lower() == link.repo.lower() else str(name or "(a deleted fork)")
+            )
+            memory(env.context).forks[link.candidate_key] = fork
+            found = Found(_mergeable(pull), fork=fork)
+            if found.state == CONFLICT:
+                item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
+                await _deliver(deliverer, client=client, session=session, link=link, item=item, pull=pull, found=found)
+            return found
+    except ops.NotConnected:
+        return None
+    finally:
+        quota.CALLER.reset(caller)
+
+
+# -- step 5 and 6: report and relayed notices ------------------------------------------------------------------------
+
+
+def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
+    conflict = found.state == CONFLICT
+    return {
+        "wg_id": link.wg_id,
+        "epoch": link.epoch,
+        "tag": link.tag,
+        "state": found.state,
+        "conflict_key": found.conflict_key if conflict else None,
+        "told_session_id": session_id if conflict and found.told else None,
+        "notice": found.notice if conflict and not found.told else None,
+    }
+
+
+async def report(deliverer: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Step 5: the items in pages of `PAGE`; the hub's answers (none for a page the hub did not take)."""
+    env: SessionEnv = deliverer.env
+    sync = runtime(env.context)
+    answers: list[dict[str, Any]] = []
+    if sync is None:
+        return answers
+    for start in range(0, len(items), PAGE):
+        try:
+            answer = await sync.client.request("POST", TARGET, {"items": items[start : start + PAGE]})
+        except (HubRefusal, HubTransportError) as failed:
+            _line(env, f"report_failed error={type(failed).__name__}")
+            return answers
+        found = answer.get("items") if isinstance(answer, dict) else None
+        answers += [item for item in (found if isinstance(found, list) else []) if isinstance(item, dict)]
+    return answers
+
+
+def relayed_id(session_id: str, tag: str, conflict: str) -> str:
+    """The stable prompt ID of a relayed notice for one session and conflict."""
+    seed = hashlib.sha256(f"watch:{session_id}:{tag}:{conflict}".encode()).digest()
+    return uuid7(int.from_bytes(seed[:5], "big") & ((1 << 40) - 1), seed[10:20])
+
+
+async def relayed(deliverer: Any, notice: dict[str, Any]) -> dict[str, Any] | None:
+    """Step 6: hand over one relayed notice; the report item when it reached the session."""
+    env: SessionEnv = deliverer.env
+    try:
+        wg_id, epoch, tag, task = str(notice["wg_id"]), int(notice["epoch"]), str(notice["tag"]), str(notice["task_id"])
+        session_id, key = str(notice["session_id"]), str(notice["conflict_key"])
+        workgroup_key = await _workgroup_key(env, wg_id, epoch)
+        if workgroup_key is None:
+            return None
+        actor, conflict, text = prnotice.open_notice(
+            prnotice.notice_key(workgroup_key), wg_id=wg_id, epoch=epoch, tag=tag, task_id=task, sealed=notice["sealed"]
+        )
+    except (CryptoError, KeyError, TypeError, ValueError):
+        _line(env, "relayed_unreadable")
+        return None
+    if conflict != key:
+        _line(env, "relayed_unreadable")
+        return None
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+    if session is None or session.task_id != task:
+        return None
+    if not await _hand(deliverer, session_id, relayed_id(session_id, tag, conflict), text, actor):
+        return None
+    _line(env, f"told session_id={session_id} state={session.state} relayed=yes")
+    return {
+        "wg_id": wg_id,
+        "epoch": epoch,
+        "tag": tag,
+        "state": CONFLICT,
+        "conflict_key": conflict,
+        "told_session_id": session_id,
+        "notice": None,
+    }
+
+
+async def _one(deliverer: Any, link: Link) -> dict[str, Any] | None:
+    env: SessionEnv = deliverer.env
+    try:
+        found = await _link_round(deliverer, link)
+    except keeper.Skip as skip:
+        _line(env, f"skipped session_id={link.session_id} reason={skip}")
+        return None
+    except (GitHubError, CheckFailed) as exc:
+        _line(env, f"skipped session_id={link.session_id} reason=github_{getattr(exc, 'kind', 'check')}")
+        return None
+    except Exception as exc:  # any other failure: this link only, the others go on
+        _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
+        return None
+    return None if found is None else _item(link, found, link.session_id)
+
+
+async def run_once(deliverer: Any) -> int:
+    """One round (module docstring); the number of items reported."""
+    env: SessionEnv = deliverer.env
+    found = await assignment(deliverer)
+    kept = memory(env.context)
+    if found is None:
+        return 0
+    links, notices = found
+    kept.links = links
+    items = [item for link in links if (item := await _one(deliverer, link)) is not None]
+    for notice in notices:
+        told = await relayed(deliverer, notice)
+        if told is not None:
+            items.append(told)
+    if items:
+        await report(deliverer, items)
+    return len(items)

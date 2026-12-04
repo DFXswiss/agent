@@ -99,7 +99,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # orchestrator session; KOR-69: subscriptions; KOR-53: the analysis reads of a workgroup; KOR-74: mailboxes;
     # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel; KOR-75: working modes; HOT-53: what
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
-    # platform key; ADR-478: the personal rules of a workgroup)
+    # platform key; ADR-478: the personal rules of a workgroup; ADR-608: the central conflict watch)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -114,6 +114,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "E-50",
         "ADR-470",
         "ADR-478",
+        "ADR-608",
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

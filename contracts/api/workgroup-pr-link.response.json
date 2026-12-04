@@ -28,6 +28,9 @@
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "watch": {
+          "$ref": "objects.json#/$defs/pr_watch"
         }
       },
       "required": [
@@ -56,6 +59,9 @@
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "watch": {
+          "$ref": "objects.json#/$defs/pr_watch"
         }
       },
       "required": [

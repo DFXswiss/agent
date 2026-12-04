@@ -6,6 +6,7 @@ instruction is the same text as the web client's `web/src/core/pulls/instruction
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -407,6 +408,60 @@ def test_paging_and_batches(tool: Tool, hub: HubFake, account: User) -> None:
         {"items": [], "next_cursor": request.query.get("cursor", "x")},
     )
     assert tool.run("pr", "list", "--wg", wg, "--no-status")[1]["links"] == []
+
+
+def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-608: `watch` of a link is the state the device of the task's session reported; `pr list` and `pr show`
+    use it while it is recent and read only the other links through a device (on 2026-12-04 `pr list --org` read 500
+    links live and answered `status_error: timeout` for all of them)."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    kept = device_link(hub, account, task, "Octo/Repo", 5)
+    old = device_link(hub, account, task, "Octo/Old", 6)
+    device_link(hub, account, task, "Octo/New", 7)
+    kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": recent, "told_at": recent}
+    old["watch"] = {"state": "clean", "checked_at": "2026-01-01T00:00:00.000Z", "conflict_since": None, "told_at": None}
+    script(hub, answers())
+    listed = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (listed[5]["merge_state"], listed[5]["state_source"], listed[5]["pull"]) == ("conflict", "platform", None)
+    assert listed[5]["watch"]["told_at"] == recent
+    assert [(listed[n]["merge_state"], listed[n]["state_source"]) for n in (6, 7)] == [("conflict", "device")] * 2
+    (request,) = requests_of(hub)
+    assert body_of(hub, request)["pulls"] == [{"repo": "Octo/New", "number": 7}, {"repo": "Octo/Old", "number": 6}]
+    # --fresh reads every link through a device
+    script(hub, answers())
+    fresh = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
+    assert {i["state_source"] for i in fresh} == {"device"}
+    assert len(body_of(hub, requests_of(hub)[-1])["pulls"]) == 3
+    # show: the kept state without a device; "Fix conflicts" needs the fresh read (a fork is not known otherwise)
+    before = len(requests_of(hub))
+    shown = tool.run("pr", "show", "Octo/Repo#5")[1]
+    assert (shown["merge_state"], shown["state_source"], shown["fixable"], shown["watch"]) == (
+        "conflict",
+        "platform",
+        False,
+        kept["watch"],
+    )
+    assert len(requests_of(hub)) == before
+    script(hub, answers())
+    assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["fixable"] is True
+    # a watch that does not have the contract's shape is not used
+    for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"checked_at": "never"}):
+        kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, **wrong}
+        script(hub, answers())
+        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+        assert found[5]["state_source"] == "device", wrong
+
+
+def test_a_failed_batch_names_only_its_own_links(tool: Tool, hub: HubFake, account: User) -> None:
+    _org, wg, _device, task = setup(tool, hub, account)
+    for number in range(1, 52):
+        device_link(hub, account, task, "Octo/Repo", number)
+    script(hub, {"step": "failed", "code": "github_not_connected"}, answers())
+    listed = tool.run("pr", "list", "--wg", wg)[1]["links"]
+    errors = [i["status_error"] for i in listed]
+    assert errors.count("github_not_connected") == 50
+    assert errors.count(None) == 1
 
 
 def test_status_errors(tool: Tool, hub: HubFake, account: User) -> None:

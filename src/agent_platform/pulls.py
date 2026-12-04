@@ -40,6 +40,7 @@ import argparse
 import re
 import time
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -127,6 +128,34 @@ def _origin(row: dict[str, Any]) -> str | None:
     return None
 
 
+WATCH_KEYS = frozenset({"state", "checked_at", "conflict_since", "told_at"})
+STORED_MAX_S = 900
+"""A state the platform keeps is used while it is at most this old (the watch reads every two minutes); an older one
+- a closed task's, or one whose device is away - is read fresh through a device."""
+
+
+def _age(text: str, now: float) -> float:
+    """Seconds since an API time; infinite for one that does not parse."""
+    try:
+        return now - datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return float("inf")
+
+
+def _watch(value: object) -> dict[str, Any] | None:
+    """The hub's stored merge state of a link (ADR-608) when it has the contract's shape, else None."""
+    if (
+        not isinstance(value, dict)
+        or set(value) != WATCH_KEYS
+        or value["state"] not in ("clean", "conflict", "checking")
+    ):
+        return None
+    times = (value["checked_at"], value["conflict_since"], value["told_at"])
+    if not isinstance(times[0], str) or not all(item is None or isinstance(item, str) for item in times[1:]):
+        return None
+    return dict(value)
+
+
 def open_row(
     org: str, wg: str, epoch: object, tag: object, row: dict[str, Any], *, ring: KeyRing
 ) -> dict[str, Any] | None:
@@ -156,6 +185,7 @@ def open_row(
         "created_at": row.get("created_at"),
         "repo": None,
         "number": None,
+        "watch": _watch(row.get("watch")),
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -311,24 +341,40 @@ def _status_error(error: PlatformError) -> str:
 
 
 def _with_states(
-    account: Account, place: tuple[str, str, str | None], items: list[dict[str, Any]], seconds: int, first: str | None
+    account: Account,
+    place: tuple[str, str, str | None],
+    items: list[dict[str, Any]],
+    seconds: int,
+    first: str | None,
+    *,
+    fresh: bool = False,
 ) -> None:
-    """Add `pull`, `merge_state` and `status_error` to the items that name a pull request."""
+    """Add `pull`, `merge_state`, `state_source` and `status_error` to the items that name a pull request: the state
+    the platform keeps (`watch`, ADR-608) for a link of an open task, else - and always with `fresh` - the fresh read
+    through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
     named = [item for item in items if item["repo"] is not None]
     for item in items:
-        item.update(pull=None, merge_state=None, status_error=None)
-    if not named:
-        return
-    try:
-        states = read_states(account, place, [(item["repo"], item["number"]) for item in named], seconds, first)
-    except PlatformError as error:
-        code = _status_error(error)
-        for item in named:
-            item["status_error"] = code
-        return
+        item.update(pull=None, merge_state=None, state_source=None, status_error=None)
+    unread: list[dict[str, Any]] = []
+    now = time.time()
     for item in named:
-        pull = states[key_of(item["repo"], item["number"])]
-        item.update(pull=pull, merge_state=merge_state(pull))
+        kept = item.get("watch")
+        if fresh or kept is None or _age(kept["checked_at"], now) > STORED_MAX_S:
+            unread.append(item)
+        else:
+            item.update(merge_state=kept["state"], state_source="platform")
+    for start in range(0, len(unread), PULLS_MAX):
+        batch = unread[start : start + PULLS_MAX]
+        try:
+            states = read_states(account, place, [(item["repo"], item["number"]) for item in batch], seconds, first)
+        except PlatformError as error:
+            code = _status_error(error)
+            for item in batch:
+                item["status_error"] = code
+            continue
+        for item in batch:
+            pull = states[key_of(item["repo"], item["number"])]
+            item.update(pull=pull, merge_state=merge_state(pull), state_source="device")
 
 
 def _task_device(account: Account, task: str) -> tuple[dict[str, Any], str | None]:
@@ -343,7 +389,12 @@ def _task_device(account: Account, task: str) -> tuple[dict[str, Any], str | Non
 
 
 def pr_list(
-    account: Account, where: tuple[str | None, str | None, str | None], status: bool, seconds: int
+    account: Account,
+    where: tuple[str | None, str | None, str | None],
+    status: bool,
+    seconds: int,
+    *,
+    fresh: bool = False,
 ) -> dict[str, Any]:
     """The links of a workgroup, a task or an org (`where = (wg, task, org)`, exactly one set) with their state."""
     wg, task, org = where
@@ -363,18 +414,22 @@ def pr_list(
     for place_org, place_wg in groups:
         items, left_out = wg_links(account, place_org, place_wg, task)
         if status:
-            _with_states(account, (place_org, place_wg, task), items, seconds, first)
+            _with_states(account, (place_org, place_wg, task), items, seconds, first, fresh=fresh)
         links.extend(items)
         skipped += left_out
     return {"links": links, "unverified": skipped}
 
 
-def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: int) -> dict[str, Any]:
-    """A pull request: its links (task, session, who linked it) and its fresh state."""
+def pr_show(
+    account: Account, ref: str, wg: str | None, status: bool, seconds: int, *, fresh: bool = False
+) -> dict[str, Any]:
+    """A pull request: its links (task, session, who linked it) and its state: the one the platform keeps (`watch`,
+    ADR-608) or the fresh read through a device."""
     repo, number = parse_ref(ref)
     links = lookup(account, (repo, number), wg)
     result: dict[str, Any] = {"repo": repo, "number": number, "links": links}
-    shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number}
+    kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
+    shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number, "watch": kept}
     if not status:
         return result
     if links:
@@ -385,12 +440,14 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: i
         place, first = (find_org(account, wg), wg, None), None
     else:
         return {**result, "pull": None, "merge_state": None, "fixable": False, "status_error": "no_workgroup"}
-    _with_states(account, place, [shown], seconds, first)
+    _with_states(account, place, [shown], seconds, first, fresh=fresh)
     pull = shown["pull"]
     return {
         **result,
         "pull": pull,
         "merge_state": shown["merge_state"],
+        "state_source": shown["state_source"],
+        "watch": kept,
         "fixable": pull is not None and fixable(pull),
         "status_error": shown["status_error"],
     }
@@ -500,11 +557,11 @@ def _seconds(args: argparse.Namespace) -> int:
 
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return pr_list(account, (args.wg, args.task, args.org), not args.no_status, _seconds(args))
+    return pr_list(account, (args.wg, args.task, args.org), not args.no_status, _seconds(args), fresh=args.fresh)
 
 
 def _show(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return pr_show(account, args.pull, args.wg, not args.no_status, _seconds(args))
+    return pr_show(account, args.pull, args.wg, not args.no_status, _seconds(args), fresh=args.fresh)
 
 
 def _link(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -521,6 +578,7 @@ def _fix(account: Account, args: argparse.Namespace, context: Context) -> dict[s
 
 PULL_HELP = "the pull request: its address (https://github.com/<owner>/<name>/pull/<n>) or <owner>/<name>#<n>"
 WAIT_HELP = "seconds to wait for the device's answer (0-600, default 30)"
+FRESH_HELP = "read every state through a device instead of the state the platform keeps (watch, ADR-608)"
 
 
 def register(tree: Tree) -> None:
@@ -540,6 +598,7 @@ def register(tree: Tree) -> None:
     where.add_argument("--task", help="the links of one task")
     where.add_argument("--org", help="the links of every readable workgroup of an org")
     sub.add_argument("--no-status", action="store_true", help="without reading the state through a device")
+    sub.add_argument("--fresh", action="store_true", help=FRESH_HELP)
     sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help=WAIT_HELP)
     sub = tree.command(
         group,
@@ -553,6 +612,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("pull", help=PULL_HELP)
     sub.add_argument("--wg", help="look only in this workgroup (and read the state there when it is not linked)")
     sub.add_argument("--no-status", action="store_true", help="without reading the state through a device")
+    sub.add_argument("--fresh", action="store_true", help=FRESH_HELP)
     sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help=WAIT_HELP)
     sub = tree.command(
         group,

@@ -1,0 +1,442 @@
+"""U-RUN-github ADR-608: the device's part of the central conflict watch (`agent_runner.github.watch`) - every pull
+request the hub assigns (whatever opened or linked it) is read, its conflict told to the session that works on it in
+whatever state it is, or sealed for the hub when no live session can take it; against the GitHub double, the real
+guest file code and a hub that records what it is told.
+
+Red on the old state: the keeper watched only pull requests this device opened, only for a live main session and only
+while it was idle or suspended, once per base tip; nothing reached the hub.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto import prnotice
+from agent_runner.github import keeper, watch
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.prompts.resume import RESUMED
+from agent_runner.sync.http import HubTransportError
+
+from ..operations.kit import TASK, WG
+from .conftest import REPO
+from .run10_kit import R10, run10
+from .test_keeper import SIGNED, Deliverer, guest, opened, state
+from .test_merge_base import APP, advance, world
+
+
+@dataclass
+class Hub:
+    """The hub's two routes of the watch: the assignment it hands out and every report it is sent."""
+
+    items: list[dict[str, Any]] = field(default_factory=list)
+    notices: list[dict[str, Any]] = field(default_factory=list)
+    reports: list[dict[str, Any]] = field(default_factory=list)
+    down: bool = False
+
+    async def request(self, method: str, path: str, body: Any = None) -> Any:
+        assert path == watch.TARGET
+        if self.down:
+            raise HubTransportError("unreachable")
+        if method == "GET":
+            return {"items": self.items, "notices": self.notices}
+        self.reports += body["items"]
+        return {"items": [{**{k: item[k] for k in ("wg_id", "epoch", "tag")}, "found": True} for item in body["items"]]}
+
+
+async def wg_key(r: R10) -> bytes:
+    async with r.ok.env.pool.connection() as conn:
+        key = await load_scope_key(conn, r.ok.kit.session_env.storage_key, "wg", WG, 1)
+    assert key is not None
+    return key
+
+
+async def assign(
+    r: R10,
+    hub: Hub,
+    sid: str,
+    *,
+    origin: str = "user:01930005-0000-7000-8000-0000000000aa",
+    told_key: str | None = None,
+    state_name: str = "idle",
+) -> str:
+    """The hub assigns pull request #1 to the session (a person's link unless `origin` names a session); its tag."""
+    key = await wg_key(r)
+    tag = crypto.pr_link_tag(crypto.pr_link_key(key), REPO, 1)
+    sealed = crypto.seal_pr_link(
+        crypto.pr_link_body_key(key), wg_id=WG, epoch=1, tag=tag, task_id=TASK, origin=origin, repo=REPO, number=1
+    )
+    hub.items = [
+        {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag,
+            "sealed": sealed,
+            "task_id": TASK,
+            "origin": origin,
+            "session_id": sid,
+            "session_state": state_name,
+            "state": None,
+            "told_key": told_key,
+        }
+    ]
+    return tag
+
+
+async def checked_out(r: R10, n: int = 1) -> tuple[str, Deliverer]:
+    """An idle main session whose workspace holds the branch; the task never opened the pull request itself."""
+    sid = await r.session(n)
+    assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+    await state(r, sid, "idle")
+    return sid, Deliverer(r.ok.kit.session_env)
+
+
+def with_hub(monkeypatch: pytest.MonkeyPatch, hub: Hub | None) -> None:
+    monkeypatch.setattr(watch, "runtime", lambda _context: None if hub is None else SimpleNamespace(client=hub))
+
+
+async def rows(r: R10) -> list[tuple[Any, ...]]:
+    async with r.ok.env.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT outcome, conflicts, notified_at IS NOT NULL, head_sha FROM runner.branch_keeper ORDER BY created_at"
+        )
+        return list(await cur.fetchall())
+
+
+def conflicting(github: Any) -> None:
+    advance(github, "main", {APP: "x = 3\n"})  # the base takes a change of the line the branch changed
+
+
+def test_a_pull_request_the_task_did_not_open_is_watched_and_told(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cause 1: a person linked the pull request (or another task opened it); the keeper's own query never named it.
+    The watch makes it the keeper's candidate, which tells the idle session with the conflicting files."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        async with r.ok.env.pool.connection() as conn:
+            assert await keeper.candidates(conn) == []  # the old query sees nothing
+        tag = await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["state"] == "clean"
+        conflicting(github)
+        assert await watch.run_once(deliverer) == 1
+        report = hub.reports[-1]
+        assert (report["tag"], report["state"], report["told_session_id"], report["notice"]) == (
+            tag,
+            "conflict",
+            None,
+            None,
+        )
+        assert [row[:3] for row in await rows(r)] == [("conflict", ["src/app.py"], False)]
+        assert files.prompts == []  # idle: the keeper's round tells it
+        await keeper.run_once(deliverer)
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, keeper.LINE)
+        assert "Conflicting files (1): src/app.py" in text
+        # the next round reports the session told; the conflict is never told again
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["told_session_id"] == sid
+        assert hub.reports[-1]["conflict_key"] == report["conflict_key"]
+        await keeper.run_once(deliverer)
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize("session_state", ["working", "prompt_delivering"])
+def test_a_working_session_gets_the_notice_held_for_its_next_step(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_state: str
+) -> None:
+    """Cause 3: a session in a turn is told at once - the guest holds the notice until the turn ends and tells the agent
+    at its next tool answer (#498) - never later than its turn's end; a prompt of a person that waits comes first."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await opened(r, sid)  # also a pull request the task opened itself: told once, not twice
+        await state(r, sid, session_state)
+        await assign(r, hub, sid, origin=f"device:{sid}", state_name=session_state)
+        deliverer.wanted.add(sid)  # a person's prompt waits for the session: it comes first
+        await watch.run_once(deliverer)
+        assert files.prompts == []
+        assert [report["told_session_id"] for report in hub.reports] == [None]
+        deliverer.wanted.clear()
+        await watch.run_once(deliverer)
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, keeper.LINE)
+        assert "Conflicting files (1): src/app.py" in text
+        assert [report["told_session_id"] for report in hub.reports] == [None, sid]
+        # the keeper's round of the same pull request (once the turn ended) tells nothing again
+        await state(r, sid, "idle")
+        await keeper.run_once(deliverer)
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        assert [row[2] for row in await rows(r)] == [True]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize("session_state", ["failed", "stopped"])
+def test_a_conflict_no_live_session_can_take_goes_sealed_to_the_hub(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_state: str
+) -> None:
+    """Cause 2: the task's session failed - the notice is sealed for the hub with the person of its last turn, so the
+    hub can start a session that takes it; nothing is handed to a guest here."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, session_state)
+        tag = await assign(r, hub, sid, state_name=session_state)
+        await watch.run_once(deliverer)
+        report = hub.reports[-1]
+        assert (report["state"], report["told_session_id"]) == ("conflict", None)
+        key = prnotice.notice_key(await wg_key(r))
+        actor, conflict, text = prnotice.open_notice(
+            key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, sealed=report["notice"]
+        )
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT turn_actor::text FROM runner.session WHERE id = %s", (sid,))
+            assert actor == (await cur.fetchone())[0]
+        assert conflict == report["conflict_key"]
+        assert "Conflicting files (1): src/app.py" in text
+        assert files.prompts == []
+        # a session started for it takes the notice on this device (prompt_delivering: its first prompt)
+        started = await r.session(2)
+        await state(r, started, "prompt_delivering")
+        hub.notices = [
+            {
+                "wg_id": WG,
+                "epoch": 1,
+                "tag": tag,
+                "task_id": TASK,
+                "conflict_key": conflict,
+                "sealed": report["notice"],
+                "session_id": started,
+            }
+        ]
+        hub.items = []
+        assert await watch.run_once(deliverer) == 1
+        [(to, prompt, told, line)] = files.prompts
+        assert (to, prompt, told, line) == (started, watch.relayed_id(started, tag, conflict), text, keeper.LINE)
+        assert hub.reports[-1] == {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag,
+            "state": "conflict",
+            "conflict_key": conflict,
+            "told_session_id": started,
+            "notice": None,
+        }
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_new_head_is_a_new_conflict_only_with_other_files(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cause 4: the keeper told a conflict once per base tip; a later head that conflicts differently on the same tip
+    is told now, the same files on a new head are the same conflict and are not told again."""
+    github = start_github(world=world(**{"docs/a.md": "a\n"}))
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        first = hub.reports[-1]["conflict_key"]
+        advance(github, "feature", {"docs/b.md": "b\n"})  # a new head, the same conflicting file
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        assert hub.reports[-1]["conflict_key"] != first
+        assert hub.reports[-1]["told_session_id"] == sid  # the session knows this conflict
+        advance(github, "main", {"docs/a.md": "base\n"})
+        advance(github, "feature", {"docs/a.md": "branch\n"})  # a new head with another conflicting file
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 2
+        assert "Conflicting files (2): docs/a.md, src/app.py" in files.prompts[1][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_conflict_a_previous_session_was_told_is_not_told_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's `told_key`: a session started later holds its predecessor's context; neither the watch nor the keeper
+    tells it the same conflict again."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        key = hub.reports[-1]["conflict_key"]
+        assert len(files.prompts) == 1
+        later, later_deliverer = await checked_out(r, 2)
+        await assign(r, hub, later, told_key=key)
+        await watch.run_once(later_deliverer)
+        await keeper.run_once(later_deliverer)
+        assert len(files.prompts) == 1
+        assert [row[2] for row in await rows(r)] == [True, True]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_what_the_device_cannot_watch_is_left_out(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link of a session this device does not hold (the task moved to another device), a body that does not open, an
+    epoch without a key, a notice that does not open; an unreachable hub or none at all ends the round quietly."""
+    github = start_github(world=world())
+    hub = Hub()
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        with_hub(monkeypatch, None)
+        assert await watch.run_once(deliverer) == 0
+        with_hub(monkeypatch, hub)
+        await assign(r, hub, "01930005-0000-7000-8000-0000000000bb")  # another device's session
+        good = dict(hub.items[0], session_id=sid)
+        broken = dict(good, sealed="A" * 379)
+        keyless = dict(good, epoch=7)
+        hub.items = [hub.items[0], broken, keyless]
+        hub.notices = [
+            {
+                "wg_id": WG,
+                "epoch": 1,
+                "tag": good["tag"],
+                "task_id": TASK,
+                "conflict_key": "B" * 43,
+                "sealed": "C" * 40,
+                "session_id": sid,
+            }
+        ]
+        assert await watch.run_once(deliverer) == 0
+        assert watch.memory(r.ok.kit.session_env.context).links == []
+        assert hub.reports == []
+        hub.down = True
+        assert await watch.run_once(deliverer) == 0
+        assert any("watch assignment_failed" in line for line in r.ok.lines)
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_suspended_session_is_resumed_for_a_relayed_notice(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "suspended")
+        key = prnotice.notice_key(await wg_key(r))
+        conflict = "B" * 42 + "Q"
+        sealed = prnotice.seal_notice(
+            key, wg_id=WG, epoch=1, tag="T" * 42 + "E", task_id=TASK, actor=None, conflict=conflict, text="Fix it."
+        )
+        notice = {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": "T" * 42 + "E",
+            "task_id": TASK,
+            "conflict_key": conflict,
+            "sealed": sealed,
+            "session_id": sid,
+        }
+        hub.notices = [notice]
+        deliverer.answer = "not_resumed"
+        assert await watch.run_once(deliverer) == 0
+        deliverer.answer = RESUMED
+        assert await watch.run_once(deliverer) == 1
+        assert deliverer.resumed == [sid, sid]
+        assert [prompt[2] for prompt in files.prompts] == ["Fix it."]
+        # a notice whose key is not the hub's row is never handed over
+        hub.notices = [dict(notice, conflict_key="C" * 42 + "g")]
+        assert await watch.run_once(deliverer) == 0
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_notice_crypto_binds_the_link_and_refuses_other_forms() -> None:
+    key = prnotice.notice_key(bytes(range(32)))
+    tag = "T" * 42 + "E"
+    first = prnotice.conflict_key(key, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
+    assert first == prnotice.conflict_key(key, base_sha="a" * 40, head_sha="b" * 40, tag=tag)
+    assert first != prnotice.conflict_key(key, base_sha="a" * 40, head_sha="c" * 40, tag=tag)
+    assert len(first) == 43
+    sealed = prnotice.seal_notice(key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, actor=None, conflict=first, text="x")
+    assert prnotice.open_notice(key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, sealed=sealed) == (None, first, "x")
+    from agent_runner.crypto.errors import CryptoError  # noqa: PLC0415
+
+    for change in ({"epoch": 2}, {"task_id": WG}, {"tag": "U" * 42 + "E"}):
+        where: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, **change}
+        with pytest.raises(CryptoError):
+            prnotice.open_notice(key, sealed=sealed, **where)
+    for bad in ({"base_sha": "x" * 40}, {"head_sha": "a" * 39}):
+        with pytest.raises(CryptoError):
+            prnotice.conflict_key(key, **{"base_sha": "a" * 40, "head_sha": "b" * 40, "tag": tag, **bad})
+    for text in ("", "x" * (prnotice.TEXT_MAX + 1)):
+        with pytest.raises(CryptoError):
+            prnotice.seal_notice(key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, actor=None, conflict=first, text=text)
+    with pytest.raises(CryptoError):
+        prnotice.seal_notice(key, wg_id=WG, epoch=0, tag=tag, task_id=TASK, actor=None, conflict=first, text="x")
+
+
+def test_the_daemon_tick_runs_the_watch_before_the_keeper(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio  # noqa: PLC0415
+
+    from agent_runner.github import moved_target, tasks  # noqa: PLC0415
+
+    order: list[str] = []
+    stopping = asyncio.Event()
+
+    async def step(name: str) -> None:
+        order.append(name)
+        if name == "moved":
+            stopping.set()
+
+    async def nap(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(tasks, "deliverer_for", lambda _context: object())
+    monkeypatch.setattr(watch, "run_once", lambda _d: step("watch"))
+    monkeypatch.setattr(keeper, "run_once", lambda _d: step("keeper"))
+    monkeypatch.setattr(moved_target, "run_once", lambda _d: step("moved"))
+    context = SimpleNamespace(stopping=stopping, host=SimpleNamespace(sleep=nap), log=None)
+    asyncio.run(tasks.run_keeper(context))
+    assert order == ["watch", "keeper", "moved"]

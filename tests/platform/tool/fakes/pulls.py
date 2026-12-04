@@ -2,13 +2,15 @@
 `contracts/changes/KOR-48.md`):
 
 - `GET /v1/workgroups/{wg}/pr-links?task&cursor&limit` (`wg:read`; `limit` 1-200, default 100, else `400`): the rows
-  `{epoch, tag, sealed, task_id, session_id, linked_by, created_at}` newest first, `next_cursor` an opaque position;
+  `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, watch}` newest first (`watch`: the merge state the
+  platform keeps, ADR-608, set by a test on the row), `next_cursor` an opaque position;
 - `POST /v1/workgroups/{wg}/pr-links {epoch, tag, sealed, task_id}` (`wg:write`, `403 forbidden` otherwise; the task
   in that workgroup, `404`; the current epoch only, `400 epoch_stale`): `201 {created: true, link}`, a tag linked
   under that epoch already `200 {created: false, link}`;
 - `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:write`): a person's link `{deleted: true}`, a device's
   `409 state_conflict`, none `404`;
-- `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:read`): the row without `epoch` and `tag`, none `404`.
+- `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:read`): the row of the list without `epoch` and `tag`, none
+  `404`.
 
 `device_link` seeds what a runner registers after `github.create_pull_request` (sealed under the workgroup's key with
 `origin = device:<session>`, or without `sealed` like an older runner).
@@ -80,6 +82,12 @@ def public(row: Json) -> Json:
     return {key: row[key] for key in ROW_KEYS}
 
 
+def listed(row: Json) -> Json:
+    """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
+    before a device reported one)."""
+    return {**public(row), "watch": row.get("watch")}
+
+
 def install(hub: HubFake) -> None:
     found = index(hub)
 
@@ -107,7 +115,7 @@ def install(hub: HubFake) -> None:
         start = int(request.query.get("cursor", "0"))
         page = rows[start : start + limit]
         following = str(start + limit) if start + limit < len(rows) else None
-        return 200, {"items": [public(r) for r in page], "next_cursor": following}
+        return 200, {"items": [listed(r) for r in page], "next_cursor": following}
 
     def create(request: Request, body: Json, wg: str) -> tuple[int, Any]:
         refused = place(request, wg, True)
@@ -147,7 +155,7 @@ def install(hub: HubFake) -> None:
         known = find(wg, epoch, tag)
         if known is None:
             return 404, {"error": "not_found"}
-        return 200, {key: known[key] for key in ROW_KEYS if key not in ("epoch", "tag")}
+        return 200, {key: value for key, value in listed(known).items() if key not in ("epoch", "tag")}
 
     links = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links"
     hub.add_route("GET", links, listing)

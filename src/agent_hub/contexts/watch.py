@@ -1,0 +1,371 @@
+"""The central watch of merge conflicts of linked pull requests (ADR-608; 03-api.md section 6.1).
+
+The owner on 2026-12-04: every session working on a pull request with conflicts is told, fully automatically and
+centrally. Before, only the branch keeper of the device that opened a pull request watched it (`agent_runner.github.
+keeper`, ADR-352), and only while that device still held a live main session of the task: a pull request another task
+or a person opened, a task whose session moved to another device and a task whose session failed were never told.
+
+The hub cannot read the index (`hub.pr_link` holds opaque tags, 04-crypto.md section 4.11a), so it does not read GitHub
+itself. It decides centrally **who** watches what and keeps the result:
+
+- **Assignment** (`assigned`, `GET /v1/device/pr-watch`): every link of an open task - whatever made it: the task's own
+  `github.create_pull_request`, another task's, a person's `pr link` - with a sealed body and no final outcome, in a
+  workgroup the device serves, is watched by the device of the task's **newest main session**, in whatever state that
+  session is (working, idle, suspended, failed, stopped). That device holds the session's records, the person it acts
+  for and the workgroup key, so it can open the link and read the pull request with the identity the task's operations
+  use. When the task moves to another device (a new session, a failover), the watch moves with it at the next read.
+  The answer also carries the notices that wait for the task (`notices`): those of tasks whose newest main session is
+  on the device and live (not `failed`, `stopped` or `stopping`).
+- **Report** (`report`, `POST /v1/device/pr-watch`): the watching device sends the state it read per link - `clean`,
+  `conflict` with its opaque `conflict_key`, or `checking` - and, when it told a session of the conflict, that session
+  (`told_session_id`). An item of a link the device does not watch (unknown link, another device's task, a closed task
+  or a session that is no longer the newest) answers `found: false` and changes nothing. The hub keeps the state in
+  `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links` shows as
+  `watch`.
+- **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
+  the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
+  task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
+  `stop`), and never a closed task. The session's first transition `requested` carries the reason `WAKE_REASON` and
+  acts for nobody (`triggered_by` NULL); the device it is placed on delivers the notice as a prompt of the platform
+  (`notices`), which
+  names the person the turn acts for inside its sealed body. A notice that cannot be delivered now - a person stopped
+  the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
+  happened (`wake`): `started` (a session was started for it), `live` (the newest main session lives and takes it),
+  `waits` (it waits for the next session) or `told` (this conflict was told already, nothing kept).
+- **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
+  false`. The conflict stays visible where the last report left it (`watch` of the link) and in `pr list`/`pr show`,
+  which read the pull request's state themselves; a person who writes into the task reopens it as always, and its next
+  session is told.
+- **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
+  report of the told key ends the waiting notice; a report of a state other than `conflict` drops it (the conflict was
+  resolved meanwhile). The device dedupes its own notices the same way (`agent_runner.github.watch`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.device.access import DeviceView
+from agent_hub.scheduler import load
+from agent_hub.sessions import failover
+from agent_hub.sessions.derive import ENDING, STOPPING
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
+
+Connection = psycopg.Connection[Any]
+AUDIT = "pr.conflict"
+WAKE_REASON = "platform_branch"
+"""The reason of the first transition of a main session the hub starts for a conflict notice (module docstring)."""
+ASSIGNED_MAX = 500
+"""The links one read assigns at most (newest first); a device with more watches the rest in later reads."""
+NOTICES_MAX = 50
+"""The waiting notices one read hands out at most (oldest first)."""
+ITEMS_MAX = 100
+"""The items of one report."""
+STATES = ("clean", "conflict", "checking")
+NEWEST_MAIN = (
+    "SELECT s.id, s.state, s.device_id FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+)
+_ASSIGNED = (
+    "SELECT l.wg_id, l.epoch, l.tag, l.sealed, l.task_id, l.session_id, l.linked_by, n.id, n.state,"
+    " w.state, w.told_key FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    f" JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " WHERE l.wg_id = ANY(%s) AND t.state <> 'closed' AND l.outcome IS NULL AND l.sealed IS NOT NULL"
+    ' AND n.device_id = %s ORDER BY l.created_at DESC, l.epoch DESC, l.tag COLLATE "C" DESC LIMIT %s'
+)
+_NOTICES = (
+    "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"
+    f" JOIN LATERAL ({NEWEST_MAIN.format(task='p.task_id')}) n ON true"
+    " WHERE p.wg_id = ANY(%s) AND n.device_id = %s AND n.state <> ALL(%s)"
+    ' ORDER BY p.created_at, p.epoch, p.tag COLLATE "C" LIMIT %s'
+)
+_LINK = (
+    "SELECT l.task_id, t.state, n.id, n.state, n.device_id, t.org_id FROM hub.pr_link l"
+    " JOIN hub.task t ON t.id = l.task_id"
+    f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
+    " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
+)
+
+
+@dataclass(frozen=True)
+class Item:
+    """One item of `POST /v1/device/pr-watch` (module docstring, "Report")."""
+
+    wg_id: str
+    epoch: int
+    tag: str
+    state: str
+    conflict_key: str | None
+    told_session_id: str | None
+    notice: str | None
+
+
+def assigned(connection: Connection, view: DeviceView, device: UUID) -> dict[str, Any]:
+    """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment")."""
+    wgs = [UUID(wg) for _org, wg in view.assigned()]
+    rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
+    items = [
+        {
+            "wg_id": str(row[0]),
+            "epoch": row[1],
+            "tag": row[2],
+            "sealed": row[3],
+            "task_id": str(row[4]),
+            "origin": f"device:{row[5]}" if row[5] is not None else f"user:{row[6]}",
+            "session_id": str(row[7]),
+            "session_state": row[8],
+            "state": row[9],
+            "told_key": row[10],
+        }
+        for row in rows
+    ]
+    found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
+    notices = [
+        {
+            "wg_id": str(row[0]),
+            "epoch": row[1],
+            "tag": row[2],
+            "task_id": str(row[3]),
+            "conflict_key": row[4],
+            "sealed": row[5],
+            "session_id": str(row[6]),
+        }
+        for row in found
+    ]
+    return {"items": items, "notices": notices}
+
+
+def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
+    """Store the state of the item; the conflict key the link's session was told of (None: none)."""
+    previous = connection.execute(
+        "SELECT state, conflict_key, conflict_since, told_key FROM hub.pr_link_watch"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
+        (item.wg_id, item.epoch, item.tag),
+    ).fetchone()
+    conflict = item.state == "conflict"
+    since = None
+    if conflict:
+        since = previous[2] if previous is not None and previous[0] == "conflict" else now
+    connection.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, conflict_since)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state,"
+        " conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
+        " conflict_since = EXCLUDED.conflict_since",
+        (item.wg_id, item.epoch, item.tag, item.state, item.conflict_key if conflict else None, now, since),
+    )
+    if not conflict:
+        _drop_notice(connection, item)
+    return None if previous is None else cast(str | None, previous[3])
+
+
+def _drop_notice(connection: Connection, item: Item) -> None:
+    connection.execute(
+        "DELETE FROM hub.pr_link_notice WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (item.wg_id, item.epoch, item.tag),
+    )
+
+
+def _told(connection: Connection, item: Item, session: str, now: datetime) -> None:
+    """The session was told of the conflict `item.conflict_key`: the waiting notice of that key is done."""
+    connection.execute(
+        "UPDATE hub.pr_link_watch SET told_key = %s, told_at = %s, told_session_id = %s"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (item.conflict_key, now, session, item.wg_id, item.epoch, item.tag),
+    )
+    connection.execute(
+        "DELETE FROM hub.pr_link_notice WHERE wg_id = %s AND epoch = %s AND tag = %s AND conflict_key = %s",
+        (item.wg_id, item.epoch, item.tag, item.conflict_key),
+    )
+
+
+def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetime) -> None:
+    connection.execute(
+        "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
+        " conflict_key = EXCLUDED.conflict_key, sealed = EXCLUDED.sealed, created_at = EXCLUDED.created_at"
+        " WHERE hub.pr_link_notice.conflict_key <> EXCLUDED.conflict_key",
+        (item.wg_id, item.epoch, item.tag, task_id, item.conflict_key, item.notice, now),
+    )
+
+
+def _wake(
+    connection: Connection, task_id: UUID, session: UUID, *, now: datetime, online_seconds: int, effects: Effects
+) -> str:
+    """`started` when a new main session of the task was started for the notice, `waits` otherwise (module docstring,
+    "A conflict without a live session"); the task row is locked and the newest main session read again under it."""
+    task = cast(TaskRow, lock_task(connection, task_id))
+    newest = connection.execute(NEWEST_MAIN.format(task="%s"), (task_id,)).fetchone()
+    if task.state == "closed" or newest is None or newest[0] != session or newest[1] not in ENDING:
+        return "waits"
+    stopped, _interrupted = failover.held(connection, session)
+    if stopped or newest[1] == STOPPING:
+        return "waits"
+    decision = load.decide(
+        connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+    )
+    created = UUID(uuid7(int(now.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
+    create_main_session(connection, task, created, decision, now, actor=HUB, effects=effects, reason=WAKE_REASON)
+    return "started"
+
+
+@dataclass(frozen=True)
+class Watched:
+    """The task of a link the device watches, its newest main session and that session's state."""
+
+    org_id: UUID
+    task_id: UUID
+    session_id: UUID
+    session_state: str
+
+
+def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item) -> Watched | None:
+    """The scope of a link the device watches (module docstring, "Report"), else None: outside its workgroups, unknown,
+    of a closed task, of a task whose newest main session is on another device, or told to a session that is not that
+    one."""
+    if not view.reads_wg(item.wg_id):
+        return None
+    row = connection.execute(_LINK, (item.wg_id, item.epoch, item.tag)).fetchone()
+    if row is None or row[1] == "closed" or row[2] is None or str(row[4]) != str(device):
+        return None
+    if item.told_session_id is not None and item.told_session_id != str(row[2]):
+        return None
+    return Watched(cast(UUID, row[5]), cast(UUID, row[0]), cast(UUID, row[2]), cast(str, row[3]))
+
+
+def _audit(connection: Connection, device: UUID, item: Item, scope: Watched, *, event: str, now: datetime) -> None:
+    """`pr.conflict {epoch, event}` on the task (actor the device, target the link): a new conflict was `detected`, a
+    session was `told` of it, or a session was `started` for it."""
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="device",
+            actor_id=device,
+            action=AUDIT,
+            result="ok",
+            org_id=scope.org_id,
+            wg_id=UUID(item.wg_id),
+            task_id=scope.task_id,
+            session_id=scope.session_id,
+            device_id=device,
+            target_kind="pr_link",
+            target_id=item.tag,
+            detail={"epoch": item.epoch, "event": event},
+        ),
+    )
+
+
+def _conflict(
+    connection: Connection,
+    item: Item,
+    scope: Watched,
+    *,
+    told_key: str | None,
+    now: datetime,
+    wake: Any,
+) -> str | None:
+    """The `wake` of a conflict item (module docstring), None for one without `told_session_id` and `notice`."""
+    if item.told_session_id is not None:
+        if told_key == item.conflict_key:
+            return "told"  # told before: nothing changes
+        _told(connection, item, item.told_session_id, now)
+        return "told"
+    if item.notice is None:
+        return None
+    if told_key == item.conflict_key:
+        _drop_notice(connection, item)
+        return "told"
+    _keep_notice(connection, item, scope.task_id, now)
+    return "live" if scope.session_state not in ENDING else cast(str, wake(scope.task_id, scope.session_id))
+
+
+def _one(
+    connection: Connection, view: DeviceView, device: UUID, item: Item, *, now: datetime, online: int, effects: Effects
+) -> tuple[dict[str, Any], list[str]]:
+    """The answer of one item and the events it audited."""
+    answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
+    scope = _watched(connection, view, device, item)
+    if scope is None:
+        return answer, []
+    previous = connection.execute(
+        "SELECT conflict_key FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (item.wg_id, item.epoch, item.tag),
+    ).fetchone()
+    told_key = _watch(connection, item, now)
+    answer["found"] = True
+    events: list[str] = []
+    if item.state != "conflict":
+        return answer, events
+    if previous is None or previous[0] != item.conflict_key:
+        events.append("detected")
+
+    def wake(task_id: UUID, session: UUID) -> str:
+        return _wake(connection, task_id, session, now=now, online_seconds=online, effects=effects)
+
+    found = _conflict(connection, item, scope, told_key=told_key, now=now, wake=wake)
+    if found is not None:
+        answer["wake"] = found
+    if found == "started" or (found == "told" and item.told_session_id is not None and told_key != item.conflict_key):
+        events.append(found)
+    for event in events:
+        _audit(connection, device, item, scope, event=event, now=now)
+    return answer, events
+
+
+def report(
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    items: list[Item],
+    *,
+    now: datetime,
+    online_seconds: int,
+    effects: Effects,
+) -> dict[str, Any]:
+    """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
+    conflict, a session told and a session started are audited `pr.conflict`; a report that only confirms or refreshes
+    a state is the device's metadata and audits nothing (`unchanged`)."""
+    answers: list[dict[str, Any]] = []
+    audited = False
+    for item in items:
+        answer, events = _one(connection, view, device, item, now=now, online=online_seconds, effects=effects)
+        answers.append(answer)
+        audited = audited or bool(events)
+    if not audited:
+        unchanged()
+    return {"items": answers}
+
+
+def watches(connection: Connection, wg_id: UUID, links: list[tuple[int, str]]) -> dict[tuple[int, str], Any]:
+    """The `watch` of each link `(epoch, tag)` of the workgroup that has a report (`GET /v1/workgroups/{wg}/pr-links`):
+    `{state, checked_at, conflict_since, told_at}`; `told_at` is the time the task's session was told of the current
+    conflict (null when it was not, or when the state is not `conflict`)."""
+    if not links:
+        return {}
+    rows = connection.execute(
+        "SELECT epoch, tag, state, checked_at, conflict_since, CASE WHEN state = 'conflict' AND told_key = conflict_key"
+        " THEN told_at END FROM hub.pr_link_watch WHERE wg_id = %s AND (epoch, tag) IN (SELECT * FROM unnest(%s::int[],"
+        " %s::text[]))",
+        (wg_id, [epoch for epoch, _tag in links], [tag for _epoch, tag in links]),
+    ).fetchall()
+    return {
+        (row[0], row[1]): {
+            "state": row[2],
+            "checked_at": format_time(row[3]),
+            "conflict_since": None if row[4] is None else format_time(row[4]),
+            "told_at": None if row[5] is None else format_time(row[5]),
+        }
+        for row in rows
+    }

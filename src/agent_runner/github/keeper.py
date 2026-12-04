@@ -10,6 +10,10 @@ pull requests landed on `develop` between its push at 11:59 and the next look).
 **Which pull requests** (`candidates`): every pull request a task opened on this device (`github.create_pull_request`
 succeeded) whose task still has a live main session - the newest one, which gets the notice and whose workspace is
 kept. A pull request from the identity's fork (`fork` in its result, HOT-33) is only watched for a conflict (step 7).
+Since ADR-608 also every pull request the hub assigns to this device (`github.watch`, which runs before the keeper in
+each tick): any link of an open task whose newest main session is here - opened by another task, linked by a person, or
+of a task whose session moved here (`watch.extra`). The watch also tells a conflict to a session in a turn and sends
+the notice of a session that failed or stopped to the hub; the keeper's own rounds stay with `idle` and `suspended`.
 
 **One round** (`run_once`, once per tick of the daemon's loop, `TICK_S` after the previous tick ended) acts only while
 that session is `idle` or `suspended` - never during a turn, and never while a credit or model pause holds it (the
@@ -1279,7 +1283,10 @@ async def run_once(deliverer: Any) -> None:
     """One round over every candidate (module docstring), all candidates side by side: it ends only when every
     candidate's round ended, so a slow one delays the next tick, and none holds the session's lock for longer than its
     switch."""
+    from agent_runner.github import watch  # noqa: PLC0415 - the central watch builds on this module (ADR-608)
+
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         found = await candidates(conn)
+    found += watch.extra(env.context, found)
     await asyncio.gather(*(_one(deliverer, item) for item in found), return_exceptions=True)
