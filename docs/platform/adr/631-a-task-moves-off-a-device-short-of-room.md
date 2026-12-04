@@ -2,9 +2,9 @@
 
 Status: Proposed (2026-12-04)
 
-- [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35)
+- [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A task stays bound to one device with its session VMs, subagents and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves such a task to a device with room - at a turn boundary without loss, and during a turn only when the task's work VM or subagent would otherwise wait - with the successor machinery of ADR-087; the work VM itself stays on the device of its session.
+- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room only when nothing of the task is running there - between turns, or while the task's only running turn waits for a work VM - after the old device has confirmed the stop; the next session starts on the new device from the newest checkpoint through the paths that exist. Running turns, jobs and operations are never ended for a move; what cannot move yet keeps waiting, and the exceptions are named.
 
 The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room. (Numbered after
 its pull request, `adr/README.md`.)
@@ -17,117 +17,147 @@ queue; another platform device at the same time had a load of 16 and 52 free slo
 
 What the code does today:
 
-1. **New placements already follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders
-   the devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
+1. **New placements follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
+   devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
    above the reserve free, where `memory_free_mib` already subtracts the RAM of the work VMs waiting in the queue,
-   `agent_runner/vm/capacity.py`) and then by the free RAM. Open pull request #626 adds the CPU load to that order for
-   new and resumed main sessions. So a *new* task does not go to the busy device while another one has room.
+   `agent_runner/vm/capacity.py`) and then by the free RAM. Open pull request #626 (ADR-626) replaces that order with
+   the CPU load relative to the bound plus a headroom step and counts the starts in flight. Either way a *new* task
+   does not go to the busy device while another one has room.
 2. **Everything else of a task stays where its main session is.**
    - A subagent is created on its parent's device (`agent_hub/operations/children.py`: `parent.device_id`).
-   - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), which lives
-     on the device it was placed on, for as long as it is not stopped.
-   - A work VM runs on the device of the session that uses it: its `/workspace` is a mirror of the session's workspace
-     and every call goes through the session's journal (`agent_runner/workvm/manager.py`, module docstring); the queue
-     of a busy device waits up to `WORKVM_QUEUE_SECONDS` (900 s) and then answers `timeout`.
-3. **A task moves only when its device failed** (ADR-087, `agent_hub/failover/sweep.py`): the successor of the main
-   session is created on another device from the newest checkpoint and takes the undelivered prompts and, when its turn
-   was running, the interrupted prompt again (`agent_hub/sessions/failover.py`). A device that is online but full never
-   gives a task away.
+   - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), on the
+     device it was placed on, for as long as that session is not stopped. A follow-up after a stop creates a new main
+     session that the scheduler places on any device and that restores the newest checkpoint
+     (`agent_hub/sessions/device_state.py`).
+   - A work VM runs on the device of the session that uses it (`/workspace` mirrors the session's workspace, every
+     call goes through the session's journal; `agent_runner/workvm/manager.py`). A request waits in the device's queue
+     up to `WORKVM_QUEUE_SECONDS` (900 s), then answers `timeout`; after `SLOW_QUEUE_SECONDS` (60 s) the runner raises
+     `runner.alert workvm_start_wait` (`workvm/service.py`, `SlowStartAlarm`).
+3. **A task moves only when its device failed** (ADR-087, `agent_hub/failover/sweep.py`), to the device
+   `failover.sweep.target` chooses (the scheduler's candidates: an own device only within its organization, the pin,
+   the keys including the owner's credential key, the credit).
 
 So a device that was the best choice at placement time keeps every later subagent, work VM and prompt of its tasks.
-When several of those tasks start subagents and work VMs at once (A38 runs with review subagents), the device runs far
-above its bound while another device is idle, and sessions wait 15 minutes for a work VM that never comes.
+When several of them start subagents and work VMs at once (A38 runs with review subagents), the device runs far above
+its bound while another device is idle, and sessions wait 15 minutes for a work VM that never comes.
 
 ## Options
 
-- **A. Remote work VM:** a session on one device gets its work VM on another. The mirror of `/workspace`, the journal of the
-  calls and the SSH path of every tool call would cross devices; each device would have to trust and reach the others,
-  and a work VM would outlive the failure of either device independently. Large and a new trust boundary; not now.
-- **B. Move the task** (this decision): the hub moves the whole task - main session, subagents and the work VMs that go
-  with them - to a device with room, with the successor machinery of ADR-087. The task keeps its checkpoint and its
-  prompts; the work VMs are temporary by rule (13-work-vm.md: torn down after 30 minutes idle and when the session ends)
-  and the new device starts new ones.
-- **C. Wait longer or refuse sooner:** neither gives the waiting task room that exists elsewhere.
+- **A. Remote work VM:** a session on one device gets its work VM on another. The mirror of `/workspace`, the journal
+  of the calls and the SSH path of every tool call would cross devices; each device would have to reach and trust the
+  others. Large and a new trust boundary; not now.
+- **B. Move the task when nothing of it runs** (this decision): the next turn of the task starts on a device with room
+  through the paths that exist (stop, then a new main session from the newest checkpoint). Nothing running is lost.
+- **C. Move the task in the middle of a turn** (as ADR-087 does for a failed device): ends running subagents, jobs
+  and operations (`end_operations` cancels `test.run`s) and can repeat outward actions of the interrupted turn. Not
+  taken; see section 5 for the one case close to it.
 
 ## Decision (proposed)
 
-### 1. When a device counts as short
+### 1. Short and room
 
-A device is **short** while its last capacity report has `Capacity.low` and at least one of: a work VM request waiting
-in its queue (a new optional heartbeat counter `workvm_waiting`, the number of waiting requests), a subagent session it
-refused with `capacity_exhausted`, or the CPU load over the bound for two heartbeats in a row. A device **has room** for
-a task when the scheduler would place the task's main session there at level 1-3 without the capacity warning and its
-`memory_free_mib` covers the task's work VMs at their current sizes (`hub.vm` rows of the task's work VMs, reported by
-the runner).
+Both are derived from the current inputs of the scheduler only (no history in the hub; two hubs judge alike):
 
-### 2. At a turn boundary: move without loss
+- A device is **short** while its capacity report is over the bound in #626's terms (`cpu_over`, or the memory
+  warning of `Capacity.low`) **and** something waits there: the new optional heartbeat counter `workvm_waiting` (the
+  work VM requests in its queue, any scope) is above 0.
+- A device **has room for a task** when `failover.sweep.target` chooses it for the task's main session **and** it is
+  at least one headroom step of #626 below its bound **and** its `memory_free_mib`, less what the moves already booked
+  on it this round, covers the task's work VMs at their sizes. The sizes come from the new optional heartbeat field
+  `workvm_tasks` (`{task_id: memory_mib}` of the task's live work VMs on the device; the hub keeps no row per work VM,
+  migration `0012_workvm_metrics`).
+- Each move is booked on its target like a placement (`scheduler/reschedule.booked`, plus the work VM RAM it brings),
+  so several moves in one round and from several short devices never pile onto one target.
 
-The hub job `capacity.rebalance` (every 15 s, like `failover.sweep`) looks at the tasks on short devices whose main
-session is `idle` (no turn running) and that have no subagent in a turn and no work VM job running. For each, oldest
-activity last, while the device stays short and another device has room:
+### 2. What may move
 
-- the main session ends `stopped` with the new reason `device_short` and its successor is created on the chosen device
-  with the newest checkpoint (`sessions/failover.successor`, extended by that reason; an idle session takes no prompt,
-  so the successor waits `requested` until the next prompt, like a session after a stop);
-- its idle subagents end `stopped`/`device_short` (a main agent may ask for new ones);
-- its work VMs go with the session (`session_ended`) on the old device;
-- the audit row `task.moved {from, to, reason: device_short}` records it, and the task page shows it.
+A task moves only when all of this holds; otherwise it stays and its requests keep waiting as today:
 
-At most `REBALANCE_PER_ROUND` (2) tasks move per device and round, so a device that frees up is not emptied at once.
+- its device is short and another device has room for it (section 1);
+- no session of the task has a turn running (`working`, `resuming`, a start state) - except the one case of section 5;
+- no work VM job of the task runs and no operation of the task is `accepted` or `executing` (a `test.run`, a
+  `subagent.request`, a `human.question`, ...);
+- it is not pinned (ADR-075 section 6) and holds no dedicated Mac (ADR-325);
+- it has not moved in the last `MOVE_COOLDOWN` (30 minutes) and not more than `MOVES_PER_HOUR` (2) times in the last
+  hour (no task swings between two devices).
 
-### 3. A follow-up prompt to an idle task on a short device
+### 3. Between turns (the common case)
 
-When a prompt arrives for an idle task whose device is short while another has room, the prompt starts the successor
-on that device instead (same steps as section 2, in the transaction that stores the prompt). This is the common case
-and loses nothing: no turn is running.
+The hub job `capacity.rebalance` (every 15 s, like `failover.sweep`) takes the tasks of section 2 whose main session
+is `idle`, longest idle first, at most `REBALANCE_PER_ROUND` (2) per short device and round:
 
-### 4. During a turn: only when something of the task would wait
+1. The hub asks the device to stop the main session and the task's idle subagents (`control` `stop` with the new
+   reason `device_short`; the device ends them `stopping` -> `stopped`, its work VMs go with them as `session_ended`).
+2. No successor is created (`failover.successor` is not used: it makes none for an idle session with nothing pending,
+   and it is the move off a *failed* device). The task shows `idle` with a note that it moved off a busy device.
+3. The next follow-up creates a new main session through the path that exists after a stop: the scheduler places it
+   (on a device with room) and it restores the newest checkpoint.
 
-A running turn is never ended because its device is busy. It is moved only when it would otherwise wait for room:
+**Fence:** the device is online and its outbox may lag. If the device reports a delivered prompt (`working`) for the
+session before it confirms the stop, the stop is not sent on (the device refuses a stop of a working session with
+reason `device_short`) and the task stays; nothing is moved while the device has not confirmed `stopped`. A follow-up
+that arrives between the hub's request and the device's confirmation is routed by the rule that exists for a session
+that ends: it waits and goes to the next main session (carry-over, `sessions/prompts.py`), which the confirmation
+creates at once - on the device with room.
 
-- **Work VM:** a work VM request (explicit or implicit) of a task on a short device that has waited
-  `WORKVM_MOVE_AFTER` (60 s, the `SLOW_QUEUE_SECONDS` of the alarm) is answered by the runner with
-  `workvm_unavailable` and the message that the task moves to a device with room, and the runner reports
-  `workvm.waiting {session_id, waited_s}` to the hub. When another device has room, the hub moves the task as in
-  section 2, with the interrupted prompt redelivered first (the successor rule of ADR-087 for a running turn) and a
-  platform note in that prompt's context: "Your work VM could not start on the busy device; the task continues on
-  another device. Request the work VM again." Without a device with room nothing moves and the request waits as today.
-- **Subagent:** a `subagent.request` the parent's device refused with `capacity_exhausted` while another device has
-  room moves the task the same way (the subagent request is part of the redelivered turn).
+### 4. A follow-up to an idle task on a short device
 
-A job that is running is never ended by a move: the move waits until the task has no running work VM job (section 2)
-or happens only for a turn that is already waiting (section 4), whose work VM has not started.
+When a prompt arrives for an idle task that section 2 allows to move, the prompt's transaction starts section 3 for
+it right away (instead of waiting for the next round of the job): the prompt waits until the device confirmed the
+stop and then starts the new main session on the device with room. If the device reports `working` first, the prompt
+is delivered there as today.
 
-### 5. What does not change
+### 5. A turn that waits for a work VM
 
-- The work VM stays on the device of its session (option A is not taken).
-- Pinned tasks (a chosen device or VM, ADR-075 section 6) never move.
-- A task of an organization's own device moves only among the devices of that organization; a platform device only
-  among platform devices the organization may use (the candidates of the scheduler).
-- Dedicated Macs and workgroup VMs a person chose are not moved.
+The runner never answers a waiting request early. It keeps it in its queue and reports the item
+`workvm.waiting {session_id, waited_s}` once the request waited `SLOW_QUEUE_SECONDS` (the moment it raises
+`workvm_start_wait` today). The hub moves the task only when that waiting turn is the task's only running turn, no job
+and no other operation of the task runs (section 2 otherwise), and another device has room. Then:
+
+- the hub asks the device to stop the main session with `device_short`; the waiting request ends with the session
+  (its `workvm_exec` / `workvm.request` answers that the task continues on another device);
+- after the confirmed stop the hub creates the next main session on the device with room, which takes the prompt of
+  the interrupted turn again first (the rule `redeliver_event_id` of ADR-087 section 3, stored for this reason too)
+  and restores the newest checkpoint.
+
+The turn is repeated from its checkpoint; outward actions it took before the wait (a comment, a push) may be repeated
+(open question 1). Without a device with room nothing moves and the request waits as today.
+
+### 6. Exceptions to the owner's rule
+
+These still wait while another device has room, and the owner is asked about each (open questions):
+
+- a task with any other running turn, job or operation (section 2): moving would end them;
+- pinned tasks and tasks with a dedicated Mac;
+- tasks on an organization's own device when no other device of that organization has room;
+- `test.run` VMs, CI VMs and browser VMs: they wait in the same queue, but their owner (a run, a CI job, a browser
+  session) is not a task's turn that can restart elsewhere; a test run could be started on another device by the
+  platform instead (a separate decision).
 
 ## Consequences
 
-- No task waits 15 minutes for a work VM while another device has room; in the worst case it waits
-  `WORKVM_MOVE_AFTER` and continues elsewhere from its checkpoint.
-- A move restores from the checkpoint: repositories come back as a fresh checkout with the session's own changes
-  (as after a device failure), and running work VM state is lost. Section 4 limits that to turns that are already
-  stuck.
-- The load of the operator's devices evens out over time, not only at placement.
+- An idle task on a busy device continues on a device with room at its next prompt, without loss beyond its work VMs.
+- A move ends the task's work VMs on the old device: running ones and stopped ones whose disk would otherwise be kept
+  for `WORKVM_KEEP_STOPPED_SECONDS` (24 h, 13-work-vm.md); the new device starts new ones. The repositories come back
+  from the checkpoint as a fresh checkout with the session's own changes (as after a device failure).
+- A turn that waits for a work VM continues within about a minute on another device instead of failing after 15
+  minutes, at the cost of being repeated from its checkpoint.
 
 ## Implementation (follow-up pull requests)
 
-1. Runner: heartbeat counter `workvm_waiting` (contracts change, `contracts/changes/`), `WORKVM_MOVE_AFTER` and the
-   item `workvm.waiting`; tests: a request on a full device is answered after 60 s with the move message; a device with
-   room is never left waiting.
-2. Hub: `Capacity.short`, the job `capacity.rebalance`, the reason `device_short` in `sessions/failover`, the prompt
-   path of section 3 and the move on `workvm.waiting` / a refused subagent; migration for the reason if the reason is
-   a stored enum. Tests: a three-device simulation (one short, one with room, one pinned) for each of sections 2-4,
-   the limit per round, pinned and own-device tasks never moving, and a running job never ended.
-3. Docs: 03-api.md section 4.6.2 and 4.6.5, 13-work-vm.md, the runbook work-vms.md.
+1. Contracts and runner: heartbeat `workvm_waiting` and `workvm_tasks`, the item `workvm.waiting`, the stop reason
+   `device_short` (refused for a working session except on the hub's section-5 request); tests: a waiting request is
+   reported once after `SLOW_QUEUE_SECONDS` and never answered early; the stop is refused for a working session.
+2. Hub: `short` / `room` in #626's terms with booking, the job `capacity.rebalance`, the prompt path of section 4, the
+   move of section 5 with `redeliver_event_id`, cooldown and limit per task; tests: a three-device simulation (one
+   short, one with room, one pinned) for sections 3-5; a working, a job, an operation and a dedicated Mac each keep
+   the task; the fence (a `working` report before the stop's confirmation keeps the task); bookings spread moves over
+   targets; a task moves at most twice an hour.
+3. Docs: 03-api.md sections 4.6.2 and 4.6.5, 13-work-vm.md, the runbook work-vms.md.
 
 ## Open questions for the owner
 
-- Is the restart from the checkpoint during a turn (section 4) acceptable, or should a stuck turn rather wait for its
-  device as today?
-- Should a move also be offered to the person on the task page ("Move to a device with room") before the hub does it?
+1. Is the restart of a waiting turn from its checkpoint (section 5) acceptable, given that outward actions before the
+   wait may be repeated and the slots of its operations are freed? Or should such a turn rather wait for its device?
+2. The exceptions of section 6: may they keep waiting, or should, for example, a test run start on another device?
+3. Should the person see a move on the task page beforehand ("Move to a device with room")?
