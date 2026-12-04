@@ -281,7 +281,7 @@ no alert rule watches the others, which are read in the audit log and the runner
 
 | Viewer | Device level | VM level | Session level |
 |---|---|---|---|
-| Org member | devices of the org and platform devices assigned to the org's workgroups: online, CPU, RAM, disk, free capacity, `capacity_low` badge | VMs of workgroups with `wg:read` | sessions of workgroups with `wg:read` incl. usage/cost/context |
+| Org member | devices of the org and platform devices assigned to the org's workgroups: online, CPU, RAM, disk, free capacity, `capacity_low` badge naming what is short (`capacity_reasons`) | VMs of workgroups with `wg:read` | sessions of workgroups with `wg:read` incl. usage/cost/context |
 | Org admin | same | same | same + audit links |
 | Task reader | – | – | sessions of the task (task screen) |
 | Quota owner | – | – | own subscription quotas (`GET /v1/me/quotas`) |
