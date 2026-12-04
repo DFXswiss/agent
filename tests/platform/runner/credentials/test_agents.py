@@ -29,6 +29,16 @@ def agent_world(step: Callable[[v.LogBuilder], object] = lambda log: None) -> Wo
     return world
 
 
+async def held(env: Env) -> list[tuple[int, str]]:
+    """`(epoch, source)` of every `CK` of alice the device holds."""
+    return [
+        (int(epoch), str(source))
+        for epoch, source in await env.rows(
+            "SELECT epoch, source FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s ORDER BY epoch", ALICE
+        )
+    ]
+
+
 def test_a_record_of_the_owners_active_agent_verifies_with_the_agents_key(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         env.hub.records[(ALICE, "github")] = make_record(github_body(), author="bot")
@@ -88,9 +98,9 @@ def test_a_ck_wrap_of_a_former_agent_opens_but_is_never_sealed_under(store_dsn: 
     forged = {**wrap_for("zed", "cred", ALICE, 2), "wrapped_by": pid("bot")}
     world.wraps += [
         wrap_for("alice", "cred", ALICE, 1),
+        wrap_for("bot", "cred", ALICE, 2),  # the former agent rotated before it was removed
         wrap_for("alice", "cred", ALICE, 3),  # the owner rotated after the removal
         forged,  # a signature that is not the former agent's
-        wrap_for("bot", "cred", ALICE, 2),  # the former agent rotated before it was removed
         wrap_for("bob", "cred", ALICE, 4),  # a stranger
         wrap_for("bot5", "cred", ALICE, 5),  # the agent of another user
         wrap_for("bot", "cred", ALICE, 6),  # the former agent, above every epoch the owner's readers gave
@@ -98,15 +108,14 @@ def test_a_ck_wrap_of_a_former_agent_opens_but_is_never_sealed_under(store_dsn: 
 
     async def main() -> None:
         async with kit_env(store_dsn, world) as env:
-            rows = await env.rows(
-                "SELECT epoch, source FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s ORDER BY epoch",
-                ALICE,
-            )
-            assert rows == [(1, "wrap"), (2, "former_agent"), (3, "wrap")]
+            # epoch 2 came before the owner's epoch 3: refused in this run, kept once the owner's epoch is held
+            assert await held(env) == [(1, "wrap"), (3, "wrap")]
+            await env.verify_logs()
+            assert await held(env) == [(1, "wrap"), (2, "former_agent"), (3, "wrap")]
             assert await cache.newest_epoch(env.context, ALICE) == 3
             assert await cache.newest_epoch(env.context, pid("bob")) is None
             codes = sorted(a["detail"]["code"] for a in await env.audits())
-            assert codes == ["signature_invalid", "wrap_unauthorized", "wrap_unauthorized", "wrap_unauthorized"]
+            assert codes == ["signature_invalid", *["wrap_unauthorized"] * 4]
 
     asyncio.run(main())
 
@@ -116,15 +125,6 @@ def test_a_ck_wrap_of_a_former_agent_above_the_readers_epochs_is_refused_and_kee
     epoch does not open with its key, and the owner's own wrap of that epoch is stored when it comes."""
     world = agent_world(lambda log: log.add("remove", "alice", subject=pid("bot")))
     world.wraps += [wrap_for("alice", "cred", ALICE, 1), wrap_for("bot", "cred", ALICE, 7)]
-
-    async def held(env: Env) -> list[tuple[int, str]]:
-        return [
-            (int(epoch), str(source))
-            for epoch, source in await env.rows(
-                "SELECT epoch, source FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s ORDER BY epoch",
-                ALICE,
-            )
-        ]
 
     async def main() -> None:
         async with kit_env(store_dsn, world) as env:

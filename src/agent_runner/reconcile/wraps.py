@@ -28,8 +28,10 @@ verified the entry that entitles it. The step then first refreshes the platform 
 the hub (once per run, as the inbox's L10 refresh) and checks the wrap again; only a wrap still refused against the
 hub's current logs is audited. While the logs cannot be refreshed the wrap is neither stored nor audited but tried
 again later, and judged against the verified copy alone after `REFRESH_TRIES` such reconcile runs. A refusal of this
-kind holds only for the verified log state it was judged against (`_position`): the wrap is checked again whenever
-the logs advanced, without a second audit (decisions/HOT-04.md, replacing decisions/SCN-08.md items 3 and 4). A new
+kind holds only for the verified log state it was judged against (`_position`), for a `cred` wrap also only for the
+newest epoch of its owner the device held then (the bound of step 3): the wrap is checked again whenever the logs
+advanced or that epoch rose (a former agent's older wrap that came before the owner's newer one is kept in a later
+run), without a second audit (decisions/HOT-04.md, replacing decisions/SCN-08.md items 3 and 4). A new
 key wakes the outbox push, whose scope queue may be waiting for exactly that key (ADR-047).
 """
 
@@ -158,9 +160,10 @@ def check(
     return (scope, scope_id, epoch), key, source
 
 
-def _position(book: OrgBook, wrap: Mapping[str, Any]) -> tuple[object, ...]:
-    """The verified log heads a check of `wrap` depends on: its org's (all acting orgs' for `cred` wraps) and the
-    platform log's (decertified devices)."""
+def _position(book: OrgBook, wrap: Mapping[str, Any], newest: Mapping[str, int]) -> tuple[object, ...]:
+    """The state a check of `wrap` depends on: the verified log heads of its org (all acting orgs' for `cred` wraps)
+    and of the platform log (decertified devices), and for a `cred` wrap the newest epoch of its owner the device holds
+    from a source other than a former agent (`newest`, the bound of a former agent's wrap)."""
     scope, scope_id = wrap.get("scope"), wrap.get("scope_id")
     if scope in ORG_SCOPES and isinstance(scope_id, str):
         org = scope_id if scope == "org" else book.org_of_wg(scope_id)
@@ -169,7 +172,8 @@ def _position(book: OrgBook, wrap: Mapping[str, Any]) -> tuple[object, ...]:
         orgs = sorted(book.acting_orgs())
     heads = tuple((org, None if (head := book.head(org)) is None else head.seq) for org in orgs)
     platform = book.platform_head
-    return heads, None if platform is None else platform.seq
+    bound = newest.get(str(scope_id)) if scope == CRED else None
+    return heads, None if platform is None else platform.seq, bound
 
 
 def _target(wrap: Mapping[str, Any]) -> str:
@@ -214,7 +218,8 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
             wrap = raw if isinstance(raw, dict) else {}
             fingerprint: tuple[object, ...] = ("wrap", _target(wrap), wrap.get("wrapped_by"), wrap.get("sig"))
             slot = (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch"))
-            if slot in held or fingerprint in book.refused or (*fingerprint, _position(book, wrap)) in book.refused:
+            position = _position(book, wrap, newest)
+            if slot in held or fingerprint in book.refused or (*fingerprint, position) in book.refused:
                 continue
             try:
                 try:
@@ -238,7 +243,7 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                 continue
             except CryptoError as refused:
                 log_dependent = _log_dependent(book, wrap, refused)
-                book.remember_refusal((*fingerprint, _position(book, wrap)) if log_dependent else fingerprint)
+                book.remember_refusal((*fingerprint, _position(book, wrap, newest)) if log_dependent else fingerprint)
                 if not book.remember_refusal(("audited", *fingerprint)):
                     continue  # checked again after the logs advanced, still refused: audited once per wrap
                 async with conn.transaction():
