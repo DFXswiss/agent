@@ -100,6 +100,11 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 - **The Lima user's new sudo rule** allows exactly `/usr/local/sbin/agent-guest-attach.sh`, which takes only the closed
   forms of `agent_guest.attach` (UUID, `read`/`write`, an Ed25519 public line) and refuses everything else.
 
+- **A window nobody types into:** a main session started without a first prompt waits in its terminal; when it gets
+  no first turn for an hour (`AT_TERMINAL_SECONDS` of `agent_hub.failover.watchdog`; a window closed at once, a double
+  click by mistake), the hub ends it `stopped` with the reason `stalled` and starts nothing again. No conversation
+  exists yet, so nothing is lost, and the session does not hold its VM share and its cost for ever.
+
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own
   terminal; `window new` asks for no text; `window log` stays. The local session's cleanup of `window install` stays.

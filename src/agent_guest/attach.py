@@ -24,8 +24,8 @@ Lima default user for it, `images/files/usr/local/lib/agent-guest/sudoers.in`):
 
 The connection carries the pane's screen and the person's keys end to end between the person's `ssh` and this `sshd`
 (SSH encrypts them; the hub and the runner only pass on bytes they cannot read) and nothing of it is stored: the pane
-is neither copied nor read here, and the stream is not logged (E-46 with the exception of E-56 for the live
-transmission).
+is neither copied nor read here, and the stream is not logged (E-46 as clarified on 2026-12-04: the live
+transmission stores nothing).
 """
 
 from __future__ import annotations

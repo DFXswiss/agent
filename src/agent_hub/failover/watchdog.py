@@ -18,9 +18,12 @@ every hub process) ends a session that stays longer:
   stops its processes in the VM - and, for a main session, lets `agent_hub.sessions.recovery` start the next attempt
   with the unanswered instruction (HOT-51 point 1, within its limit); only when that does not help either does the task
   count as stuck.
-- **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
-  a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
-  of the window, however long that takes (`at_terminal`).
+- **Not stalled, but bounded:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it
+  started without a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its
+  terminal for the person of the window (`at_terminal`). Nobody has typed into it yet, so nothing of a conversation
+  exists; after `AT_TERMINAL_SECONDS` without a first turn (a window closed at once, a double click by mistake) the
+  hub ends it `stopped` with the reason `stalled` and starts nothing again, so it does not hold its VM share and its
+  cost for ever.
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device.
 - **A prompt that is never delivered** (owner's addendum of 2026-12-01: three prompts to a waiting or suspended
@@ -74,6 +77,8 @@ PROMPT_DELIVERING = "prompt_delivering"
 WAITING = ("idle", "suspended")
 """States of a main session that waits for its next prompt: a prompt routed to it is delivered at once (an idle one)
 or after a resume (a suspended one) - unless the session holds its prompts on purpose (`HOLDING_REASONS`, a wait)."""
+AT_TERMINAL_SECONDS = 3600
+"""How long a main session started without a first prompt waits in its terminal for a first turn (module docstring)."""
 PROMPT_SECONDS = 300
 """The maximum time a prompt waits undelivered for an idle or suspended main session (module docstring)."""
 HOLDING_REASONS = ("model_quota_exhausted", "credit_exhausted", "budget_exceeded")
@@ -151,6 +156,11 @@ def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
     return state == PROMPT_DELIVERING and depth == 0 and waited is None
 
 
+def unattended(since: datetime, now: datetime) -> bool:
+    """A session waiting at its terminal (`at_terminal`) got no first turn for `AT_TERMINAL_SECONDS`."""
+    return since <= now - timedelta(seconds=AT_TERMINAL_SECONDS)
+
+
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
     """The locked session is still to be ended now (module docstring)."""
     if found.state in WAITING:
@@ -159,9 +169,9 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
         return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now)
     if found.state == PROMPT_DELIVERING and found.depth == 0:
         # read again under the lock: a prompt routed meanwhile makes the waiting start a delivery that must end
-        return not at_terminal(found.state, 0, undelivered_since(connection, task.id, found.id)) and overdue(
-            found.state, found.since, now
-        )
+        if at_terminal(found.state, 0, undelivered_since(connection, task.id, found.id)):
+            return unattended(found.since, now)
+        return overdue(found.state, found.since, now)
     return overdue(found.state, found.since, now)
 
 
@@ -173,7 +183,9 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
         return False
     task, found = locked
     row = SessionRow(found.id, task.id, found.device_id, found.state)
-    if found.state == STOPPING:
+    idle_terminal = found.depth == 0 and at_terminal(found.state, 0, undelivered_since(connection, task.id, found.id))
+    if found.state == STOPPING or idle_terminal:
+        # a stop that does not end, or a terminal nobody typed into: nothing is started again
         record(connection, task, row, STOPPED, STALLED, at=now, received_at=now, actor=HUB, effects=effects)
     else:
         plan = None
@@ -215,7 +227,8 @@ def run(context: Any) -> int:
         if state in WAITING:
             due = lost_prompt(waits[session_id], since, now)
         else:
-            due = overdue(state, since, now) and not at_terminal(state, depth, waits.get(session_id))
+            terminal = at_terminal(state, depth, waits.get(session_id))
+            due = unattended(since, now) if terminal else overdue(state, since, now)
         if not due:
             continue
         effects = Effects()
