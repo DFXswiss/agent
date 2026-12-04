@@ -122,7 +122,10 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
 ### 5.1 Existing account
 1. Agent: generate fresh keys, `POST /v1/agent-pairings`, listen on `127.0.0.1:<random port>` (§8.2), open
    `<origin>/connect#p=<id>&f=<fp>&c=<port>&a=<name>&h=<host>[&t=<message>]` in the user's default browser (`t`: the
-   optional request message of `pair --message`, §3).
+   optional request message of `pair --message`, §3). The link is never a program argument: the browser opens a
+   redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only content forwards
+   to the link (`register` opens its link the same way, §5.2). Stderr names that file, never the link, for a browser
+   that shows no page (`pair` adds `--no-browser`).
 2. Browser `/connect`: read and remove the fragment; `GET /v1/agent-pairings/{id}`; refuse unless state `open` and
    `fp` matches the returned keys (`pairing_mismatch`, "This link is not valid"). Show, as text the link supplied, the
    agent's name and computer, the agent's request message when the link has one (a quote marked as the agent's words,
@@ -153,7 +156,8 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
 1. Agent (`register`, §8.4): reads the invitation link from stdin or `AGENT_PLATFORM_INVITE` (never the command line),
    checks it with `POST /v1/invites/lookup` (`invite_registered` → `hub_refused`), creates the pairing as in §5.1
    step 1 and opens `<origin>/invite#<code>&p=…&f=…&c=…&a=…&h=…[&t=…]&u=<display name>` (the code stays the first part; the
-   parameters follow after `&`). The link carries the invitation code and is never printed.
+   parameters follow after `&`) through a redirect file as in §5.1 step 1. The link carries the invitation code and is
+   never printed.
 2. Browser `/invite`: the parameters after the code must be exactly a pairing link (§5.1) and at most one `u` of 1–80
    characters after trimming; anything else, a fingerprint that does not match, or a pairing that is not open ends in
    the invalid state before anything is created ("This link is not valid" / "Connection request expired"). Without
@@ -363,7 +367,7 @@ commands and options as `agent-platform <group> --help` lists them):
 
 | Command | Effect |
 |---|---|
-| `pair --hub <url> [--name] [--host] [--no-browser] [--message <text>\|-] [--replace --reason <text>]` | §5.1; `--message` puts the request message (§3) into the link as `t` (`-`: stdin); prints the link it opened; waits for the claim (10 min); the user's approval replaces the previous main orchestrator. On a computer whose state directory holds a pairing (`state.json`, also a damaged one) it refuses before anything reaches the hub (`already_paired` with its `agent_id`) unless `--replace` comes with `--reason` (one line, 1-200 characters; either alone: `invalid_argument` `replace_reason`): the reason opens the request message ("Replaces the agent paired on this computer: <reason>", then ` \| ` and the `--message`; a sum longer than the 500 characters of the message is `invalid_argument` `replace_reason` as well), and once the new state is stored the tool holds only it and appends `{at, replaced, agent_id, reason}` to `replacements.jsonl` (`0600`, never deleted by a pairing; ADR-082 §9.14) |
+| `pair --hub <url> [--name] [--host] [--no-browser] [--message <text>\|-] [--replace --reason <text>]` | §5.1; `--message` puts the request message (§3) into the link as `t` (`-`: stdin); opens the link through a redirect file, never as a program argument (`--no-browser`: prints it on stderr); prints the link it opened; waits for the claim (10 min); the user's approval replaces the previous main orchestrator. On a computer whose state directory holds a pairing (`state.json`, also a damaged one) it refuses before anything reaches the hub (`already_paired` with its `agent_id`) unless `--replace` comes with `--reason` (one line, 1-200 characters; either alone: `invalid_argument` `replace_reason`): the reason opens the request message ("Replaces the agent paired on this computer: <reason>", then ` \| ` and the `--message`; a sum longer than the 500 characters of the message is `invalid_argument` `replace_reason` as well), and once the new state is stored the tool holds only it and appends `{at, replaced, agent_id, reason}` to `replacements.jsonl` (`0600`, never deleted by a pairing; ADR-082 §9.14) |
 | `register --display-name <name> [--name] [--host] [--message <text>\|-] [--replace --reason <text>]` (invitation link on stdin or `AGENT_PLATFORM_INVITE`) | §5.2; waits like `pair`; never prints the link; `--message -` reads stdin only when the link comes from `AGENT_PLATFORM_INVITE` (`invalid_argument` otherwise); refuses on a paired computer like `pair` (`already_paired`) |
 | `pair --hub <url> --remote [--name] [--host] [--replace-pending] [--message <text>\|-] [--replace --reason <text>]` | §5.4; refuses while a pending pairing exists (`pairing_pending`) unless `--replace-pending`, and on a paired computer like `pair` (`already_paired`; the reason is kept in `pending.json` for the journal); returns at once `{"state":"waiting","connect_link","code","expires_at"}`; never falls back from or to loopback (`hub_too_old` when the hub does not echo `remote` and a nonce) |
 | `register --own-account --display-name <name> [--name] [--host] [--platform-root-key] [--replace --reason <text>]` (invitation link on stdin or `AGENT_PLATFORM_INVITE`) | §5.5: an account of this agent alone, no person, no browser; returns at once like `register` plus the organization and `recovery_code` (`secret_fields`); refuses on a paired computer like `pair` (`already_paired`) unless it resumes its own unfinished registration |

@@ -1,6 +1,11 @@
 """`pair` (11-agent-access.md sections 5.1 and 8.2): fresh keys, the pairing at the hub, the link in the user's
 browser and the loopback handover.
 
+The link names the pairing and the listener's port and is never a program argument, as for `register` (below): the
+browser opens a redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only
+content forwards to the link (`redirect_path`, `write_redirect`); stderr names that file (never the link) for a
+browser that shows no page. `--no-browser` prints the link on stderr instead.
+
 The listener binds `127.0.0.1` on a port the OS draws. It accepts exactly one kind of request: `POST /agent-pairing`
 with `Host: 127.0.0.1:<port>` and a form body (`application/x-www-form-urlencoded`, the fields `p`, `r`, `k` once
 each, plus `u`, the user ID, see below) whose `p` is this pairing (constant-time comparison), `r` a well-formed
@@ -36,7 +41,8 @@ environment, never the command line), checks it at the hub, and opens `<origin>/
 name>` in the user's browser. The user creates the passkey; the registration's sign-in is the pairing-tagged
 ceremony, and the page confirms and hands over like `/connect`. The link carries the invitation code, so it is never
 printed and never a program argument (which other local users could read in the process list): the browser opens a
-redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards to the link.
+redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards to the link;
+stderr names that file, as for `pair`.
 The hub address comes from the invitation link; it must be `https` (plain `http` only for a loopback hub, as in
 tests), and the result names it.
 
@@ -51,6 +57,7 @@ from __future__ import annotations
 import hmac
 import html
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -507,16 +514,26 @@ def pair(
     pairing.register()
     opened: list[str] = []
 
+    redirect = redirect_path(home, "pair")
+
     def ready(port: int) -> None:
         url = pairing.link(port)
         opened.append(url)
         print("agent-platform: waiting for the confirmation in the browser (10 minutes)", file=sys.stderr)
         if browser:
-            open_browser(environ, url)
+            write_redirect(home, redirect, url)
+            open_browser(environ, redirect.as_uri())
+            print(
+                f"agent-platform: if the browser shows no page, open {redirect} or run pair --no-browser",
+                file=sys.stderr,
+            )
         else:
             print(f"agent-platform: open {url}", file=sys.stderr)
 
-    listen(pairing, ready)
+    try:
+        listen(pairing, ready)
+    finally:
+        redirect.unlink(missing_ok=True)
     if pairing.failure is not None:
         raise pairing.failure
     assert pairing.result is not None
@@ -562,7 +579,7 @@ def register(
     pairing.register()
     code_text = invite_format.format_code(code)
 
-    redirect = home.path / f"invite-{pairing.pairing_id}.html"
+    redirect = redirect_path(home, "invite")
 
     def ready(port: int) -> None:
         url = f"{origin}/invite#{code_text}&{pairing.fragment(port)}&u={quote(member, safe='')}"
@@ -573,6 +590,7 @@ def register(
             redirect.as_uri(),
             "agent-platform: the browser could not be started; run the command where the user's browser runs",
         )
+        print(f"agent-platform: if the browser shows no page, open {redirect}", file=sys.stderr)
 
     try:
         listen(pairing, ready)
@@ -582,6 +600,13 @@ def register(
         raise pairing.failure
     assert pairing.result is not None
     return {**pairing.result, "hub": origin, "scope": lookup.get("scope")}
+
+
+def redirect_path(home: Home, kind: str) -> Path:
+    """Where `write_redirect` puts the page of one wait: a random name, so the browser's argument names nothing of the
+    link (neither the pairing nor the invitation); absolute, so it has a `file://` URI also for a relative
+    `AGENT_PLATFORM_HOME`."""
+    return (home.path / f"{kind}-{secrets.token_hex(16)}.html").absolute()
 
 
 def write_redirect(home: Home, path: Path, url: str) -> None:

@@ -4,15 +4,11 @@ proposed display name, and never printed."""
 
 from __future__ import annotations
 
-import html
 import json
-import re
 import secrets
-import stat
 import threading
-from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -20,7 +16,7 @@ from agent_platform import pairing
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import invite as invite_format
 
-from .conftest import Tool, browser_confirms, pair_user, post_form, wait_for
+from .conftest import Tool, browser_confirms, opened_redirect, pair_user, post_form, stderr_naming
 from .hubfake import HubFake
 
 
@@ -48,19 +44,9 @@ def start_register(
     return thread, result
 
 
-def opened_redirect(tool: Tool, seen: int = 0) -> tuple[Path, str]:
-    """The redirect file the browser was given (never the link itself) and the link it forwards to; `seen`: how many
-    pages were opened before."""
-    opened = wait_for(lambda: tool.opened()[seen:] and tool.opened()[seen])
-    assert opened.startswith("file://")
-    path = Path(unquote(urlsplit(opened).path))
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    found = re.search(r'content="0;url=([^"]+)"', path.read_text())
-    assert found is not None
-    return path, html.unescape(found.group(1))
-
-
-def test_register_opens_the_invitation_with_the_pairing_and_name(tool: Tool, hub: HubFake) -> None:
+def test_register_opens_the_invitation_with_the_pairing_and_name(
+    tool: Tool, hub: HubFake, capsys: pytest.CaptureFixture[str]
+) -> None:
     link, text = platform_invite(hub)
     thread, result = start_register(tool, link)
     redirect, url = opened_redirect(tool)
@@ -72,6 +58,13 @@ def test_register_opens_the_invitation_with_the_pairing_and_name(tool: Tool, hub
     params = {key: values[0] for key, values in parse_qs(rest).items()}
     assert set(params) == {"p", "f", "c", "a", "h", "u"}
     assert (params["a"], params["h"], params["u"]) == ("Claude Code", "mac", "Ada Lovelace")
+    # the browser's argument names nothing of the link: neither the invitation nor the pairing
+    [argument] = tool.opened()
+    assert argument == redirect.as_uri()
+    assert all(part not in argument for part in (text, params["p"], f"c={params['c']}"))
+    # stderr names the redirect file for a browser that shows no page, never the link
+    err = stderr_naming(capsys, redirect)
+    assert all(part not in err for part in (text, params["p"], "/invite#"))
     user = hub.add_user(display_name="Ada Lovelace")
     status, headers = post_form(int(params["c"]), browser_confirms(hub, user, params))
     assert status == 303
