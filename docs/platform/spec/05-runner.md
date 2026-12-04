@@ -108,7 +108,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
@@ -138,7 +138,7 @@ CPU and disk.
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
-| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this; no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
+| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this - a work VM waiting in the queue only while another start boots (§3.7: the starts go one after the other at the host's pace); no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
@@ -722,7 +722,9 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
 budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+as far as the memory goes, whatever the CPU, at most the RAM above the reserve, less the RAM of the work and CI VMs
+waiting in this device's queue - `Admission.queued_mib`, never below 0 - so the hub places new sessions on another
+device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
 and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
 `vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
@@ -820,17 +822,24 @@ Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home 
 The slot assignment of `agent_runner/workvm/manager.py` is the only mechanism that hands out and frees slots; a slot
 counts only while its VM is needed, and **the free resources, not a fixed number, decide how many run**:
 
-- **Slot accounts** (`workvm.accounts.slot_count`): as many as the RAM above `MEMORY_RESERVE_MIB` could ever hold
-  standard work VMs (`(RAM - reserve) / 8192`, at least 1, at most 100 - the port range of the accounts) - isolation
-  units, not a number of what may run: they never limit before the resources do. `agent-runner workvm install` creates
+- **Slot accounts** (`workvm.accounts.slot_count`): as many standard work VMs as the device's admission could ever admit
+  (`(RAM - reserve) x MEMORY_OVERCOMMIT / (8192 + host share)`, at least 1, at most 250 - the port range of the
+  accounts and the store's checks, migration `0067_workvm_slot_range`) - isolation units, not a number of what may run:
+  they never limit before the resources do; when every account is held while the host has room, a ready pool entry or
+  the least recently used idle VM gives its account back at once (`_free_a_slot`, stopped `idle`, disk kept; owner,
+  2026-12-03). `agent-runner workvm install` creates
   them (again after more RAM: it adds the missing ones); the daemon offers work VMs once the first slot account exists
   (checked at the first use, once per daemon). The former `WORKVM_SLOTS` and `WORKVM_MAX_PER_TASK`/`_OWNER`/`_ORG` are
   gone (§1.3).
 - **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM, test run VM and the work VM pool): the
   device admission (§3.8) as kind `work`: the VM's RAM fits into the RAM above the reserve that the workgroup VMs
   (also those being started) and the work VMs leave, less what waiting requests of a kind with fewer active instances
-  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT`, the disk
-  quota `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free. Otherwise the request waits in the queue (below).
+  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT` - for a
+  request waiting in the queue only while another start boots (`Demand.booting`: on a busy host the starts go one
+  after the other at its pace; the pool refill, a look and a CI VM keep the hard bound) -, the disk quota
+  `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free or an idle VM gives one back. Otherwise the request waits in
+  the queue (below). A workgroup VM reserves its slot under the device's lock and gives room back (Lima stops, pool
+  deletions, idle work VMs) outside it, under its own `room_lock`: no work VM start waits for another VM's stop.
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
@@ -928,7 +937,8 @@ use it up to 100 %.
   workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
   workgroup VMs fills only room no waiting request needs.
 - **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the host's 1-minute load per core
-  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3); the VM's RAM plus its host share fits into the room
+  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3) - for a work VM waiting in its queue only while another
+  start of that queue boots (`Demand.booting`, §3.7); the VM's RAM plus its host share fits into the room
   of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
   (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).

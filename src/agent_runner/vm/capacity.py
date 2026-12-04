@@ -24,7 +24,8 @@ The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the 
 RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
 `vm_memory_used_mib` is the measured use. `capacity_low` is the true warning: less than 10 % of the RAM above the
 reserve is really free, or the CPU is over its bound. The heartbeat names both inputs of that warning as optional
-counters (contracts/changes/DEVICE-CPU.md): `memory_free_mib` (`Capacity.memory_free_mib`, the room whatever the CPU)
+counters (contracts/changes/DEVICE-CPU.md): `memory_free_mib` (`Capacity.memory_free_mib`, the room whatever the CPU,
+less the RAM of the work VMs waiting in the device's queue, `Admission.queued_mib`, `vm.lifecycle.VmManager.report`)
 and `cpu_load_pct` with its bound `cpu_load_max_pct` (`cpu_percents`), so the hub and the web show which one is short.
 
 `lru_victim(...)` picks the VM to stop when a session needs a slot and none is free: the least recently used
@@ -104,10 +105,11 @@ class Capacity:
     promised_mib: int = 0
     """Memory promised to the VMs of every kind (their memory and host share)."""
     cpu_short: bool = False
-    """The host's CPU load is over the admission's bound (no VM is admitted now)."""
+    """The host's CPU load is over the admission's bound (no VM is admitted now, except a work VM waiting in its queue
+    while no other start boots, `admission.Demand.booting`)."""
     memory_free_mib: int = 0
     """`room_mib` whatever the CPU (the same before the CPU cut), at most `budget_mib`: the RAM a new VM may take as far
-    as the memory goes, the heartbeat's `memory_free_mib`."""
+    as the memory goes; the heartbeat's `memory_free_mib` is this less the waiting work VMs' RAM (`queued_mib`)."""
 
     @property
     def slots_free_now(self) -> int:
