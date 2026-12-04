@@ -26,5 +26,14 @@
     "subagents_total": 0,
     "subagents_active": 0,
     "updated_at": "2026-11-21T12:00:00.000Z"
+  },
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_tokens": 0,
+    "value_micro_usd": 0,
+    "value_bases": [],
+    "context_share": null,
+    "updated_at": null
   }
 }

@@ -5,9 +5,10 @@
 // per session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are
 // never priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
 // capacity, a comparison value never shown as money spent; its `vcpu` and `memory` quantities are the task's one
-// reserved-capacity figure (`reservedHours`). The summary also carries the figures of the chat's usage strip - the
-// cache tokens and the main session's context-window share - and `sizes` the cores and memory of each work VM size: the
-// hub computes all of them, the web only shows them. Twin of `agent_platform/consumption.py`.
+// reserved-capacity figure, shown once, in the equivalent. The summary also carries the figures of the chat's usage
+// strip - the cache tokens and the main session's context-window share, the hub's `usage_totals` - and `sizes` the cores
+// and memory of each work VM size: the hub computes all of them, the web only shows them. Twin of
+// `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -347,14 +348,6 @@ function sizes(value: unknown): Sizes | null {
     found[size] = { cpus, memoryMib };
   }
   return found;
-}
-
-/** The reserved capacity of a total (ADR-477 section 7, the hub's `equivalent.resources`): vCPU-hours and GiB-hours of
- * memory, 0 for a resource nothing was reserved of. */
-export function reservedHours(total: Total): { readonly coreHours: number; readonly gibHours: number } {
-  const quantity = (resource: PricedResource) =>
-    total.equivalent.resources.find((item) => item.resource === resource)?.quantity ?? 0;
-  return { coreHours: quantity('vcpu'), gibHours: quantity('memory') };
 }
 
 export async function loadTaskConsumption(context: RequestsContext, task: string): Promise<TaskConsumption> {

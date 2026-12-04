@@ -428,6 +428,8 @@ def test_a_task_without_anything_measured(watch: Watch) -> None:
 
 SHOWN = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/task-consumption.response/valid/shown.json"
 """The shared fixture of the usage strip and the reserved capacity: the web test renders it, the tool test prints it."""
+TASK_USAGE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/task-get.response/valid/usage.json"
+"""The strip's figures of the same data as the task answer's `usage`: the web's usage strip renders it."""
 STRIP = ("input_tokens", "output_tokens", "cache_tokens", "context_share", "value_micro_usd", "value_bases")
 
 
@@ -459,6 +461,11 @@ def test_the_strip_and_the_reserved_capacity_of_the_shared_fixture(watch: Watch)
     assert {name: body["total"][name] for name in STRIP} == {name: shared["total"][name] for name in STRIP}
     assert body["total"]["equivalent"] == shared["total"]["equivalent"]
     assert body["sizes"] == shared["sizes"]
+    # the strip reads the same figures from the task's answer (and its live frames), never from this one: one function
+    usage = watch.admin.browser.get(f"/v1/tasks/{task}").json()["usage"]
+    strip = json.loads(TASK_USAGE.read_text())["usage"]
+    assert {name: usage[name] for name in STRIP} == {name: strip[name] for name in STRIP}
+    assert usage["updated_at"] is not None
 
 
 def test_the_context_share_needs_a_counter_and_a_window() -> None:

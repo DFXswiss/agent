@@ -9,6 +9,12 @@ it ([ADR-477](../../docs/platform/adr/477-what-every-task-has-consumed.md) and
   the chat's usage strip, which the web no longer sums from the per-session counters; `sizes` (cores, MiB and disk GiB
   of each work VM size, `$defs/size_capacity`), so no client keeps a table of sizes. The reserved capacity the clients
   showed is the `vcpu` and `memory` quantity of `total.equivalent.resources` (unchanged).
+- `api/objects.json` `task_usage` (new): the task totals of the usage strip - `input_tokens`, `output_tokens`,
+  `cache_tokens`, `value_micro_usd`, `value_bases`, `context_share` and `updated_at` (the task's newest counter, null
+  before the first one) - computed once by the hub (`agent_hub.consumption.read.usage_totals`, which also fills the
+  consumption summary above). `api/task-get.response.json` carries it as `usage` (required), and `ws/sse/objects.json`
+  `data_session` as `task_usage` after a `usage` outbox item (absent in frames of state changes), so the strip shows
+  live figures without reading the consumption answer.
 - `api/org-billing.response.json`: `price_list.customer` (`objects.json#/$defs/customer_prices`: per model of the list
   USD per million input and output tokens after the factor `platform`, per VM size except `default` USD per hour),
   which the clients no longer derive from `price_list.body`; `total_micro_usd` on every row of `days` and `workgroups`.
@@ -19,6 +25,9 @@ All new fields are required: the hub and the web are released together, and the 
 them `response_invalid` (the web `unavailable`) or leaves the row out, as it does for every malformed row. Fixtures
 refuse the old forms (`invalid/day-without-total.json`, `invalid/person-without-total.json`,
 `invalid/price-list-without-customer.json`, `invalid/session-without-total.json`, `invalid/task-without-total.json`,
-`invalid/total-without-cache-tokens.json`, `invalid/total-without-context-share.json`, `invalid/without-sizes.json`).
+`invalid/total-without-cache-tokens.json`, `invalid/total-without-context-share.json`, `invalid/without-sizes.json`,
+`task-get.response/invalid/without-usage.json`).
 `valid/shown.json` of `org-billing.response` and of `task-consumption.response` are the shared fixtures: the hub test
-produces their figures, the web test renders them and the tool test prints them.
+produces their figures, the web test renders them and the tool test prints them; `task-get.response/valid/usage.json`
+carries the strip's figures of the same data as the task answer's `usage`, which the hub test produces and the web's
+usage strip renders.

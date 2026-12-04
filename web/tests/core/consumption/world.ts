@@ -1,6 +1,7 @@
 // Answers of `GET /v1/tasks/{task}/consumption` (ADR-477) for the web tests: a task with a main session, a subagent
 // that was never measured and a work VM, two models and the rest without a model; and the shared fixture of the hub,
-// web and tool tests (`contracts/fixtures/api/task-consumption.response/valid/shown.json`).
+// web and tool tests (`contracts/fixtures/api/task-consumption.response/valid/shown.json`, and the task answer of the same
+// data, `task-get.response/valid/usage.json`).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -134,3 +135,9 @@ export const SHOWN = JSON.parse(
     'utf8',
   ),
 ) as Record<string, unknown> & { readonly task_id: string };
+
+/** The task answer of the same data (`contracts/fixtures/api/task-get.response/valid/usage.json`): its `usage`, the
+ * task totals of the usage strip, is what the hub test produces and the strip renders. */
+export const TASK_USAGE = JSON.parse(
+  readFileSync(join(import.meta.dirname, '../../../../contracts/fixtures/api/task-get.response/valid/usage.json'), 'utf8'),
+) as Record<string, unknown> & { readonly usage: Record<string, unknown> };

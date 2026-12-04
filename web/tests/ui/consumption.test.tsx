@@ -140,10 +140,12 @@ describe('the tab Consumption', () => {
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
     const t = await consumptionTab(() => consumptionBody(TASK));
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
-    // the reserved capacity is the hub's (the vCPU-hours and GiB-hours of its USD equivalent), not the events'
+    // the reserved capacity is the hub's: its vCPU-hours and GiB-hours stand once, in the USD equivalent; the figure
+    // "Reserved capacity" only says what they are, never repeating the numbers
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      '2.00 core-hours · 4.00 GiB-hours reserved – a reservation, not use; the use is under CPU and memory',
+      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; the use is under CPU and memory',
     );
+    expect(screen.getByTestId('consumption.reserved')).not.toHaveTextContent(/hours/);
     // the owner's case: a test run that waited 12 min 16 s for its VM and ran 9 s (ADR-477 section 6)
     const run = {
       run_id: 'tr-000000000001',
@@ -218,7 +220,7 @@ describe('the tab Consumption', () => {
     );
     // reserved: still the hub's figure; the events only name the VMs whose use was not measured
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      '2.00 core-hours · 4.00 GiB-hours reserved – a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
+      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
     );
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time');
     expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('Test run tr-000000000001 · requested');
@@ -531,10 +533,13 @@ describe('the tab Consumption', () => {
     expect(screen.queryByTestId('consumption.load-failed')).toBeNull();
   });
 
-  it('shows the reserved capacity of the shared fixture as the hub answers it (the tool prints the same)', async () => {
+  it('shows the reserved capacity of the shared fixture once, in the equivalent (the tool prints the same)', async () => {
     await consumptionTab(() => ({ ...SHOWN, task_id: TASK }));
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
-    expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('2.00 core-hours · 4.00 GiB-hours reserved');
+    const equivalent = screen.getByTestId('consumption.equivalent');
+    expect(equivalent).toHaveTextContent('vCPUs reserved in vCPU-hours: 2 without a price');
+    expect(equivalent).toHaveTextContent('memory reserved in GiB-hours: 4 without a price');
+    expect(screen.getByTestId('consumption.reserved')).not.toHaveTextContent(/hours|\b2\b|\b4\b/);
   });
 
   it('says when it cannot be read and shows nothing else', async () => {

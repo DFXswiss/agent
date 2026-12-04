@@ -12,7 +12,7 @@
 //   while it runs, the time since its start. `lost`: the VM was released while the job ran. A job of a dedicated Mac
 //   has no work VM size.
 // - Summary: counts per result and the summed waiting and run times. The capacity the VMs reserved is the hub's
-//   (`reservedHours` of `./consumption.ts`), and so are the cores and memory of each size (`sizes` of its answer): the
+//   (the `vcpu` and `memory` quantities of the task's equivalent, `./consumption.ts`), and so are the cores and memory of each size (`sizes` of its answer): the
 //   web keeps no table of sizes. A reservation is never use.
 import { parseTime } from '../encoding/time';
 import type { Sizes } from './consumption';

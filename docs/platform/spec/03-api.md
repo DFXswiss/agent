@@ -206,7 +206,7 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 |---|---|---|
 | `POST /v1/tasks` | wg:write | `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?},github_identity?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered). `placement` (else the workgroup default, else automatic): `403 placement_forbidden` for a device that is not a candidate of the workgroup, `409 placement_invalid` for a VM that is not a live VM of the workgroup on that device; `github_identity` (KOR-47, ADR-078 §3, ADR-113): an own record of the caller, or a company record of the task's own organization that is enabled for the task's workgroup (`github_enablement`) while the caller is an active member of that organization and the organization is not private, else `403 identity_forbidden`; `409 peer_outdated` while an active device of the organization has not announced `github.identities`; `analysis {scope:"org"|"wg",since?,until?}` (KOR-53, ADR-097 §1): a task of the kind analysis – `until` default now (at most one minute ahead), `since` default 7 days before, at most 92 days (`400 request_invalid` with the pointer), stored as `task.analysis`; the task gets the snapshot of the built-in profile `analysis` (reach `all` for scope `org`, `workgroup` for `wg`) in the creating transaction; `409 peer_outdated` while a device of the organization has not announced `agent.profiles` and `platform.analysis`; a repetition must name the same scope and explicit times (`409 id_conflict`); audit `task.create` with `analysis` |
 | `GET /v1/workgroups/{wg}/tasks` | wg:read | `?state=&before=&order=` → tasks newest first (`order=created`, default) or by latest activity (`order=activity`, KOR-32) `{task_id,owner_id,state,created_at,last_activity_at,main_session_id,title_event_id,number,name_event_id}` (`number`: the task's number in its organization, the handle `#<number>` of its main agent; `name_event_id`: the newest `task.agent_name` event or null; ADR-095 §1–2) |
-| `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) |
+| `GET /v1/tasks/{task}` | task:read | → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) + `usage`: the task totals of the chat's usage strip (`task_usage` `{input_tokens, output_tokens, cache_tokens, value_micro_usd, value_bases, context_share\|null, updated_at\|null}` over every session of the task, computed by the hub - the same function fills the summary of §4.11; `updated_at` is the task's newest counter, null before the first one) |
 | `POST /v1/tasks/{task}/prompts` | task:write | `{event}` (kind `prompt`) → `{scope_seq,session_id}` (resumes or restarts the main session, §4.6.3) |
 | `PUT /v1/tasks/{task}/github-identity` | wg:write | `{identity_id\|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation; clearing is always allowed; audit `task.github_identity`; KOR-47) |
 | `GET /v1/tasks/{task}/queue` | task:read | → `{task_id,prompts:[{event_id,author_id,via_agent,scope_seq,received_at,session_id,device_id,state:"waiting"|"waiting_for_device"|"withdrawing",undelivered?:{since,reason}}],withdrawals:[{event_id,state:"withdrawn"|"withdrawing"|"too_late",requested_at}]}`: the prompts not yet delivered to a live main session in event order, and the task's withdrawals (newest first, ≤ 100) - §4.6.4; at most 10 000 prompts, the oldest (`truncated` when cut, ADR-086 §2) |
@@ -622,7 +622,9 @@ cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, 
 memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`. The summary carries the figures
 of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
 `context_share` (the share of its context window the last request of the current main session - the newest session
-of depth 0 - filled; null without its counter or a known window); `value_bases` are sorted. `sizes` is the capacity
+of depth 0 - filled; null without its counter or a known window); `value_bases` are sorted. They come from the same
+hub function as `task_usage` (§4.6: `usage` of `GET /v1/tasks/{task}`, `task_usage` of the `session` frame), which the
+strip shows: it never reads this answer. `sizes` is the capacity
 each work VM size reserves (the hub's one table), so a client shows a test run's size without a table of its own. `cpu`
 `{core_seconds, mean_cores, peak_cores, measured_seconds}` and `memory` `{mean_bytes, peak_bytes, gib_hours,
 measured_seconds}` are null when never measured. `value_micro_usd` is the comparison value of the usage counters
@@ -635,7 +637,7 @@ capacity the session's VMs reserved over the time they were held and the network
 VMs (in GiB; the buckets not folded yet added live), each part at the market price of its time; a quantity without a
 price is named and left out of the total. A comparison value, never money spent. The `vcpu` and `memory` quantities of
 the task's `equivalent` (vCPU-hours and GiB-hours) are the task's one reserved-capacity figure; no client computes its
-own.
+own, and the web shows them once, in the equivalent.
 
 #### 4.11a Market prices
 
@@ -737,7 +739,7 @@ active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<ses
 | `browser_action` | `{scope_id,scope_seq,event}` – `browser.action` of sessions watched with `browser=` (KOR-44) |
 | `browser_live` | `{session_id,frame}` – the latest live frame of a session watched with `browser=` (`04-crypto.md` §4.13; never stored beyond the latest) |
 | `task` | task row after a change |
-| `session` | session row + newest transition |
+| `session` | session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again |
 | `operation` | operation row after a change |
 | `log` | `{org_id,head}` |
 | `wraps` | `{}` (new wraps for me; pull `GET /v1/wraps`) |

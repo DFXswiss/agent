@@ -8,6 +8,7 @@ import json
 import pytest
 
 from agent_hub.app import create_app
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http.routing import route_spec
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.orgs.support import new_id
@@ -152,13 +153,24 @@ def test_task_detail_has_the_session_tree_usage_and_transitions(desk: Desk) -> N
         " context_window_tokens, last_provider, updated_at) VALUES (%s, 3, 100, 50, 0, 0, 0, 1234, 'provider', 900,"
         " 200000, 'deepseek', %s)",
         main,
-        desk.hub.clock(),
+        counted := desk.hub.clock(),
     )
     body = desk.scene.reader.browser.get(f"/v1/tasks/{task}").json()
     assert body["task"]["task_id"] == task
     assert [item["session"]["session_id"] for item in body["sessions"]] == [main, child]
     assert body["sessions"][0]["usage"]["cost_micro_usd"] == 1234
     assert body["sessions"][1]["usage"] is None
+    # the task totals of the chat's usage strip (the hub's `usage_totals`): the main session's counter, the child
+    # without one; the context share is the main session's
+    assert body["usage"] == {
+        "input_tokens": 100,
+        "output_tokens": 50,
+        "cache_tokens": 0,
+        "value_micro_usd": 1234,
+        "value_bases": ["provider"],
+        "context_share": 900 / 200000,
+        "updated_at": format_time(counted),
+    }
     assert [item["state"] for item in body["sessions"][0]["transitions"]] == [
         "requested",
         "vm_assigning",

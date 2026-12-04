@@ -9,8 +9,9 @@
 // while it is open, receives live: it shows the task (`core/store/focus.ts`), so the live channel also stores the
 // task's test runs and jobs, and a resync or "Reload" pulls them anew. From the
 // same pull come the test runs and the work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
-// their number by result, the waiting and the run time, and the capacity the task's VMs reserved - the hub's vCPU-hours
-// and GiB-hours of the USD equivalent, beside the measured use, never as use -, in the breakdown one row per test run
+// their number by result, the waiting and the run time, and a note on the capacity the task's VMs reserved - its
+// vCPU-hours and GiB-hours stand once, in the USD equivalent: a reservation, not use, and where the use was not
+// measured -, in the breakdown one row per test run
 // and per job (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
 // remain, a line says the figures miss them. A figure that was never measured says "not measured", never 0.
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -20,7 +21,6 @@ import {
   type Equivalent,
   loadTaskConsumption,
   type Memory,
-  reservedHours,
   type SessionRow,
   type Sizes,
   type TaskConsumption,
@@ -372,7 +372,6 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
   const summary = machines.figures.summary;
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
-  const reserved = reservedHours(total);
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3" aria-labelledby={id}>
       <h2 id={id} className="font-semibold">
@@ -454,8 +453,6 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
           {machinesKnown !== true
             ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
             : t('consumption.reserved.value', {
-                core: formatCores(reserved.coreHours, locale),
-                gib: formatCores(reserved.gibHours, locale),
                 unmeasured:
                   summary.testRuns === 0 && machines.unmeasured === 0
                     ? t('consumption.reserved.measured')
@@ -515,15 +512,13 @@ type Read =
 export const REFRESH_MS = 60_000;
 
 /**
- * The consumption of the task, read again when its state changes, every `REFRESH_MS` while it works (`working`),
- * whenever `changedAt` changes (the chat's usage strip passes the newest usage counter of the task), after a reconnect
- * and on request (module comment).
+ * The consumption of the task, read again when its state changes, every `REFRESH_MS` while it works (`working`), after
+ * a reconnect and on request (module comment).
  */
 export function useConsumption(
   taskId: string,
   stateAt: string | undefined,
   working: boolean,
-  changedAt: string | null = null,
 ): readonly [Read, () => void] {
   const { app } = useAppEnv();
   const [reload, setReload] = useState(0);
@@ -550,7 +545,7 @@ export function useConsumption(
     return () => {
       live = false;
     };
-  }, [app, taskId, stateAt, reload, round, changedAt]);
+  }, [app, taskId, stateAt, reload, round]);
   return [read?.task === taskId ? read.value : { status: 'loading' }, () => setReload((n) => n + 1)];
 }
 

@@ -1,5 +1,5 @@
 // U-WEB-credentials (WEB-10): quota bars from `GET /v1/me/quotas` (newest read per window, ordered 5 h, week, per
-// model) and the usage counters per session (slice `usage`; the task totals of the usage strip are the hub's).
+// model), the usage counters per session and the task totals of the usage strip as the hub sends them (slice `usage`).
 import { describe, expect, it } from 'vitest';
 import {
   barShare,
@@ -12,7 +12,14 @@ import {
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
-import { isSessionUsage, putTaskUsage, putUsage, type SessionUsage } from '../../../src/core/store/slices/usage';
+import {
+  isSessionUsage,
+  putTaskTotals,
+  putTaskUsage,
+  putUsage,
+  type SessionUsage,
+  taskUsageOf,
+} from '../../../src/core/store/slices/usage';
 import { credWorld } from './world';
 
 const row = (overrides: Record<string, unknown> = {}) => ({
@@ -186,5 +193,78 @@ describe('usage', () => {
       'junk',
     ]);
     expect(Object.keys(store.getState().usage.bySession)).toEqual(['s1']);
+  });
+});
+
+const totals = (overrides: Record<string, unknown> = {}) => ({
+  input_tokens: 13_000,
+  output_tokens: 1000,
+  cache_tokens: 400,
+  value_micro_usd: 2_001_300,
+  value_bases: ['provider', 'subscription_equivalent'],
+  context_share: 0.25,
+  updated_at: '2026-11-21T12:00:00.000Z',
+  ...overrides,
+});
+
+describe('task totals of the usage strip', () => {
+  it('reads the hub totals and refuses every malformed part', () => {
+    expect(taskUsageOf(totals())).toEqual({
+      inputTokens: 13_000,
+      outputTokens: 1000,
+      cacheTokens: 400,
+      valueMicroUsd: 2_001_300,
+      valueBases: ['provider', 'subscription_equivalent'],
+      contextShare: 0.25,
+      updatedAt: '2026-11-21T12:00:00.000Z',
+    });
+    expect(taskUsageOf(totals({ context_share: null, updated_at: null, value_bases: [] }))).toMatchObject({
+      contextShare: null,
+      updatedAt: null,
+      valueBases: [],
+    });
+    for (const broken of [
+      'x',
+      totals({ input_tokens: -1 }),
+      totals({ cache_tokens: 1.5 }),
+      totals({ value_bases: 'provider' }),
+      totals({ value_bases: ['charged'] }),
+      totals({ context_share: -0.1 }),
+      totals({ context_share: '25%' }),
+      totals({ context_share: Number.POSITIVE_INFINITY }),
+      totals({ updated_at: 'yesterday' }),
+      totals({ updated_at: 3 }),
+    ]) {
+      expect(taskUsageOf(broken)).toBeNull();
+    }
+  });
+
+  it('keeps the totals of the newest counter', () => {
+    const store = createStore();
+    const stored = () => store.getState().usage.byTask.t1;
+    // before the first counter: replaced by any answer
+    putTaskTotals(store, 't1', totals({ updated_at: null, value_bases: [] }));
+    expect(stored()?.valueBases).toEqual([]);
+    putTaskTotals(store, 't1', totals());
+    expect(stored()?.inputTokens).toBe(13_000);
+    // an older answer or one without a counter does not go back; a malformed one changes nothing
+    putTaskTotals(store, 't1', totals({ input_tokens: 1, updated_at: '2026-11-21T11:00:00.000Z' }));
+    putTaskTotals(store, 't1', totals({ input_tokens: 2, updated_at: null }));
+    putTaskTotals(store, 't1', totals({ input_tokens: -1 }));
+    expect(stored()?.inputTokens).toBe(13_000);
+    putTaskTotals(store, 't1', totals({ input_tokens: 14_000, updated_at: '2026-11-21T12:00:10.000Z' }));
+    expect(stored()?.inputTokens).toBe(14_000);
+  });
+
+  it('applies the totals of a session frame to its task', () => {
+    const store = createStore();
+    const handlers = frameHandlers();
+    const session = { session_id: 's1', task_id: 't1' };
+    applyFrame(store, 'session', { session, transition: null, usage: usage(), task_usage: totals() }, 0, handlers);
+    expect(store.getState().usage.byTask.t1?.cacheTokens).toBe(400);
+    // a frame of a state change carries none; one without a task changes nothing
+    applyFrame(store, 'session', { session: { session_id: 's2', task_id: 't2' }, transition: null }, 0, handlers);
+    applyFrame(store, 'session', { session: { session_id: 's3' }, task_usage: totals() }, 0, handlers);
+    expect(Object.keys(store.getState().usage.byTask)).toEqual(['t1']);
   });
 });

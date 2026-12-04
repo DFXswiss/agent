@@ -6,7 +6,6 @@ import {
   cpu,
   loadTaskConsumption,
   memory,
-  reservedHours,
   taskConsumption,
 } from '../../../src/core/consumption/consumption';
 import { rowFigures } from '../../../src/core/consumption/figures';
@@ -55,18 +54,11 @@ describe('the answer', () => {
       truncated: true,
       measuredAt: null,
     });
-    // the figures of the usage strip, the hub's reserved capacity and its table of sizes
+    // the figures of the usage strip and the hub's table of sizes
     expect([found.total.cacheTokens, found.total.contextShare]).toEqual([5300, 0.25]);
-    expect(reservedHours(found.total)).toEqual({ coreHours: 2, gibHours: 4 });
     expect(found.sizes.large).toEqual({ cpus: 8, memoryMib: 16384 });
     const unknown = { ...(consumptionBody(TASK).total as object), context_share: null, equivalent: MAIN_EQUIVALENT };
     expect(taskConsumption(consumptionBody(TASK, { total: unknown }), TASK)!.total.contextShare).toBeNull();
-    // nothing reserved: 0, not unknown
-    const bare = taskConsumption(
-      consumptionBody(TASK, { total: { ...unknown, equivalent: { ...MAIN_EQUIVALENT, resources: [] } } }),
-      TASK,
-    )!;
-    expect(reservedHours(bare.total)).toEqual({ coreHours: 0, gibHours: 0 });
   });
 
   it('reads the shared fixture as the hub answers it', () => {
@@ -79,7 +71,11 @@ describe('the answer', () => {
       valueMicroUsd: 2_001_300,
       valueBases: ['provider', 'subscription_equivalent'],
     });
-    expect(reservedHours(found.total)).toEqual({ coreHours: 2, gibHours: 4 });
+    // the reserved capacity is the equivalent's vCPU-hours and GiB-hours, shown there once
+    expect(found.total.equivalent.resources.map((item) => [item.resource, item.quantity])).toEqual([
+      ['vcpu', 2],
+      ['memory', 4],
+    ]);
   });
 
   it('refuses every malformed part', () => {

@@ -11,7 +11,8 @@ and the task tab "Consumption").
   and memory of the hub's `sizes`), and their summary, from the sealed `test.run`, `workvm.run` and `workvm.state`
   events (`agent_platform.machines`, ADR-477 section 6). The reserved capacity is the hub's (`total.equivalent`); a
   reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
-  them: `cache_tokens` and `context_share` (the current main session's share of its context window).
+  them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
+  hub function as the strip's own figures, so the tool prints what the strip shows.
 
 The hub's answer carries `equivalent` (ADR-477 section 7), per session and for the task: the USD equivalent at market
 prices - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time and the network egress, each
