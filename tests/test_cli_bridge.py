@@ -7,6 +7,7 @@ import socket
 import stat
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,16 +18,24 @@ from agent_cli import main as agent_main
 from agent_cli.cli_bridge import allowed, handle_request, load_or_create_token, serve
 from agent_cli.runtime import Completed
 from agent_cli.store import StoreError
-from agent_cli.stub import parse_endpoint
+from agent_cli.stub import parse_endpoint, request_proof
 
 TOKEN = "0123456789abcdef" * 4
+NONCE = "fedcba9876543210" * 4
+_SIGNED = object()
 
 
-def _request(argv: list[str], token: Any = TOKEN) -> bytes:
+def _request(argv: Any, proof: Any = _SIGNED, nonce: str = NONCE) -> bytes:
     body: dict[str, Any] = {"argv": argv}
-    if token is not None:
-        body = {"token": token, **body}
+    if proof is _SIGNED:
+        proof = request_proof(TOKEN, nonce, argv)
+    if proof is not None:
+        body = {"proof": proof, **body}
     return (json.dumps(body) + "\n").encode("utf-8")
+
+
+def _nonce_line(nonce: str = NONCE) -> bytes:
+    return (json.dumps({"nonce": nonce}) + "\n").encode("utf-8")
 
 
 @pytest.mark.no_pg
@@ -58,6 +67,19 @@ def test_denied_control_git_hub() -> None:
 
 
 @pytest.mark.no_pg
+def test_request_proof_binds_token_nonce_and_argv() -> None:
+    proof = request_proof(TOKEN, NONCE, ["task", "list"])
+    assert len(proof) == 64
+    assert int(proof, 16) >= 0
+    assert TOKEN not in proof
+    assert request_proof(TOKEN, NONCE, ["task", "list"]) == proof
+    assert request_proof("f" * 64, NONCE, ["task", "list"]) != proof
+    assert request_proof(TOKEN, "0" * 64, ["task", "list"]) != proof
+    assert request_proof(TOKEN, NONCE, ["task", "list", "--all"]) != proof
+    assert request_proof(TOKEN, NONCE, ["tas", "klist"]) != proof
+
+
+@pytest.mark.no_pg
 def test_handle_request_runs_allowlisted(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[list[str]] = []
 
@@ -66,59 +88,78 @@ def test_handle_request_runs_allowlisted(monkeypatch: pytest.MonkeyPatch) -> Non
         return Completed(0, "ok\n", "")
 
     monkeypatch.setattr("agent_cli.cli_bridge.agent_argv", lambda: ["agent"])
-    out = handle_request(_request(["task", "list"]), token=TOKEN, runner=runner)
+    out = handle_request(_request(["task", "list"]), token=TOKEN, nonce=NONCE, runner=runner)
     assert out == {"exit_code": 0, "stdout": "ok\n", "stderr": ""}
     assert seen == [["agent", "task", "list"]]
 
 
+_WRONG_PROOFS: dict[str, Callable[[], Any]] = {
+    "absent": lambda: None,
+    "number": lambda: 7,
+    "empty": lambda: "",
+    "plain-token": lambda: TOKEN,
+    "other-nonce": lambda: request_proof(TOKEN, "0" * 64, ["session", "list"]),
+    "other-argv": lambda: request_proof(TOKEN, NONCE, ["session", "list", "--all"]),
+    "other-token": lambda: request_proof("f" * 64, NONCE, ["session", "list"]),
+    "short": lambda: request_proof(TOKEN, NONCE, ["session", "list"])[:-1],
+    "long": lambda: request_proof(TOKEN, NONCE, ["session", "list"]) + "0",
+    "non-ascii": lambda: "ä" * 64,
+}
+
+
 @pytest.mark.no_pg
-@pytest.mark.parametrize(
-    "supplied",
-    [None, 7, "", TOKEN[:-1], TOKEN[:-1] + "0", TOKEN + "0", "ä" * 64],
-    ids=["absent", "number", "empty", "short", "other", "long", "non-ascii"],
-)
-def test_handle_request_requires_the_bridge_token(supplied: Any) -> None:
+@pytest.mark.parametrize("kind", list(_WRONG_PROOFS))
+def test_handle_request_requires_the_proof_of_the_bridge_token(kind: str) -> None:
     seen: list[list[str]] = []
 
     def runner(argv: list[str]) -> Completed:
         seen.append(list(argv))
         return Completed(0, "", "")
 
-    out = handle_request(_request(["session", "list"], token=supplied), token=TOKEN, runner=runner)
-    assert out == {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: token missing or wrong"}
+    raw = _request(["session", "list"], proof=_WRONG_PROOFS[kind]())
+    out = handle_request(raw, token=TOKEN, nonce=NONCE, runner=runner)
+    assert out == {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: proof missing or wrong"}
     assert seen == []
 
 
 @pytest.mark.no_pg
-def test_handle_request_checks_the_token_before_argv() -> None:
-    out = handle_request(b'{"argv":"not-a-list"}', token=TOKEN, runner=lambda _a: Completed(0, "", ""))
-    assert "token" in out["stderr"]
+def test_handle_request_refuses_the_plain_token() -> None:
+    raw = (json.dumps({"token": TOKEN, "argv": ["session", "list"]}) + "\n").encode("utf-8")
+    out = handle_request(raw, token=TOKEN, nonce=NONCE, runner=lambda _a: pytest.fail("must not run"))
+    assert out["stderr"] == "cli-bridge: proof missing or wrong"
+
+
+@pytest.mark.no_pg
+def test_handle_request_checks_the_proof_before_argv() -> None:
+    out = handle_request(b'{"argv":"not-a-list"}', token=TOKEN, nonce=NONCE, runner=lambda _a: Completed(0, "", ""))
+    assert "proof" in out["stderr"]
 
 
 @pytest.mark.no_pg
 def test_handle_request_rejects_denied() -> None:
-    out = handle_request(_request(["run"]), token=TOKEN, runner=lambda _a: Completed(0, "", ""))
+    out = handle_request(_request(["run"]), token=TOKEN, nonce=NONCE, runner=lambda _a: Completed(0, "", ""))
     assert out["exit_code"] == 2
     assert "not allowed" in out["stderr"]
 
 
 @pytest.mark.no_pg
 def test_handle_request_rejects_bad_json() -> None:
-    out = handle_request(b"{", token=TOKEN, runner=lambda _a: Completed(0, "", ""))
+    out = handle_request(b"{", token=TOKEN, nonce=NONCE, runner=lambda _a: Completed(0, "", ""))
     assert out["exit_code"] == 2
     assert "invalid JSON" in out["stderr"]
 
 
 @pytest.mark.no_pg
 def test_handle_request_rejects_non_object() -> None:
-    out = handle_request(b"[]", token=TOKEN, runner=lambda _a: Completed(0, "", ""))
+    out = handle_request(b"[]", token=TOKEN, nonce=NONCE, runner=lambda _a: Completed(0, "", ""))
     assert out["exit_code"] == 2
     assert "object" in out["stderr"]
 
 
 @pytest.mark.no_pg
-def test_handle_request_rejects_bad_argv() -> None:
-    out = handle_request(_request([""]), token=TOKEN, runner=lambda _a: Completed(0, "", ""))
+@pytest.mark.parametrize("argv", [[""], "task", None, [1]], ids=["empty-item", "string", "absent", "number"])
+def test_handle_request_rejects_bad_argv(argv: Any) -> None:
+    out = handle_request(_request(argv), token=TOKEN, nonce=NONCE, runner=lambda _a: Completed(0, "", ""))
     assert out["exit_code"] == 2
     assert "argv" in out["stderr"]
 
@@ -145,11 +186,12 @@ def test_load_or_create_token_keeps_an_existing_home(tmp_path: Path) -> None:
 
 
 @pytest.mark.no_pg
-def test_load_or_create_token_refuses_a_readable_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", [0o644, 0o640, 0o602])
+def test_load_or_create_token_refuses_a_file_others_can_access(tmp_path: Path, mode: int) -> None:
     path = tmp_path / "cli-bridge.token"
     path.write_text(TOKEN, encoding="ascii")
-    os.chmod(path, 0o644)
-    with pytest.raises(StoreError, match="mode 0600"):
+    os.chmod(path, mode)
+    with pytest.raises(StoreError, match="no other user can access"):
         load_or_create_token(tmp_path)
 
 
@@ -231,24 +273,25 @@ def test_stub_read_token_from_the_file(tmp_path: Path, monkeypatch: pytest.Monke
 
 
 class _FakeSock:
-    def __init__(self, reply: bytes) -> None:
+    """Answers each ``recv`` with the next chunk of ``replies``; empty once they are used up."""
+
+    def __init__(self, replies: list[bytes]) -> None:
         self.sent = b""
-        self.reply = reply
+        self.replies = list(replies)
         self.closed = False
 
     def sendall(self, data: bytes) -> None:
         self.sent += data
 
     def recv(self, _n: int) -> bytes:
-        piece, self.reply = self.reply[:4096], self.reply[4096:]
-        return piece
+        return self.replies.pop(0) if self.replies else b""
 
     def close(self) -> None:
         self.closed = True
 
 
-def _stub_with(monkeypatch: pytest.MonkeyPatch, reply: bytes) -> tuple[_FakeSock, list[Any]]:
-    fake = _FakeSock(reply)
+def _stub_with(monkeypatch: pytest.MonkeyPatch, replies: list[bytes]) -> tuple[_FakeSock, list[Any]]:
+    fake = _FakeSock(replies)
     targets: list[Any] = []
 
     def connect(address: Any, **_k: Any) -> _FakeSock:
@@ -261,14 +304,16 @@ def _stub_with(monkeypatch: pytest.MonkeyPatch, reply: bytes) -> tuple[_FakeSock
 
 
 @pytest.mark.no_pg
-def test_stub_call_sends_the_token_first(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_stub_call_answers_the_nonce_with_a_proof(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     reply = json.dumps({"exit_code": 0, "stdout": "hi\n", "stderr": ""}) + "\n"
-    fake, targets = _stub_with(monkeypatch, reply.encode("utf-8"))
+    fake, targets = _stub_with(monkeypatch, [_nonce_line(), reply.encode("utf-8")])
     code = stub.call(["task", "list"], endpoint="127.0.0.1:7846")
     assert code == 0
     assert targets == [("127.0.0.1", 7846)]
-    assert fake.sent == (json.dumps({"token": TOKEN, "argv": ["task", "list"]}) + "\n").encode("utf-8")
-    assert list(json.loads(fake.sent)) == ["token", "argv"]
+    assert fake.sent == _request(["task", "list"])
+    assert TOKEN.encode("ascii") not in fake.sent
     assert fake.closed is True
     assert capsys.readouterr().out == "hi\n"
 
@@ -276,7 +321,7 @@ def test_stub_call_sends_the_token_first(monkeypatch: pytest.MonkeyPatch, capsys
 @pytest.mark.no_pg
 def test_stub_call_default_endpoint(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     reply = json.dumps({"exit_code": 3, "stdout": "out", "stderr": "err"}) + "\n" + "tail"
-    _fake, targets = _stub_with(monkeypatch, reply.encode("utf-8"))
+    _fake, targets = _stub_with(monkeypatch, [_nonce_line(), reply.encode("utf-8")])
     monkeypatch.setenv("AGENT_CLI_BRIDGE", "")
     assert stub.call(["status"]) == 3
     assert targets == [("127.0.0.1", 7846)]
@@ -288,10 +333,35 @@ def test_stub_call_default_endpoint(monkeypatch: pytest.MonkeyPatch, capsys: pyt
 @pytest.mark.no_pg
 def test_stub_call_endpoint_variable_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     reply = json.dumps({"exit_code": 0, "stdout": "", "stderr": "warn\n"}) + "\n"
-    _fake, targets = _stub_with(monkeypatch, reply.encode("utf-8"))
+    _fake, targets = _stub_with(monkeypatch, [_nonce_line(), reply.encode("utf-8")])
     monkeypatch.setenv("AGENT_CLI_BRIDGE", "127.0.0.2:9")
     assert stub.call(["status"]) == 0
     assert targets == [("127.0.0.2", 9)]
+
+
+@pytest.mark.no_pg
+@pytest.mark.parametrize(
+    ("challenge", "expected"),
+    [
+        (b"[]\n", "invalid response"),
+        (b'{"nonce": 5}\n', "invalid response"),
+        (b'{"nonce": ""}\n', "invalid response"),
+        (b"{}\n", "invalid response"),
+        (b"{\n", "invalid response"),
+        (b"\xff\n", "invalid response"),
+        (b"", "invalid response"),
+        (b"x" * (stub.MAX_REQUEST_BYTES + 4096), "too large"),
+    ],
+    ids=["non-object", "number", "empty", "missing", "bad-json", "bad-utf8", "closed", "too-large"],
+)
+def test_stub_call_sends_nothing_without_a_nonce(
+    monkeypatch: pytest.MonkeyPatch, challenge: bytes, expected: str
+) -> None:
+    fake, _targets = _stub_with(monkeypatch, [challenge])
+    with pytest.raises(SystemExit, match=expected):
+        stub.call(["status"], endpoint="127.0.0.1:7846")
+    assert fake.sent == b""
+    assert fake.closed is True
 
 
 @pytest.mark.no_pg
@@ -306,21 +376,22 @@ def test_stub_call_endpoint_variable_is_used(monkeypatch: pytest.MonkeyPatch) ->
     ids=["non-object", "bad-json", "bad-utf8", "too-large"],
 )
 def test_stub_call_refuses_bad_responses(monkeypatch: pytest.MonkeyPatch, reply: bytes, expected: str) -> None:
-    fake, _targets = _stub_with(monkeypatch, reply)
+    fake, _targets = _stub_with(monkeypatch, [_nonce_line(), reply])
     with pytest.raises(SystemExit, match=expected):
         stub.call(["status"], endpoint="127.0.0.1:7846")
+    assert fake.sent == _request(["status"])
     assert fake.closed is True
 
 
 @pytest.mark.no_pg
 def test_stub_call_non_integer_exit(monkeypatch: pytest.MonkeyPatch) -> None:
-    _stub_with(monkeypatch, b'{"exit_code": "0", "stdout": 1}')
+    _stub_with(monkeypatch, [_nonce_line(), b'{"exit_code": "0", "stdout": 1}'])
     assert stub.call(["status"], endpoint="127.0.0.1:7846") == 2
 
 
 @pytest.mark.no_pg
 def test_stub_call_without_a_token_connects_nowhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake, targets = _stub_with(monkeypatch, b"")
+    _fake, targets = _stub_with(monkeypatch, [])
     monkeypatch.delenv("AGENT_CLI_BRIDGE_TOKEN")
     monkeypatch.setenv("AGENT_HOME", str(tmp_path))
     with pytest.raises(SystemExit, match="bridge token"):
@@ -371,13 +442,14 @@ class _Conn:
         data: bytes = b"",
         *,
         recv_error: bool = False,
-        send_error: bool = False,
+        send_error_from: int | None = None,
         close_error: bool = False,
     ) -> None:
         self.data = data
         self.recv_error = recv_error
-        self.send_error = send_error
+        self.send_error_from = send_error_from
         self.close_error = close_error
+        self.sends = 0
         self.sent = b""
         self.timeout: float | None = None
         self.closed = False
@@ -392,7 +464,8 @@ class _Conn:
         return piece
 
     def sendall(self, data: bytes) -> None:
-        if self.send_error:
+        self.sends += 1
+        if self.send_error_from is not None and self.sends > self.send_error_from:
             raise OSError("send")
         self.sent += data
 
@@ -400,6 +473,9 @@ class _Conn:
         self.closed = True
         if self.close_error:
             raise OSError("close")
+
+    def lines(self) -> list[Any]:
+        return [json.loads(line) for line in self.sent.splitlines()]
 
 
 class _Listener:
@@ -440,6 +516,7 @@ def _serve_fake(listener: _Listener, host: str, runner: Any) -> None:
 @pytest.mark.no_pg
 def test_serve_answers_each_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agent_cli.cli_bridge.agent_argv", lambda: ["agent"])
+    monkeypatch.setattr("agent_cli.cli_bridge.secrets.token_hex", lambda _n: NONCE)
     seen: list[list[str]] = []
 
     def runner(argv: list[str]) -> Completed:
@@ -449,29 +526,43 @@ def test_serve_answers_each_connection(monkeypatch: pytest.MonkeyPatch) -> None:
         return Completed(0, "ok", "")
 
     good = _Conn(_request(["task", "list"]))
-    anonymous = _Conn(_request(["session", "list"], token=None))
+    anonymous = _Conn(_request(["session", "list"], proof=None))
+    stale = _Conn(_request(["session", "list"], nonce="0" * 64))
     broken = _Conn(recv_error=True, close_error=True)
+    mute = _Conn(_request(["task", "list"]), send_error_from=0)
     failing = _Conn(_request(["check", "boom"]))
-    failing_silent = _Conn(_request(["check", "boom"]), send_error=True)
+    failing_silent = _Conn(_request(["check", "boom"]), send_error_from=1)
     empty = _Conn(b"")
     oversized = _Conn(b"x" * (cli_bridge.MAX_REQUEST_BYTES + 1))
-    listener = _Listener([OSError("accept"), good, anonymous, broken, failing, failing_silent, empty, oversized])
+    connections = (good, anonymous, stale, broken, mute, failing, failing_silent, empty, oversized)
+    listener = _Listener([OSError("accept"), *connections])
     _serve_fake(listener, "127.0.0.1", runner)
 
     assert listener.family == socket.AF_INET
     assert listener.bound == ("127.0.0.1", 7846)
     assert listener.backlog == 16
     assert listener.options == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
-    assert json.loads(good.sent) == {"exit_code": 0, "stdout": "ok", "stderr": ""}
-    assert json.loads(anonymous.sent)["stderr"] == "cli-bridge: token missing or wrong"
-    assert broken.sent == b""
-    assert json.loads(failing.sent) == {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: RuntimeError"}
-    assert failing_silent.sent == b""
-    assert json.loads(empty.sent)["stderr"] == "cli-bridge: invalid JSON"
-    assert json.loads(oversized.sent)["stderr"] == "cli-bridge: invalid JSON"
+    challenge = {"nonce": NONCE}
+    assert good.lines() == [challenge, {"exit_code": 0, "stdout": "ok", "stderr": ""}]
+    assert anonymous.lines()[1]["stderr"] == "cli-bridge: proof missing or wrong"
+    assert stale.lines()[1]["stderr"] == "cli-bridge: proof missing or wrong"
+    assert broken.lines() == [challenge]
+    assert mute.sent == b""
+    assert failing.lines()[1] == {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: RuntimeError"}
+    assert failing_silent.lines() == [challenge]
+    assert empty.lines()[1]["stderr"] == "cli-bridge: invalid JSON"
+    assert oversized.lines()[1]["stderr"] == "cli-bridge: invalid JSON"
     assert seen == [["agent", "task", "list"], ["agent", "check", "boom"], ["agent", "check", "boom"]]
-    connections = (good, anonymous, broken, failing, failing_silent, empty, oversized)
     assert all(c.closed and c.timeout == 30 for c in connections)
+
+
+@pytest.mark.no_pg
+def test_serve_sends_a_new_nonce_on_each_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = _Conn(b""), _Conn(b"")
+    _serve_fake(_Listener([first, second]), "127.0.0.1", lambda _a: Completed(0, "", ""))
+    nonces = [first.lines()[0]["nonce"], second.lines()[0]["nonce"]]
+    assert all(len(n) == 64 and int(n, 16) >= 0 for n in nonces)
+    assert nonces[0] != nonces[1]
 
 
 @pytest.mark.no_pg
@@ -509,20 +600,52 @@ class _StoppableSocket:
         return conn, addr
 
 
-def _raw(port: int, data: bytes) -> dict[str, Any]:
+def _recv_line(conn: socket.socket) -> bytes:
+    out = b""
+    while not out.endswith(b"\n"):
+        piece = conn.recv(65536)
+        if not piece:
+            break
+        out += piece
+    return out
+
+
+def _raw(port: int, build: Callable[[str], bytes]) -> dict[str, Any]:
+    """Connect to the bridge, read its nonce, send ``build(nonce)`` and return the decoded answer."""
     with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
-        conn.sendall(data)
-        out = b""
-        while not out.endswith(b"\n"):
-            piece = conn.recv(65536)
-            if not piece:
-                break
-            out += piece
-    return json.loads(out)
+        nonce = json.loads(_recv_line(conn))["nonce"]
+        conn.sendall(build(nonce))
+        answer: dict[str, Any] = json.loads(_recv_line(conn))
+    return answer
+
+
+def _capture_one_stub_request(argv: list[str]) -> bytes:
+    """Run the stub against a plain listener that is not the bridge and return what the stub sent it."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    captured: list[bytes] = []
+
+    def answer_once() -> None:
+        conn, _addr = listener.accept()
+        with conn:
+            conn.sendall(_nonce_line("1" * 64))
+            captured.append(_recv_line(conn))
+            conn.sendall(b'{"exit_code": 0, "stdout": "", "stderr": ""}\n')
+
+    thread = threading.Thread(target=answer_once, daemon=True)
+    thread.start()
+    try:
+        assert stub.call(argv, endpoint=f"127.0.0.1:{port}") == 0
+    finally:
+        thread.join(timeout=10)
+        listener.close()
+    return captured[0]
 
 
 @pytest.mark.no_pg
-def test_bridge_over_loopback_runs_only_requests_with_the_owner_token(
+def test_bridge_over_loopback_runs_only_requests_with_the_owner_proof(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("AGENT_HOME", str(tmp_path))
@@ -561,11 +684,17 @@ def test_bridge_over_loopback_runs_only_requests_with_the_owner_token(
         if port == 0:
             time.sleep(0.01)
     assert port != 0
+    refused = "cli-bridge: proof missing or wrong"
     try:
-        refused = _raw(port, _request(["session", "list"], token=None))
-        assert refused == {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: token missing or wrong"}
-        wrong = _raw(port, _request(["session", "list"], token="f" * 64))
-        assert wrong["stderr"] == "cli-bridge: token missing or wrong"
+        unsigned = _raw(port, lambda _n: _request(["session", "list"], proof=None))
+        assert unsigned == {"exit_code": 2, "stdout": "", "stderr": refused}
+        plain = _raw(port, lambda _n: (json.dumps({"token": token, "argv": ["session", "list"]}) + "\n").encode())
+        assert plain["stderr"] == refused
+        other_key = _raw(port, lambda n: _request(["session", "list"], nonce=n))
+        assert other_key["stderr"] == refused
+        captured = _capture_one_stub_request(["session", "list"])
+        assert token.encode("ascii") not in captured
+        assert _raw(port, lambda _n: captured)["stderr"] == refused
         assert seen == []
         assert stub.call(["session", "list"], endpoint=f"127.0.0.1:{port}") == 0
         assert capsys.readouterr().out == "s1 human active\n"
@@ -627,7 +756,7 @@ def test_cmd_cli_bridge_stops_when_the_token_is_unusable(tmp_path: Path, monkeyp
     token_file.write_text(TOKEN, encoding="ascii")
     os.chmod(token_file, 0o640)
     monkeypatch.setenv("AGENT_HOME", str(tmp_path))
-    with pytest.raises(SystemExit, match="mode 0600"):
+    with pytest.raises(SystemExit, match="no other user can access"):
         agent_main.cmd_cli_bridge([])
     blocker = tmp_path / "file"
     blocker.write_text("", encoding="ascii")
