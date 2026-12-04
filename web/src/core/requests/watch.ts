@@ -11,9 +11,10 @@ import { type PreparedRequest, readRequest, requestErrorCode, type RequestsConte
 /** Fallback pull interval while a request is open. */
 export const POLL_MS = 3000;
 export const ENDED_STATES: ReadonlySet<string> = new Set(['answered', 'failed', 'expired']);
-/** The fallback reads of all open watches of one store per minute at most: half of what the hub allows a browser
- *  session (600 a minute, `agent_hub.http.limits`), so 200 logins followed at once leave room for the rest. */
-export const FALLBACK_READS_PER_MINUTE = 300;
+/** The fallback reads of all open watches of one store per minute at most: a quarter of what the hub allows a browser
+ *  session (600 a minute, `agent_hub.http.limits`); with the paced starts of a batch (another quarter,
+ *  `credentials/subscriptions.ts` `START_REQUESTS_PER_MINUTE`) 200 logins started and followed leave half of it. */
+export const FALLBACK_READS_PER_MINUTE = 150;
 
 /** The open watches per store. */
 const openWatches = new WeakMap<object, number>();

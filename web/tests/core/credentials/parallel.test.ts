@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { loginProgress, sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
 import {
   addSubscriptions,
@@ -16,7 +17,10 @@ import {
   MAX_BATCH,
   newRecordBody,
   setSubscriptionMailbox,
+  RATE_RETRY_FALLBACK_S,
+  START_ATTEMPTS,
   START_REQUESTS,
+  START_REQUESTS_PER_MINUTE,
   START_SPACING_MS,
   startSubscriptionLogin,
   parallelAvailable,
@@ -292,12 +296,14 @@ describe('the parallel login', () => {
     // a pause between two starts (2026-12-04, batches of up to 200): a start is at most START_REQUESTS requests, and
     // the starts stay at 300 requests a minute, half of the hub's 600 per browser session
     expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
-    expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / 300);
-    // a start: four requests (record read, own keys, record written, login posted); the third entry is refused after
-    // the read of its record
+    expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE);
+    expect([START_REQUESTS, START_REQUESTS_PER_MINUTE, START_SPACING_MS]).toEqual([5, 150, 2000]);
+    // a start: four requests here (record read, own keys, record written, login posted) and the first read of its row
+    // (`watchRequest`) - START_REQUESTS; the third entry is refused after the read of its record
     const methods = asked.map((item) => item.split(' ')[0]);
-    expect(methods.slice(0, START_REQUESTS)).toEqual(['GET', 'GET', 'PUT', 'POST']);
-    expect(methods).toEqual([...methods.slice(0, START_REQUESTS), ...methods.slice(0, START_REQUESTS), 'GET']);
+    const start = ['GET', 'GET', 'PUT', 'POST'];
+    expect(start).toHaveLength(START_REQUESTS - 1);
+    expect(methods).toEqual([...start, ...start, 'GET']);
     expect(MAX_BATCH).toBe(200);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
@@ -318,6 +324,34 @@ describe('the parallel login', () => {
     });
     expect(stopped).toHaveLength(1);
     expect(hub.rows.size).toBe(3);
+  });
+
+  it('starts a login the hub refuses for the rate again after its Retry-After, three attempts in all', async () => {
+    const { t, hub } = await world();
+    accept(t);
+    const request = t.client.request.bind(t.client);
+    let refusals: HubError[] = [];
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      if (method === 'POST' && target === '/v1/device-requests' && refusals.length > 0) throw refusals.shift();
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    const waits: number[] = [];
+    const wait = async (ms: number) => void waits.push(ms);
+    // refused twice (once with Retry-After 3 s, once without): started at the third attempt, its record written once
+    refusals = [new HubError('rate_limited', 429, null, 3), new HubError('rate_limited', 429)];
+    const [first] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'One' } }], { wait });
+    expect('prepared' in first!).toBe(true);
+    expect(waits).toEqual([3000, RATE_RETRY_FALLBACK_S * 1000]);
+    expect(hub.rows.size).toBe(1);
+    // refused START_ATTEMPTS times: the row fails with the code; another refusal fails it at once
+    refusals = Array.from({ length: START_ATTEMPTS }, () => new HubError('rate_limited', 429, null, 1));
+    const [limited] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'Two' } }], { wait });
+    expect(limited).toMatchObject({ error: 'rate_limited' });
+    refusals = [new HubError('forbidden', 403)];
+    waits.length = 0;
+    const [refused] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'Three' } }], { wait });
+    expect(refused).toMatchObject({ error: 'forbidden' });
+    expect(waits).toEqual([]);
   });
 });
 

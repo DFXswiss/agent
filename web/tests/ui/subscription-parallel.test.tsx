@@ -205,9 +205,45 @@ describe('adding several subscriptions', () => {
     fireEvent.click(screen.getByTestId('subbatch.start'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     fireEvent.click(screen.getByTestId('subbatch.close'));
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1500)));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 3000)));
     expect(d.sent).toHaveLength(1);
-  });
+  }, 20_000);
+
+  it('reads the list once for rows that finish together, and at once when the dialog closes', async () => {
+    const { t, d } = await page();
+    const lists = () => t.client.of('GET /v1/me/subscriptions').length;
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 4000 });
+    const before = lists();
+    await d.respond(0, { step: 'done', email: 'one@example.com' }, true);
+    await d.respond(1, { step: 'done', email: 'two@example.com' }, true);
+    await waitFor(() => expect(screen.getAllByTestId('subbatch.done')).toHaveLength(2));
+    expect(lists()).toBe(before);
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    await waitFor(() => expect(lists()).toBe(before + 1));
+  }, 20_000);
+
+  it('reads the list a few seconds after a row finished', async () => {
+    const { t, d } = await page();
+    const lists = () => t.client.of('GET /v1/me/subscriptions').length;
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    fireEvent.click(screen.getByTestId('subbatch.entry.1.remove'));
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    const before = lists();
+    await d.respond(0, { step: 'done', email: 'one@example.com' }, true);
+    await screen.findByTestId('subbatch.done');
+    expect(lists()).toBe(before);
+    await waitFor(() => expect(lists()).toBe(before + 1), { timeout: 8000 });
+    // closed afterwards: nothing is due any more
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(lists()).toBe(before + 1);
+  }, 20_000);
 
   it('shows a refused start per subscription and starts it again', async () => {
     const { d } = await page();

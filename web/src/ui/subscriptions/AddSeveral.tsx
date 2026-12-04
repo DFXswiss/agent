@@ -34,6 +34,8 @@ import {
 import '../../core/i18n/lazy/subscription-login';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+/** The least time between two reads of the list after finished rows of a batch. */
+const RELOAD_MS = 5000;
 
 interface Row {
   readonly key: number;
@@ -141,12 +143,26 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   const valid = entries.every((entry) => entry !== null);
   const change = (key: number, next: Partial<Row>) =>
     setRows(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
-  // closing the dialog starts no further login of the batch
+  // the list is read again after finished rows at most once per `RELOAD_MS` (a batch of 200 would read it 200 times);
+  // closing the dialog reads it at once when a read is due, and starts no further login of the batch
   const mounted = useRef(false);
+  const reload = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
+  const added = useCallback(() => {
+    if (reload.current !== null) return;
+    const run = () => {
+      reload.current = null;
+      onAdded();
+    };
+    reload.current = { timer: setTimeout(run, RELOAD_MS), run };
+  }, [onAdded]);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      const due = reload.current;
+      if (due === null) return;
+      clearTimeout(due.timer);
+      due.run();
     };
   }, []);
   const start = async (event: FormEvent) => {
@@ -261,7 +277,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
                 device={phase.device}
                 entry={phase.entries[index] as BatchEntry}
                 started={started}
-                onDone={onAdded}
+                onDone={added}
               />
             ))}
           </ul>

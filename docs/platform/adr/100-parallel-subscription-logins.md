@@ -72,11 +72,14 @@ Status: Accepted (2026-11-26)
 - **Adding several subscriptions** is one action for the owner: the client sends one `claude.login` per entry (each
   with its own record and slot) and shows the progress of each from that request's responses as soon as it started –
   in the web ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04. Since
-  2026-12-04 the starts follow one another at a paced rate (the web one every `START_SPACING_MS`, 800 ms for its four
-  requests; the agent tool one every `START_REQUESTS * 60 / REQUESTS_PER_MINUTE` s) and the following-up reads stay
-  within half of the hub's rate limit per browser session or agent, so a batch of 200 is never refused for the rate;
-  a batch holds at most 200 entries, the subscriptions a user may hold. How many logins run at once is the device's
-  capacity (§3).
+  2026-12-04 a batch holds at most 200 entries (the subscriptions a user may hold) and its requests are planned at
+  half of the hub's rate limit per browser session or agent (600 a minute): the web starts one login every
+  `START_SPACING_MS` (2 s: five requests a start, the row's first read included, 150 a minute), its rows' fallback
+  reads together stay at 150 a minute (`watchRequest`) and the list is read again at most every 5 s after finished
+  rows; the agent tool starts one every `START_REQUESTS * 60 / REQUESTS_PER_MINUTE` s and follows the logins in
+  rounds within 300 a minute. The other half carries what is not planned (reads of pushed responses, other pages). A
+  web start (three attempts in all) or a following-up read the hub still refuses for the rate waits its `Retry-After`
+  and is tried again; the agent tool's starts alone stay well within the limit. How many logins run at once is the device's capacity (§3).
 
 ### 3. Every login in its own sandbox
 - `LOGIN_SANDBOX` (runner setting, `vm` default, `process`):
