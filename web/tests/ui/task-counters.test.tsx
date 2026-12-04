@@ -1,7 +1,7 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1, HOME-TOTALS): `useTaskCounts` asks one organization's route
-// for one organization and the hub's counters over exactly the shown organizations (`GET /v1/me/tasks/counts?org=…`)
-// for several – it adds nothing up –, shows zero without an organization, and drops an answer that arrives after the
-// organizations changed.
+// for one organization and the hub's counters over every organization of the user but the ones not shown
+// (`GET /v1/me/tasks/counts?exclude_org=…`) for several – it adds nothing up –, shows zero without an organization, and
+// drops an answer that arrives after the organizations changed.
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -46,19 +46,24 @@ describe('useTaskCounts', () => {
     t.client.on('GET /v1/orgs/a/tasks/counts', later);
     t.client.on('GET /v1/orgs/b/tasks/counts', later);
     t.client.on('GET /v1/me/tasks/counts', () => ANSWER);
-    const { result, rerender } = renderHook(({ orgs }) => useTaskCounts(orgs, null, null, []), {
+    const none: readonly string[] = [];
+    const { result, rerender } = renderHook(({ orgs, excluded }) => useTaskCounts(orgs, null, null, [], excluded), {
       wrapper: wrapper(t),
-      initialProps: { orgs: ['a'] as readonly string[] },
+      initialProps: { orgs: ['a'] as readonly string[], excluded: none },
     });
     await waitFor(() => expect(pending).toHaveLength(1));
-    rerender({ orgs: ['b'] });
+    rerender({ orgs: ['b'], excluded: none });
     await waitFor(() => expect(pending).toHaveLength(2));
-    rerender({ orgs: ['a', 'b'] });
+    rerender({ orgs: ['a', 'b'], excluded: none });
     await waitFor(() => expect(result.current.counts?.total).toBe(3));
+    // an organization that is not shown (its log not verified) is left out of the hub's count
+    rerender({ orgs: ['a', 'b'], excluded: ['c'] });
+    await waitFor(() => expect(counted(t)).toHaveLength(4));
     expect(counted(t).map((call) => call.target)).toEqual([
       '/v1/orgs/a/tasks/counts',
       '/v1/orgs/b/tasks/counts',
-      '/v1/me/tasks/counts?org=a&org=b',
+      '/v1/me/tasks/counts',
+      '/v1/me/tasks/counts?exclude_org=c',
     ]);
     // the late answers of the single organizations change nothing, neither a success nor a failure
     pending[0]!.resolve({ ...ANSWER, total: 1 });

@@ -5,9 +5,9 @@
   "description": "query parameters: the filters of the task dashboard (ADR-108 section 1) as in GET /v1/orgs/{org}/tasks/counts; one workgroup is a question to that org's route (HOME-TOTALS)",
   "type": "object",
   "properties": {
-    "org": {
+    "exclude_org": {
       "type": "array",
-      "description": "repeated: only these organizations among the caller's active memberships (the ones a client shows); an organization the caller is no member of counts nowhere; absent: every organization of the caller",
+      "description": "repeated: organizations left out of the caller's active memberships (the few a client does not show, an unverified log); absent: every organization of the caller (a client that shows all of them names none, also with more than 100 organizations)",
       "items": {
         "$ref": "../common.json#/$defs/uuid"
       },

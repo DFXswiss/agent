@@ -48,15 +48,18 @@ describe('counters', () => {
     }
   });
 
-  it('asks the hub for the counters over exactly the shown organizations (HOME-TOTALS): it counts them', async () => {
-    expect(countsTarget(['a', 'b'], null, null)).toBe('/v1/me/tasks/counts?org=a&org=b');
-    expect(countsTarget(['a', 'b'], 'status=todo&order=urgency', null)).toBe(
-      '/v1/me/tasks/counts?org=a&org=b&status=todo',
-    );
+  it('asks the hub for the counters over the shown organizations (HOME-TOTALS): it counts them', async () => {
+    // every organization shown, also more than 100: no list in the address, the hub counts every membership
+    const many = Array.from({ length: 150 }, (_, index) => `o${index}`);
+    expect(countsTarget(many, null, null)).toBe('/v1/me/tasks/counts');
+    expect(countsTarget(['a', 'b'], 'status=todo&order=urgency', null)).toBe('/v1/me/tasks/counts?status=todo');
+    // the few organizations not shown (an unverified log) are left out; one organization keeps its own route
+    expect(countsTarget(['a', 'b'], null, null, ['c', 'd'])).toBe('/v1/me/tasks/counts?exclude_org=c&exclude_org=d');
+    expect(countsTarget(['a'], null, null, ['c'])).toBe('/v1/orgs/a/tasks/counts');
     const asked: string[] = [];
     const context = { client: { request: async (_method: string, target: string) => (asked.push(target), ANSWER) } };
-    expect((await loadCounts(context as never, ['a', 'b'], 'overview=merge', null)).total).toBe(3);
-    expect(asked).toEqual(['/v1/me/tasks/counts?org=a&org=b&situation=merge']);
+    expect((await loadCounts(context as never, ['a', 'b'], 'overview=merge', null, ['c'])).total).toBe(3);
+    expect(asked).toEqual(['/v1/me/tasks/counts?exclude_org=c&situation=merge']);
     expect(NO_COUNTS.total).toBe(0);
   });
 

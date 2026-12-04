@@ -262,8 +262,9 @@ by_urgency:{low,normal,high,urgent},total}` over the tasks of the workgroups of 
 status ignore `status` and those per urgency ignore `urgency` (facets), `total` applies both.
 `GET /v1/me/tasks/counts` (user, audit read `read.me.tasks.counts`; HOME-TOTALS, rule E-57) takes the same filters
 without `wg` and gives the same answer over the readable workgroups of every organization the caller is an active
-member of, or with `org` (repeated, 1-100 IDs; `400 request_invalid` `/org` otherwise) only of the named ones among
-them (an organization the caller is no member of counts nowhere): the dashboard's counters over the organizations a
+member of except the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise;
+the few organizations a client does not list, an unverified log; a client that lists every organization of the user
+names none, so any number of organizations fits the address): the dashboard's counters over the organizations a
 client lists, counted once by the hub instead of added up by a client.
 `GET /v1/workgroups/{wg}/tasks` also takes `order=urgency`: urgency rank descending (`urgent` first), then latest
 activity, then task ID, with its own cursor. `order=tokens|value|core_time|memory_peak|runtime|equivalent` (ADR-477

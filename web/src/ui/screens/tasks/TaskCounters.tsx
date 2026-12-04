@@ -20,15 +20,18 @@ interface Loaded {
 }
 
 /** The counters of the shown `orgs` for the list key `filter` (one workgroup: `wg`): of one org its own, of several the
- *  hub's count over exactly these, of none zero; null until the first answer. */
+ *  hub's count over every org of the user but the ones not shown (`excluded`), of none zero; null until the first
+ *  answer. */
 export function useTaskCounts(
   orgs: readonly string[],
   filter: string | null,
   wg: string | null,
   wgs: readonly string[],
+  excluded: readonly string[] = [],
 ): Loaded {
   const { app } = useAppEnv();
   const key = orgs.join(',');
+  const excludedKey = excluded.join(',');
   const wgsKey = wgs.join(',');
   const select = useMemo(() => selectCountsSignature(wgsKey), [wgsKey]);
   const signature = useStore(select, app.store);
@@ -38,7 +41,8 @@ export function useTaskCounts(
   useEffect(() => {
     let current = true;
     const orgs = key === '' ? [] : key.split(',');
-    const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, wg);
+    const left = excludedKey === '' ? [] : excludedKey.split(',');
+    const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, wg, left);
     load.then(
       (counts) => {
         if (current) setLoaded({ counts, failed: false });
@@ -50,7 +54,7 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, filter, wg, signature, round]);
+  }, [app, key, excludedKey, filter, wg, signature, round]);
   return loaded;
 }
 

@@ -558,7 +558,7 @@
    "SESSIONS_MAX": "open"
   },
   "src/agent_hub/tasks/routes.py": {
-   "ORGS_MAX": "answer"
+   "EXCLUDED_MAX": "answer"
   },
   "src/agent_hub/telemetry/cli.py": {
    "MAX_DAYS": "time"
@@ -1660,7 +1660,7 @@
    "/properties/options/properties/allowCredentials/maxItems": "answer"
   },
   "contracts/api/me-tasks-counts.request.json": {
-   "/properties/org/maxItems": "answer"
+   "/properties/exclude_org/maxItems": "answer"
   },
   "contracts/api/me.response.json": {
    "/properties/cred_holders/properties/devices/maxItems": "answer",

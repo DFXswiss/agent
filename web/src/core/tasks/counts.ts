@@ -2,7 +2,7 @@
 // (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
 // readable
 // workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from `GET /v1/me/tasks/counts`
-// with the shown organizations (`org` repeated), which the hub counts (HOME-TOTALS, rule E-57). The hub filters of the list
+// leaving out the organizations not shown (`exclude_org`), which the hub counts (HOME-TOTALS, rule E-57). The hub filters of the list
 // apply (state, person, topic; one workgroup); each group of counters ignores its own filter, so a click on a counter
 // gives that many rows. The sealed filters (title search, "only mine", GitHub organisation and repository) narrow only
 // the list, never the counters.
@@ -36,10 +36,16 @@ const countsOf = (value: unknown, names: readonly string[]): Record<string, numb
 
 /** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter` (and
  *  one workgroup, `wg`, of a single organization): one organization's route, or for several the hub's count over
- *  exactly these (`org` repeated). */
-export function countsTarget(orgs: readonly string[], filter: string | null, wg: string | null): string {
+ *  every organization of the user but the ones not shown, `excluded` (`exclude_org` repeated; none while every log
+ *  is verified, so any number of organizations fits the address). */
+export function countsTarget(
+  orgs: readonly string[],
+  filter: string | null,
+  wg: string | null,
+  excluded: readonly string[] = [],
+): string {
   const params = new URLSearchParams();
-  if (orgs.length > 1) for (const org of orgs) params.append('org', org);
+  if (orgs.length > 1) for (const org of excluded) params.append('exclude_org', org);
   filterParams(filter, params, false);
   if (wg !== null) params.set('wg', wg);
   const target = orgs.length > 1 ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
@@ -54,8 +60,9 @@ export async function loadCounts(
   orgs: readonly string[],
   filter: string | null,
   wg: string | null,
+  excluded: readonly string[] = [],
 ): Promise<TaskCounts> {
-  const body = await context.client.request('GET', countsTarget(orgs, filter, wg));
+  const body = await context.client.request('GET', countsTarget(orgs, filter, wg, excluded));
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);

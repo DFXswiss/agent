@@ -173,9 +173,9 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
-    """HOME-TOTALS: over several organizations the tool shows the hub's counters of exactly the listed organizations
-    (`GET /v1/me/tasks/counts?org=…&org=…`) and adds nothing up; one organization keeps its own route; without an
-    organization nothing is listed and nothing counted."""
+    """HOME-TOTALS: without `--org` the tool lists every organization of the user, and the hub counts every membership
+    (`GET /v1/me/tasks/counts` without a filter, also beyond 100 organizations); the tool adds nothing up; one
+    organization keeps its own route; without an organization nothing is listed and nothing counted."""
     org, wg, _device = assign_device(tool, hub, account)
     new_task(tool, wg)
     second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
@@ -184,24 +184,18 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     assert counted["counts"]["total"] == 1
     assert counted["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 0}
     asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
-    assert asked[-1].path == "/v1/me/tasks/counts"
-    assert asked[-1].lists["org"] == counted["organizations"]
-    # an organization of the user that the tool does not list (here: left out of `GET /v1/me`) counts nowhere
-    third = str(tool.run("org", "create", "--name", "Beta")[1]["org_id"])
+    assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
+    # more than 100 organizations: still one request without a list of organizations
+    more = [
+        hub.create_org(account, private=False, name=f"org-{index}", display_name=f"Org {index}") for index in range(101)
+    ]
     hidden = uuid7()
     row = hub.tasks[next(iter(hub.tasks))]["task"]
-    hub.tasks[hidden] = {"task": {**row, "task_id": hidden, "wg_id": hub.orgs[third].log.state.default_wg}}
-
-    def without_third(body: Any, request: Any) -> tuple[int, Any]:
-        me = hub.r_me(request, body)[1]
-        return 200, {**me, "orgs": [item for item in me["orgs"] if item["org_id"] != third]}
-
-    hub.hooks[("GET", "/v1/me")] = without_third
-    assert tool.run("task", "overview")[1]["counts"]["total"] == 1
+    hub.tasks[hidden] = {"task": {**row, "task_id": hidden, "wg_id": hub.orgs[more[-1]].log.state.default_wg}}
+    many = tool.run("task", "overview")[1]
+    assert (len(many["organizations"]), many["counts"]["total"]) == (103, 2)
     asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
-    assert sorted(asked[-1].lists["org"]) == sorted([org, second])
-    del hub.hooks[("GET", "/v1/me")]
-    assert tool.run("task", "overview")[1]["counts"]["total"] == 2
+    assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
     hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (
         200,
         {**hub.r_me_task_counts(request, body)[1], "by_overview": {"working": 1}, "total": 7},

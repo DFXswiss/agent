@@ -16,6 +16,8 @@ from typing import Any
 import pytest
 
 from agent_hub.attention import read
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.tasks.routes import EXCLUDED_MAX
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import new_id
@@ -104,16 +106,49 @@ def test_the_dashboard_counts_across_orgs_are_the_sum_of_each_org(situation: Sit
     assert _counts(situation.scene.world.user(), "/v1/me/tasks/counts")["total"] == 0
 
 
-def test_the_dashboard_counts_across_orgs_cover_only_the_named_orgs(situation: Situation) -> None:
-    """The client names the orgs it shows (`org`, repeated): the hub counts those of the caller's memberships; an org
-    the caller is no member of counts nowhere."""
+def test_the_dashboard_counts_across_orgs_leave_out_the_excluded_orgs(situation: Situation) -> None:
+    """A client that does not show some orgs names them (`exclude_org`, repeated): the hub counts the other memberships;
+    an excluded org the caller is no member of changes nothing."""
     newer = _scene(situation)
     writer = situation.scene.writer
     desk = _counts(writer, f"/v1/orgs/{situation.desk.org}/tasks/counts", status="todo")
-    assert _counts(writer, "/v1/me/tasks/counts", org=[situation.desk.org], status="todo") == desk
-    assert _counts(writer, "/v1/me/tasks/counts", org=[newer, new_id()])["total"] == 4
-    assert _counts(writer, "/v1/me/tasks/counts", org=[newer, situation.desk.org])["total"] == 6
-    assert _counts(situation.scene.reader, "/v1/me/tasks/counts", org=[newer])["total"] == 0
+    assert _counts(writer, "/v1/me/tasks/counts", exclude_org=[newer], status="todo") == desk
+    assert _counts(writer, "/v1/me/tasks/counts", exclude_org=[situation.desk.org, new_id()])["total"] == 4
+    assert _counts(writer, "/v1/me/tasks/counts", exclude_org=[new_id()])["total"] == 6
+    assert _counts(writer, "/v1/me/tasks/counts", exclude_org=[newer, situation.desk.org])["total"] == 0
+
+
+def test_the_dashboard_counts_across_more_than_a_hundred_orgs(situation: Situation) -> None:
+    """A client that shows every org of the user names none: the hub counts every membership, also beyond the bound
+    of `exclude_org` (`GET /v1/me` lists up to 1000 orgs)."""
+    _scene(situation)
+    writer = situation.scene.writer
+    copies = _more_orgs(situation, writer.id, EXCLUDED_MAX + 1)
+    with situation.hub.pool.connection() as connection:
+        assert len(member_orgs(connection, writer.id)) == copies + 2
+    assert _counts(writer, "/v1/me/tasks/counts")["total"] == 6
+
+
+def _more_orgs(situation: Situation, user: str, count: int) -> int:
+    """`count` further orgs of `user` without tasks: copies of the desk's org row and of the user's membership in it."""
+    for _ in range(count):
+        org = new_id()
+        situation.desk.execute(
+            "INSERT INTO hub.org SELECT (jsonb_populate_record(NULL::hub.org, to_jsonb(o) || jsonb_build_object("
+            "'id', %s::uuid, 'default_wg', %s::uuid))).* FROM hub.org o WHERE o.id = %s",
+            org,
+            new_id(),
+            situation.desk.org,
+        )
+        situation.desk.execute(
+            "INSERT INTO hub.org_member SELECT (jsonb_populate_record(NULL::hub.org_member, to_jsonb(m) ||"
+            " jsonb_build_object('org_id', %s::uuid))).* FROM hub.org_member m WHERE m.org_id = %s"
+            " AND m.principal_id = %s",
+            org,
+            situation.desk.org,
+            user,
+        )
+    return count
 
 
 @pytest.mark.parametrize(
@@ -122,8 +157,8 @@ def test_the_dashboard_counts_across_orgs_cover_only_the_named_orgs(situation: S
         ({"state": "asleep"}, "/state"),
         ({"situation": "closed"}, "/situation"),
         ({"assignee": "x"}, "/assignee"),
-        ({"org": ["x"]}, "/org"),
-        ({"org": [new_id() for _ in range(101)]}, "/org"),
+        ({"exclude_org": ["x"]}, "/exclude_org"),
+        ({"exclude_org": [new_id() for _ in range(101)]}, "/exclude_org"),
     ],
 )
 def test_malformed_dashboard_counts_across_orgs_are_refused(

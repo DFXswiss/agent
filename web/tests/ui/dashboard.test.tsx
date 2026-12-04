@@ -183,11 +183,26 @@ describe('task dashboard', () => {
       'Acme · Default',
     ]);
     await waitFor(() => expect(count('status.todo')).toBe('2'));
-    // one answer of the hub over exactly the shown organizations (an organization without a verified log, `broken`,
-    // is neither listed nor counted), no answer per organization added up here
-    expect(new Set(countCalls(t).map((call) => call.target))).toEqual(
-      new Set([`/v1/me/tasks/counts?org=${t.org}&org=${beta.org}`]),
+    // every organization shown: one answer of the hub over every membership, without a list of organizations, and no
+    // answer per organization added up here
+    expect(new Set(countCalls(t).map((call) => call.target))).toEqual(new Set(['/v1/me/tasks/counts']));
+    // an organization whose log is not verified is neither listed nor counted: the hub leaves it out
+    const gamma = '0190f000-0000-7000-8000-0000000000c9';
+    act(() =>
+      t.store.update('me', (me) => ({
+        ...me,
+        profile: {
+          orgs: [
+            ...((me.profile?.orgs as unknown[]) ?? []),
+            { org_id: gamma, role: 'member', private: false, default_wg: '0190f000-0000-7000-8000-0000000000ca' },
+          ],
+        },
+      })),
     );
+    await waitFor(() =>
+      expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma}`),
+    );
+    expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']);
     expect(count('status.inProgress')).toBe('1');
     expect(count('status.completed')).toBe('0');
     expect(count('urgency.urgent')).toBe('1');
@@ -225,7 +240,7 @@ describe('task dashboard', () => {
   });
 
   it('filters by a click on a counter, clears with a second click, and sorts', async () => {
-    const { t, beta } = await world();
+    const { t } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     const todo = screen.getByTestId('dashboard.count.status.todo');
@@ -235,7 +250,7 @@ describe('task dashboard', () => {
     expect(todo).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
     // the status counters ignore the status filter (the hub's facets): the other counts stay visible
-    expect(countCalls(t).some((call) => call.target.endsWith(`org=${beta.org}&status=todo`))).toBe(true);
+    expect(countCalls(t).some((call) => call.target.endsWith('counts?status=todo'))).toBe(true);
     fireEvent.click(todo);
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('');
@@ -247,7 +262,7 @@ describe('task dashboard', () => {
     fireEvent.click(screen.getByTestId('dashboard.count.overview.todo'));
     await waitFor(() => expect(titles()).toEqual(['Write docs', 'Fix payments']));
     expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('todo');
-    expect(countCalls(t).some((call) => call.target.endsWith(`org=${beta.org}&situation=todo`))).toBe(true);
+    expect(countCalls(t).some((call) => call.target.endsWith('counts?situation=todo'))).toBe(true);
     // a row that changes its state loads the list by situation again (the row does not carry its situation)
     const loads = () => t.client.calls.filter((call) => call.target.includes('situation=todo&')).length;
     const before = loads();

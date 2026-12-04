@@ -980,13 +980,13 @@ class HubFake:
         return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
 
     def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
-        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user, or of the orgs
-        `org` names among them, as the hub counts them."""
-        named = request.lists.get("org")
+        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user but the ones
+        `exclude_org` names, as the hub counts them."""
+        excluded = request.lists.get("exclude_org", [])
         each = [
             self.r_task_counts(request, body, org.id)[1]
             for org in self.orgs.values()
-            if org.log.state.member(cast(str, request.user)) is not None and (named is None or org.id in named)
+            if org.log.state.member(cast(str, request.user)) is not None and org.id not in excluded
         ]
         groups = {"by_status": ("todo", "inProgress", "completed"), "by_urgency": ("low", "normal", "high", "urgent")}
         return 200, {
