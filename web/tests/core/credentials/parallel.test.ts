@@ -293,8 +293,11 @@ describe('the parallel login', () => {
     // the starts stay at 300 requests a minute, half of the hub's 600 per browser session
     expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
     expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / 300);
-    // the two starts that went out: four requests each (record read, own keys, record written, login posted)
-    expect(asked.filter((item) => item !== 'GET /v1/me/devices')).toHaveLength(2 * START_REQUESTS);
+    // a start: four requests (record read, own keys, record written, login posted); the third entry is refused after
+    // the read of its record
+    const methods = asked.map((item) => item.split(' ')[0]);
+    expect(methods.slice(0, START_REQUESTS)).toEqual(['GET', 'GET', 'PUT', 'POST']);
+    expect(methods).toEqual([...methods.slice(0, START_REQUESTS), ...methods.slice(0, START_REQUESTS), 'GET']);
     expect(MAX_BATCH).toBe(200);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
