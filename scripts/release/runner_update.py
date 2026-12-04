@@ -21,7 +21,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
   Chromium of the login extra, `--version`. The running daemon is not touched; a release directory without its marker
   is removed and prepared again, except the one `current` points to (`current_not_prepared`).
-- `switch` (`state=unchanged` and nothing else when the plan keeps the runner: no drain, no restart): drain the
+- `switch` (`state=unchanged` when the plan keeps the runner: no drain, no restart; exit 3 `current_not_running`
+  when the daemon of `current` does not run): drain the
   operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
   still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
   the store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection (`HEALTH_TIMEOUT_S`, the
@@ -30,7 +31,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
   - old `current`, start, health, drain ended - and exit 2; the store goes back to the clone only when the new daemon
-  was never started (else it stays: forward-only, the clone kept for a restore by hand); a failed way back exits 3. A
+  was never started (else it stays: forward-only, the clone kept for a restore by hand; a release that changes the
+  runner store's migrations then has no way back - exit 3 `way_back_migrated`); a failed way back exits 3. A
   switch to the commit `current` already names is green only when the daemon runs and its store records a hub
   connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
   it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
@@ -42,10 +44,10 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
-Exit codes: 0 green, 1 red before the switch (nothing changed), 2 red after the switch (previous release runs again),
-3 the way back failed or the state is not known (look at the device; also any unexpected fault during a switch), 4 an
-image build failed (new runner runs on the previous golden), or in `all` a step after a green switch failed (the new
-runner runs), 64 usage.
+Exit codes: 0 green, 1 red before the switch (the old release runs on, at most stopped and started again), 2 red
+after the switch (previous release runs again), 3 the way back failed, is not possible or the state is not known
+(look at the device; also any unexpected fault during a switch), 4 an image build failed (new runner runs on the
+previous golden), or in `all` a step after a green switch failed (the new runner runs), 64 usage.
 Run as a program it ignores SIGHUP and writes every line to `/var/log/agent-runner-release.log` as well: when the SSH
 connection of the release command drops, the step runs to its end and the log says how it ended.
 """
