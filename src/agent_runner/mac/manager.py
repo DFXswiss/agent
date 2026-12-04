@@ -491,10 +491,13 @@ class Macs:
 
     async def _await_confirmation(self, box: Box) -> None:
         """A host key the runner has not pinned before: the box waits in `setup` until the operator confirms the
-        key's fingerprint read on the box itself; its screen is offered for that (ADR-325 section 7)."""
+        key's fingerprint read on the box itself; its screen is offered for that (ADR-325 section 7). The erase itself
+        is done and recorded `erased`, so a later erase or restore of the waiting box starts a record of its own."""
+        now = self.deps.now()
         problem = SET_UP.format(name=box.name)
-        await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
-        self.deps.log(f"runner.mac host_key_unconfirmed box={box.name}")
+        await records.set_box(self.deps.db, box.id, state="setup", state_since=now, problem=problem)
+        seconds = await records.erase_ended(self.deps.db, box.id, "erased", now)
+        self.deps.log(f"runner.mac host_key_unconfirmed box={box.name} seconds={'-' if seconds is None else seconds}")
         await self._offer_screen(box, problem)
 
     async def ready(self, name: str, confirmed: str) -> Box:

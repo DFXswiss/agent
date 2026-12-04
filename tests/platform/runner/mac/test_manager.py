@@ -265,6 +265,7 @@ def test_release_erases_and_verifies_before_the_box_is_free_again(world: MacWorl
         before = world.box_rows()["mini-01"]["state"]
         await macs.erase_pass()
         waiting = world.box_rows()["mini-01"]
+        world.now += timedelta(minutes=10)  # the operator's confirmation comes later; the erase ended before
         ready = await macs.ready("mini-01", on_the_box(world, "mini-01"))
         second = await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
         return first, released, nothing, before, waiting, ready.state, second
@@ -276,7 +277,7 @@ def test_release_erases_and_verifies_before_the_box_is_free_again(world: MacWorl
     problem = SET_UP.format(name="mini-01")
     assert (waiting["state"], waiting["problem"], waiting["host_key"]) == ("setup", problem, KEY_A)
     assert world.offers == [("mini-01", problem)]
-    assert "runner.mac host_key_unconfirmed box=mini-01" in world.logs
+    assert "runner.mac host_key_unconfirmed box=mini-01 seconds=0" in world.logs
     assert ready == "free"
     assert second["box"] == "mini-01"
     assert second["account"] != first["account"]
@@ -285,7 +286,25 @@ def test_release_erases_and_verifies_before_the_box_is_free_again(world: MacWorl
     assert (end["reason"], end["runtime_ms"], end["ended_at"]) == ("released", 90000, "2026-11-23T10:01:30.000Z")
     row = world.box_rows()["mini-01"]
     assert row["host_key"] != KEY_A
-    assert any(line.startswith("runner.mac erased box=mini-01 seconds=0") for line in world.logs)
+    assert "runner.mac erased box=mini-01 seconds=-" in world.logs  # recorded when the box went to `setup`
+    assert erase_rows(world) == [("mdm", "erased")]
+
+
+def test_a_box_waiting_for_its_host_key_is_restored_under_a_record_of_its_own(world: MacWorld) -> None:
+    world.add("mini-01", ecid=ECID)
+    world.erasers["restore"].script = {"mini-01": ["running"]}
+
+    async def body(macs: Macs) -> tuple[str, str]:
+        await macs.erase("mini-01")
+        await macs.erase_pass()  # the MDM erase is done; the new key waits for its confirmation
+        waiting = world.box_rows()["mini-01"]["state"]
+        await macs.restore("mini-01")
+        await macs.erase_pass()  # the restore's own eraser answers, not the finished MDM erase
+        return waiting, world.box_rows()["mini-01"]["state"]
+
+    assert world.run(body) == ("setup", "erasing")
+    assert world.erasers["restore"].started == ["mini-01"]
+    assert erase_rows(world) == [("mdm", "erased"), ("restore", None)]
 
 
 @pytest.mark.parametrize(

@@ -139,15 +139,16 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
   answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`; a new
-  host key without the operator's confirmation leaves the box in `setup` instead (next point). Every
+  host key without the operator's confirmation leaves the box in `setup` instead (next point), and the erase, which is
+  done, is recorded `erased` then, so a later erase or restore of the waiting box starts a row of its own. Every
   erase is a row of `runner.mac_erase` (method, start, end, outcome).
 - **Host key**: a key read with `ssh-keyscan` is pinned (`known_hosts/<box>`, `runner.mac_box.host_key`) only when it is
   the pinned key or its SHA256 fingerprint matches the one the operator read on the box itself and passed with
   `agent-runner mac ready <box> --host-key SHA256:...`. A new key the erase pass reads is not pinned: the box goes to
   `setup` (the `setup` problem names the command, log `runner.mac host_key_unconfirmed`), its screen is offered over
   the KVM as in §6a of ADR-325 (`Deps.offer_screen`; until the KVM is there the operator reads it locally) and nothing
-  is sent to it over SSH; a key that does not match the confirmed fingerprint leaves the box `failed` ("host key does not match the
-  confirmed fingerprint").
+  is sent to it over SSH; a key that does not match the confirmed fingerprint leaves the box `failed` ("host key does
+  not match the confirmed fingerprint").
 
 ## 7. Data (runner migration 0052)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
