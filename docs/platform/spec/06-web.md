@@ -1537,8 +1537,9 @@ there).
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the page
   "My subscriptions", the one place of the subscriptions with what is left, the own one included (ADR-642: the card
-  and the own subscription's windows that stood here are gone; the answer has no count of its own), then "The
-  organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
+  and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
+  subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
+  on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
   access over OpenRouter is available. Shares are what is left, as on the page "My subscriptions" (`freePercent`,
   ADR-091 §3).

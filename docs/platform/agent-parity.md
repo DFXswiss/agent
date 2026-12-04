@@ -92,7 +92,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
-| model-quotas | settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access; the own subscription is on screens/subscriptions; ADR-081) | `quotas --org` | done |
+| model-quotas | settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, and the own subscription's last observed limit; the own subscription's windows are on screens/subscriptions; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |
 | github-token | settings/github (an existing token, a GitHub CLI login or a personal access token, checked by the device, ADR-065; the pre-filled link to create one, KOR-65) | `github connect --token --device --wait`, `github connect --from-gh` (this computer's GitHub CLI login, KOR-65) | done |
