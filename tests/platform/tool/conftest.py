@@ -193,6 +193,18 @@ def opened_redirect(tool: Tool, seen: int = 0, seconds: float = 10.0) -> tuple[P
     return path, html.unescape(found.group(1))
 
 
+def stderr_naming(capsys: pytest.CaptureFixture[str], path: Path) -> str:
+    """What a run in a thread has printed on stderr, once it names `path`."""
+    printed: list[str] = []
+
+    def named() -> str | None:
+        printed.append(capsys.readouterr().err)
+        text = "".join(printed)
+        return text if str(path) in text else None
+
+    return str(wait_for(named))
+
+
 def post_form(
     port: int,
     fields: dict[str, str] | str,

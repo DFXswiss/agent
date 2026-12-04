@@ -117,7 +117,8 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
    `<origin>/connect#p=<id>&f=<fp>&c=<port>&a=<name>&h=<host>[&t=<message>]` in the user's default browser (`t`: the
    optional request message of `pair --message`, §3). The link is never a program argument: the browser opens a
    redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only content forwards
-   to the link (`register` opens its link the same way, §5.2).
+   to the link (`register` opens its link the same way, §5.2). Stderr names that file, never the link, for a browser
+   that shows no page (`pair` adds `--no-browser`).
 2. Browser `/connect`: read and remove the fragment; `GET /v1/agent-pairings/{id}`; refuse unless state `open` and
    `fp` matches the returned keys (`pairing_mismatch`, "This link is not valid"). Show, as text the link supplied, the
    agent's name and computer, the agent's request message when the link has one (a quote marked as the agent's words,

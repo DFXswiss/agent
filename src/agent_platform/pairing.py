@@ -3,7 +3,8 @@ browser and the loopback handover.
 
 The link names the pairing and the listener's port and is never a program argument, as for `register` (below): the
 browser opens a redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only
-content forwards to the link (`redirect_path`, `write_redirect`). `--no-browser` prints the link on stderr instead.
+content forwards to the link (`redirect_path`, `write_redirect`); stderr names that file (never the link) for a
+browser that shows no page. `--no-browser` prints the link on stderr instead.
 
 The listener binds `127.0.0.1` on a port the OS draws. It accepts exactly one kind of request: `POST /agent-pairing`
 with `Host: 127.0.0.1:<port>` and a form body (`application/x-www-form-urlencoded`, the fields `p`, `r`, `k` once
@@ -40,7 +41,8 @@ environment, never the command line), checks it at the hub, and opens `<origin>/
 name>` in the user's browser. The user creates the passkey; the registration's sign-in is the pairing-tagged
 ceremony, and the page confirms and hands over like `/connect`. The link carries the invitation code, so it is never
 printed and never a program argument (which other local users could read in the process list): the browser opens a
-redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards to the link.
+redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards to the link;
+stderr names that file, as for `pair`.
 The hub address comes from the invitation link; it must be `https` (plain `http` only for a loopback hub, as in
 tests), and the result names it.
 
@@ -521,6 +523,10 @@ def pair(
         if browser:
             write_redirect(home, redirect, url)
             open_browser(environ, redirect.as_uri())
+            print(
+                f"agent-platform: if the browser shows no page, open {redirect} or run pair --no-browser",
+                file=sys.stderr,
+            )
         else:
             print(f"agent-platform: open {url}", file=sys.stderr)
 
@@ -584,6 +590,7 @@ def register(
             redirect.as_uri(),
             "agent-platform: the browser could not be started; run the command where the user's browser runs",
         )
+        print(f"agent-platform: if the browser shows no page, open {redirect}", file=sys.stderr)
 
     try:
         listen(pairing, ready)

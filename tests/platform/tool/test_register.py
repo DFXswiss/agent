@@ -16,7 +16,7 @@ from agent_platform import pairing
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import invite as invite_format
 
-from .conftest import Tool, browser_confirms, opened_redirect, pair_user, post_form
+from .conftest import Tool, browser_confirms, opened_redirect, pair_user, post_form, stderr_naming
 from .hubfake import HubFake
 
 
@@ -44,7 +44,9 @@ def start_register(
     return thread, result
 
 
-def test_register_opens_the_invitation_with_the_pairing_and_name(tool: Tool, hub: HubFake) -> None:
+def test_register_opens_the_invitation_with_the_pairing_and_name(
+    tool: Tool, hub: HubFake, capsys: pytest.CaptureFixture[str]
+) -> None:
     link, text = platform_invite(hub)
     thread, result = start_register(tool, link)
     redirect, url = opened_redirect(tool)
@@ -60,6 +62,9 @@ def test_register_opens_the_invitation_with_the_pairing_and_name(tool: Tool, hub
     [argument] = tool.opened()
     assert argument == redirect.as_uri()
     assert all(part not in argument for part in (text, params["p"], f"c={params['c']}"))
+    # stderr names the redirect file for a browser that shows no page, never the link
+    err = stderr_naming(capsys, redirect)
+    assert all(part not in err for part in (text, params["p"], "/invite#"))
     user = hub.add_user(display_name="Ada Lovelace")
     status, headers = post_form(int(params["c"]), browser_confirms(hub, user, params))
     assert status == 303
