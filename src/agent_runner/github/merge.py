@@ -17,7 +17,7 @@
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
-  (`earlier_of`) - and, for every check that `.agent/ci.json` on the base branch defines
+  (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every check that `.agent/ci.json` on the base branch defines
   (`required_checks`; none defined is a refusal), the newest status on `agent/<name>` that the app "agent CI" created
   `success` under the digest of that file (`green_of`; statuses of any other account or of an earlier definition do
   not count, and a device that names no app refuses),
@@ -219,6 +219,14 @@ async def _decide(
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
     checks = await checks_of(github, repo, head) if wanted.checks_green or gate is not None else None
     state = None if checks is None else checks["state"]
+    required: frozenset[str] = frozenset()
+    version = ""
+    found: tuple[Status, ...] = ()
+    if checks is not None and gate is not None and gate.login is not None:
+        required, version = await required_checks(github, repo, pull["base_ref"])
+        found = await statuses_of(github, repo, head)
+        earlier = earlier_of(found, gate.login, version)
+        state = checks_state(checks["check_runs"], [s for s in checks["statuses"] if s["context"] not in earlier])
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)
@@ -236,14 +244,10 @@ async def _decide(
     if checks is not None and gate is not None:
         if gate.login is None:
             raise failure("rights_denied", message=GATE_NO_APP)
-        required, version = await required_checks(github, repo, pull["base_ref"])
         if not required:
             raise failure("rights_denied", message=GATE_UNDEFINED)
-        found = await statuses_of(github, repo, head)
-        earlier = earlier_of(found, gate.login, version)
-        current = checks_state(checks["check_runs"], [s for s in checks["statuses"] if s["context"] not in earlier])
-        if current != "success":
-            raise failure("rights_denied", message=GATE.format(state=current))
+        if state != "success":
+            raise failure("rights_denied", message=GATE.format(state=state))
         missing = sorted(required - green_of(found, gate.login, version))
         if missing:
             raise failure("rights_denied", message=GATE.format(state=f"missing {', '.join(missing)}"))

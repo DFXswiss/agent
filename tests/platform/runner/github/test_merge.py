@@ -172,8 +172,11 @@ BOT = f"{APP}[bot]"
 VERSION = version_of(BASE_CHECKS.encode())
 
 
-async def gated_on(r: R10, tmp_path: Path, app: str | None = APP) -> str:
-    await r.ok.settings([REPO], protected=[])
+async def gated_on(r: R10, tmp_path: Path, app: str | None = APP, criteria: dict[str, Any] | None = None) -> str:
+    if criteria is None:
+        await r.ok.settings([REPO], protected=[])
+    else:
+        await r.ok.settings([REPO], protected=[], merge_criteria=criteria)
     home = tmp_path / "home"
     r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
     (home / "ci").mkdir(parents=True, exist_ok=True)
@@ -274,6 +277,36 @@ def test_the_merge_gate_leaves_out_what_an_earlier_definition_of_the_base_left_o
         assert refused(required) == "rights_denied"
         assert "they are missing agent/lint" in message(required)
         post("agent/lint", "success")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_criterion_of_green_checks_reads_the_state_of_the_merge_gate(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-094 section 5 with spec 16 section 18.1 step 7: in a gated repository the workgroup's criterion
+    `checks_green` counts the checks as the gate does - what an earlier definition of the base left on the head blocks
+    no merge, a failure of the current definition or of another account still does."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    statuses = repo(github).statuses
+
+    def post(context: str, state: str, creator: str = BOT, version: str = VERSION) -> None:
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, creator, stamped(version, "x")))
+
+    post("agent/unit", "success")
+    post("agent/lint", "success")
+    post("agent/ci", "error", version=version_of(b'{"checks": []}'))
+    post("agent/extra", "failure", creator="octo-user")
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path, criteria={"checks_green": True})
+        foreign = await r.run(sid, "github.merge", merge(head))
+        assert refused(foreign) == "rights_denied"
+        assert "Every check of this head must have succeeded; the checks are failure" in message(foreign)
+        post("agent/extra", "success", creator="octo-user")
         op = await r.run(sid, "github.merge", merge(head), key="green")
         assert op.state == "succeeded", op.answer
 
