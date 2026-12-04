@@ -137,8 +137,9 @@ async def wake(context: Any, session_id: str) -> object:
 
 
 async def ready(flow: Flow, session: str, opts: TerminalOptions) -> str | None:
-    """The Lima instance of the session's VM once its pane is there (module docstring, 1): a suspended main session is
-    woken first and its pane awaited for at most `wake_wait`; None when the session has no pane here."""
+    """The Lima instance of the session's VM once its pane is there (module docstring, 1): a suspended session (main
+    or subagent) is woken first and its pane awaited for at most `wake_wait`; None when the session has no pane
+    here."""
     found = await opts.locate(flow.context, session)
     if found is not None and found[0] in RESUMABLE:
         _line(flow, "waking")

@@ -11,7 +11,11 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a session's turn of text typed
   into its pane, no prompt or instruction the runner delivered (KONZEPT E-52, E-56): the hub counts only the other
   `working` transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an
-  instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
+  instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8); a
+  `resuming` session that a person's terminal is connecting to (`terminal.attached`: woken for the window, KONZEPT
+  E-56) whose guest reports `prompt_delivering` - its resumed agent is ready - becomes `idle`, the step of a resumed
+  agent that comes back without a prompt (the start chain is never entered again from `resuming`), so the window
+  finds its pane and the idle suspension takes it again once nobody is on it;
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
@@ -59,6 +63,7 @@ from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import outbox as deferred
+from agent_runner.terminal import attached
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
@@ -260,6 +265,9 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             await records.update(conn, session.id, **fields)
     else:
         target = "working" if state == "prompt_accepted" else state
+        if target == "prompt_delivering" and session.state == "resuming" and session.id in attached.sessions():
+            # woken for a person's terminal (E-56): its resumed agent is ready and waits for the person
+            target = "idle"
         if state == "prompt_accepted":
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
             reason = await turn_reason(conn, session, record.body.get("prompt_id")) or reason

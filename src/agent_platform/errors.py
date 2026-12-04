@@ -142,6 +142,11 @@ NEXT: dict[str, str] = {
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
     ),
+    "terminal_refused": (
+        "macOS did not let this program open a Terminal window (`osascript` failed), most often because the question "
+        "whether it may control Terminal was answered No: allow it in System Settings > Privacy & Security > "
+        "Automation, then try again; `open` names the command that opens the window by hand."
+    ),
     "handler_failed": (
         'The handler of the button "tmux starten" could not be built on this Mac (`reason`: `osacompile` or '
         "`codesign` failed); run `agent-platform window install` again. Until then `agent-platform window open "

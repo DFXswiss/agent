@@ -23,14 +23,14 @@ from typing import Any
 
 import pytest
 
-from agent_platform import tasks, terminal, window
+from agent_platform import sessions, tasks, terminal, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
 from .conftest import Tool, wait_for
-from .fakes.sessions import add_session, device_event
+from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
 
@@ -692,26 +692,41 @@ def signed_in_stub() -> Any:
 CHILD = "0193a000-0000-7000-8000-0000000000e9"
 
 
-def with_child(answer: dict[str, Any], state: str, device: str | None = DEVICE) -> dict[str, Any]:
-    """`answer` with a subagent session `CHILD` of the main session in `state`."""
-    row = {"session_id": CHILD, "state": state, "device_id": device, "vm_id": None, "depth": 1}
-    return {**answer, "sessions": [*answer["sessions"], {"session": row}]}
+def child_rows(monkeypatch: pytest.MonkeyPatch, task: str, *states: tuple[str, str | None]) -> list[str]:
+    """`GET /v1/sessions/CHILD` (`sessions.session_row`) answers the subagent session `CHILD` of `task` in these
+    `(state, device)` one after the other; the sessions asked for are recorded."""
+    rows = iter(states)
+    asked: list[str] = []
+
+    def row(_account: Any, session: str) -> dict[str, Any]:
+        asked.append(session)
+        state, device = next(rows)
+        found = {"session_id": CHILD, "task_id": task, "state": state, "device_id": device, "vm_id": None, "depth": 1}
+        return {"session": found}
+
+    monkeypatch.setattr(sessions, "session_row", row)
+    return asked
 
 
 def test_open_with_a_session_attaches_to_that_subagent_and_closes_when_it_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`window open TASK --session SESSION`: the window attaches to that session - here a subagent's, not the main
-    session -, connects again to it after its pane went, and closes once it ended instead of waiting for the next main
-    session; the line of the attach names the command that comes back to that session."""
+    """`window open TASK --session SESSION`: the window attaches to that session - here a subagent's, read on its own
+    (`GET /v1/sessions/{id}`: a task's answer lists only its first sessions) -, connects again to it after its pane
+    went, and closes once it ended instead of waiting for the next main session; the line of the attach names the
+    command that comes back to that session."""
     task = uuid7()
-    main = answer_of(task, "working")
-    person = Person(
-        [with_child(main, "working"), with_child(main, "requested", None), with_child(main, "working"),
-         with_child(main, "stopped")],
-        [terminal.GONE, terminal.GONE],
-    )  # fmt: skip
+    person = Person([answer_of(task, "working")] * 4, [terminal.GONE, terminal.GONE])
     person.install(monkeypatch)
+    asked = child_rows(
+        monkeypatch,
+        task,
+        ("working", DEVICE),
+        ("working", DEVICE),
+        ("requested", None),
+        ("working", DEVICE),
+        ("stopped", None),
+    )
     mac = Mac(tmp_path, present={SSH})
     local = mac.make()
     local.attach = person.attach
@@ -721,6 +736,7 @@ def test_open_with_a_session_attaches_to_that_subagent_and_closes_when_it_ends(
         "connections": 2,
     }
     assert [session for session, _slot, _target, _ssh in person.attached] == [CHILD, CHILD]
+    assert asked == [CHILD] * 5
     text = mac.text()
     assert f"`agent-platform window open {task} --session {CHILD}` comes back" in text
     assert window.STARTING in text  # it was starting again in between
@@ -731,6 +747,7 @@ def test_open_with_a_session_attaches_to_that_subagent_and_closes_when_it_ends(
 def test_open_with_a_session_that_is_not_the_tasks_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     task = uuid7()
     monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: answer_of(task, "working"))
+    child_rows(monkeypatch, uuid7(), ("working", DEVICE))  # a session of another task
     mac = Mac(tmp_path, present={SSH})
     with pytest.raises(PlatformError) as refused:
         window.window_open(signed_in_stub(), mac.make(), task, CHILD)
@@ -746,20 +763,22 @@ def test_open_with_a_session_outside_a_terminal_names_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task = uuid7()
-    monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: with_child(answer_of(task, "working"), "idle"))
+    monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: answer_of(task, "working"))
+    child_rows(monkeypatch, task, ("idle", DEVICE))
     mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
     assert window.window_open(signed_in_stub(), mac.make(), task, CHILD) == {"task_id": task, "opened": "terminal"}
     assert f"{PROGRAM} window open {task} --session {CHILD}" in mac.calls[0][2]
 
 
-def test_a_session_row_is_read_from_the_tasks_answer() -> None:
-    task = uuid7()
-    answer = with_child(answer_of(task, "working"), "idle")
-    found = window.session_row(answer, CHILD)
-    assert found == {"session_id": CHILD, "state": "idle", "device_id": DEVICE, "vm_id": None}
-    assert window.session_row(answer, uuid7()) is None
-    assert window.session_row({**answer, "sessions": None}, CHILD) is None
-    assert window.session_row({**answer, "sessions": ["x", {"session": "y"}]}, CHILD) is None
+def test_a_terminal_macos_does_not_let_open_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`osascript` fails (the person refused macOS's question whether the program may control Terminal): no
+    `opened: terminal`, but `terminal_refused` naming the setting and the command to run by hand."""
+    mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT}, codes={window.OSASCRIPT: 1})
+    with pytest.raises(PlatformError) as refused:
+        window.window_url(mac.make(), f"dfx-agent://open?task={uuid7()}&session={CHILD}")
+    assert refused.value.code == "terminal_refused"
+    assert "Privacy & Security > Automation" in str(refused.value.to_json()["next"])
+    assert str(refused.value.fields["open"]).endswith(f"--session {CHILD}")
 
 
 # --- the link of the button and its handler ---
@@ -824,14 +843,20 @@ def test_window_url_on_the_command_line_needs_no_pairing(tool: Tool) -> None:
 
 
 def test_window_open_with_a_session_on_the_command_line(tool: Tool, hub: HubFake, account: User) -> None:
+    """Through the real `GET /v1/sessions/{id}` of the hub double: a subagent of the task opens (here without a
+    terminal and without Terminal: the command is named), one of another task is refused, an unknown one too."""
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
     task = new_task(tool, wg, "With a subagent")
-    hub.tasks[task]["sessions"] = [{"session": {"session_id": CHILD, "state": "working", "device_id": None}}]
-    code, shown = tool.run("window", "open", task, "--session", CHILD)
+    other = new_task(tool, wg, "Another task")
+    child = add_session(hub, task)
+    state_of(hub).rows[child].update(depth=1, parent_session_id=add_session(hub, task))
+    code, shown = tool.run("window", "open", task, "--session", child)
     assert code == 0
-    assert (shown["opened"], shown["open"].split(" window ")[1]) == ("none", f"open {task} --session {CHILD}")
-    code, shown = tool.run("window", "open", task, "--session", uuid7())
+    assert (shown["opened"], shown["open"].split(" window ")[1]) == ("none", f"open {task} --session {child}")
+    code, shown = tool.run("window", "open", other, "--session", child)
     assert (code != 0, shown.get("reason")) == (True, "session_not_in_task")
+    code, shown = tool.run("window", "open", task, "--session", uuid7())
+    assert code != 0
 
 
 OSACOMPILE_PLIST = {"CFBundleIdentifier": "com.apple.ScriptEditor.id.link", "CFBundleExecutable": "applet"}
@@ -876,6 +901,9 @@ def test_install_registers_the_handler_and_a_reinstall_changes_nothing(
     assert "on open location theLink" in source
     assert f'do shell script quoted form of "{PROGRAM}" & " window url " & quoted form of theLink' in source
     assert source.count("do shell script") == 1
+    # a failure is said in an alert that names the Automation setting, never swallowed
+    assert "on error\n\t\tdisplay alert" in source
+    assert "Privacy & Security > Automation" in source
     assert [call[0] for call in mac.calls] == [window.OSACOMPILE, window.CODESIGN, window.LSREGISTER]
     assert mac.calls[1] == [window.CODESIGN, "--force", "--sign", "-", mac.calls[1][-1]]
     assert mac.calls[2] == [window.LSREGISTER, "-f", str(app)]
@@ -931,6 +959,43 @@ def test_the_handler_is_not_built_over_a_foreign_app_or_after_a_failed_build(tmp
     (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(plist))
     with pytest.raises(PlatformError):  # no longer ours by its plist: left alone
         window.install_handler(local)
+
+
+def test_only_a_plist_of_the_handlers_own_form_is_the_handlers(tmp_path: Path) -> None:
+    app = tmp_path / "x.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(["a list, not a dictionary"]))
+    assert window._plist(app) is None
+    assert window._plist(tmp_path / "missing.app") is None
+    ours = {"CFBundleIdentifier": window.HANDLER_ID, "CFBundleURLTypes": [{"CFBundleURLSchemes": ["dfx-agent"]}]}
+    assert window._ours(ours)
+    assert not window._ours({**ours, "CFBundleURLTypes": ["not a dictionary"]})
+    assert not window._ours({**ours, "CFBundleURLTypes": [{"CFBundleURLSchemes": ["dfx-agent", "https"]}]})
+    assert not window._ours({**ours, "CFBundleIdentifier": "com.example.other"})
+    assert not window._ours(None)
+
+
+def test_an_osacompile_that_made_no_bundle_is_a_failed_build(tmp_path: Path) -> None:
+    """`osacompile` answers 0 but left no readable bundle: nothing is signed, registered or put in place."""
+    mac = Mac(tmp_path, present={window.OSACOMPILE})
+    with pytest.raises(PlatformError) as failed:
+        window.install_handler(mac.make())
+    assert (failed.value.code, failed.value.fields["reason"]) == ("handler_failed", "osacompile")
+    assert [call[0] for call in mac.calls] == [window.OSACOMPILE]
+    assert not (tmp_path / "home" / "Applications" / window.HANDLER_APP).exists()
+
+
+def test_install_rewrites_a_desktop_program_that_is_a_dangling_link(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """A missing program file is told from an unreadable one by the read itself (CONTRIBUTING.md "Python versions"):
+    a link to nothing is written through, as before."""
+    desktop = tmp_path / "home" / "Desktop"
+    desktop.mkdir(parents=True)
+    target = tmp_path / "gone.command"
+    (desktop / window.COMMAND_FILE).symlink_to(target)
+    assert window.window_install(signed_in(tool), Mac(tmp_path, present=set()).make(), None, None)["done"] == ["icon"]
+    assert target.read_text(encoding="utf-8").startswith("#!/bin/sh\n# DFX Cloud Task:")
 
 
 def test_without_osacompile_no_handler_is_installed_and_the_person_is_told(tmp_path: Path) -> None:

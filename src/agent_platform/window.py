@@ -67,7 +67,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_platform import tasks, terminal
+from agent_platform import sessions, tasks, terminal
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -336,7 +336,13 @@ HANDLER_SCRIPT = (
     "-- (KONZEPT E-56, ADR-544). It hands the link, as one quoted argument, to `agent-platform window url`,\n"
     "-- which takes only the exact form dfx-agent://open?task=<id>&session=<id> and refuses anything else.\n"
     "on open location theLink\n"
-    '\tdo shell script quoted form of {program} & " window url " & quoted form of theLink\n'
+    "\ttry\n"
+    '\t\tdo shell script quoted form of {program} & " window url " & quoted form of theLink\n'
+    "\ton error\n"
+    '\t\tdisplay alert "DFX Agent Link could not open the session" message "Run `agent-platform window url` with'
+    " the link in Terminal to see why. If macOS asked whether DFX Agent Link may control Terminal, allow it in System"
+    ' Settings > Privacy & Security > Automation."\n'
+    "\tend try\n"
     "end open location\n"
     "\n"
     "on run\n"
@@ -399,10 +405,21 @@ def _current(app: Path, source: str) -> bool:
     return built == source and _ours(_plist(app))
 
 
+def _present(path: Path) -> bool:
+    """Whether anything lies at `path`, a link included (`os.lstat`: a missing path is no error, any other `OSError`
+    is raised - CONTRIBUTING.md "Python versions")."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _build(local: Local, app: Path, source: str) -> None:
     """Compile the applet into a temporary folder, make it the handler of `LINK_SCHEME` (its plist), sign it again
     (the plist is part of the signature) and put it at `app`, replacing only a former handler of ours."""
-    if app.is_symlink() or (app.exists() and not _ours(_plist(app))):
+    present = _present(app)
+    if present and (app.is_symlink() or not _ours(_plist(app))):
         raise PlatformError("handler_failed", reason="foreign_app", path=str(app))
     with tempfile.TemporaryDirectory(prefix="dfx-agent-link-") as folder:
         script = Path(folder) / HANDLER_SOURCE
@@ -429,7 +446,7 @@ def _build(local: Local, app: Path, source: str) -> None:
         if signed.returncode != 0:
             raise PlatformError("handler_failed", reason="codesign")
         app.parent.mkdir(parents=True, exist_ok=True)
-        if app.exists():
+        if present:
             shutil.rmtree(app)
         shutil.move(str(built), str(app))
 
@@ -451,11 +468,21 @@ def install_handler(local: Local) -> dict[str, Any]:
 
 
 def _in_terminal(local: Local, command: str) -> dict[str, Any]:
-    """`command` in a new Terminal window (`osascript`); without Terminal (no Mac) the command to run by hand."""
+    """`command` in a new Terminal window (`osascript`); without Terminal (no Mac) the command to run by hand. When
+    `osascript` fails - most often because the person refused macOS's question whether the program may control
+    Terminal - it says so (`terminal_refused`) instead of answering that a window opened; the handler's applet then
+    shows an alert (`HANDLER_SCRIPT`)."""
     if not local.exists(OSASCRIPT):
         return {"opened": "none", "open": command}
     script = f'tell application "Terminal" to do script {json.dumps(command)}'
-    local.run([OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
+    done = local.run(
+        [OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise PlatformError("terminal_refused", open=command)
     return {"opened": "terminal"}
 
 
@@ -478,7 +505,11 @@ def window_install(account: Account, local: Local, org: str | None, wg: str | No
     path = local.home / "Desktop" / COMMAND_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     text = COMMAND_TEXT.format(program=shlex.quote(local.program), wg=chosen)
-    if not path.exists() or path.read_text(encoding="utf-8") != text:
+    try:
+        current: str | None = path.read_text(encoding="utf-8")
+    except FileNotFoundError:  # CONTRIBUTING.md "Python versions": a missing file, not `Path.exists()`
+        current = None
+    if current != text:
         path.write_text(text, encoding="utf-8")
         steps.append("icon")
     path.chmod(0o755)
@@ -553,8 +584,8 @@ def window_open(account: Account, local: Local, task: str, session: str | None =
     if session is not None and not is_uuid7(session):
         raise PlatformError("invalid_argument")
     answer = tasks.task_answer(account, _task_id(task))
-    if session is not None and session_row(answer, session) is None:
-        raise PlatformError("invalid_argument", reason="session_not_in_task")
+    if session is not None:
+        named(account, task, session)  # one of the task's sessions, else refused before anything opens
     if not local.isatty():
         words = [local.program, "window", "open", task, *([] if session is None else ["--session", session])]
         # no terminal: a new Terminal window, or without the Terminal app (not a Mac) the command to run by hand
@@ -565,14 +596,14 @@ def window_open(account: Account, local: Local, task: str, session: str | None =
     return Window(account, local, task, ssh, uuid7(), session=session).run(answer)
 
 
-def session_row(answer: dict[str, Any], session: str) -> dict[str, Any] | None:
-    """Device, VM and state of the task's session `session` (among `sessions` of the task's answer), None without it."""
-    sessions = answer.get("sessions")
-    for item in sessions if isinstance(sessions, list) else []:
-        row = item.get("session") if isinstance(item, dict) else None
-        if isinstance(row, dict) and row.get("session_id") == session:
-            return {key: row.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
-    return None
+def named(account: Account, task: str, session: str) -> dict[str, Any]:
+    """Device, VM and state of the session `session`, read on its own (`GET /v1/sessions/{id}`, `sessions.session_row`:
+    a task's answer lists only its first sessions); `invalid_argument` `session_not_in_task` when it belongs to another
+    task."""
+    row = sessions.session_row(account, session)["session"]
+    if row.get("task_id") != task:
+        raise PlatformError("invalid_argument", reason="session_not_in_task")
+    return {key: row.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
 
 
 ENDED_SESSION = (
@@ -596,8 +627,8 @@ class Window:
     session: str | None = None
 
     def target(self, answer: dict[str, Any]) -> dict[str, Any] | None:
-        """The session this window attaches to now: the named one, else the task's main session."""
-        return tasks.main_session(answer) if self.session is None else session_row(answer, self.session)
+        """The session this window attaches to now: the named one (`named`), else the task's main session."""
+        return tasks.main_session(answer) if self.session is None else named(self.account, self.task, self.session)
 
     def say(self, line: str) -> None:
         """Says `line` when it is not the one said last."""
@@ -611,8 +642,8 @@ class Window:
             try:
                 main = self.target(answer)
                 state = None if main is None else main.get("state")
-                if self.session is not None and (main is None or state in tasks.ENDED):
-                    # the named session ended (or left the task's answer): its window has nothing to wait for
+                if self.session is not None and state in tasks.ENDED:
+                    # the named session ended: its window has nothing to wait for
                     self.local.say(ENDED_SESSION.format(task=self.task))
                     return {"task_id": self.task, "opened": "ended", "connections": self.connections}
                 if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):

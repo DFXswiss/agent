@@ -7,7 +7,9 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
 - `add`: the instruction is known (`created_at` = the receipt of its operation, the order of creation);
 - `delivered`: the guest registered its prompt (the start's initial prompt counts as registered with the start);
 - `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began;
-- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended.
+- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
+- `result_message` (`turns.Turns._turn_ended`): the `message_id` of the message the turn ended with, its result
+  (migration `0070_subagent_result_message`, KONZEPT E-56 change of 2026-12-04).
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
 its turn). A row that was never delivered and whose operation ended (failed, or failed `timeout` after a restart of
@@ -31,7 +33,7 @@ from psycopg.rows import dict_row
 COLUMNS = (
     "operation_id::text AS operation_id, child_session_id::text AS child_session_id,"
     " parent_session_id::text AS parent_session_id, actor_id::text AS actor_id, created_at, delivered_at,"
-    " accepted_at, ended_at"
+    " accepted_at, ended_at, result_message"
 )
 LIVE = (
     "(i.delivered_at IS NOT NULL OR EXISTS (SELECT 1 FROM runner.operation o WHERE o.id = i.operation_id"
@@ -49,6 +51,16 @@ class Instruction:
     delivered_at: datetime | None
     accepted_at: datetime | None
     ended_at: datetime | None
+    result_message: str | None = None
+    """The `message_id` the instruction's turn ended with (migration `0070_subagent_result_message`), None before."""
+
+
+async def result_message(conn: AsyncConnection[Any], operation_id: str, message: str | None) -> None:
+    """Keep the message an instruction's turn ended with (`turns.Turns._turn_ended`); only the first one is kept."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET result_message = %s WHERE operation_id = %s AND result_message IS NULL",
+        (message, operation_id),
+    )
 
 
 async def add(

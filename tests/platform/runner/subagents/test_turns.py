@@ -15,11 +15,12 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
-from agent_runner.prompts.resume import RESUMED, RETRY
+from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.subagents import instructions, session_state, store, target_checks, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
@@ -476,6 +477,96 @@ def test_a_suspended_child_is_woken_for_a_terminal(rig: Rig) -> None:
         assert guest(found).registered() == []  # no instruction was typed
         assert await turns_of.wake_child(parent) is None  # a main session: the prompt delivery wakes it
         assert await turns_of.wake_child(str(uuid7())) is None
+        # its resume tells the hub why: a child waiting at a person's terminal is no stalled delivery
+        assert ("resuming", TERMINAL_WAKE) in await found.ops.kit.transitions(child)
+
+    run(rig, body)
+
+
+def test_a_woken_child_nobody_types_into_is_suspended_again_after_the_idle_time(rig: Rig) -> None:
+    """A child woken for a window is `idle` once its agent is ready (`sessions.journal`: a person's terminal is
+    connecting): while the person is on its pane it stays, and once nobody is, the controller suspends it after the
+    idle time again; its last turn was handled before, so nothing is pinged again."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        _parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        pinged = list(found.pinged)
+        with attached.held(child):
+            assert await found.controller.turns.wake_child(child) == RESUMED
+            await found.state(child, "agent_starting")
+            await found.state(child, "prompt_delivering")
+            assert (await found.stored(child)).state == "idle"
+            found.env.clock.now += 3600
+            await found.tick()
+            assert (await found.stored(child)).state == "idle"
+        await found.tick()  # the person just left: the rest counts from now
+        found.env.clock.now += 60
+        await found.tick()
+        assert controls(found)[-1] == (child, "suspend")
+        assert (await found.stored(child)).state == "suspended"
+        assert found.pinged == pinged
+
+    run(rig, body)
+
+
+def test_a_child_held_by_a_credit_or_model_pause_is_not_woken(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Like a main session (`Deliverer.wake_session`): while the organization's credit is used up or a model pause
+    holds the child, a window wakes nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        _parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
+        assert await found.controller.turns.wake_child(child) is None
+        assert (await found.stored(child)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_turn_typed_into_the_pane_is_never_the_result_of_the_instruction(rig: Rig) -> None:
+    """KONZEPT E-56, change of 2026-12-04: a person types into the child's pane after its instruction's turn ended
+    and before the parent read the result: the parent still gets its instruction's answer - read at the turn's end,
+    and after a restart of the daemon only from the records up to that end."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "Answer.", "msg_a")
+        await turn_ends(found, child)
+        await settle_turn(found)
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # text typed into the pane
+        await found.output(child, "Typed answer.", "msg_b")
+        await turn_ends(found, child)
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Answer.", first)
+        async with env.pool.connection() as conn:  # only the message's ID is kept, never its text
+            cur = await conn.execute(
+                "SELECT result_message FROM runner.subagent_instruction WHERE operation_id = %s", (first,)
+            )
+            assert await cur.fetchone() == ("msg_a",)
+        found.controller.turns.texts.clear()  # a restarted daemon has nothing cached
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Answer.", first)
+        # the child ends: its result is still its newest instruction's answer
+        assert (await stop(found, parent, child)).state == "succeeded"
+        await found.tick()
+        found.env.clock.now += SETTLE_S
+        await found.tick()
+        found.controller.turns.texts.clear()
+        ended = await result(found, parent, child)
+        assert (ended["state"], ended["final_text"]) == ("stopped", "Answer.")
 
     run(rig, body)
 

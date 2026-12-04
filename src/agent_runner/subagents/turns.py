@@ -44,6 +44,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import pauses as model_pauses
@@ -51,7 +52,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import RESUMED, RETRY, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE, Resumer, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
@@ -415,6 +416,12 @@ class Turns:
                 await stop_guest(self.env, child.id)
             return
         self.turned.add(key)
+        if newest is not None:
+            # the result is fixed now: a turn a person types into the pane later never becomes it (KONZEPT E-56)
+            async with self.env.transaction() as conn:
+                text, message = await results.final(conn, self.env.storage_key, child, newest.result_message)
+                await instructions.result_message(conn, newest.operation_id, message)
+            self.texts[key] = text
         instruction = "-" if newest is None else newest.operation_id
         self.c.line(f"turn_ended child_session_id={child.id} instruction_id={instruction}")
         await self.c.notify_parent(child, None if newest is None else ping_id(child.id, newest.operation_id))
@@ -472,15 +479,19 @@ class Turns:
     async def wake_child(self, child_id: str) -> str | None:
         """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
         `terminal.requests.wake`), as the hand-over of its next instruction would: under the child's lock and the
-        task's resume lock, with its limits and harness line (`controller.Subagents.resume_request`). The resume's
-        outcome; None when there is nothing to wake (no child, or not `suspended`/`resuming`)."""
+        task's resume lock, with its limits and harness line (`controller.Subagents.resume_request`). Its `resuming`
+        transition carries `TERMINAL_WAKE`; once its agent is ready it is `idle` (`sessions.journal`, a resumed agent
+        without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
+        outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
+        - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
+        session, `Deliverer.wake_session`)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
-            if child is None or child.depth == 0 or child.state not in SUSPENDED:
+            if child is None or child.depth == 0 or child.state not in SUSPENDED or pause.deferred(self.env, child):
                 return None
             async with self.lock(TASK_LOCK + child.task_id):
-                outcome = await self.resumer.resume(child, self.c.resume_request)
+                outcome = await self.resumer.resume(child, self.c.resume_request, TERMINAL_WAKE)
         self.c.line(f"woken child_session_id={child_id} outcome={outcome}")
         self.c.wake()
         return outcome
@@ -496,7 +507,7 @@ class Turns:
             return None
         child_id, instruction_id = row.id, newest.operation_id
         if row.state in FINAL or row.state == "stopping":
-            return await self._ended_view(row, instruction_id)
+            return await self._ended_view(row, newest)
         key = self.key(child_id, newest)
         if newest.ended_at is None or not await self.settled(key, row.vm_id):
             state = row.state if row.state in START_CHAIN else "working"
@@ -504,31 +515,36 @@ class Turns:
         return {
             "session_id": child_id,
             "state": "suspended" if row.state in SUSPENDED else "idle",
-            "final_text": await self._text(key, row),
+            "final_text": await self._text(key, row, newest.result_message),
             "finished_at": time_text(newest.ended_at.timestamp()),
             "instruction_id": instruction_id,
         }
 
-    async def _ended_view(self, row: LocalSession, instruction_id: str) -> dict[str, Any]:
+    async def _ended_view(self, row: LocalSession, newest: Instruction) -> dict[str, Any]:
         if row.state == "stopping" or not await self.c.settled(row):
             return {"session_id": row.id, "state": "stopping"}
         assert row.ended_at is not None
         finished = time_text(row.ended_at.timestamp())
         if row.state == "failed":
             return {"session_id": row.id, "state": "failed", "finished_at": finished}
-        text = await self._text(row.id, row)
+        # the newest instruction's answer: the message its turn ended with, when that was kept (a typed turn is none)
+        text = await self._text(row.id, row, newest.result_message)
         return {
             "session_id": row.id,
             "state": "stopped",
             "final_text": text,
             "finished_at": finished,
-            "instruction_id": instruction_id,
+            "instruction_id": newest.operation_id,
         }
 
-    async def _text(self, key: str, row: LocalSession) -> str:
+    async def _text(self, key: str, row: LocalSession, message: str | None = None) -> str:
+        """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
+        (`_turn_ended`), else - after a restart of the daemon - from the message the turn ended with (`message`, kept
+        on the instruction), so a turn typed into the pane later is never this instruction's result
+        (`results.final`); without one the child's newest message, as before."""
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:
-                text = await results.final_text(conn, self.env.storage_key, row)
+                text = await results.final_text(conn, self.env.storage_key, row, message)
             self.texts[key] = text
         return text

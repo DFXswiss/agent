@@ -149,11 +149,26 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    delivery and the subagent controller each read the attaches since their own last look (`attached.DELIVERY`,
    `attached.SUBAGENTS`), so one never takes an attach away from the other. Opening a window on a suspended subagent
    resumes it without an instruction, under the child's lock and the task's resume lock and with the child's limits
-   and harness line (`Turns.wake_child`), exactly as its next instruction would.
+   and harness line (`Turns.wake_child`), exactly as its next instruction would - except while the organization's
+   credit is used up or a model pause holds it (`billing.pause.deferred`, as `Deliverer.wake_session`).
+   **Found while building this, for every woken session:** a resumed session never enters the start chain again, so
+   the guest's `prompt_delivering` of its resumed agent was no transition and a session woken for a window stayed
+   `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the
+   hub's watchdog ended the session after 20 minutes in `resuming`. Now a `resuming` session that a person's terminal
+   is connecting to (`attached`) becomes `idle` when its guest reports the agent ready (`sessions.journal`): the step
+   `resuming` -> `idle` of a resumed agent without a prompt that the state machine already names
+   (`agent_hub.sessions.derive`). The wake's `resuming` transition carries the reason `terminal_wake`
+   (`prompts.resume.TERMINAL_WAKE`) so the hub shows why it resumed. A resume for a prompt keeps its former course. An
+   idle woken session is suspended again by the idle time once nobody is on its pane, a main session by the prompt
+   delivery, a subagent by the subagent controller.
 3. **A typed turn in a subagent's pane.** It is reported `working` with the reason `typed_prompt` when its prompt is no
    instruction of the parent (`runner.subagent_instruction`, or the `subagent.request` of a child from before the
    instructions): `sessions.journal.turn_reason`. It is no instruction: it does not count as one, the parent gets no
-   ping for it, and an instruction of the parent waits until the typed turn ended (`turns.HANDABLE`). Which operations
+   ping for it, an instruction of the parent waits until the typed turn ended (`turns.HANDABLE`), and its answer never
+   becomes the result of the parent's instruction: when the instruction's turn end is handled, the `message_id` of the
+   message it ended with is kept on the instruction (runner migration `0070_subagent_result_message`, only the ID,
+   never text) and the result is read from that message (`results.final`), also after a restart of the daemon; a row
+   from before the column has none and keeps the former answer, the child's newest message. Which operations
    the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211
    (pull request #636, "the agent acts as the agent of its task"); until that is merged, a typed turn of a subagent has
    no acting person, like one of the main session ([E-52](../KONZEPT.md#e-52)). Nothing here depends on the depth.
@@ -173,7 +188,12 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    the focus, and after two seconds the row says in words: run `agent-platform window install` once on the Mac. A
    repeated install compares the applet's source kept in its bundle and its `Info.plist`, builds nothing when both are
    current and only registers again; a different app at that place is never replaced (`handler_failed`
-   `foreign_app`).
+   `foreign_app`). macOS asks once - on the first click, and again after the handler was rebuilt with a new ad hoc
+   signature - whether "DFX Agent Link" may control Terminal; this one consent of macOS is the only step beside the
+   install, and the browser may ask once whether it may open the link with the handler. When Terminal cannot be
+   controlled (`osascript` fails, `terminal_refused`), the applet shows an alert that names the setting
+   (System Settings > Privacy & Security > Automation) instead of doing nothing. The page cannot see this: after the
+   click its focus went to the handler, so it shows no install hint.
 
 ### Security reasoning of the change
 - **What a link can do:** open a Terminal window that runs `agent-platform window open` for one task and one session,

@@ -1,0 +1,12 @@
+-- The message that is the result of a subagent's instruction (KONZEPT E-56, change of 2026-12-04; ADR-544 section
+-- "Change of 2026-12-04" item 3; 05-runner.md section 13).
+--
+-- A person may now type into a subagent's pane. The result of an instruction was the child's newest assistant message
+-- at the time the parent read it, so the answer to a turn typed after the instruction's turn ended became that
+-- instruction's result. When the end of an instruction's turn is handled (`subagents.turns.Turns._turn_ended`), the
+-- `message_id` of the message it ended with is kept here, and the result is read from that message
+-- (`subagents.results.final`). Only the ID is kept, never text: the text stays in the sealed outbox drafts.
+--
+-- NULL: a turn that has not ended or not been handled yet, or a row from before this column - its result is the
+-- child's newest message, as before.
+ALTER TABLE runner.subagent_instruction ADD COLUMN result_message text;

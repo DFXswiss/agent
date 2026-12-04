@@ -2169,8 +2169,10 @@ that is not there). Every session of a task can be attached, a subagent's as wel
 change of 2026-12-04). The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
 `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
-controller with its limits and harness line (`subagents.turns.Turns.wake_child`) - and its pane awaited (180 s); else
-`failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
+controller with its limits and harness line (`subagents.turns.Turns.wake_child`), its `resuming` transition with the
+reason `terminal_wake` - and its pane awaited (180 s): once its guest reports the resumed agent ready
+(`prompt_delivering`, no transition from `resuming`) the journal makes it `idle` while the person's terminal is
+connecting (`sessions/journal.py`); else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
@@ -2569,7 +2571,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
   child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
   `StopFailure` fails the child `agent_exited`. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
-  like a main session (never while an instruction waits) and resumed with its conversation by the next instruction.
+  like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
+  counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
+  window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
+  turn a person types into its pane is no instruction's turn: the result of an instruction is the message its turn
+  ended with, kept on the instruction (`result_message`, runner migration `0070_subagent_result_message`).
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
   suspended child is resumed, so the VM's measured room is checked, `limit_exceeded`).

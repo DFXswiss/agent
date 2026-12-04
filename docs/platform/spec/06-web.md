@@ -1093,7 +1093,9 @@ session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-5
 The handler that `agent-platform window install` registered on the person's Mac opens Terminal attached to that
 session's Claude Code; the hub decides read or write there. When the browser keeps the focus for two seconds after the
 click (no handler took the link), the row says: "Kein Terminal aufgegangen? Einmal auf dem Mac im Terminal ausführen:
-agent-platform window install".
+agent-platform window install". The browser asks once whether it may open such a link, and macOS asks once whether
+"DFX Agent Link" may control Terminal; a refused one is said by the handler itself in an alert (ADR-544, "Change of
+2026-12-04" item 5), not by the page.
 
 ### 5.4 Operations tab
 

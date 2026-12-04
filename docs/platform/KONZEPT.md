@@ -1636,7 +1636,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   weiteren Schritt. Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
   einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
   nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster. Ist der Handler
-  nicht installiert, sagt die Seite in Worten, wie man ihn installiert. Solange ein Terminal an der Pane eines
+  nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
+  Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
+  sagt ein Hinweis, wo man es erlaubt. Solange ein Terminal an der Pane eines
   Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
   gegangen ist, wie bei der Hauptsession. Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
   einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks). Wortlaut:
