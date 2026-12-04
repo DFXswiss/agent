@@ -7,8 +7,9 @@ device flow – as the operator's own record, or as a company record of the oper
 ([ADR-078](../adr/078-github-identities.md)). The record is sealed and every operation with it runs in the central
 executor. No token file and no setting exists on any device.
 
-Everything below is the **legacy path** of the devices installed before the strip of ADR-538: never set it up on a new
-device, and remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device).
+Everything below is the **legacy path** of the devices installed before the strip of ADR-538 (a device installed from
+the release of step P6 on refuses it); until the central executor runs GitHub operations (ADR-538 P4) it stays as it
+is. Remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device).
 
 The operator connects GitHub at once with a token of the operator's own GitHub account: "Connect GitHub" in the
 settings answers "Connected as …" (the account's login) without a device code (ADR-053, 05-runner.md §11.4). Every

@@ -113,6 +113,14 @@ request, `adr/README.md`.)
   central executor), with the guest's key of the current boot and the keys of the organization that the central
   executor seals to that key. The runner keeps no scope key of an organization or workgroup; it forwards opaque items
   and their metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
+- **Where the central executor gets the organization keys.** It receives them exactly as a certified platform device
+  receives them today: it joins every organization with platform access by itself
+  ([ADR-471](471-platform-devices-serve-every-organization.md)) and gets the organization and workgroup keys over the
+  existing wraps of the key holders (04-crypto.md §5.2a, §6.3); no new key path and no new consent rule is added, and
+  the hub stays blind. When P7 is done, the runner devices are no longer recipients of those wraps.
+- **Devices of an organization** (a customer's own hardware) are outside this section until open decision D-538-1 is
+  taken: they keep their own organization keys as today, and the central executor never receives keys of an
+  organization only because one of its own devices runs a session.
 - Today the runner opens prompts and session records with the keys of the organization (05-runner.md §2, §6); that is
   part of the open deviation of rule E-55 until package P7.
 - Residual, stated plainly: the host of a VM controls its memory and disk. A runner whose host is compromised can read
@@ -183,8 +191,11 @@ path is removed only after every running session moved over by itself.
   run, also by giving the central executor a key of its own instead of the guest's when the grant is sealed; Apple
   virtualization offers no attestation that would close this. What it can take is the session grants of its own running
   sessions and the content of those sessions (A7), never a provider credential, a token, a signing key or `CK`.
-- *Compromised central executor*: every credential, as a compromised platform device today – on one host the operator
-  hardens instead of every device.
+- *Compromised central executor*: every credential of the platform and the session content of every organization with
+  platform access (it holds their keys, section 4a) – what a compromised platform device can open today under ADR-470
+  and ADR-471, now on one host the operator hardens instead of on every device. Organization devices stay outside
+  (section 4a). Mitigation: decertification of the central executor (its certificate, a new platform-key epoch and
+  rotation of the organization keys by their holders), the hardening of its host and D-538-2.
 - *Hub*: unchanged; it never holds the platform key, `CK` or a credential.
 
 ### 9. Open decisions
@@ -219,7 +230,8 @@ path is removed only after every running session moved over by itself.
 
 ## Consequences
 
-- The rule [E-55](../KONZEPT.md#e-55) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P6;
+- The rule [E-55](../KONZEPT.md#e-55) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
+  (the credentials leave the runner devices with P6, the readable session content with P7);
   [05-runner.md](../spec/05-runner.md) §10 and §11 describe today's state until their packages change them.
 - Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
   limit of the platform (more than one central executor, section 1).

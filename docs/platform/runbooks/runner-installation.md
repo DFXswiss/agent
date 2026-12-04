@@ -7,12 +7,14 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 (`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
 
 **A runner device is only hardware** ([KONZEPT E-55](../KONZEPT.md#e-55),
-[ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else. Never put a
-subscription, a token, a key file, a mailbox or a login program on a runner device, and never set an `AGENT_RUNNER_*`
-setting that names a credential file. Every credential function belongs to the central executor of the platform. The
-steps of this runbook that still install Claude Code, the `login` extra or credential settings are marked as **legacy
-path**: they exist only for the devices installed before the strip of ADR-538 and end with it (§7). `agent-runner
-doctor` reports in `hardware_only` (§4) what of them is left on a device.
+[ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else; every
+credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),
+the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
+credential settings are marked as **legacy path**. A device installed before the strip follows them like the existing
+ones, so its sessions keep their model access; nothing beyond them is put on a device. They end with the strip (§7),
+and a device installed from the release of step P6 on gets none of them: no subscription, token, key file, mailbox or
+login program, and no `AGENT_RUNNER_*` setting that names a credential file. `agent-runner doctor` reports in
+`hardware_only` (§4) what of them is left on a device.
 
 ## 1. Prerequisites
 
@@ -72,7 +74,7 @@ org devices) and the operator's subscriptions, `AGENT_RUNNER_OPERATOR_SUBSCRIPTI
 `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` ([operator-subscriptions.md](operator-subscriptions.md); refused on org
 devices). Every setting of this paragraph and of the GitHub sign-in above is a credential setting of ADR-538 §6: it
 moves to the central executor, is named by `doctor` `hardware_only` while it is set, and is removed in the strip (§7).
-Never set one on a new device. `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/share/agent-runner` (0700).
+A device installed from the release of step P6 on refuses them. `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/share/agent-runner` (0700).
 
 ## 3. Install
 

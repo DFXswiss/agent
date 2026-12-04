@@ -14,8 +14,8 @@ central executor is live (ADR-538 P2) and the pool serves from records (P3); bef
 would still be logged in and renewed on a runner device, against rule E-55. Until then the token files below stay as
 they are.
 
-Sections 1–4 below are the **legacy path** of the devices installed before the strip of ADR-538: never set it up on a
-new device, and remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)
+Sections 1–4 below are the **legacy path** of the devices installed before the strip of ADR-538 (a device installed
+from the release of step P6 on refuses it); remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)
 (stop the renewal tool on the operator's computer first).
 
 Responsibility: Claude subscriptions are personal. Approve only organizations of the operator itself; whether a
