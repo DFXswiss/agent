@@ -64,7 +64,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/dedupe.py",
-      "sha256": "1d8347b7caff1b89f7840904d3c273d036513e56331b3215757e6e07dbf703e4",
+      "sha256": "1dbc4e90bb787df78a1016e06aa09651d5b1717244ffb6b79efbe289dc84ad5e",
       "source": "src/agent_hub/crypto/dedupe.py"
     },
     {
@@ -258,7 +258,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/vectors.py",
-      "sha256": "be622e85fd747d313517aa69a0c97120a5c1ea52cb62892cb98022d63eb62686",
+      "sha256": "437ce6ffe314f322af9bc97d009e1f6480878227b26973e66eda45e0167d6bb7",
       "source": "src/agent_hub/crypto/vectors.py"
     },
     {
@@ -355,8 +355,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_formats.py",
-      "copy_sha256": "14aedc3aad4c81a6de1acefe1852bc2eb10eaf4abd4bafe142b01f72b0657d85",
-      "sha256": "f5edd1dff071e93d2f44448f2bcd3c465030de9829ea6fb7fedb8400b8e4ee42",
+      "copy_sha256": "2dc493d52db918518e17d37c8159afdaadc1834621dfd68489cb04abc8fcf225",
+      "sha256": "8c0eb8672132e4aba7245f4a6a83ede43ea04c349eca6e81851465b2a0787007",
       "source": "tests/platform/hub/crypto/test_formats.py"
     },
     {
