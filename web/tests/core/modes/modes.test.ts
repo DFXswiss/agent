@@ -24,7 +24,8 @@ import { taskRow, taskWorld } from '../tasks/world';
 const USER = '0190f000-0000-7000-8000-0000000000c1';
 const ORIGIN = '0190f000-0000-7000-8000-0000000000c2';
 
-const entry = (name: string, needs: string[] = []) => ({
+/** An entry of `GET /v1/modes`: `needs` direct, `needsAll` as the hub computes it (`needs_all`). */
+const entry = (name: string, needs: string[] = [], needsAll: string[] = needs) => ({
   name,
   version: 1,
   title: { de: `Titel ${name}`, en: `Title ${name}` },
@@ -37,6 +38,7 @@ const entry = (name: string, needs: string[] = []) => ({
   accesses: [],
   passes_on: false,
   test: false,
+  needs_all: needsAll,
 });
 
 const mode = (name: string, overrides: Record<string, unknown> = {}) => ({
@@ -52,8 +54,7 @@ const mode = (name: string, overrides: Record<string, unknown> = {}) => ({
 const CATALOGUE: ModeEntry[] = [
   catalogueEntry(entry('a38'))!,
   catalogueEntry(entry('merge_lane', ['a38']))!,
-  catalogueEntry(entry('train', ['merge_lane', 'a38']))!,
-  catalogueEntry(entry('loop', ['loop', 'ghost']))!,
+  catalogueEntry(entry('train', ['merge_lane'], ['merge_lane', 'a38']))!,
 ];
 
 describe('the catalogue and the modes of a task', () => {
@@ -63,8 +64,12 @@ describe('the catalogue and the modes of a task', () => {
       version: 1,
       title: { de: 'Titel test', en: 'Title test' },
       summary: { de: 'Zusammenfassung test', en: 'Summary test' },
-      needs: [],
+      needsAll: [],
     });
+    // the web reads the hub's needs_all, never the direct needs
+    expect(catalogueEntry({ ...entry('train', ['merge_lane'], ['merge_lane', 'a38']), needs: null })!.needsAll).toEqual(
+      ['merge_lane', 'a38'],
+    );
     for (const bad of [
       null,
       'test',
@@ -73,9 +78,9 @@ describe('the catalogue and the modes of a task', () => {
       { ...entry('test'), title: { de: 'x' } },
       { ...entry('test'), summary: { de: '', en: 'x' } },
       { ...entry('test'), title: 'x' },
-      { ...entry('test'), needs: null },
-      { ...entry('test'), needs: { modes: 'a38' } },
-      { ...entry('test'), needs: { modes: ['A38'] } },
+      { ...entry('test'), needs_all: undefined },
+      { ...entry('test'), needs_all: 'a38' },
+      { ...entry('test'), needs_all: ['A38'] },
     ]) {
       expect(catalogueEntry(bad)).toBeNull();
     }
@@ -118,11 +123,11 @@ describe('the catalogue and the modes of a task', () => {
     expect(modeSummary(CATALOGUE, 'unknown', 'de')).toBeNull();
   });
 
-  it('finds the needed modes that are not chosen and adds them in one step', () => {
+  it('takes the needed modes that are not chosen from the hub and adds them in one step', () => {
     expect(missingNeeds(CATALOGUE, [], 'a38')).toEqual([]);
     expect(missingNeeds(CATALOGUE, [], 'train')).toEqual(['merge_lane', 'a38']);
     expect(missingNeeds(CATALOGUE, ['a38'], 'train')).toEqual(['merge_lane']);
-    expect(missingNeeds(CATALOGUE, [], 'loop')).toEqual(['ghost']);
+    expect(missingNeeds(CATALOGUE, ['merge_lane'], 'train')).toEqual(['a38']);
     expect(missingNeeds(CATALOGUE, [], 'unknown')).toEqual([]);
     expect(withNeeds(CATALOGUE, [], 'train')).toEqual(['merge_lane', 'a38', 'train']);
     expect(withNeeds(CATALOGUE, ['a38', 'merge_lane'], 'merge_lane')).toEqual(['a38', 'merge_lane']);

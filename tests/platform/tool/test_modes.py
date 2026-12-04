@@ -5,6 +5,7 @@ double with the mode routes of the hub."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,10 +26,22 @@ TEST_MODE = {
     "version": 1,
     "title": {"de": "Testmodus", "en": "Test mode"},
     "needs": {"modes": [], "prerequisites": []},
+    "needs_all": [],
 }
-NEEDY = {"name": "needy", "title": {"en": "Needy"}, "needs": {"modes": ["test"], "prerequisites": ["github"]}}
+NEEDY = {
+    "name": "needy",
+    "title": {"en": "Needy"},
+    "needs": {"modes": ["deep"], "prerequisites": ["github"]},
+    "needs_all": ["deep", "test"],
+}
 BARE = {"name": "bare"}
-ODD = {"name": "odd", "title": {"de": "Nur deutsch"}, "needs": {"modes": None, "prerequisites": "x"}}
+ODD = {
+    "name": "odd",
+    "title": {"de": "Nur deutsch"},
+    "needs": {"modes": ["test"], "prerequisites": "x"},
+    "needs_all": None,
+}
+NEEDS_ALL = "contracts/fixtures/api/modes-list.response/valid/needs-all.json"
 
 
 def task_mode(name: str, chosen_by: str, way: str = "tool") -> dict[str, Any]:
@@ -74,11 +87,26 @@ def test_modes_list(tool: Tool, hub: HubFake, account: User) -> None:
     code, listed = tool.run("modes", "list")
     assert code == 0, listed
     assert listed["modes"] == [TEST_MODE, NEEDY, BARE, ODD]
+    # the modes as the hub names them in needs_all (the tool computes none), then the prerequisites
     assert listed["lines"] == [
         "test  Test mode  needs: nothing",
-        "needy  Needy  needs: test, github",
+        "needy  Needy  needs: deep, test, github",
         "bare  bare  needs: nothing",
         "odd  odd  needs: nothing",
+    ]
+    assert account.id
+
+
+def test_modes_list_prints_what_the_web_shows(tool: Tool, hub: HubFake, account: User, repo_root: Path) -> None:
+    """E-57: the shared fixture the hub test produces and the web renders (`web/tests/ui/modes.test.tsx`)."""
+    shared = json.loads((repo_root / NEEDS_ALL).read_text(encoding="utf-8"))
+    hub.add_route("GET", r"/v1/modes", lambda request, body: (200, shared))
+    code, listed = tool.run("modes", "list")
+    assert code == 0, listed
+    assert listed["lines"] == [
+        "a38  A38  needs: nothing",
+        "merge_lane  Merge lane  needs: a38",
+        "train  Train  needs: merge_lane, a38, GH-01",
     ]
     assert account.id
 

@@ -2,9 +2,11 @@
 
 The contracts directory is not part of the installed package, so the entries are kept here as code; the test
 `test_catalog_equals_the_contract` fails when the two differ. `offered(test)` is what `GET /v1/modes` lists: every
-entry in catalogue order, an entry with `test: true` only on a hub configured with `AGENT_HUB_MODES_TEST=1`.
-`find(name, test)` resolves a name among the offered entries (None: unknown here). Listing or resolving a mode never
-switches it on (ADR-098 section 2).
+entry in catalogue order, an entry with `test: true` only on a hub configured with `AGENT_HUB_MODES_TEST=1`, each with
+`needs_all` (`contracts/modes/mode.json#/$defs/listed`). `needs_all(name)` is the one computation of which modes a
+mode needs transitively (E-57): the web and the agent tool show it and compute none of it. `find(name, test)` resolves
+a name among the offered entries (None: unknown here). Listing or resolving a mode never switches it on (ADR-098
+section 2).
 """
 
 from __future__ import annotations
@@ -66,8 +68,25 @@ def _mode(entry: Mapping[str, Any]) -> Mode:
 
 
 def offered(test: bool) -> list[dict[str, Any]]:
-    """The entries `GET /v1/modes` lists (module docstring), as plain JSON."""
-    return [_plain(entry) for entry in CATALOG if test or not entry["test"]]
+    """The entries `GET /v1/modes` lists (module docstring), as plain JSON with `needs_all`."""
+    return [{**_plain(entry), "needs_all": needs_all(entry["name"])} for entry in CATALOG if test or not entry["test"]]
+
+
+def needs_all(name: str) -> list[str]:
+    """Every mode `name` needs, directly or through another, each once in the order found: depth first, the direct
+    needs in their order. A name the catalogue does not list needs nothing further; a cycle ends at a mode found
+    before and never names `name` itself."""
+    direct = {str(entry["name"]): tuple(entry["needs"]["modes"]) for entry in CATALOG}
+    found: list[str] = []
+
+    def visit(current: str) -> None:
+        for need in direct.get(current, ()):
+            if need != name and need not in found:
+                found.append(need)
+                visit(need)
+
+    visit(name)
+    return found
 
 
 def find(name: str, test: bool) -> Mode | None:

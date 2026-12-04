@@ -15,6 +15,10 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   §2); E2E and development set it, production does not.
 - Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract. A new mode or a new
   version never switches anything on.
+- `GET /v1/modes` lists each entry with `needs_all` (`contracts/modes/mode.json#/$defs/listed`): every mode it needs,
+  directly or through another, each once in the order found (`catalog.needs_all`). Only the hub computes it (E-57): the
+  task form and the task page of the web name the modes of `needs_all` that are not chosen and offer to choose them in
+  one step; `agent-platform modes list` prints `needs_all` after `needs:`. The data files never carry it.
 
 ## 2. Choosing and switching off
 

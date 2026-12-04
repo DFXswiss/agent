@@ -3,6 +3,7 @@
 // needed modes, the refusals, the notice line, and the chips of the task lists and the situation view.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import SHARED from '../../../contracts/fixtures/api/modes-list.response/valid/needs-all.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { Store } from '../../src/core/store/store';
@@ -31,6 +32,7 @@ const entry = (name: string, en: string, de: string, needs: string[] = []) => ({
   accesses: [],
   passes_on: false,
   test: false,
+  needs_all: needs,
 });
 
 const CATALOGUE = {
@@ -129,6 +131,20 @@ describe('the working modes of a new task', () => {
     expect(first).not.toHaveProperty('modes');
     expect(second!.modes).toEqual(['test']);
     expect(second!.task_id).not.toBe(first!.task_id);
+  });
+
+  it('names every mode the hub lists in needs_all, as the agent tool prints it', async () => {
+    // E-57: the shared fixture the hub test produces and `agent-platform modes list` prints
+    // (tests/platform/hub/modes/test_routes.py, tests/platform/tool/test_modes.py)
+    await composer(SHARED);
+    const rows = await screen.findAllByTestId('composer.mode');
+    expect(rows.map((node) => node.dataset.mode)).toEqual(['a38', 'merge_lane', 'train']);
+    expect(within(rows[0]!).queryByTestId('composer.mode.needs')).toBeNull();
+    expect(within(rows[1]!).getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: A38');
+    expect(within(rows[2]!).getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: Merge-Spur, A38');
+    fireEvent.click(within(rows[2]!).getByTestId('composer.mode.with-needs'));
+    const checks = screen.getAllByTestId('composer.mode.check');
+    expect(checks.map((check) => (check as HTMLInputElement).checked)).toEqual([true, true, true]);
   });
 
   it('shows no field and sends no modes where the hub offers none', async () => {

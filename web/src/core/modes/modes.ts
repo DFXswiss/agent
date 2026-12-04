@@ -6,11 +6,12 @@
 // - `taskModes(row)`: the modes that are on for a task (`task_row.modes`; absent from hubs before KOR-75: none);
 //   malformed items are left out. `newestMode`: the one switched on last (the notice line of the task page).
 // - `modeTitle` / `modeSummary`: the text of the user's language, the name where the catalogue does not know it.
-// - `missingNeeds(catalogue, chosen, name)`: the modes `name` needs (transitively) that are not chosen; `withNeeds`:
-//   the choice with `name` and those – nothing is switched on implicitly, the web offers it as one step (E-05).
+// - `missingNeeds(catalogue, chosen, name)`: the modes the hub names in `needs_all` of `name` (every mode it needs,
+//   directly or through another – the hub computes it, E-57) that are not chosen; `withNeeds`: the choice with `name`
+//   and those – nothing is switched on implicitly, the web offers it as one step (E-05).
 // - `switchModeOn` / `switchModeOff`: `PUT` (body `{}`) / `DELETE /v1/tasks/{task}/modes/{mode}` (writers of the
 //   workgroup); the task row in the store follows. `neededModes(error, …)`: what a `409 mode_needs` asks for – the
-//   modes the hub names in `detail.modes`, else the catalogue's needs that are off.
+//   modes the hub names in `detail.modes`, else the modes of the entry's `needs_all` that are off.
 import type { Locale } from '../i18n/locale';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -34,8 +35,8 @@ export interface ModeEntry {
   readonly version: number;
   readonly title: ModeTexts;
   readonly summary: ModeTexts;
-  /** Other modes it requires (`needs.modes`). */
-  readonly needs: readonly string[];
+  /** Every mode it requires, directly or through another, in the hub's order (`needs_all`). */
+  readonly needsAll: readonly string[];
 }
 
 /** `task_mode` of the contracts: a mode that is on for a task. */
@@ -57,12 +58,11 @@ const isWay = (value: unknown): value is ModeWay => MODE_WAYS.includes(value as 
 /** A well-formed catalogue entry (its web fields), else null. */
 export function catalogueEntry(value: unknown): ModeEntry | null {
   if (!isRecord(value)) return null;
-  const { name, version, title, summary, needs } = value;
+  const { name, version, title, summary, needs_all: needsAll } = value;
   if (!isModeName(name) || !isVersion(version) || !isTexts(title) || !isTexts(summary)) return null;
-  const modes = isRecord(needs) ? needs.modes : null;
-  if (!Array.isArray(modes) || !modes.every(isModeName)) return null;
+  if (!Array.isArray(needsAll) || !needsAll.every(isModeName)) return null;
   const texts = (item: ModeTexts): ModeTexts => ({ de: item.de, en: item.en });
-  return { name, version, title: texts(title), summary: texts(summary), needs: modes };
+  return { name, version, title: texts(title), summary: texts(summary), needsAll };
 }
 
 /** A well-formed `task_mode`, else null. */
@@ -102,18 +102,9 @@ export function modeSummary(catalogue: readonly ModeEntry[], name: string, local
   return modeEntry(catalogue, name)?.summary[locale] ?? null;
 }
 
-/** The modes `name` needs, directly or through another, that `chosen` lacks (in the order they are found). */
+/** The modes the hub names in `needs_all` of `name` that `chosen` lacks, in the hub's order. */
 export function missingNeeds(catalogue: readonly ModeEntry[], chosen: readonly string[], name: string): string[] {
-  const missing: string[] = [];
-  const visit = (current: string) => {
-    for (const need of modeEntry(catalogue, current)?.needs ?? []) {
-      if (need === name || chosen.includes(need) || missing.includes(need)) continue;
-      missing.push(need);
-      visit(need);
-    }
-  };
-  visit(name);
-  return missing;
+  return (modeEntry(catalogue, name)?.needsAll ?? []).filter((need) => !chosen.includes(need));
 }
 
 /** `chosen` with `name` and every mode it needs (one step, E-05). */

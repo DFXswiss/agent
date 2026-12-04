@@ -1,0 +1,99 @@
+{
+  "modes": [
+    {
+      "name": "a38",
+      "version": 1,
+      "title": {
+        "de": "A38",
+        "en": "A38"
+      },
+      "summary": {
+        "de": "Über A38",
+        "en": "About A38"
+      },
+      "brief": "Working mode: a38",
+      "operations": [],
+      "drivers": [],
+      "settings": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "needs": {
+        "modes": [],
+        "prerequisites": []
+      },
+      "accesses": [],
+      "passes_on": false,
+      "test": false,
+      "needs_all": []
+    },
+    {
+      "name": "merge_lane",
+      "version": 1,
+      "title": {
+        "de": "Merge-Spur",
+        "en": "Merge lane"
+      },
+      "summary": {
+        "de": "Über Merge-Spur",
+        "en": "About Merge lane"
+      },
+      "brief": "Working mode: merge_lane",
+      "operations": [],
+      "drivers": [],
+      "settings": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "needs": {
+        "modes": [
+          "a38"
+        ],
+        "prerequisites": []
+      },
+      "accesses": [],
+      "passes_on": false,
+      "test": false,
+      "needs_all": [
+        "a38"
+      ]
+    },
+    {
+      "name": "train",
+      "version": 1,
+      "title": {
+        "de": "Zug",
+        "en": "Train"
+      },
+      "summary": {
+        "de": "Über Zug",
+        "en": "About Train"
+      },
+      "brief": "Working mode: train",
+      "operations": [],
+      "drivers": [],
+      "settings": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "needs": {
+        "modes": [
+          "merge_lane"
+        ],
+        "prerequisites": [
+          "GH-01"
+        ]
+      },
+      "accesses": [],
+      "passes_on": false,
+      "test": false,
+      "needs_all": [
+        "merge_lane",
+        "a38"
+      ]
+    }
+  ]
+}
