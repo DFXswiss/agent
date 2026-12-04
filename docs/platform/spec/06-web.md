@@ -543,45 +543,46 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   tree (`GET /v1/tasks/{task}`): main agent, subagents indented below the agent they report to, each with its state (at
   most 100 shown, the rest counted).
 - **One state per card** (2026-12-01: „es steht "niemand arbeitet daran" und gleichzeitig "in Arbeit" ???“): an
-  entry, and a main agent of "By person" (§4.0a), shows exactly one state of its agent, in one vocabulary derived from
-  the real data (`core/attention/agent-state.ts`): the task's attention record, the state of its main session and the
-  task row – never the ticket status of ADR-107. The entry shows neither the ticket status, nor the task's state
-  badge, nor "Main agent: …".
+  entry, and a main agent of "By person" (§4.0a), shows exactly one state of its agent, in one vocabulary. The hub
+  derives the word from the task's attention record (`agent_state` of the `attention_row`,
+  `agent_hub.attention.derive.AGENT_STATES`; 03-api.md §4.6.0, contracts/changes/ATTENTION-STATE.md) – never from the
+  ticket status of ADR-107 – and the client shows it in its words (`core/attention/agent-state.ts`) and derives none.
+  The entry shows neither the ticket status, nor the task's state badge, nor "Main agent: …".
 
-  | State | English | Deutsch | When |
+  | State | English | Deutsch | When (the hub's record) |
   |---|---|---|---|
-  | `working` | Agent is working | Agent arbeitet | only while a session works: `working/working` while the main session is unknown or `working`; `working/operation`, `working/subagents` |
-  | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle`; a `working` record whose main session is already `idle`, `stopping` or `stopped` |
+  | `working` | Agent is working | Agent arbeitet | `working/working`, `working/operation`, `working/subagents`, `working/github_wait` |
+  | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle` |
   | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` and `merge` |
   | `merge` | Waiting for the merge | Wartet auf Merge | `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53) |
   | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned`; with the person's name where the directory knows it: "Waiting for Ada" / "Wartet auf Ada" (HOT-53) |
-  | `starting` | Starting | Startet | `working/queued`, `working/starting`, a main session in a start state |
-  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait`, a failed main session |
-  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself), a suspended main session |
-  | `closed` | Closed | Abgeschlossen | a closed task; `done/closed` while the row is not open again (a reopened row overtakes it) |
-  | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41): the hub's `done/unstarted` (HOT-53), from an older hub `done/idle` |
+  | `starting` | Starting | Startet | `working/queued`, `working/starting` |
+  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait` |
+  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well) |
+  | `closed` | Closed | Abgeschlossen | `done/closed` |
+  | `none` | No agent started | Kein Agent gestartet | `done/unstarted`: a task without a main session (E-41, HOT-53) |
 
-  Without a record (or with a category the release does not know) the main session's state decides, then the task
-  row's. Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
+  Without a record (the hub derives one for every task; until its backfill reached a task) no state word is shown.
+  Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
   their time; the words of the states themselves are this table's) only where it says more than the word ("Failed ·
   The computer is not reachable", "Question for you · The agent asks for your approval"); `question`, `assigned`,
-  `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word,
-  never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
+  `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word
+  (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
   `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works. Each tile of the start page holds the tasks of one situation
   (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
-  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting" (and a
-  card whose session already ended its turn before the record followed), "Waiting for an answer" and "Needs a
-  decision" the cards "Question for you" (with the reason beside it), "With a person" the cards "Waiting for …".
+  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
+  "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
+  person" the cards "Waiting for …". A card belongs to a tile's list by the `situation` the hub names on its record, to
+  "No agent" by its `overview`, and to "Waiting for me" by the person it `waits_for`; the client derives none of them.
 - **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
-  ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
-  them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
-  decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
-  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
-  head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
+  ready – waiting for you", never "Ready"): every row of `GET /v1/workgroups/{wg}/tasks` carries its record
+  (`attention`), which live `attention` frames keep current; the head of a task and its tab "Details" (§5.2b) show the
+  same line as the card. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
-- **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
+- **Act without opening the task** (the next step, never only an explanation, E-05; which step a record offers is the
+  hub's `next_action`, and a waiting task's step in the countdown panel §4.4 the row's `waiting_action`): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
   `Approved.` / `Declined.`, ADR-076 §8); `connection_missing` starts the GitHub connection (§8.1);

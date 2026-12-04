@@ -11,7 +11,10 @@ owner names (the verified profile events) and, for the reasons `question` and `a
 operation and the asking type. Items that do not fit the API shape are left out and counted (`unverified`). An entry
 carries the hub's `wait_until` (ADR-081 section 5: `blocked/quota_wait`, `needs_decision/quota_choice` and, HOT-52,
 `working/github_wait` continue by themselves at that time; null otherwise, and from a hub of an older release). An
-entry names the task's main agent (`agent`: `<name> #<number>`, KOR-52, `agentnames`).
+entry names the task's main agent (`agent`: `<name> #<number>`, KOR-52, `agentnames`) and what the hub derives of the
+record for every client (contracts/changes/ATTENTION-STATE.md): the state word `agent_state` with its `since_kind`,
+the `overview` and `situation` of the open task, the `next_action` and the person it `waits_for`; the tool computes
+none of them, and an overview list keeps the items whose `overview` the hub names as that overview.
 """
 
 from __future__ import annotations
@@ -31,8 +34,6 @@ CATEGORIES = {"needs-decision": "needs_decision", "blocked": "blocked", "working
 """Command-line state -> API category."""
 OVERVIEWS = {"waiting": "waiting", "no-agent": "no_agent"}
 """Command-line state -> API overview of the open tasks (`working` is the category with the same tasks)."""
-OVERVIEW_CATEGORIES = {"working": ("working",), "waiting": ("needs_decision",), "no_agent": ("blocked", "done")}
-"""API overview -> the categories its list items may have (contracts/changes/HOME-COUNTS.md; the hub counts)."""
 OVERVIEW_KEYS = ("open_working", "open_waiting", "open_no_agent")
 """The summary counts of the overview and their names in the answer of `task overview`."""
 OVERVIEW_NAMES = {"open_working": "working", "open_waiting": "waiting", "open_no_agent": "no_agent"}
@@ -53,6 +54,12 @@ ATTENTION_KEYS = (
     "subagents_active",
     "updated_at",
     "wait_until",
+    "agent_state",
+    "since_kind",
+    "overview",
+    "situation",
+    "next_action",
+    "waits_for",
 )
 PAGE_MAX = 100
 LIST_DEFAULT = 100
@@ -69,11 +76,10 @@ def _org(account: Account, org: str) -> str:
 
 
 def _fits(attention: dict[str, Any], category: str, overview: str | None) -> bool:
-    """Whether a record belongs to the list: its category, or one of the overview's categories of an open task."""
+    """Whether a record belongs to the list: its category, or the overview of the open tasks the hub names on it."""
     if overview is None:
         return attention.get("category") == category
-    closed = attention.get("category") == "done" and attention.get("reason") == "closed"
-    return attention.get("category") in OVERVIEW_CATEGORIES[overview] and not closed
+    return attention.get("overview") == overview
 
 
 def _item(
@@ -242,7 +248,7 @@ def overview(account: Account, org: str | None) -> dict[str, Any]:
         orgs = [_org(account, org)]
     else:
         orgs = [str(item.get("org_id")) for item in account.me().get("orgs", [])]
-    total = dict.fromkeys(OVERVIEW_CATEGORIES, 0)
+    total = dict.fromkeys(OVERVIEW_NAMES.values(), 0)
     situations: dict[str, int] | None = dict.fromkeys(SITUATIONS, 0)
     each = []
     for found in orgs:

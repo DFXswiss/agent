@@ -160,6 +160,19 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   `guest_error`, `device_unreachable`, `no_capacity`); `credit_empty` says that the operator sets the balance
   ([E-14](../KONZEPT.md#e-14)) and offers "Continue" once it is set.
 
+### 9. Change note (2026-12-04): what a client shows of a record is the hub's
+Owner's decision of 2026-12-04: a business figure, state or rule is computed once, by the hub. The `attention_row`
+therefore carries, derived on every read (`agent_hub.attention.derive.served`; nothing stored, so records written
+before read with the same values and need no backfill), the one state word of the task (`agent_state`, 06-web.md §4.0)
+with the kind of its "since" line (`since_kind`), the overview and the situation of an open task (`overview`,
+`situation`), the next step of §8 (`next_action`; "Choose automatically" only for `device_failed` of a task pinned to
+the failed device, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`). The rows of
+`GET /v1/workgroups/{wg}/tasks` carry their record, and a waiting task's row its `waiting_action`. The web client and
+`agent-platform` show these values in their own words and compute none of them; until then the web client derived the
+state word from the record, the main session and the task row, the lists of a tile and "mine" from category and
+reason, and the next step from the reason, and the tool printed a group of four words of its own. Contract note:
+`contracts/changes/ATTENTION-STATE.md`.
+
 ## Consequences
 - The organization's home is the situation view; a compact prompt field with the workgroup selector stays at its top
   (reachable, no longer the main content) and the task overview (KOR-32) stays; both use the same row building blocks.

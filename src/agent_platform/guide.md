@@ -455,8 +455,13 @@ the session's `runtime_s` and whether the hub reaches its device (`device_reacha
 (null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
 windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
 online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
-the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
-`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
+the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
+`question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
+`closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
+`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
+task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`) and the
+task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
 VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
