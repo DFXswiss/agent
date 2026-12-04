@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/terminal.attach.response.json",
+  "title": "device response body terminal.attach",
+  "description": "Plaintext body of a device response to terminal.attach (ADR-544). terminal: the session's pane is there; key (32 bytes, base64url without padding) encrypts the tunnel records of GET /v1/sessions/{session}/terminal/{request} (the hub relays them unopened), host_key is the session VM's SSH host key for these connections (the person's ssh accepts no other). done (final): the connection ended - closed (the person detached or closed the window, the pane ended, or an end of the tunnel went), refused (the hub's pairing named another session or no access), unpaired (no window joined in time), timeout (the request's twelve hours ran out), broken (a record did not open), unreachable (the hub could not be reached). Sealed to the requester like every response.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "terminal"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "host_key": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        }
+      },
+      "required": [
+        "step",
+        "key",
+        "host_key"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "refused",
+            "unpaired",
+            "timeout",
+            "broken",
+            "unreachable"
+          ]
+        }
+      },
+      "required": [
+        "step",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

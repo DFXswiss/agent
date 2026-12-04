@@ -306,6 +306,55 @@ async def bridge(
             await close_writer(chosen.result()[1])
 
 
+async def join(
+    url: str,
+    headers: Mapping[str, str],
+    tunnel: Tunnel,
+    started: Callable[[int], object],
+    accept: Callable[[object], str | None],
+    *,
+    mismatch: str = "unpaired",
+    connect: Connect = websocket_connect,
+    accept_seconds: float = ACCEPT_SECONDS,
+    pair_seconds: float = PAIR_SECONDS,
+) -> tuple[str, str | None]:
+    """The local end of a device tunnel whose client proves itself to the device (the person's `ssh` in
+    `agent_platform.terminal`; the VNC viewer first answers the one-time password in `bridge`): listen on the loopback,
+    name the port (`started`), take its first connection only and join it with the hub's tunnel once `accept` takes the
+    hub's pairing message. Why it ended locally and what `accept` named: `not_opened` (nothing connected in time),
+    `unpaired` (no pairing in time), `mismatch` (a pairing `accept` refuses) or the end of `splice`."""
+    accepted: asyncio.Queue[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = asyncio.Queue()
+    taken: list[bool] = []
+
+    async def arrive(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if accepted.empty() and not taken:
+            accepted.put_nowait((reader, writer))
+            return
+        await close_writer(writer)  # one local connection per tunnel
+
+    server = await asyncio.start_server(arrive, HOST, 0)
+    started(int(server.sockets[0].getsockname()[1]))
+    try:
+        reader, writer = await asyncio.wait_for(accepted.get(), accept_seconds)
+    except TimeoutError:
+        return "not_opened", None
+    finally:
+        server.close()
+    taken.append(True)
+    try:
+        async with connect(url, dict(headers)) as socket:
+            try:
+                message = await asyncio.wait_for(socket.recv(), pair_seconds)
+            except TimeoutError:
+                return "unpaired", None
+            granted = accept(message)
+            if granted is None:
+                return mismatch, None
+            return await splice(reader, writer, socket, tunnel), granted
+    finally:
+        await close_writer(writer)
+
+
 def request(account: Account, device: str, keys: Keys, kind: str, target: str) -> dict[str, Any]:
     """Send `vnc.open {kind, id}` to the device (slot = the target)."""
     return submit(account, (device, keys), KIND, {"kind": kind, "id": target}, slot=target)

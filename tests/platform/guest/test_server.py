@@ -380,6 +380,9 @@ def test_routing_helpers() -> None:
     body = error_response(HttpError("not_found", detail=["/a"] * 40)).body
     assert isinstance(body, bytes)
     assert json.loads(body)["detail"]["pointers"] == ["/a"] * 32
+    named = error_response(HttpError("unavailable", detail=["/b"], cause="enospc")).body
+    assert isinstance(named, bytes)
+    assert json.loads(named)["detail"] == {"pointers": ["/b"], "cause": "enospc"}
 
 
 def test_api_main_runs_until_sigterm(guest_env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
