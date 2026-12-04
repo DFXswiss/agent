@@ -935,8 +935,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
   ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
   page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
-  started", …, from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames;
-  before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the
+  started", …, the hub's `agent_state` of the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the
+  `attention` frames; no state is shown until the hub's record arrives), the same line as in the head of the task –, created by (the
   signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
   total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
