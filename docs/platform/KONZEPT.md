@@ -1629,6 +1629,43 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
 
+<a id="e-57"></a>
+
+### E-57 – Ein Business-Agent arbeitet rund um die Uhr am wirtschaftlichen Erfolg von agent.dfx.swiss und mailt dem Owner einmal am Tag
+
+- **Datum:** 2026-12-04
+- **Regel (vorgeschlagen):** Ein Agent arbeitet ständig und ausschliesslich daran, dass agent.dfx.swiss echtes Geld
+  verdient: Er analysiert die Daten und den Zustand der Plattform, Preise, Markt und Marketing und schlägt vor, was die
+  Wirtschaftlichkeit verbessert. Er ist ein gewöhnlicher Task mit der Arbeitsweise `business`, deren Treiber ihn in
+  einem festen Rhythmus weckt. Er liest Zahlen, keine Inhalte von Kunden, und keine Personendaten über das Nötige
+  hinaus. Einmal alle 24 Stunden schreibt er dem Owner eine E-Mail mit dem, was seiner Meinung nach am dringendsten
+  ist; das ist die einzige geschriebene Ausnahme von den inhaltsfreien Benachrichtigungen ([§12 Punkt 5](#k-12-b5)):
+  nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
+  Task im Web oder im Terminal ([E-56](#e-56)). Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
+  Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt (Draft-PR zuerst,
+  beide Reviews, der Owner mergt); Geld gibt er nie ohne den Owner aus. Bisher ist das **nur ein Konzept**
+  ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
+  (§10).
+- **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
+  Business-Erfolge von agent.dfx.swiss kümmert. Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
+  echtes Geld verdienen und er ist für alles zuständig. Also er soll die ganzen Daten analysieren, den ganzen Zustand
+  analysieren, Marketing, wie wir einfach alles, was damit zusammenhängt, damit wir damit Geld verdienen. Das ist sein
+  Job. Er hat die Möglichkeit, mir einmal am Tag, also alle 24 Stunden, einmal eine E-Mail zu schreiben, wo er
+  zusammenfasst, was seiner Meinung nach jetzt am dringendsten ist. Und wenn ich Zeit habe, dann schreibe ich mit ihm
+  ganz normal übers Terminal. Genau. Aber er soll grundsätzlich den ganzen Tag sich Gedanken machen, wie man die
+  Wirtschaftlichkeit von agent.dfx.swiss verbessern kann, sodass man richtig gut Geld damit verdient und soll dann
+  immer einmal am Tag mit seinem täglichen Reporting dazu Stellung nehmen. Genau. Überlegt ihr bitte, also macht das
+  nicht selber, gibt es auch einem Agent zum Ausarbeiten und er soll da Konzept ausarbeiten, wie baut man das richtig
+  ein, damit der da 24/7 bei Agent läuft, damit der auf alle Daten Zugriff hat, die relevant sind und damit er mir
+  E-Mails schreiben kann und so weiter und so fort. Das Ganze soll konsistent sein zu unseren bestehenden Prozessen.“
+- **Bezug:** eine Arbeitsweise nach [E-32](#e-32) ([ADR-098](adr/098-working-modes.md)), nie Pflicht und nie von
+  selbst an; liest nach [§8 Punkt 5](#k-8-b5) und [§8 Punkt 6](#k-8-b6) und baut auf der Prozessanalyse
+  ([Idee 33](#k-idee-33), [ADR-097](adr/097-process-analysis.md)) auf; ergänzt [§12 Punkt 5](#k-12-b5) um die eine
+  Tages-E-Mail; [§5 Punkt 2](#k-5-b2) bleibt (das Gerät verschickt sie, der Hub sieht den Text nie); Abrechnung nach
+  [E-14](#e-14) (die Organisation des Betreibers trägt die Kosten); Preise nach [E-15](#e-15).
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
+  Entscheiden des Owners (§10).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
