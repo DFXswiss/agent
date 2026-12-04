@@ -19,10 +19,11 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
-from agent_runner.prompts.resume import RETRY
+from agent_runner.prompts.resume import RESUMED, RETRY
 from agent_runner.subagents import instructions, session_state, store, target_checks, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
+from agent_runner.terminal import attached
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
@@ -414,6 +415,67 @@ def test_a_suspension_waits_for_a_pending_instruction_and_a_refusing_or_unreacha
             await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (row.vm_id,))
         await turns_of._suspend(await found.stored(child))
         assert (await found.stored(child)).state == "idle"
+
+    run(rig, body)
+
+
+def test_a_child_with_an_attached_terminal_is_not_suspended_and_its_turn_still_ends(rig: Rig) -> None:
+    """KONZEPT E-56, change of 2026-12-04: while a person's terminal is on a child's pane, the idle suspension leaves it
+    alone and its idle time counts from when the last terminal left - as for a main session; the end of its turn is
+    still handled and pinged to the parent at once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        _parent, child, first = await full_child(found)
+        with attached.held(child):
+            await turn_ends(found, child)
+            await settle_turn(found)
+            assert any(f"turn_ended child_session_id={child} instruction_id={first}" in line for line in found.lines)
+            found.env.clock.now += 3600
+            await found.tick()
+            assert controls(found) == []
+            # a suspension the tick decided before the person came is not carried out either
+            await found.controller.turns._suspend(await found.stored(child))
+            assert controls(found) == []
+        await found.tick()  # the person just left: the rest counts from now
+        assert (await found.stored(child)).state == "idle"
+        found.env.clock.now += 59
+        await found.tick()
+        assert (await found.stored(child)).state == "idle"
+        found.env.clock.now += 1
+        await found.tick()
+        assert controls(found) == [(child, "suspend")]
+        assert (await found.stored(child)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_suspended_child_is_woken_for_a_terminal(rig: Rig) -> None:
+    """A window opened on a suspended child resumes it without an instruction (`Turns.wake_child`), with the child's
+    limits and harness line as its next instruction would; nothing else is woken."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        turns_of = found.controller.turns
+        assert await turns_of.wake_child(child) is None  # working: nothing to wake
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        creates_before = len([1 for name, _ in found.guest.calls if name == "create_session"])
+        assert await turns_of.wake_child(child) == RESUMED
+        (request,) = [value for name, value in found.guest.calls if name == "create_session"][creates_before:]
+        assert (request["session_id"], request["parent_session_id"], request["depth"]) == (child, parent, 1)
+        assert request["limits"]["runtime_max_sec"] == 8 * 3600
+        assert SCHEMAS.errors("guest/sessions-create.request.json", request) == []
+        assert any(f"woken child_session_id={child} outcome={RESUMED}" in line for line in found.lines)
+        assert guest(found).registered() == []  # no instruction was typed
+        assert await turns_of.wake_child(parent) is None  # a main session: the prompt delivery wakes it
+        assert await turns_of.wake_child(str(uuid7())) is None
 
     run(rig, body)
 

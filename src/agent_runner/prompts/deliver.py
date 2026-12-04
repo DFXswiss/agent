@@ -774,7 +774,7 @@ class Deliverer:
                 and not await guest_features.current_guest(conn, session.vm_id, WAITING_TERMINAL)
             }
         # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
-        on_pane = attached.touched()
+        on_pane = attached.touched(attached.DELIVERY)
         idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:

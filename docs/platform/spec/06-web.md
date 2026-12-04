@@ -1087,6 +1087,14 @@ sessions and their usage, rows are memoized. The reachability of the sessions' d
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
 
+Below every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as the main
+session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
+`TmuxButton`): a link `dfx-agent://open?task=<task>&session=<session>`, outside the row's link to the session detail.
+The handler that `agent-platform window install` registered on the person's Mac opens Terminal attached to that
+session's Claude Code; the hub decides read or write there. When the browser keeps the focus for two seconds after the
+click (no handler took the link), the row says: "Kein Terminal aufgegangen? Einmal auf dem Mac im Terminal ausführen:
+agent-platform window install".
+
 ### 5.4 Operations tab
 
 `GET /v1/tasks/{task}/operations`, newest first; detail drawer shows transitions, decrypted params and result, with

@@ -25,7 +25,9 @@ answers of `get_subagent_result`.
   restart pings the last turn again with the same ID, which the guest recognises.
 - **Idle -> suspend**: a child `idle` for the device's idle time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, as a main
   session) whose newest instruction's turn ended gets the guest control `suspend` and becomes `suspended`; never while
-  an instruction is waiting or being handed over (the same per-child lock).
+  an instruction is waiting or being handed over (the same per-child lock), and never while a person's terminal is on
+  its pane (KONZEPT E-56, `terminal.attached`; the idle time counts from when the last one left,
+  `controller.Subagents.on_pane_at`). Opening a window on a suspended child wakes it (`wake_child`).
 - **End**: `stop` (the executor of `subagent.stop`) stops the child (`sessions.stop.stop_session`) and answers
   `{session_id, state}`; a child whose parent ended (`stopped`/`failed`) is stopped by the tick (`parent_ended`).
   The end of a child pings its parent with the ping ID of its newest instruction (`final_ping_id`).
@@ -58,6 +60,7 @@ from agent_runner.store.pool import reader
 from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
+from agent_runner.terminal import attached
 
 KIND = "subagent.finished"
 HANDABLE = frozenset({"idle", "sandbox_ready", "agent_starting", "prompt_delivering"})
@@ -296,9 +299,11 @@ class Turns:
         parent is known and not kept (`kept_parents`; the parent's own state is the caller's judgement) and every
         ancestor above the parent rests as well: known, not kept, and `suspended`, ending or ended (a working
         grandparent may instruct the parent, which may instruct the child; above an ancestor that ends, everything
-        ends); None otherwise."""
+        ends); None otherwise, also while a person's terminal is connecting to the child (`terminal.attached`: it is
+        being woken for that person, KONZEPT E-56)."""
         child = await records.get(conn, child_id)
-        if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
+        connecting = child_id in attached.sessions()
+        if connecting or child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
             return None
         parent = await records.get(conn, child.parent_id)
         if parent is None or parent.id in kept:
@@ -439,6 +444,8 @@ class Turns:
     async def _suspend(self, child: LocalSession) -> None:
         env = self.env
         async with self.lock(child.id):
+            if child.id in attached.sessions():
+                return  # a person's terminal came onto the pane since the tick looked (KONZEPT E-56)
             async with store_session(env.db) as conn:
                 current = await records.get(conn, child.id)
                 newest = (await instructions.newest(conn, [child.id])).get(child.id)
@@ -461,6 +468,22 @@ class Turns:
                 await records.advance(conn, env.outbox, child.id, "suspended", at=env.at())
             self.c.idle_since.pop(child.id, None)
             self.c.line(f"suspended child_session_id={child.id}")
+
+    async def wake_child(self, child_id: str) -> str | None:
+        """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
+        `terminal.requests.wake`), as the hand-over of its next instruction would: under the child's lock and the
+        task's resume lock, with its limits and harness line (`controller.Subagents.resume_request`). The resume's
+        outcome; None when there is nothing to wake (no child, or not `suspended`/`resuming`)."""
+        async with self.lock(child_id):
+            async with store_session(self.env.db) as conn:
+                child = await records.get(conn, child_id)
+            if child is None or child.depth == 0 or child.state not in SUSPENDED:
+                return None
+            async with self.lock(TASK_LOCK + child.task_id):
+                outcome = await self.resumer.resume(child, self.c.resume_request)
+        self.c.line(f"woken child_session_id={child_id} outcome={outcome}")
+        self.c.wake()
+        return outcome
 
     # -- get_subagent_result -------------------------------------------------------------------------------------
 

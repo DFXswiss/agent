@@ -1587,7 +1587,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-03
 - **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
-  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM (seit
+  der Änderung vom 2026-12-04 unten: an die Pane jeder Session des Tasks, auch eines Unteragenten): die
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
   Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
   der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
@@ -1628,6 +1629,30 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
+  eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
+  an, wer nur lesen darf, liest mit). Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
+  starten“: ein Klick öffnet das Terminal auf dem Mac der Person, angehängt an Claude Code dieser Session, ohne
+  weiteren Schritt. Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
+  einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
+  nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster. Ist der Handler
+  nicht installiert, sagt die Seite in Worten, wie man ihn installiert. Solange ein Terminal an der Pane eines
+  Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
+  gegangen ist, wie bei der Hauptsession. Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
+  einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks). Wortlaut:
+  > Können wir das so machen, dass ich mit tmux auf jede Claude Code Session zugreifen kann? Das wäre mega.
+
+  und
+
+  > das bitte als Button einbauen. Auf agent.defense.sys kann ich eine Session, also einen Task auswählen. Zu jedem Task
+  > möchte ich die Sessions sehen und dann bei der Session gibt es sowas wie Tmux starten als Button und da kann ich
+  > draufdrücken und dann startet das vollautomatisch.
+
+  und auf die Aussage, dass das heute nur für die Hauptsession geht:
+  > Oben schreibst du, dass es nur für die Hauptsession geht und nicht für Unteragenten. Aber warum? Ein Unteragent
+  > wird ja auch ganz normal als Claude Code gestartet.
+
+  Umgesetzt in [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Change of 2026-12-04“.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

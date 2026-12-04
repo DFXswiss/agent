@@ -1,15 +1,17 @@
 """U-RUN-prompts for the person's terminal on a session's pane (KONZEPT E-52, E-56; ADR-544): a turn of typed text is
-reported `working` with the reason `typed_prompt` (the hub never counts it as a delivered instruction), a session a
-terminal is attached to is not suspended for idleness, and a suspended main session is woken for a terminal without a
-prompt."""
+reported `working` with the reason `typed_prompt` (the hub never counts it as a delivered instruction), on a main
+session as on a subagent's (E-56, change of 2026-12-04), a session a terminal is attached to is not suspended for
+idleness, and a suspended main session is woken for a terminal without a prompt."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.billing import pause
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sessions import journal
+from agent_runner.subagents import instructions
 from agent_runner.terminal import attached
 
 from ..reconcile.rig import Rig
@@ -17,6 +19,7 @@ from .kit import add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
 TYPED = "0193a000-0000-7000-8000-0000000000c1"
+INSTRUCTION = "0193a000-0000-7000-8000-0000000000c2"
 
 
 async def takes_a_waiting_terminal(env: Any) -> None:
@@ -41,9 +44,45 @@ def test_a_typed_turn_is_reported_as_one_and_a_delivered_prompt_as_before(rig: R
         assert working == [("working", None), ("working", journal.TYPED_TURN)]
         async with env.pool.connection() as conn:  # a prompt ID the guest did not form is no delivered prompt either
             assert await journal.turn_reason(conn, await pk.session(sid), 7) == journal.TYPED_TURN
-        # a subagent's turns come from its main agent: never marked
+        # a subagent (E-56, change of 2026-12-04): an instruction of its parent is no typed turn, text typed into its
+        # pane is one
+        async with env.pool.connection() as conn:
+            await instructions.add(
+                conn,
+                operation_id=INSTRUCTION,
+                child_id=child,
+                parent_id=sid,
+                actor_id=None,
+                created_at=datetime.now(UTC),
+                delivered_at=datetime.now(UTC),
+            )
+        await pk.journal(child, state="prompt_accepted", prompt_id=INSTRUCTION, at=AT)
+        await pk.journal(child, state="idle", at=AT)
         await pk.journal(child, state="prompt_accepted", prompt_id=TYPED, at=AT)
-        assert ("working", None) in await pk.kit.transitions(child)
+        working = [item for item in await pk.kit.transitions(child) if item[0] == "working"]
+        assert working == [("working", None), ("working", journal.TYPED_TURN)]
+        async with env.pool.connection() as conn:
+            assert await journal.turn_reason(conn, await pk.session(child), None) == journal.TYPED_TURN
+
+    run(rig, body)
+
+
+def test_a_child_started_before_its_instructions_is_no_typed_turn(rig: Rig) -> None:
+    """A child older than the instructions table knows its first prompt only as the ID of the `subagent.request`
+    operation that started it: that prompt is its parent's, not text typed into its pane."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="idle")
+        child = await pk.add_session(2, state="idle", depth=1)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, params, state, child_session_id)"
+                " SELECT %s, s.id, s.task_id, s.wg_id, 'subagent.request', '{}'::jsonb, 'succeeded', %s"
+                " FROM runner.session s WHERE s.id = %s",
+                (INSTRUCTION, child, sid),
+            )
+            assert await journal.turn_reason(conn, await pk.session(child), INSTRUCTION) is None
 
     run(rig, body)
 
@@ -158,7 +197,7 @@ def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch:
         monkeypatch.setattr(pk.deliverer.resumer, "resume", resume)
         assert await pk.deliverer.wake_session(suspended) == RESUMED
         assert await pk.deliverer.wake_session(idle) is None  # nothing to wake
-        assert await pk.deliverer.wake_session(child) is None  # a subagent is woken by its main agent
+        assert await pk.deliverer.wake_session(child) is None  # a subagent: the subagent controller (`wake_child`)
         assert await pk.deliverer.wake_session("0193a000-0000-7000-8000-0000000000ff") is None
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
         assert await pk.deliverer.wake_session(suspended) is None  # the credit is used up: it stays paused
