@@ -243,7 +243,8 @@ def test_the_merge_gate_leaves_out_what_an_earlier_definition_of_the_base_left_o
 ) -> None:
     """Spec 16 section 18.1 steps 3 and 7: a check the base no longer defines and an `agent/ci` error of a file the base
     has fixed stay on the head until its next head; the gate does not count them. A status without a digest, or of
-    another account, still counts; a required check whose newest status belongs to an earlier definition is missing."""
+    another account, still counts; a required check whose newest status belongs to an earlier definition, or is a
+    `success` of the app without a digest, is missing."""
     github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
     statuses = repo(github).statuses
@@ -276,6 +277,10 @@ def test_the_merge_gate_leaves_out_what_an_earlier_definition_of_the_base_left_o
         required = await r.run(sid, "github.merge", merge(head), key="required")
         assert refused(required) == "rights_denied"
         assert "they are missing agent/lint" in message(required)
+        post("agent/lint", "success", version=None)  # a status of the app written without a digest
+        plain = await r.run(sid, "github.merge", merge(head), key="plain")
+        assert refused(plain) == "rights_denied"
+        assert "they are missing agent/lint" in message(plain)
         post("agent/lint", "success")
         op = await r.run(sid, "github.merge", merge(head), key="green")
         assert op.state == "succeeded", op.answer

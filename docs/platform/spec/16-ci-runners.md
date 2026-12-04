@@ -1387,7 +1387,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `agent/<name>` that the app's account `<checks_app>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
    another account posts - for example a workflow of the pull request - never counts, also when it is newer, and
-   neither does a `success` of an earlier definition the controller has not checked again yet. A base without a
+   neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
+   without a digest. `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
+   earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
+   read. A base without a
    valid definition, or a device without a valid `checks_app` (a value that is not a slug counts as none), is a
    refusal. Otherwise `rights_denied`, whatever the workgroup's
    criteria say; GitHub's required checks are not available on
