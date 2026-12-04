@@ -240,7 +240,7 @@ class OKit:
         **extra: Any,
     ) -> None:
         """A verified `settings.workgroup` event of the default workgroup, pulled by the real inbox (`extra`: the
-        optional keys, e.g. `merge_criteria`, `separate_duties`)."""
+        optional keys, e.g. `merge_criteria`, `separate_duties`), signed one second after the one before it."""
         self.scope_seq += 1
         body = {
             "repositories": repositories,
@@ -249,7 +249,9 @@ class OKit:
             **extra,
         }
         org = self.env.world.orgs[ORG]
-        sealed = seal(org, "alice", "settings.workgroup", label=f"settings{self.scope_seq}", body=body)
+        minute, second = divmod(self.scope_seq, 60)
+        ts = f"2026-11-21T13:{minute:02d}:{second:02d}.000Z"
+        sealed = seal(org, "alice", "settings.workgroup", label=f"settings{self.scope_seq}", body=body, ts=ts)
         self.env.world.add_event(WG, self.scope_seq, sealed)
         await pull(self.env)
 

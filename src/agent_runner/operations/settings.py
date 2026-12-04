@@ -5,9 +5,14 @@ The inbox hands every verified `settings.workgroup` event (E1-E5, author `wg:wri
 scope key) to `keep`: the body must be exactly `{repositories, protected_branches, pr_draft_default}` with the contract
 shapes, optionally with `merge_criteria` and `separate_duties` (KOR-51, ADR-094 sections 5 and 6) and
 `unsigned_commits` (FIX-03: whether `github.commit` may leave a commit unsigned on request; default false), else the
-event is refused (`settings_invalid`). The latest event per workgroup wins by the hub's scope order
-(`scope_seq`); it is kept as received with the author's verified signing key (`runner.workgroup_settings`) and opened
-again only into memory (`load`).
+event is refused (`settings_invalid`). The latest event per workgroup wins by its signed header (`ts`, then the
+event ID), never by the hub's scope order (`scope_seq`) or the arrival order, so an older event served again never
+replaces a newer one (ADR-039); it is kept as received with the author's verified signing key
+(`runner.workgroup_settings`) and opened again only into memory (`load`). The signed `ts` is read from the stored
+header, so a row kept before this rule needs no migration. Such a row holds the event at the highest scope position;
+when that event was signed before another one the device had already handled (a writer whose clock was behind), the
+row keeps it, while the web client and the tool show the later-signed one, until an event signed after the row's
+arrives - which every writer's next save is, since it signs after the latest signed event of the scope.
 
 Without any verified event a workgroup has the defaults: no repository list, no protected branch (ADR-079 section 3,
 A17: GitHub's own branch protection applies; a workgroup may set its own list), pull requests as drafts.
@@ -144,12 +149,15 @@ async def keep(
     author_sig: str,
     sealed: Mapping[str, object],
 ) -> bool:
-    """Store the event when it is later than the stored one of its workgroup; True when it was stored."""
+    """Store the event when its signed header (`ts`, then the event ID) is later than the stored one of its
+    workgroup; True when it was stored."""
     cur = await conn.execute(
         "INSERT INTO runner.workgroup_settings (wg_id, org_id, event_id, scope_seq, author_sig, sealed)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id) DO UPDATE SET org_id = EXCLUDED.org_id,"
         " event_id = EXCLUDED.event_id, scope_seq = EXCLUDED.scope_seq, author_sig = EXCLUDED.author_sig,"
-        " sealed = EXCLUDED.sealed WHERE runner.workgroup_settings.scope_seq < EXCLUDED.scope_seq",
+        " sealed = EXCLUDED.sealed"
+        " WHERE (EXCLUDED.sealed -> 'header' ->> 'ts', EXCLUDED.event_id)"
+        " > (runner.workgroup_settings.sealed -> 'header' ->> 'ts', runner.workgroup_settings.event_id)",
         (wg_id, org_id, event_id, scope_seq, author_sig, Jsonb(dict(sealed))),
     )
     return cur.rowcount == 1

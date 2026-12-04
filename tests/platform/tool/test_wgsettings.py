@@ -3,11 +3,14 @@ workgroup, the newest verified one wins, the contract's limits, and the write ri
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agent_platform import wgsettings
-from agent_runner.crypto.encoding import body_json
+import pytest
+
+from agent_platform import eventio, wgsettings
+from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
@@ -17,23 +20,27 @@ from .hubfake import HubFake, User, now_ms_text
 from .seeding import default_wg, private_org, reader
 
 
-def own_event(hub: HubFake, user: User, wg: str, body: object) -> None:
-    """A `settings.workgroup` event of the user written by another client."""
+def own_event(hub: HubFake, user: User, wg: str, body: object, *, ts: str | None = None, event_id: str = "") -> str:
+    """A `settings.workgroup` event of the user written by another client, signed at `ts` (default: after every event
+    of the scope); its ID."""
     org = private_org(hub, user)
     log = hub.orgs[org].log
+    newest = max((item["event"]["header"]["ts"] for item in hub.events.get(wg, [])), default=None)
+    event_id = event_id or uuid7()
     header = new_header(
-        id=uuid7(),
+        id=event_id,
         org=org,
         scope=WG,
         scope_id=wg,
         epoch=log.state.epoch(WG, wg),
         author=user.id,
         kind=wgsettings.KIND,
-        ts=now_ms_text(),
+        ts=ts or wgsettings.signed_after(newest),
         lh=log.head.seq,
         wg=wg,
     )
     hub.store_event(wg, seal_event(hub.org_key(org, user, WG, wg), header, body_json(body), user.identity.sig))
+    return event_id
 
 
 def test_repository_list(tool: Tool, hub: HubFake, account: User) -> None:
@@ -116,6 +123,64 @@ def test_workgroup_settings(tool: Tool, hub: HubFake, account: User) -> None:
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg"]
     assert tool.run("wg", "settings", "--wg", wg)[1]["status"] == "none"
     assert tool.run("repos", "allow", "--wg", wg, "--repo", "acme/app")[1]["reason"] == "epoch_stale"
+
+
+def test_the_signed_time_decides_the_newest_settings(tool: Tool, hub: HubFake, account: User) -> None:
+    """The newest event by its signed header (`ts`, then the ID) wins, never by its scope position; a change is signed
+    after the newest one shown, also when this device's clock is behind it."""
+    wg = default_wg(hub, account)
+    ahead = now_ms_text(timedelta(hours=1))
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/ahead"]}, ts=ahead)
+    position = len(hub.events[wg])
+    earlier = {**wgsettings.DEFAULTS, "repositories": ["acme/earlier"]}
+    own_event(hub, account, wg, earlier, ts=now_ms_text(-timedelta(hours=1)))
+    shown = tool.run("wg", "settings", "--wg", wg)[1]
+    assert (shown["settings"]["repositories"], shown["seq"], shown["ts"]) == (["acme/ahead"], position, ahead)
+    changed = tool.run("repos", "allow", "--wg", wg, "--repo", "acme/new")[1]
+    assert (changed["repositories"], changed["changed"]) == (["acme/ahead", "acme/new"], True)
+    signed = hub.events[wg][-1]["event"]["header"]["ts"]
+    assert signed == format_time(parse_time(ahead) + timedelta(milliseconds=1))
+    assert tool.run("repos", "list", "--wg", wg)[1]["repositories"] == ["acme/ahead", "acme/new"]
+    # the same signed time: the greater event ID wins
+    same = now_ms_text(timedelta(hours=2))
+    low, high = sorted([uuid7(), uuid7()])
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/high"]}, ts=same, event_id=high)
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/low"]}, ts=same, event_id=low)
+    assert tool.run("repos", "list", "--wg", wg)[1]["repositories"] == ["acme/high"]
+
+
+def test_a_change_is_signed_after_an_event_this_user_cannot_open(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event sealed under an epoch this user holds no key of (`locked`) still has a checked signed time: the shown
+    settings come from the readable event, and a change is signed after the locked one."""
+    wg = default_wg(hub, account)
+    shown_ts = now_ms_text(-timedelta(hours=1))
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/shown"]}, ts=shown_ts)
+    ahead = now_ms_text(timedelta(hours=1))
+    hidden = own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/hidden"]}, ts=ahead)
+    real = eventio.open_all
+
+    def without_key(*args: Any, **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+        events, skipped = real(*args, **kwargs)
+        locked = [{**{k: v for k, v in e.items() if k != "body"}, "locked": True} for e in events if e["id"] == hidden]
+        return [e for e in events if e["id"] != hidden] + locked, skipped
+
+    monkeypatch.setattr(wgsettings, "open_all", without_key)
+    shown = tool.run("wg", "settings", "--wg", wg)[1]
+    assert (shown["settings"]["repositories"], shown["ts"], shown["newest_ts"]) == (["acme/shown"], shown_ts, ahead)
+    changed = tool.run("repos", "allow", "--wg", wg, "--repo", "acme/new")[1]
+    assert changed["repositories"] == ["acme/new", "acme/shown"]
+    signed = hub.events[wg][-1]["event"]["header"]["ts"]
+    assert signed == format_time(parse_time(ahead) + timedelta(milliseconds=1))
+
+
+def test_a_new_settings_event_is_signed_now_or_after_the_newest() -> None:
+    before = parse_time(format_time(datetime.now(UTC)))  # header times hold milliseconds
+    for newest in (None, format_time(before - timedelta(hours=1))):
+        assert before <= parse_time(wgsettings.signed_after(newest)) <= datetime.now(UTC)
+    ahead = format_time(before + timedelta(hours=1))
+    assert wgsettings.signed_after(ahead) == format_time(parse_time(ahead) + timedelta(milliseconds=1))
 
 
 def test_settings_need_write_access(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
