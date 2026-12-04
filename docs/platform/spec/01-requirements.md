@@ -144,7 +144,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | R-8.5 | [§8 b4](../KONZEPT.md#k-8-b4) | Access rights enforced technically in the backend. | Hub checks every request; direct API calls in tests. | HUB | 03 §3 | E2E-18, U-HUB-rights, E2E-45, E2E-72 |
 | R-8.6 | [§8 b4](../KONZEPT.md#k-8-b4) | … and in the user interface. | Controls hidden/disabled; readers verify author rights. | WEB | 06 | E2E-18, E2E-72 |
 | R-8.7 | [§8 b5](../KONZEPT.md#k-8-b5) | Sessions may read and discover via platform APIs everything they are authorised for: members, workgroups, tasks, status, whiteboards. | MCP read tools; what both the task owner and the person whose instruction the session works on may read, across the workgroups of the organization the device serves. ADR-089 (supersedes ADR-024). | GST, RUN | 03 §8.1 | E2E-19, E2E-52, E2E-68 |
-| R-8.8 | [§8 b5](../KONZEPT.md#k-8-b5) | No blanket insight into foreign workgroups. | A workgroup that the owner or the instructing person may not read is `not_found`; names stay visible as organization metadata. ADR-089. | GST, RUN | 03 §8.1 | E2E-19, E2E-68 |
+| R-8.8 | [§8 b5](../KONZEPT.md#k-8-b5) | No blanket insight into foreign workgroups. | A workgroup that the owner or the instructing person may not read is `not_found`; names stay visible as organization metadata to members of the organization (not to a support person of a released workgroup, ADR-096). ADR-089. | GST, RUN | 03 §8.1 | E2E-19, E2E-68 |
 | R-8.9 | [§8 b6](../KONZEPT.md#k-8-b6) | Read accesses are logged too. | `read.<resource>` audit rows for API and session reads; session reads name the workgroup read and the instructing person (ADR-089 §4). | HUB, RUN | 02 §2.9 | E2E-15, E2E-19, E2E-68, E2E-72 |
 
 ## R-9 GitHub

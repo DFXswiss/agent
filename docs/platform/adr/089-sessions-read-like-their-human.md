@@ -39,8 +39,13 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   the tool with the call. The answer never re-reads it, so a prompt of another person accepted while the read is
   answered cannot lend its rights to the earlier turn.
 - At the moment of the read the instructing human must still be an active member with access to the session's
-  workgroup; otherwise every read is `forbidden` ("The person whose instruction this session works on is no longer a
-  member of this workgroup.").
+  workgroup, or a support person while that workgroup is released to support (ADR-096); otherwise every read is
+  `forbidden` ("The person whose instruction this session works on is no longer a member of this workgroup.").
+- The **organization level** (workgroup names, member and device names of `list_members` in either scope, org
+  whiteboard: content under the org key) needs a known instructing human to be an active user of the org as well
+  (`ReadScope.require_org`); a support person who instructs a session of a released workgroup (ADR-096 §4) reads
+  only that workgroup, and these reads answer `forbidden`; `get_context` then shows the organization, the workgroup
+  and the task owner by their IDs instead of their names (`ReadScope.reads_org`).
 - A workgroup W other than the session's own is **readable** when, on the verified membership log at call time,
   - the owner and the instructing human both have **effective** access to W (`wg_access`: explicit `read`/`write`,
     or the inherited read of an admin, ADR-058) - what each of the two may read as a person (E-11). An archived
@@ -51,7 +56,9 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   session has `write` there (the inbox verified `wg:write`), so this never widens anything (the "None never widens"
   rule of `agent_hub.sessions.attribution`). A read of another workgroup then answers `forbidden` with the sentence
   "This turn has instructions of several people (or none), so only this workgroup can be read. Ask one person to
-  give the instruction." - for every other workgroup alike, so nothing is revealed.
+  give the instruction." - for every other workgroup alike, so nothing is revealed. While the session's workgroup is
+  released to support (ADR-096), an author of the turn may be a support person without the org key, so the
+  organization level answers `forbidden` with the same sentence as well.
 - The **session's own workgroup** keeps its rule: the owner's explicit access (a session is never started for an
   owner who cannot write there); every instructing human has `write` there by the prompt check.
 - Writes are unchanged: a session writes (operations, whiteboards, chat) only in its own workgroup and task.
@@ -73,8 +80,10 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
 
 ### 3. The read tools (03-api.md §8.1)
 - `list_workgroups`: names of every workgroup of the organization as before (names are organization metadata every
-  member sees); `my_access` becomes the **session's** access: `read`/`write` of the owner for the own workgroup,
-  `read` for another readable workgroup, null otherwise (no new field, so older guests keep validating the result).
+  member sees; the organization level of section 1, so `forbidden` for a support person of a released workgroup and,
+  while a release is active, for an unknown instructing human); `my_access` becomes the **session's** access:
+  `read`/`write` of the owner for the own workgroup, `read` for another readable workgroup, null otherwise (no new
+  field, so older guests keep validating the result).
 - `list_tasks {workgroup_id?}`, `get_whiteboard {level, task_id?, workgroup_id?}`, `list_members {scope,
   workgroup_id?}`: an optional `workgroup_id` (default: the session's workgroup) selects another readable workgroup.
 - `get_task`, `get_task_messages`, `get_whiteboard` level `task`: the task's workgroup comes from the hub's task row;
@@ -84,7 +93,7 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   events of the operation's own device) stays for the session's own task.
 - An unreadable workgroup is `not_found` ("There is no such workgroup you can read.") - with the same answer whether
   it does not exist or the people may not read it. Its name stays visible in `list_workgroups` where every member of
-  the organization sees it anyway.
+  the organization sees it anyway (to a session whose instructing human reads the organization level, section 1).
 
 ### 4. Audit (§8 point 6, key model §8 point 5)
 Every read keeps its `read.session.<tool>` audit row and `platform.read` event (03-api.md §8). The audit detail gains
