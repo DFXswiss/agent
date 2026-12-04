@@ -181,9 +181,10 @@ def test_a_sessions_agent_needs_an_instruction(ops: Ops) -> None:
     assert audit_rows(ops.desk, "task.mode_off")[0][3]["reason"] == "session"
 
 
-def _meta(ops: Ops, author: Actor, task: str, ts: str) -> dict[str, Any]:
-    """A `task.meta` of `author` for `task` in the scope of the scene's workgroup, with the header time `ts`."""
-    draft, wg = ops.scene.draft, ops.scene.wg
+def _meta(ops: Ops, author: Actor, task: str, ts: str, wg: str | None = None) -> dict[str, Any]:
+    """A `task.meta` of `author` for `task` in the scope of `wg` (default the scene's workgroup), with the header
+    time `ts`."""
+    draft, wg = ops.scene.draft, wg or ops.scene.wg
     header = event_format.new_header(
         id=new_id(),
         org=draft.id,
@@ -201,13 +202,20 @@ def _meta(ops: Ops, author: Actor, task: str, ts: str) -> dict[str, Any]:
 
 
 def test_the_creator_of_a_task_is_decided_by_the_hubs_receipt_order(ops: Ops) -> None:
-    """A task's creator is the author of its first `task.meta` in the order the hub received it: a later `task.meta`
-    of a session's agent names it creator of nothing, whatever header time it carries; a task the agent created
-    itself takes the mode its own task has."""
-    writer = ops.scene.writer
+    """A task's creator is the author of its first `task.meta` in the scope of the task's workgroup, in the order the
+    hub received it: a later `task.meta` of a session's agent names it creator of nothing, whatever header time it
+    carries, and neither does one in the scope of another workgroup the agent writes, received before any other event
+    of that scope; a task the agent created itself takes the mode its own task has."""
+    scene = ops.scene
+    writer = scene.writer
     origin, session = ops.session()
     assert _put(ops, origin).status_code == 200
-    own = own_agent(ops.hub, writer, [ops.scene.draft])
+    other = new_id()
+    scene.draft.add("wg_create", scene.admin, wg=other, epoch=1)
+    scene.draft.add("grant", scene.admin, subject=writer.id, wg=other, access="write")
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", other, 1, [scene.admin, writer]))
+    assert response.status_code == 200, response.text
+    own = own_agent(ops.hub, writer, [scene.draft])
     ops.desk.execute(
         "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
         session,
@@ -219,11 +227,16 @@ def test_the_creator_of_a_task_is_decided_by_the_hubs_receipt_order(ops: Ops) ->
     created = ops.desk.create(writer)
     assert created.status_code == 200, created.text
     target = created.json()["task"]["task_id"]
-    for ts in (format_time(ops.hub.clock()), "2000-01-01T00:00:00.000Z"):
-        posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, ts)}]})
+    now = format_time(ops.hub.clock())
+    for ts, wg in ((now, None), ("2000-01-01T00:00:00.000Z", None), (now, other)):
+        posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, ts, wg)}]})
         assert posted.status_code == 200, posted.text
         refused = _put(ops, target, client=agent)
         assert (refused.status_code, refused.json()["error"]) == (403, "mode_needs_instruction")
+    query = "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND kind = 'task.meta' AND scope_id = %s"
+    [(elsewhere,)] = ops.desk.rows(query, target, other)
+    [(first,)] = ops.desk.rows(query, target, scene.wg)
+    assert elsewhere < first  # lower in its own scope than the creation in the task's scope, and still not first
     assert ops.desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", target) == [(0,)]
     own_task = ops.desk.create(own.actor)
     assert own_task.status_code == 200, own_task.text
