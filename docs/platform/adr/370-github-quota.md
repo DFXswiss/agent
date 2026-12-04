@@ -171,7 +171,7 @@ ended after the reset at 00:34:37 UTC). Three things were missing:
   the keeper starts its rounds at that moment too. A pre-check is not retried, so any GitHub failure of that moment
   (unreachable, a server error) rejected the operation with `upstream_error`. Now a pre-check that failed with
   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`) is held with the reason
-  `github_unavailable` (runner migration `0065_operation_github_wait`) and checked again after 30 s; nobody is asked and
+  `github_unavailable` (runner migration `0066_operation_github_wait`) and checked again after 30 s; nobody is asked and
   no fixed number limits how many wait. The keeper does nothing while any operation waits for GitHub
   (`skipped reason=github_waiting`), so after the reset the steps of persons ask first. A secondary rate limit in the
   burst was already held for the quota (section 4).
