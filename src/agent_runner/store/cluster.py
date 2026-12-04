@@ -17,8 +17,8 @@ server refuses a login without the password (`admits_without_password`), and a c
 can run again: a start that stopped half way (also after writing the rule but before the reload) finishes at the next
 start with the same password file. A new password is made only for a new cluster or one whose running server still
 admits the role without a password; a cluster that needs its password and has lost its password file is
-`store_unavailable` (it is never given a password its role does not know). The legacy clusters of `agent_cli` keep their own lifecycle (`agent_cli.pg.ensure_cluster`,
-unchanged).
+`store_unavailable` (it is never given a password its role does not know). The legacy clusters of `agent_cli` keep
+their own lifecycle (`agent_cli.pg.ensure_cluster`, unchanged).
 
 Durability (HOT-25): a commit the runner made may already be on its way to the hub (outbox), so the store must not lose
 it in a power cut. On macOS `fsync()` hands the data to the drive but does not empty the drive's write cache; only
