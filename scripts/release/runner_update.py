@@ -30,8 +30,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
   - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3. A switch to the
-  commit `current` already names is green only when the daemon runs with a hub connection (it then ends a drain left
-  behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green or went back, a switch
+  commit `current` already names is green only when the daemon runs and its store records a hub connection (it then
+  ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green or went back, a switch
   keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
   command, each only when the plan builds it, then recorded in `BUILT`; only once the release's runner runs or when the
@@ -80,6 +80,8 @@ TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 """The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
 release's own `images/`, so a build is the one `BUILT` records."""
 MARKER = ".release-prepared"
+DRAIN_MODULE = "src/agent_runner/operations/drain.py"
+"""A release that has the operations drain (`drain_supported`)."""
 BUILT = "components.json"
 """Below the base: the commit each image was last built from, `{"golden": <sha>, "workvm": <sha>}` (`record_built`).
 An image without an entry has an unknown base and is built by the next release that plans it."""
@@ -431,7 +433,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
     """Which of the runner and the configured images the release commit changes, each against the commit it runs or
     was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
     started = device.system.clock()
-    if (device.conf.base / SWITCH_PENDING).exists():
+    if switch_pending(device):
         # a device an earlier switch left unfinished is never `keep`: the release must not pass it by as unchanged
         raise Red("switch_unfinished", EXIT_BROKEN)
     cached = device.plans.get(sha)
@@ -503,8 +505,27 @@ def prepare(device: Device, sha: str) -> None:
 
 
 def drain_supported(device: Device, release: Path) -> bool:
-    """Whether `release` has `agent-runner operations drain` (a release before it has not)."""
-    return device.runner(release, ["operations", "--help"]).returncode == 0
+    """Whether `release` has `agent-runner operations drain`, from its content (`DRAIN_MODULE`): only a release from
+    before the drain is `unsupported`; a release that has it but whose command fails is red (`drain`, `keep_old`)."""
+    try:
+        (release / DRAIN_MODULE).stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise Red("runner_operations_unreadable") from None
+    return True
+
+
+def switch_pending(device: Device) -> bool:
+    """Whether `SWITCH_PENDING` exists; unreadable counts as an unfinished switch (never `Path.exists`, which reads an
+    `OSError` as absent)."""
+    try:
+        (device.conf.base / SWITCH_PENDING).stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def drain(device: Device, release: Path) -> str:
@@ -621,7 +642,7 @@ def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
 def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
     pending = device.conf.base / SWITCH_PENDING
-    if pending.exists():
+    if switch_pending(device):
         raise Red("switch_unfinished", EXIT_BROKEN)
     previous = active(device)
     if previous != sha and not plan(device, sha).runner:
@@ -674,7 +695,7 @@ def switch(device: Device, sha: str) -> None:
         device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
         return
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
-    rollback(device, previous, clone, before)
+    rollback(device, sha, previous, clone, before)
     resume(device, old, drained)
     device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
     raise Red(reason, EXIT_ROLLED_BACK)
@@ -692,10 +713,18 @@ def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
     raise red
 
 
-def rollback(device: Device, previous: str, clone: Path, before: str) -> None:
-    """The way back after the switch: old store (the clone of the moment before), old `current`, start, health."""
+def rollback(device: Device, sha: str, previous: str, clone: Path, before: str) -> None:
+    """The way back after the switch: old store (the clone of the moment before), old `current`, start, health. Only
+    while the new runner never reached the hub: read after its stop (its PostgreSQL still runs), a connection newer than
+    `before` means it may have pushed - the clone would then rewind what the hub already has, so exit 3."""
     try:
         stop(device)
+        try:
+            connected = last_connect(device, device.release(sha))
+        except Red:
+            connected = before  # no answer: the new release did not get as far as the hub either
+        if connected not in ("never", before):
+            raise Red("way_back_after_connect", EXIT_BROKEN)
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(device.store)]), "store_restore")
         device.must(device.as_user(["/bin/mv", str(clone), str(device.store)]), "store_restore")
@@ -798,7 +827,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             # a switch only when `current` moved to the release in this run (not `unchanged`, not already current)
             switching, switched = False, before != sha and active(device) == sha
             previous = device.facts.get("previous", previous)
-        if args.phase in ("images", "cleanup", "all") and (device.conf.base / SWITCH_PENDING).exists():
+        if args.phase in ("images", "cleanup", "all") and switch_pending(device):
             # `current` may name a release nobody checked and `previous` not yet the way back: neither build into its
             # store nor remove the release the unfinished switch came from
             raise Red("switch_unfinished", EXIT_BROKEN)

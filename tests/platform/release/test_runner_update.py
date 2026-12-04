@@ -83,7 +83,6 @@ class FakeDevice:
         self.started: str | None = None
         """The release the running daemon started from."""
         self.healthy = {OLD: True, NEW: True, OTHER: True}
-        self.drain_help = 0
         self.drain_state = "drained"
         self.resumed: list[str] = []
         self.resume_rc = 0
@@ -116,6 +115,9 @@ class FakeDevice:
         self.known = {OLD}
         """The commits the device's bare clone has (`fetch` adds one)."""
         self.fetch_delivers = True
+        self.connect_late = False
+        self.status_release: str | None = None
+        """`status_text` answers only for this release (None: every release)."""
 
     @property
     def pid(self) -> Path:
@@ -181,6 +183,8 @@ class FakeDevice:
             return ru.Done(failed)
         if action == "bootout":
             self.bootouts.append(self.now)
+            if self.connect_late and self.started == NEW:  # the new runner reached the hub after the last probe
+                self.connect()
             self.loaded = self.stuck
             return ru.Done(0)
         if action == "print":
@@ -205,8 +209,9 @@ class FakeDevice:
             sub = argv[3] if argv[1] == "-C" else argv[1]
             if sub == "clone":
                 Path(argv[-1]).mkdir(parents=True)
-            elif sub == "worktree" and argv[4] == "add":
-                Path(argv[-2]).mkdir(parents=True)
+            elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
+                (Path(argv[-2]) / ru.DRAIN_MODULE).parent.mkdir(parents=True)
+                (Path(argv[-2]) / ru.DRAIN_MODULE).touch()
             elif sub == "fetch" and self.fetch_delivers:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
@@ -283,7 +288,7 @@ class FakeDevice:
         release = Path(python).parents[2].name
         args = argv[argv.index("agent_runner") + 1 :]
         if args[0] == "status":
-            if self.status_text is not None:
+            if self.status_text is not None and self.status_release in (None, release):
                 return ru.Done(0, self.status_text)
             stored = self.last_connect.read_text(encoding="utf-8") if os.path.exists(self.last_connect) else "never"
             hub = {"fact": "runner.status.hub", "last_connect": stored}
@@ -292,8 +297,6 @@ class FakeDevice:
             if self.doctor_refused:
                 return ru.Done(1, json.dumps({"ok": False, "facts": [], "error": {"code": "store_unavailable"}}) + "\n")
             return ru.Done(0, document(True, *self.doctor))
-        if args[:2] == ["operations", "--help"]:
-            return ru.Done(self.drain_help)
         if args[:2] == ["operations", "resume"]:
             self.resumed.append(release)
             return ru.Done(self.resume_rc)
@@ -321,6 +324,8 @@ def device(tmp_path: Path) -> FakeDevice:
     for sha in (OLD,):
         (base / "releases" / sha / ".venv" / "bin").mkdir(parents=True)
         (base / "releases" / sha / ru.MARKER).touch()
+        (base / "releases" / sha / ru.DRAIN_MODULE).parent.mkdir(parents=True)
+        (base / "releases" / sha / ru.DRAIN_MODULE).touch()
     (base / ru.BUILT).write_text(json.dumps({"golden": OLD, "workvm": OLD}), encoding="utf-8")  # its images
     (base / "repo.git").mkdir()
     os.symlink(base / "releases" / OLD, base / "current")
@@ -508,12 +513,11 @@ def test_an_unexpected_fault_is_red_and_unknown_during_a_switch(
 
 
 def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_switch(device: FakeDevice) -> None:
-    device.drain_help = 2
+    (device.base / "releases" / OLD / ru.DRAIN_MODULE).unlink()  # a release from before the drain
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
     assert "drain=unsupported" in line(device, "release.switch")
     assert device.resumed == []  # no drain, nothing to end
-    device.drain_help = 0
     device.drain_state = "busy"
     assert main(device, "prepare", "--commit", OTHER) == 0
     assert main(device, "switch", "--commit", OTHER) == 0
@@ -595,6 +599,46 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
     assert sorted(path.name for path in (device.base / "releases").iterdir()) == releases
 
 
+def test_the_way_back_never_rewinds_a_store_that_reached_the_hub(device: FakeDevice) -> None:
+    store = device.home / "pg" / "data" / "LAST_CONNECT"
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.connect_late = True  # no connection while checked, one right before the stop
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_after_connect exit=3"
+    assert store.read_text(encoding="utf-8") == "t2"  # the new store stays: the hub has what it pushed
+    assert (device.home / ru.STORE_CLONE).exists()
+    assert (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_an_unreadable_probe_before_the_way_back_still_goes_back(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.status_text, device.status_release = "{\n", NEW  # the new release's status gives no answer
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+    assert (current(device), device.started) == (OLD, OLD)
+
+
+def test_unreadable_records_never_count_as_absent(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Path.stat
+    locked = {str(device.base / "releases" / OLD / ru.DRAIN_MODULE)}
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if str(self) in locked:
+            raise PermissionError(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 1  # the drain of the running release is not known
+    assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    locked.add(str(device.base / ru.SWITCH_PENDING))
+    assert main(device, "plan", "--commit", NEW) == 3  # an unreadable switch record is an unfinished switch
+    assert device.lines[-1] == "release.red phase=plan reason=switch_unfinished exit=3"
+
+
 def test_a_finished_switch_leaves_no_record(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
     device.healthy[NEW] = False
@@ -639,10 +683,11 @@ def test_a_daemon_that_does_not_stop_or_cannot_start_again_is_exit_3(device: Fak
     assert main(device, "switch", "--commit", NEW) == 3  # launchd may still unload it: look at the device
     assert device.lines[-1] == "release.red phase=switch reason=daemon_did_not_stop exit=3"
     assert device.resumed == [OLD]  # meanwhile the old daemon executes again
-    device.drain_help = 2
+    module = device.base / "releases" / OLD / ru.DRAIN_MODULE
+    module.unlink()
     assert main(device, "switch", "--commit", NEW) == 3
     assert device.resumed == [OLD]  # a release without the drain has nothing to resume
-    device.drain_help = 0
+    module.touch()
     device.stuck = False
     device.fail["cp"] = 1
     device.fail["bootstrap"] = 5
