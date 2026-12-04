@@ -863,12 +863,22 @@ describe('Who worked on it (ADR-650)', () => {
     expect(within(lookup).queryByTestId('pulls.involved.lookup.invalid')).toBeNull();
     // one a session commented on without a link: its task with its title
     const comment = await row(t, tag, TASK, DEVICE, 'commented', '2026-12-04T10:05:00.000Z');
-    t.client.on(route, () => ({ ...empty, involved: [comment] }));
+    // the hub names the task's main session, which took no part: it stands with its kind only
+    const main = {
+      session_id: '0190f000-0000-7000-8000-0000000000c7',
+      parent_session_id: null,
+      depth: 0,
+      state: 'idle',
+      model_id: null,
+      created_at: comment.at,
+      ended_at: null,
+    };
+    t.client.on(route, () => ({ ...empty, involved: [comment], tasks: [{ task_id: TASK, sessions: [main] }] }));
     fireEvent.change(input, { target: { value: 'Org/App#7' } });
     fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
     const task = await within(lookup).findByTestId('pulls.involved.task');
     expect(within(task).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
-    expect(within(task).getByTestId('pulls.involved.line')).toHaveTextContent(/^Commented \(.+\)$/);
+    expect(within(task).getByTestId('pulls.involved.line')).toHaveTextContent(/^Main session; Commented \(.+\)$/);
     // a hub without the route records nothing: it says so instead of "nobody"
     t.client.on(route, () => {
       throw new HubError('not_found', 404);

@@ -8,7 +8,7 @@ import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/co
 import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { readInvolvement, recordAsk } from '../../../src/core/pulls/involvement';
+import { readInvolvement, recordAsk, TASKS_MAX } from '../../../src/core/pulls/involvement';
 import { openLink } from '../../../src/core/pulls/links';
 import type { PullLink } from '../../../src/core/pulls/state';
 import { addKeys } from '../../../src/core/store/slices/orgs';
@@ -246,6 +246,21 @@ describe('readInvolvement', () => {
       throw new HubError('not_found', 404);
     });
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
+  });
+});
+
+describe('the bound of the tasks', () => {
+  it('keeps the first TASKS_MAX tasks and says that the list is cut', async () => {
+    const t = await taskWorld();
+    const link = await linkOf(t);
+    const many: Record<string, unknown>[] = [];
+    for (let n = 0; n <= TASKS_MAX; n += 1) {
+      const task = `0190f000-0000-7000-8000-${String(1000 + n).padStart(12, '0')}`;
+      many.push({ ...(await involved(t, { task, role: 'read', minute: 5 })), id: task });
+    }
+    t.client.on(route(t, link.tag), () => ({ ...EMPTY, involved: many }));
+    const found = await readInvolvement(t.context, t.org, t.wg, { link });
+    expect([found.tasks.length, found.truncated, found.tasks[0]!.taskId]).toEqual([TASKS_MAX, true, TASK]);
   });
 });
 

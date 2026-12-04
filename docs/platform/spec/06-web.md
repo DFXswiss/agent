@@ -1185,10 +1185,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   a refusal of that record never fails the send.
 - **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
   every task and session that took part in the pull request (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
-  under every epoch the browser holds, rows opened and bound like links): per task its title (the row's own task as
-  "The linked task", its title stands in the row already), its roles, and under it the main sessions and subagents the
-  hub names with model and their own roles - "Review 1", "Review 2" per reviewing session, "Pushed after a review".
-  Rows that do not verify are counted, a list the hub cut says so. "Who worked on a pull request?" of the workgroup
+  under every epoch the browser holds, rows and links opened and bound like links): one row per task (at most 100) with
+  its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
+  session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
+  per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task
+  took no part ("N more sessions of the task took no part"). Rows and links that do not verify are counted, never
+  shown; a list the hub cut, or more than 100 tasks, says so; a failed read can be repeated. "Who worked on a pull request?" of the workgroup
   view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
   of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
   not record it yet (every read answered `404`).
@@ -1216,8 +1218,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
-  `pulls.involved.task-link`, `pulls.involved.roles`, `pulls.involved.session` with `data-kind`,
-  `pulls.involved.role` with `data-role`, `pulls.involved.unplaced`, `pulls.involved.none`,
+  `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
   `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
   `pulls.involved.lookup` (`.input`, `.submit`, `.invalid`).
 

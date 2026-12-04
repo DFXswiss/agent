@@ -10,8 +10,8 @@
 //   is an entry too (`openLink`; one whose body does not open is left out and counted like a row): a person's link
 //   `linked`, a device's link `created` unless a row of its session says so. The hub answers a tag nothing names with the empty form; an older hub without the route (`404`) gives nothing
 //   but the link the row already holds (`older` when every read was such a `404`). Any other failure is thrown.
-//   `truncated`: the hub cut a list. The answer covers the workgroup `wg` only; the tool's `pr show` reads every
-//   workgroup the person may read.
+//   `truncated`: the hub cut a list, or the epochs together name more than `TASKS_MAX` tasks (the first ones stay).
+//   The answer covers the workgroup `wg` only; the tool's `pr show` reads every workgroup the person may read.
 // - The tasks come in the order of their first entry (a link's task first), each with its roles, first and last time,
 //   the people who asked it and every session the hub names for it (main sessions and the subagents under them) with
 //   the roles of that session; entries of no listed session (a person's, an older hub's) are `unplaced`. A review
@@ -30,6 +30,9 @@ import type { TasksContext } from '../tasks/pull';
 import type { PullRef } from './address';
 import { currentKey, heldEpochs, isLinkRow, openLink } from './links';
 import type { PullLink } from './state';
+
+/** The most tasks of one answer: the hub's bound of one tag (`TASKS_MAX` of `agent_hub.contexts.involvement`). */
+export const TASKS_MAX = 100;
 
 export const ROLES = [
   'created',
@@ -255,7 +258,10 @@ export async function readInvolvement(
   }
   entries.sort((a, b) => a.at.localeCompare(b.at));
   mark(entries);
-  const order = [...new Set([...[...links.values()].map((link) => link.taskId), ...entries.map((e) => e.taskId)])];
+  const named = [...new Set([...[...links.values()].map((link) => link.taskId), ...entries.map((e) => e.taskId)])];
+  // the rows of every held epoch may name more tasks than the hub sends for one: the list keeps its bound
+  const order = named.slice(0, TASKS_MAX);
+  truncated ||= named.length > TASKS_MAX;
   const tasks = order.map((taskId): InvolvedTask => {
     // every task of `order` has an entry: a link gives one unless a row of its session does
     const mine = entries.filter((entry) => entry.taskId === taskId);
