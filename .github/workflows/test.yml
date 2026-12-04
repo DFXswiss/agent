@@ -43,6 +43,7 @@ jobs:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
       A38_TEST_DOCKER: '1'
       PYTEST_SHARD: ${{ matrix.shard }}/2
+      PYTEST_SHARD_REPORT: shard-times-${{ matrix.shard }}.json
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -55,7 +56,17 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]" "pytest-xdist>=3.8"
-      - run: coverage run -m pytest -p pytest_shard -n 4 -m "not timing"
+      - name: Legacy tests of this shard
+        # its own limit below the job's, so a shard that runs too long still uploads what it measured
+        timeout-minutes: 5
+        run: coverage run -m pytest -p pytest_shard -n 4 -m "not timing"
+      - name: Measured seconds per test file (scripts/shard_times.py)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-times-legacy-${{ matrix.shard }}
+          path: shard-times-*.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-legacy-${{ matrix.shard }}
