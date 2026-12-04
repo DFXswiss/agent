@@ -175,3 +175,21 @@ def test_a_request_names_a_new_task_or_one_of_the_sessions_workgroup(ops: Ops) -
     assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
     assert ops.desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s", taken) == [(0,)]
     assert ops.desk.rows("SELECT count(*) FROM hub.operation WHERE id = %s", body["operation_id"]) == [(0,)]
+
+
+def test_the_task_id_of_a_refused_request_stays_in_the_sessions_workgroup(ops: Ops) -> None:
+    """A refused request keeps its sealed `task.meta` without a task; that task ID can later become a task of the
+    session's workgroup only, never one of another workgroup (`header_invalid`, nothing created)."""
+    scene = ops.scene
+    _task, session = ops.session()
+    _sent, task, answer = _ask(ops, session, scene.writer.id)
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    default = scene.draft.default_wg
+    elsewhere = scene.wg_event(scene.admin, "task.meta", task=task, scope_id=default, wg=default)
+    body = {"task_id": task, "wg_id": default, "events": [elsewhere]}
+    response = scene.admin.browser.post("/v1/tasks", json=body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+    own = scene.wg_event(scene.writer, "task.meta", task=task, scope_id=scene.wg, wg=scene.wg)
+    response = scene.writer.browser.post("/v1/tasks", json={"task_id": task, "wg_id": scene.wg, "events": [own]})
+    assert response.status_code == 200, response.text

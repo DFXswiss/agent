@@ -27,7 +27,8 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    with `write`; its event is stored with author kind `user` and audited as `support.write`;
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.agent_name`) names a task of the event's workgroup:
    the stored task's workgroup, or for a task the caller creates in the same transaction (`created_tasks`) the
-   workgroup it creates it in, is the header's `scope_id` (`400 header_invalid` otherwise).
+   workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope names a task that is
+   not stored yet (`400 header_invalid` otherwise).
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, the `scope_head` rows of its scopes
 are created if missing and locked in sorted order (no deadlock between two calls that touch the same scopes), E9 is
@@ -231,13 +232,20 @@ def _org_of(header: Mapping[str, object]) -> str:
 
 def _task_in_scope(connection: Connection, header: Mapping[str, object], created: Mapping[str, str]) -> None:
     """Check 7: a task-bound kind names a task of the event's workgroup - the stored task's, or for a task the caller
-    creates in this transaction (`created`: task ID -> workgroup ID) the one it creates it in (`header_invalid`)."""
+    creates in this transaction (`created`: task ID -> workgroup ID) the one it creates it in, while no stored event of
+    another scope names that ID (a refused `person.request` keeps its `task.meta` without a task) (`header_invalid`)."""
     if header["kind"] not in TASK_KINDS:
         return
-    task = cast(str, header["task"])
+    task, scope_id = cast(str, header["task"]), cast(str, header["scope_id"])
     row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
-    workgroup = created.get(task) if row is None else str(row[0])
-    if workgroup != header["scope_id"]:
+    if row is not None:
+        bound = str(row[0]) == scope_id
+    else:
+        foreign = connection.execute(
+            "SELECT 1 FROM hub.event WHERE task_id = %s AND scope_id <> %s LIMIT 1", (task, scope_id)
+        ).fetchone()
+        bound = created.get(task) == scope_id and foreign is None
+    if not bound:
         raise HubError("header_invalid")
 
 
