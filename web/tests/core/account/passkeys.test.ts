@@ -166,12 +166,13 @@ describe('adding a passkey', () => {
   it('adds nothing when the confirmation is cancelled or refused', async () => {
     const { hub, auth, registration, request } = await signedIn();
     const user = hub.users.get(registration.userId)!;
+    const sent = hub.log.length;
     auth.refuse = 'NotAllowedError';
     await expect(registerPasskey(request, auth, registration.userId, 'this-device')).rejects.toBeInstanceOf(
       CeremonyCancelled,
     );
     auth.refuse = null;
-    expect(hub.log.some((entry) => entry.target === '/v1/passkeys/register/begin')).toBe(false);
+    expect(hub.log.slice(sent).some((entry) => entry.target === '/v1/passkeys/register/begin')).toBe(false);
     hub.override.set('POST /v1/me/recovery/begin', () => null);
     expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
       'header_invalid',
@@ -185,20 +186,16 @@ describe('adding a passkey', () => {
   });
 
   it('refuses answers that do not belong to the signed-in user and reports a cancelled gesture', async () => {
-    const { hub, auth, registration, request } = await signedIn();
+    const { hub, auth, registration, login, request } = await signedIn();
+    // the confirmation comes from the account's passkey, not from one an earlier attempt created on the authenticator
+    const add = () => registerPasskey(request, auth, registration.userId, 'this-device', [login.credentialId]);
     const begin = 'POST /v1/passkeys/register/begin';
     hub.override.set(begin, () => null);
-    expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(add)).toBe('header_invalid');
     hub.override.set(begin, () => ({ ceremony_id: 'c', user_id: 'someone-else', options: {} }));
-    expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(add)).toBe('header_invalid');
     hub.override.set(begin, () => ({ ceremony_id: 7, user_id: registration.userId, options: {} }));
-    expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(add)).toBe('header_invalid');
     // creation options for another user
     hub.override.delete(begin);
     const foreign = (await hub
@@ -208,24 +205,16 @@ describe('adding a passkey', () => {
       })
       .then((response) => response.json())) as { options: unknown };
     hub.override.set(begin, () => ({ ceremony_id: 'c', user_id: registration.userId, options: foreign.options }));
-    expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(add)).toBe('header_invalid');
     hub.override.delete(begin);
     const finish = 'POST /v1/passkeys/register/finish';
     hub.override.set(finish, () => ({ user_id: registration.userId, credential_id: 'other' }));
-    expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(add)).toBe('header_invalid');
     hub.override.set(finish, () => []);
-    expect(await codeOf(() => registerPasskey(request, auth, registration.userId, 'this-device'))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(add)).toBe('header_invalid');
     hub.override.delete(finish);
     auth.refuse = 'AbortError';
-    await expect(registerPasskey(request, auth, registration.userId, 'this-device')).rejects.toBeInstanceOf(
-      CeremonyCancelled,
-    );
+    await expect(add()).rejects.toBeInstanceOf(CeremonyCancelled);
   });
 });
 

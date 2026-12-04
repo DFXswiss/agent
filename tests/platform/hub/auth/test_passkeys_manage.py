@@ -140,24 +140,25 @@ def test_a_session_alone_adds_no_passkey(browser: FakeBrowser, account: Account,
 
 
 @pytest.mark.parametrize(
-    ("case", "code"),
+    ("case", "refusal"),
     [
-        ("used", "ceremony_invalid"),
-        ("expired", "ceremony_invalid"),
-        ("foreign-ceremony", "ceremony_invalid"),
-        ("foreign-passkey", "credential_invalid"),
-        ("signature", "signature_invalid"),
-        ("no-uv", "user_verification_missing"),
+        ("used", (400, "ceremony_invalid")),
+        ("expired", (400, "ceremony_invalid")),
+        ("foreign-ceremony", (400, "ceremony_invalid")),
+        ("foreign-passkey", (400, "credential_invalid")),
+        ("signature", (401, "signature_invalid")),
+        ("no-uv", (400, "user_verification_missing")),
     ],
 )
 def test_the_assertion_must_be_fresh_and_of_an_own_active_passkey(
-    browser: FakeBrowser, account: Account, client: SignedClient, case: str, code: str
+    browser: FakeBrowser, account: Account, client: SignedClient, case: str, refusal: tuple[int, str]
 ) -> None:
     hub = browser.hub
     other_browser = FakeBrowser(hub, browser.authenticator)
     other = other_browser.register(seed_invite(hub))
     started = proof_begin(client)
-    signer, get = account.credential_id, {}
+    signer = account.credential_id
+    get: dict[str, Any] = {}
     if case == "used":
         signed = assertion(browser, signer, started)
         assert client.post("/v1/passkeys/register/begin", json={"add": True, "assertion": signed}).status_code == 200
@@ -172,7 +173,7 @@ def test_the_assertion_must_be_fresh_and_of_an_own_active_passkey(
     before = add_ceremonies(hub)
     signed = assertion(browser, signer, started, **get)
     response = client.post("/v1/passkeys/register/begin", json={"add": True, "assertion": signed})
-    assert (response.status_code, response.json()) == (400, {"error": code})
+    assert (response.status_code, response.json()) == (refusal[0], {"error": refusal[1]})
     assert add_ceremonies(hub) == before
 
 

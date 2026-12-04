@@ -15,12 +15,13 @@ invitation (`registered_user`, `registered_at`). Audit: `auth.register` and `inv
 
 A ceremony of kind `add_passkey` or `recovery` (created by HUB-11) is finished by the same endpoint without
 identity, recovery and wrap: the passkey is added to the ceremony's existing user (`auth.passkey_add` and the
-notification `passkey_added`, or `auth.recovery {step: finish}` and `recovery_finished`); the proof ceremony of `recovery/begin` (a `recovery` ceremony with `hub_value`) is
-`400 ceremony_invalid` here and stays open (KOR-01). The used recovery ceremony is what allows the one replacement of
-the recovery slot afterwards (`me/routes.py`, 04-crypto.md section 5.5). The begin of
-those ceremonies (`register/begin {add:true, assertion}`, `recovery/finish`) belongs to HUB-11
-(`auth/passkeys_manage.py`, `auth/recovery.py`); `{add:true, assertion}` is handed to `passkeys_manage.begin_add`
-when that module exists, which requires the fresh passkey assertion (04-crypto.md section 5.6).
+notification `passkey_added`, or `auth.recovery {step: finish}` and `recovery_finished`); the proof ceremony of
+`recovery/begin` (a `recovery` ceremony with `hub_value`) is `400 ceremony_invalid` here and stays open (KOR-01).
+The used recovery ceremony is what allows the one replacement of the recovery slot afterwards (`me/routes.py`,
+04-crypto.md section 5.5). The begin of those ceremonies (`register/begin {add:true, assertion}`,
+`recovery/finish`) belongs to HUB-11 (`auth/passkeys_manage.py`, `auth/recovery.py`); `{add:true, assertion}` is
+handed to `passkeys_manage.begin_add` when that module exists, which requires the fresh passkey assertion
+(04-crypto.md section 5.6).
 """
 
 from __future__ import annotations
