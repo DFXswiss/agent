@@ -164,6 +164,11 @@
     "body": "Das Ausführungsgerät ist offline – der Task startet, sobald es wieder da ist.",
     "action": "Keine Aktion nötig."
   },
+  "device_short": {
+    "title": "Auf ein Gerät mit Platz verschoben",
+    "body": "Das Gerät, auf dem dies lief, hatte keinen Platz, ein anderes Gerät schon. Die Aufgabe läuft dort vom letzten gesicherten Stand aus weiter.",
+    "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
+  },
   "device_shutdown": {
     "title": "Ausführungsgerät heruntergefahren",
     "body": "Das Ausführungsgerät wurde heruntergefahren, während die Session lief.",

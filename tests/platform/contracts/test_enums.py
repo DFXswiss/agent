@@ -109,6 +109,8 @@ SPEC_SESSION_FAILURES = (
     " local_unreachable"
     # ADR-484 (contracts/changes/ADR-484.md): a local session still live when the local session was removed
     " local_session_removed"
+    # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
+    " device_short"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

@@ -2,7 +2,8 @@
 
 The hub of this release lists no release request, so it settles nothing yet (`agent_hub.outbox.handlers_release`): it
 takes the answer only from the device the session runs on and keeps the session as it is. `device_short` is the reason
-of the transitions `stopping` and `stopped` of a released session and never a failure reason.
+of the transitions `stopping` and `stopped` of a released session; like `device_failed` it is listed with the session
+failure reasons, so the session row can carry it.
 """
 
 from __future__ import annotations
@@ -52,7 +53,9 @@ def test_an_answer_that_breaks_the_contract_is_refused(outbox: Outbox) -> None:
     assert outbox.statuses(bad_time) == [(3, "rejected", "request_invalid")]
 
 
-def test_device_short_ends_a_session_but_is_no_failure_reason(outbox: Outbox) -> None:
+def test_device_short_ends_a_released_session(outbox: Outbox) -> None:
+    """The session row and frame carry the reason as a session failure reason, like `device_failed` (the test client
+    validates the session row against the contract)."""
     _task, session = outbox.session()
     assert outbox.statuses(
         outbox.transition(1, session, "stopping", "device_short"),
@@ -60,6 +63,3 @@ def test_device_short_ends_a_session_but_is_no_failure_reason(outbox: Outbox) ->
     ) == [(1, "ok", None), (2, "ok", None)]
     row = outbox.desk.session(session)
     assert (row["state"], row["state_reason"]) == ("stopped", "device_short")
-    _task2, other = outbox.session()
-    response = outbox.push(outbox.transition(3, other, "failed", "device_short"), extensions=NOT_CONTRACT)
-    assert response.json()["results"] == [{"origin_seq": 3, "status": "rejected", "error": "request_invalid"}]

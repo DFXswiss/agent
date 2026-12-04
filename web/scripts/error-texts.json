@@ -1811,6 +1811,18 @@
       "action": "Nichts zu tun – die Aufgabe geht von selbst weiter. Ist sie an dieses Gerät gebunden, lass die Plattform automatisch eines wählen."
     }
   },
+  "device_short": {
+    "en": {
+      "title": "Moved to a device with room",
+      "body": "The device this ran on had no room, while another device had. The task continues there from its last saved checkpoint.",
+      "action": "Nothing to do – the task continues by itself."
+    },
+    "de": {
+      "title": "Auf ein Gerät mit Platz verschoben",
+      "body": "Das Gerät, auf dem dies lief, hatte keinen Platz, ein anderes Gerät schon. Die Aufgabe läuft dort vom letzten gesicherten Stand aus weiter.",
+      "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
+    }
+  },
   "mode_needs": {
     "en": {
       "title": "This working mode needs another one",
