@@ -203,8 +203,9 @@ Rules for both repos:
   `agent_core.record.{connection,checkpoint}` and the helpers `event.record_hash`, `event.next_received_at`;
   `HubSigner` requires a key ID matching `[a-z0-9-]`. In `agent`: `agent_cli.pg` (cluster management),
   `agent_cli.keys.request_text`/`response_text` (the client-side `agent-request-v1` texts) and
-  `agent_cli.account_login.newest_magic_link` (IMAP magic-link search; it takes a `Mailbox` value that the runner
-  builds from the decrypted `mailbox` credential – `load_mailbox` is not used), and
+  `agent_cli.account_login` (its `Mailbox` value, which the runner builds from the decrypted `mailbox` credential –
+  `load_mailbox` is not used – and its message helpers, read by the runner's own sign-in mail reader; the legacy
+  `newest_magic_link` is not called by the runner), and
   `agent_cli.a38_review.check_comment` with `agent_cli.a38_errors` (the A38 guard's own verdict on one review
   comment, behind `github.comment` `a38_review`, FIX-02: a copy would drift from the guard it must agree with;
   `check_comment` is part of the guard and maintained with it), with `looks_like_review` and
