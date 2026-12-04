@@ -13,7 +13,7 @@ follow from the hub being the receiver, not a reader:
   current, or whose session is not placed on its device, is refused by the hub - the table `READER_VALID_AT_HUB` holds
   the hub's answer for every reader-valid case;
 - a task-bound event (`prompt`, `task.meta`, `task.agent_name`) names a task of its workgroup at the hub (check 7 of
-  `agent_hub.events.store`), so the valid cases of these kinds are seeded with that task row.
+  `agent_hub.events.store`), so the reader-valid cases of these kinds are seeded with that task row.
 """
 
 from __future__ import annotations
@@ -156,7 +156,7 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
 
 
 def _task_of(hub: HubHarness, event: Json) -> None:
-    """The task row of a valid task-bound event in its workgroup (check 7 of `agent_hub.events.store`), unless the
+    """The task row of a reader-valid task-bound event in its workgroup (check 7 of `agent_hub.events.store`), unless the
     case's session row brought it already."""
     header = event["header"]
     if header["kind"] not in TASK_KINDS:
@@ -186,7 +186,6 @@ INVALID = [case for case in EVENTS["invalid"] if case["op"] != "check_replay"]
 @pytest.mark.parametrize("case", HUB_VALID, ids=[case["name"] for case in HUB_VALID])
 def test_hub_valid_vector_is_stored(vector_hub: HubHarness, case: Json) -> None:
     now = _prepare(vector_hub, case["args"])
-    _task_of(vector_hub, case["args"]["event"])
     [stored] = _append(vector_hub, case["args"]["event"], now)
     assert (stored.scope_seq, stored.replayed) == (1, False)
     assert _append(vector_hub, case["args"]["event"], now)[0].replayed
