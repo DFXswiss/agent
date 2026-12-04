@@ -6,6 +6,7 @@ writes them while answering the owner's `claude.login`, to re-seal one under the
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -144,13 +145,15 @@ WINDOWS = [
 
 
 def _bulk(desk: Desk, owner: Actor, count: int) -> None:
-    """`count` further records of `owner` stored directly (the write path is the one of the record after them)."""
+    """`count` further records of `owner` stored directly, an hour before the hub's time (the write path is the one of
+    the record after them)."""
+    earlier = desk.hub.clock() - timedelta(hours=1)
     with desk.hub.pool.connection() as connection, connection.transaction():
         for _ in range(count):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, now(), now(), false)",
-                (uuid7(), owner.id, KIND, bytes(28), bytes(64)),
+                " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, false)",
+                (uuid7(), owner.id, KIND, bytes(28), bytes(64), earlier, earlier),
             )
 
 

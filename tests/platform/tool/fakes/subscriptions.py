@@ -188,8 +188,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         return 200, found.usage if found.usage is not None else {"period": "five_hour", "subscriptions": []}
 
     def history(request: Request, body: Any) -> tuple[int, Any]:
+        found.history_queries.append(dict(request.query))
         query = dict(request.query)
-        found.history_queries.append(query)
         cursor = query.pop("cursor", None)
         if found.history_refused is not None:
             return 403, {"error": found.history_refused}
