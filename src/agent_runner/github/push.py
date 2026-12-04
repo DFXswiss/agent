@@ -35,7 +35,7 @@ from urllib.parse import quote
 from agent_runner.contexts import gittree
 from agent_runner.github import access, fork, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.operations import records
+from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session as store_session
 
@@ -115,8 +115,14 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
-        mine = await records.task_commits(conn, ctx.operation.task_id)
-    commits = [] if current == sha else await brought(github, repo, sha, current, mine)
+    commits: list[dict[str, Any]] = []
+    if current != sha:
+        # every commit of the task the push brought, also those made on another device before the session moved
+        operation = ctx.operation
+        mine = await results.own_commits(
+            ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
+        )
+        commits = await brought(github, repo, sha, current, mine)
     result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
     return result if forked is None else {**result, "fork": forked}
 
