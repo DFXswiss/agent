@@ -22,7 +22,8 @@
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
-  (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations.
+  (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations. Each row carries the task's model (`model_id`,
+  null: the person's default; ADR-641).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull, rows_of, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.modelaccess import model_of
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -293,6 +295,7 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
                     "state": row.get("state"),
                     "title": title,
                     "owner_id": owner,
+                    "model_id": model_of(row.get("model_id")),
                     **tickets.row_fields(row, topics),
                     "created_at": row.get("created_at"),
                     "last_activity_at": row.get("last_activity_at"),

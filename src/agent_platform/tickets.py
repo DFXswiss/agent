@@ -9,7 +9,8 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
   repository with a new sealed `task.meta` that carries the full current set (readers take each field from the newest
   `task.meta` that carries it: a device's `task.set_title` writes only the title).
 - **Start** is the task's first prompt (`POST /v1/tasks/{task}/prompts`): by default the title, a blank line and the
-  description, as the web client sends it; the hub moves `todo` to `inProgress`.
+  description, as the web client sends it; the hub moves `todo` to `inProgress`. `--model` chooses the task's model
+  first (`PUT /v1/tasks/{task}/model`, ADR-641), once the prompt is prepared.
 - **Topics** are sealed org-scope `topic.profile` events `{name}` with the topic ID as `ref` (the newest per ref
   wins); every member creates one. `--new-topic NAME` creates it while capturing or editing.
 - **Person** is a user of the organization (`me` is the user of this tool); **filters** by status, urgency, person
@@ -34,6 +35,7 @@ from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
 from agent_platform.reader import scope_events
 from agent_runner.crypto.ids import uuid7
@@ -385,15 +387,20 @@ def start_prompt(meta: Mapping[str, str], text: str | None) -> str:
     return prompt
 
 
-def task_start(account: Account, task: str, text: str | None = None) -> dict[str, Any]:
-    """`task start`: the task's agent starts with its first prompt (default `start_text`)."""
+def task_start(account: Account, task: str, text: str | None = None, model: str | None = None) -> dict[str, Any]:
+    """`task start`: the task's agent starts with its first prompt (default `start_text`); with `model` the task's model
+    is chosen first (`PUT /v1/tasks/{task}/model`, ADR-641), so the main session starts on it."""
     from agent_platform.tasks import task_prompt  # noqa: PLC0415 - tasks imports this module
 
+    chosen = model_choice(model)
     row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
-    started = task_prompt(account, task, start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text))
-    return {**started, "status": status_of(_task_row(account, task))}
+    prompt = start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text)
+    if chosen is not None:
+        set_task_model(account, task, chosen)
+    started = task_prompt(account, task, prompt)
+    return {**started, "status": status_of(_task_row(account, task)), "model_id": chosen}
 
 
 # --- agreements with people: the replies on a task captured for another person (ADR-351) ---

@@ -63,6 +63,11 @@ The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
 (`agent_platform.tickets`: capture, edit, start and topics live there).
+
+ADR-641: `task create --model MODEL` chooses the task's model (`model_id` of `POST /v1/tasks`, also in the answer; a
+model the hub does not offer is `invalid_argument` `model_unknown`, `modelaccess.model_refusal`). The rows of `task
+list` and `task show` carry the task's `model_id` (null: the person's default), and `task show` the model the main
+session runs on (`main_session.model_id`).
 """
 
 from __future__ import annotations
@@ -82,6 +87,7 @@ from agent_platform.diagnose import WAITING, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.hub import segment
+from agent_platform.modelaccess import model_choice, model_of, model_refusal
 from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
@@ -209,9 +215,11 @@ def task_create(
     analysis: dict[str, str] | None = None,
     modes: list[str] | None = None,
     task: str | None = None,
+    model_id: str | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (on the chosen device and VM and with the chosen GitHub
-    identity and working modes, if any; without a device choice an admin's workgroup without a device gets one first,
+    identity, working modes and model, if any - `model_id` None: the person's default, ADR-641; the answer names it;
+    without a device choice an admin's workgroup without a device gets one first,
     `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
@@ -230,6 +238,7 @@ def task_create(
     chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
     if modes:
         chosen["modes"] = mode_names(modes)
+    model = model_choice(model_id)
     assigned = ensure_device(account, org, wg) if placement is None else None
     task = uuid7() if task is None else _id(task)
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
@@ -238,6 +247,8 @@ def task_create(
     body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen}
     if prompt is None:
         body["start"] = True
+    if model is not None:
+        body["model_id"] = model
     if placement is not None:
         body["placement"] = placement
     if analysis is not None:
@@ -247,7 +258,7 @@ def task_create(
     except PlatformError as error:
         if error.fields.get("hub_error") == "no_device":
             raise PlatformError("no_device") from None
-        raise refusal(error) from None
+        raise model_refusal(refusal(error)) from None
     session = answer.get("session")
     return {
         "org_id": org,
@@ -256,6 +267,7 @@ def task_create(
         "title": fixed,
         "session_id": session.get("session_id") if isinstance(session, dict) else None,
         "placement": placement,
+        "model_id": model,
         **chosen,
         "assigned_device": assigned,
     }
@@ -285,9 +297,13 @@ def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
-    """Device, VM and state of the task's main session (`main_session_id` among `sessions`), None without one."""
+    """Device, VM, state and the model it runs on (`model_id`, ADR-641) of the task's main session (`main_session_id`
+    among `sessions`), None without one."""
     session = _main_row(answer)
-    return None if session is None else {key: session.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
+    if session is None:
+        return None
+    found = {key: session.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
+    return {**found, "model_id": model_of(session.get("model_id"))}
 
 
 ENDED = ("stopped", "failed")
@@ -507,7 +523,12 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         **{name: sealed.get(name) or None for name in ("description", "github_org", "github_repo")},
     }
     return {
-        "task": {**{key: row.get(key) for key in keys}, **agent_fields(agents, row), **ticket},
+        "task": {
+            **{key: row.get(key) for key in keys},
+            "model_id": model_of(row.get("model_id")),
+            **agent_fields(agents, row),
+            **ticket,
+        },
         "runtime_s": runtime_seconds(row.get("created_at"), row.get("closed_at"), True, time.time()),
         "placement": row.get("placement"),
         "main_session": main_session(answer),
@@ -605,6 +626,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
             "wg_id": wg,
             "state": row.get("state"),
             "title": named.titles.get(str(row.get("task_id"))),
+            "model_id": model_of(row.get("model_id")),
             **agent_fields(named.agents, row),
             **tickets.row_fields(row, topic_names),
             "created_at": row.get("created_at"),

@@ -50,6 +50,8 @@ def test_create_list_prompt_show(tool: Tool, hub: HubFake, account: User) -> Non
             "wg_id": wg,
             "state": "scheduling",
             "title": "Fix the login bug",
+            # the task's model (ADR-641): null, the person's default
+            "model_id": None,
             "number": 1,
             "agent": "Fix the login bug #1",
             "name_source": "automatic",

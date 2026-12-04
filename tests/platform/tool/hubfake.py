@@ -61,6 +61,8 @@ Hook = Callable[[Json | None, "Request"], tuple[Any, ...] | None]
 
 # The states of a task at the hub (agent_hub/sessions/derive.py TASK_STATES).
 TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+# The models the fake's catalog allows for some access kind (ADR-641 section 1: the union of `/v1/config.models`).
+CATALOG_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-4-8")
 
 
 def now_ms_text(offset: timedelta = timedelta()) -> str:
@@ -919,12 +921,18 @@ class HubFake:
             return 404, {"error": "not_found"}
         if task in self.tasks:
             return 200, {**self.tasks[task]["created"], "replayed": True}
-        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt
-        kinds = ["task.meta"] if body.get("start") is True else ["task.meta", "prompt"]
+        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt; a captured task
+        # (ADR-107) is the task.meta alone as well, without an agent: it waits as `todo` for its first prompt
+        captured = body.get("start") is not True and self._task_events(wg, task, body["events"], ["task.meta"])
+        kinds = ["task.meta"] if body.get("start") is True or captured else ["task.meta", "prompt"]
         if not self._task_events(wg, task, body["events"], kinds):
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}
+        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`
+        model = body.get("model_id")
+        if model is not None and model not in CATALOG_MODELS:
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
         for event in body["events"]:
             self.store_event(wg, event)
         row = {"task_id": task, "org_id": org, "wg_id": wg, "owner_id": request.user, "state": "scheduling"}
@@ -934,6 +942,9 @@ class HubFake:
         placement = body.get("placement")
         row["placement"] = None if placement is None else {"vm_id": None, **placement}
         row["analysis"] = body.get("analysis")  # ADR-097 section 1: null for every other task
+        row["model_id"] = model  # ADR-641 section 1: null is the person's default
+        if captured:
+            row["status"] = "todo"
         created = {"task": row, "session": {"session_id": uuid7()}, "events": []}
         self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created}
         return 200, created
@@ -945,6 +956,8 @@ class HubFake:
         wg = found["task"]["wg_id"]
         if not self._task_events(wg, task, [body["event"]], ["prompt"]):
             return 400, {"error": "invalid"}
+        if found["task"].get("status") == "todo":  # the first prompt of a captured task starts it (ADR-107 section 5)
+            found["task"]["status"] = "inProgress"
         self.store_event(wg, body["event"])
         return 200, {"scope_seq": len(self.events[wg]), "session_id": found["created"]["session"]["session_id"]}
 
