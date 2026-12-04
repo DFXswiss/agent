@@ -827,7 +827,10 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
 3. a running VM is stopped – the retire hooks take the final checkpoints of its sessions – and judged again; a hold
-   then leaves it stopped as it is;
+   then leaves it stopped as it is. Right before `limactl stop` the agent units that run in the VM are read
+   (`VmManager.active_agents`): a unit of a session on the VM that has not ended, or a VM that does not answer the
+   read, leaves the VM running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an
+   ended session holds nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
 4. a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned and
    running; then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and `runner.golden_switch` records
    it. A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
