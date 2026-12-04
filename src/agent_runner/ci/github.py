@@ -43,10 +43,10 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import merge_base, migration_numbers, quota
+from agent_runner.github import gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
-SHA = re.compile(r"[0-9a-f]{40}")
+SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 JWT_BACK_S = 60
 JWT_AHEAD_S = 540
