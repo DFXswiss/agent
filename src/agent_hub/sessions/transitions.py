@@ -303,6 +303,7 @@ def apply(
     wait: tuple[datetime | None, bool] = NO_WAIT,
     resync: bool = False,
     restored_object: str | None = None,
+    cut_prompt: str | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -310,6 +311,9 @@ def apply(
     the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
     transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
     `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
+    `cut_prompt`: the `stopped`/`device_short` end of a session whose waiting turn the device cut names the turn's
+    prompt (ADR-631 section 6 step 3); it is recorded before the end is handled (`prompts.record_cut`), so the next
+    session repeats the cut turn also when the device's answer `cutting` came after the hub's timeout.
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -334,6 +338,8 @@ def apply(
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
+    if cut_prompt is not None:
+        prompts.record_cut(connection, session.id, cut_prompt)
     if state == FAILED:
         # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
         start_failures.record(connection, session.id, checked, restored_object, received_at)

@@ -261,6 +261,10 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    cut: Literal[True] | None = None
+    """ADR-631 section 6 step 3: the `stopped`/`device_short` end of a session whose waiting turn the device cut."""
+    prompt_event_id: Uuid7 | None = None
+    """With `cut` and only then: the queue prompt that started the cut turn."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -281,6 +285,11 @@ class SessionTransitionBody(Strict):
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:
             raise ValueError("only a failed start names its restored checkpoint")
+        _absent_not_null(self, ("cut", "prompt_event_id"))
+        if (self.cut is None) != (self.prompt_event_id is None):
+            raise ValueError("a cut names its prompt, and a prompt only a cut")
+        if self.cut and (self.state, self.reason) != ("stopped", "device_short"):
+            raise ValueError("only the stopped/device_short end of a session names a cut")
         return self
 
 
@@ -569,6 +578,15 @@ class SessionReleaseBody(Strict):
     session_id: Uuid7
     outcome: Literal["releasing", "cutting", "busy"]
     at: Time
+    prompt_event_id: Uuid7 | None = None
+    """With `cutting` and only then: the queue prompt that started the cut turn (ADR-631 section 6 step 3)."""
+
+    @model_validator(mode="after")
+    def _cut_prompt(self) -> SessionReleaseBody:
+        _absent_not_null(self, ("prompt_event_id",))
+        if (self.outcome == "cutting") != (self.prompt_event_id is not None):
+            raise ValueError("a cut names its prompt, and only a cut")
+        return self
 
 
 class VmQueueCounts(Strict):

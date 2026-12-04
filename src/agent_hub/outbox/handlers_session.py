@@ -37,6 +37,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         wait=(None if body.wait_until is None else moment(body.wait_until), bool(body.dfx_choice)),
         resync=bool(body.resync),
         restored_object=body.restored_object,
+        cut_prompt=body.prompt_event_id,
     )
     if body.vm_id is not None:
         item.connection.execute(

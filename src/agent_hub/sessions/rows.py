@@ -30,7 +30,7 @@ sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task l
 It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
 no write when it passes, so a session that stops writing before the limit is marked as well.
-`failover_cut` (ADR-631 section 6 step 4): `failover_of` names a session whose turn was cut on a device short of room,
+`cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
 """
 
@@ -126,7 +126,7 @@ SESSION_FIELDS = (
     "triggered_by",
     "interrupted_at",
     "failover_of",
-    "failover_cut",
+    "cut",
     "agent_profile",
     "agent_path",
     "recovery_of",

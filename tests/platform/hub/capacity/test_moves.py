@@ -175,20 +175,27 @@ class Moves:
         assert response.status_code == 200, response.text
         return dict(response.json())
 
-    def answer(self, session: str, outcome: str, device: Actor | None = None) -> list[tuple[int, str, str | None]]:
-        """The device's `session_release` through the outbox."""
+    def answer(
+        self, session: str, outcome: str, device: Actor | None = None, *, prompt: str | None = None
+    ) -> list[tuple[int, str, str | None]]:
+        """The device's `session_release` through the outbox; `cutting` names the cut turn's prompt (by default the
+        one the hub's request named, as the runner of step 2 answers)."""
         found = device or self.short
         seq = self.outbox.position(found) + 1
-        body = {"session_id": session, "outcome": outcome, "at": self.outbox.now(-0.04)}
+        body: dict[str, Any] = {"session_id": session, "outcome": outcome, "at": self.outbox.now(-0.04)}
+        if outcome == "cutting":
+            body["prompt_event_id"] = prompt or self.mark(session).prompt_event_id
         return self.outbox.statuses(item(seq, "session_release", body), device=found)
 
-    def end(self, session: str, device: Actor | None = None) -> None:
-        """The device ends a released session: `stopping` and `stopped` with `device_short` through the outbox."""
+    def end(self, session: str, device: Actor | None = None, *, cut: str | None = None) -> None:
+        """The device ends a released session: `stopping` and `stopped` with `device_short` through the outbox; the end
+        of a cut session names `cut` and the cut turn's prompt (`cut`)."""
         found = device or self.short
         seq = self.outbox.position(found) + 1
+        extra = {} if cut is None else {"cut": True, "prompt_event_id": cut}
         statuses = self.outbox.statuses(
             self.outbox.transition(seq, session, "stopping", marks.REASON),
-            self.outbox.transition(seq + 1, session, "stopped", marks.REASON),
+            self.outbox.transition(seq + 1, session, "stopped", marks.REASON, **extra),
             device=found,
         )
         assert [status for _seq, status, _error in statuses] == ["ok", "ok"], statuses
@@ -849,7 +856,7 @@ def test_a_cut_prompt_that_is_no_longer_delivered_is_not_repeated(moves: Moves) 
     moves.desk.execute("UPDATE hub.session SET release_event_id = %s WHERE id = %s", unknown, session)
     follow = moves.prompt(task)
     moves.answer(session, "cutting")
-    moves.end(session)
+    moves.end(session, cut=moves.mark(session).prompt_event_id)
     successor = moves.mains(task)[1][0]
     assert [p.event_id for p in moves.routed(task)[successor].pending] == [follow]
     assert moves.desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", session) == [(unknown,)]
@@ -863,7 +870,7 @@ def test_a_plain_cut_with_nothing_else_pending_creates_exactly_one_next_session(
     assert moves.routed(task)[session].pending == ()
     assert moves.run() == 1
     moves.answer(session, "cutting")
-    moves.end(session)
+    moves.end(session, cut=moves.mark(session).prompt_event_id)
     found = moves.mains(task)
     assert [(row[1], row[2], row[3]) for row in found] == [
         ("stopped", moves.short.id, None),
@@ -875,24 +882,70 @@ def test_a_plain_cut_with_nothing_else_pending_creates_exactly_one_next_session(
         (moves.desk.scene.writer.id,)
     ]
     row = moves.desk.session(successor)
-    assert (row["failover_of"], row["failover_cut"]) == (session, True)
-    assert moves.desk.session(session)["failover_cut"] is False
+    assert (row["failover_of"], row["cut"]) == (session, True)
+    assert moves.desk.session(session)["cut"] is False
+
+
+def test_a_late_cutting_and_its_end_after_the_timeout_repeat_the_prompt_exactly_once(moves: Moves) -> None:
+    """Implementation item 3 (ADR-631 at 0d85c141): the device answers `cutting` only after the hub's timeout cleared
+    the mark. The hub takes `cut` and `prompt_event_id` from the device's answer and end, not from its mark (here
+    overwritten to prove it), so the next session repeats the cut prompt exactly once, before the prompt that came
+    meanwhile, on the next device with room (no stored target any more), with `failover_of` and `cut`."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.run()  # the timeout clears the mark; this round asks nothing more for the session
+    assert not moves.mark(session).open
+    moves.desk.execute("UPDATE hub.session SET release_event_id = %s WHERE id = %s", new_id(), session)
+    follow = moves.prompt(task)
+    assert moves.answer(session, "cutting", prompt=prompt)[0][1] == "ok"
+    found = moves.mark(session)
+    assert (found.outcome, found.cut, found.prompt_event_id, found.open) == ("cutting", True, prompt, False)
+    moves.end(session, cut=prompt)
+    mains = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in mains] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    successor = mains[1][0]
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [prompt, follow]
+    row = moves.desk.session(successor)
+    assert (row["failover_of"], row["cut"]) == (session, True)
+    assert moves.state(moves.room)["failovers"] == [
+        {"session_id": successor, "from_session": session, "cancelled_runs": 0, "cut": True}
+    ]
+    assert [r[3]["cut"] for r in audit_rows(moves.desk, "task.moved")] == [True]
+
+
+def test_the_end_alone_names_the_cut(moves: Moves) -> None:
+    """The answer `cutting` was lost or arrives later: the `stopped`/`device_short` end of the cut session names `cut`
+    and the prompt, and the next session repeats it all the same."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.end(session, cut=prompt)
+    successor = moves.mains(task)[1][0]
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [prompt]
+    assert moves.desk.session(successor)["cut"] is True
+    moves.answer(session, "cutting", prompt=prompt)  # the late answer changes nothing more
+    assert len(moves.mains(task)) == 2
 
 
 def test_the_next_attempt_of_a_refused_start_keeps_the_cut(moves: Moves) -> None:
     """The next session of a cut is refused for lack of capacity: the hub's attempt (`agent_hub.sessions.retry`) keeps
-    `failover_of`, so it still repeats the cut turn (`failover_cut`, `failovers` with `cut`)."""
+    `failover_of`, so it still repeats the cut turn (`cut` on the session row and the `failovers` entry)."""
     task, session, prompt = _cut_scene(moves)
     assert moves.run() == 1
     moves.answer(session, "cutting")
-    moves.end(session)
+    moves.end(session, cut=moves.mark(session).prompt_event_id)
     successor = moves.mains(task)[1][0]
     moves.desk.transition(successor, "failed", "capacity_exhausted", device=moves.room)
     found = moves.mains(task)
     assert len(found) == 3
     attempt = found[2][0]
     row = moves.desk.session(attempt)
-    assert (row["failover_of"], row["failover_cut"]) == (session, True)
+    assert (row["failover_of"], row["cut"]) == (session, True)
     if found[2][2] == moves.room.id:
         assert moves.state(moves.room)["failovers"][0]["cut"] is True
     assert [p.event_id for p in moves.routed(task)[attempt].pending] == [prompt]
@@ -905,13 +958,13 @@ def test_the_next_attempt_of_a_failed_start_keeps_the_cut(moves: Moves) -> None:
     task, session, prompt = _cut_scene(moves)
     assert moves.run() == 1
     moves.answer(session, "cutting")
-    moves.end(session)
+    moves.end(session, cut=moves.mark(session).prompt_event_id)
     successor = moves.mains(task)[1][0]
     moves.desk.transition(successor, "failed", "vm_start_failed", device=moves.room)
     found = moves.mains(task)
     assert len(found) == 3
     row = moves.desk.session(found[2][0])
-    assert (row["recovery_of"], row["failover_of"], row["failover_cut"]) == (successor, session, True)
+    assert (row["recovery_of"], row["failover_of"], row["cut"]) == (successor, session, True)
     assert [p.event_id for p in moves.routed(task)[found[2][0]].pending] == [prompt]
 
 
@@ -966,7 +1019,7 @@ def test_a_waiting_turn_without_an_effect_is_cut_and_repeated_on_the_target(move
     }
     follow = moves.prompt(task)
     moves.answer(session, "cutting")
-    moves.end(session)
+    moves.end(session, cut=moves.mark(session).prompt_event_id)
     successor = moves.mains(task)[1][0]
     assert moves.mains(task)[1][2] == moves.room.id
     taken = [p.event_id for p in moves.routed(task)[successor].pending]

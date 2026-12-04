@@ -18,10 +18,12 @@ all of them. A new operation of the task's sessions fails its registration call 
 the bound never counts it, and the runner registers it again later.
 
 **The answer** (`settle`, outbox item `session_release`): the first answer of a request is recorded (`release_outcome`),
-also when the mark was already cleared (a late `cutting` keeps its prompt for the end). `busy` clears an open mark: the
-held-back prompts are listed to the device again (hint `reconcile`), the task's operations are accepted again and the
-task stays; a `busy` to a cut sets `move_after_turn`, so the task moves right after its turn. `releasing` and `cutting`
-keep the mark until the end.
+also when the mark was already cleared. A `cutting` names the cut turn's prompt, and the hub takes the cut and the
+prompt from it, not from its mark (`prompts.record_cut`; the device's `stopped`/`device_short` end of a cut session
+names both as well), so a cut answered after the timeout is still repeated, exactly once, by the end. `busy` clears an
+open mark: the held-back prompts are listed to the device again (hint `reconcile`), the task's operations are
+accepted again and the task stays; a `busy` to a cut sets `move_after_turn`, so the task moves right after its turn.
+`releasing` and `cutting` keep the mark until the end.
 
 **What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
 dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, a child of the task on another
@@ -202,7 +204,11 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
     found = mark_of(item.connection, session_id)
     if found.requested_at is None or found.outcome is not None:
         return  # no request, or the request was answered already: an answer is sent once per request
-    item.connection.execute("UPDATE hub.session SET release_outcome = %s WHERE id = %s", (body.outcome, session_id))
+    if body.prompt_event_id is not None:
+        # the cut and its prompt come from the device's answer, not from the mark (ADR-631 section 3 step 4)
+        prompts.record_cut(item.connection, session_id, body.prompt_event_id)
+    else:
+        item.connection.execute("UPDATE hub.session SET release_outcome = %s WHERE id = %s", (body.outcome, session_id))
     if body.outcome != "busy" or not close(item.connection, session_id, item.now):
         return
     if found.cut:

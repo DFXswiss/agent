@@ -359,12 +359,12 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
     assert (both["interrupted_since"], both["continued_from"]) == (since, lost)
     assert both["text"].endswith(f"; continued after a device failure (from session {lost})")
     # ADR-631 section 6 step 4: a session that repeats a turn cut on a device short of room names the move instead
-    assert show(failover_of=lost, failover_cut=True)["device_failure"] == {
+    assert show(failover_of=lost, cut=True)["device_failure"] == {
         "interrupted_since": None,
         "continued_from": lost,
         "text": f"moved to a device with room; its cut turn continues there (from session {lost})",
     }
-    assert show(failover_of=lost, failover_cut=False)["device_failure"]["text"] == (
+    assert show(failover_of=lost, cut=False)["device_failure"]["text"] == (
         f"continued after a device failure (from session {lost})"
     )
 
