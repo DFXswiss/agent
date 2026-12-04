@@ -962,9 +962,7 @@ async def _client_data(
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(
-        Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id)
-    )
+    operation = cast(Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):

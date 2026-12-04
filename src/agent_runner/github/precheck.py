@@ -20,8 +20,8 @@ the acting user of HOT-14) and uses that identity's token:
 - `repo_access(request)` (every type with `repo`): additionally `GET /repos/{repo}` with the resolved identity's
   token: an access refusal (`404`, SAML single sign-on, an organisation's restriction of OAuth Apps or classic tokens)
   -> `repo_not_accessible` with the one next step (`reach.refusal`, KOR-65: the pipeline holds the operation and asks
-  the owner of the task's GitHub identity to take that step), `401` -> `github_not_connected`; any other failure -> `upstream_error` (a
-  pre-check is not retried: the session may request the operation again). Types that write to the repository go
+  the owner of the task's GitHub identity to take that step), `401` -> `github_not_connected`; any other failure ->
+  `upstream_error` (a pre-check is not retried: the session may request the operation again). Types that write to the repository go
   where the identity may write (`fork.route`, HOT-33): the repository itself (with the connection's reach,
   `reach.check_write`), or the identity's fork when it may only read the repository (the data's `fork`), or
   `repo_read_only` at once when no fork can be used. `github.create_pull_request` opens a pull request from that fork

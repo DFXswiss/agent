@@ -711,11 +711,13 @@ describe('the identity of a task', () => {
       t.client.on(`PUT /v1/tasks/${TASK}/github-identity`, () => ({}));
       fireEvent.click(await screen.findByTestId('task.identity.change'));
       const select = await screen.findByTestId('task.identity.select');
-      expect(
-        within(select)
-          .getAllByRole('option')
-          .map((option) => option.textContent),
-      ).toEqual(options);
+      await waitFor(() =>
+        expect(
+          within(select)
+            .getAllByRole('option')
+            .map((option) => option.textContent),
+        ).toEqual(options),
+      );
       expect(select).toHaveValue('');
       fireEvent.click(screen.getByTestId('task.identity.save'));
       await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(1));
