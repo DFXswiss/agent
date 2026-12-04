@@ -1,6 +1,7 @@
 # ADR-320: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch; it only captures tasks and manages other sessions
 
-Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01)
+Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
+decision of 2026-12-04, see "Change of 2026-12-04")
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no
@@ -33,9 +34,9 @@ developing itself.
 
 ### 1. One menu entry, exactly one hosted orchestrator per user
 - The main navigation has the entry **Orchestrator** for every signed-in user: below Home and Tasks, in the bar on a
-  phone. It opens `/orchestrator`, a lazily loaded page that shows only the progress ("Orchestrator wird gestartet …"
-  and the current step) and then opens the orchestrator's task page on its Claude Code view (`?tab=terminal`,
-  ADR-105; since 2026-12-02 the plain link of a task opens "Details").
+  phone. It opens `/orchestrator`, a lazily loaded page that shows the orchestrator's state as the hub computes it
+  (§1a) and then opens the orchestrator's task page on its Claude Code view (`?tab=terminal`, ADR-105; since
+  2026-12-02 the plain link of a task opens "Details").
 - The page runs `core/agents/hosted.ts`: `GET /v1/me/orchestrator` names the user's hosted orchestrator (its task, the
   task's newest main session and that session's orchestrator agent). Without one, the browser creates it: a task in
   the default workgroup of the user's private organization (verified log: private, founded by the user, no other active
@@ -51,8 +52,22 @@ developing itself.
   pairing like any other and replaces a local main orchestrator, and a later pairing of either form replaces it.
   Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are audited as
   "Agent of <user>".
-- Billing and the choice of subscription are those of every session of the task (KOR-31, ADR-090): the task is an
-  ordinary task of the user.
+- Billing is that of every session of the task (KOR-31): the task is an ordinary task of the user. **Model access**
+  (change of 2026-12-04): the orchestrator runs on the subscriptions of the user's other sessions, never on the
+  user's own (private) subscription - its main session takes the platform's pool of an organization of the user
+  (`agent_runner.model.hosted`, below).
+
+### 1a. The page tells the truth (change of 2026-12-04)
+`GET /v1/me/orchestrator` carries the **`status`** the hub computes (`agent_hub.agents.hosted.status`): `phase`
+(`closed`, `ended`, `stopping`, `starting`, `paused`, `connecting`, `running`), the `step` of a start (the session
+state), `since` when, the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
+model-quota pause ends by itself) and `resumable` (a prompt of the user continues it now; not while only new credit or
+the end of the quota ends the pause). The page and the agent tool (its `api GET /v1/me/orchestrator`) show it as it is
+and derive nothing (task 01a24219: no business computation in the client). "Orchestrator wird gestartet" stands only
+for the phase `starting`. Opening the page continues a paused orchestrator that is resumable (one follow-up prompt,
+"kept across a pause", §4) or an ended one (the first prompt again); a pause that cannot go on now, or one still
+paused a minute after that prompt, is shown with its reason, since when and when it continues, the page follows it
+live and goes on by itself once it can, and "Jetzt fortsetzen" stands where a resume is possible.
 
 ### 2. The approval runs in the background (decision of the owner)
 Owner's decision, verbatim: „das muss automatisch im hintergrund passieren" – meant are the creation and the approval
@@ -194,6 +209,35 @@ session still writes no context checkpoint. Instead:
 ### 5. What the owner enters in the agents' guide
 The agents' guide (then a protected file with copies; since ADR-492 its one source `src/agent_platform/guide.md`) was
 maintained by the owner; the lines for it are named in the pull request.
+
+## Change of 2026-12-04: the orchestrator runs on the normal subscriptions
+Owner's words of 2026-12-04, verbatim: „Du schreibst oben irgendwas von Orchestrator und dein privates Abo. Das hat
+nichts miteinander zu tun. Also der Orchestrator soll ganz normal laufen, nichts privates Abo."
+
+Observed: the user's hosted orchestrator (task 01a23640) was `suspended` with `model_quota_exhausted` from
+2026-12-02T12:56Z on and never continued, while the page said "Orchestrator wird gestartet … / Die Sitzung startet".
+Causes: (1) the task lies in the user's private organization (§1), which the platform's pool of subscriptions never
+serves (`org_operator_subscriptions`, ADR-079), so the model access walk (`agent_runner.model.access`) left it only the
+user's own subscription and paused it whenever that one was used up; (2) a session paused for quota while it was idle
+stays suspended until its next prompt (`agent_runner.model.fallback`), and the page sent none: it waited for a
+"running" session, read only the raw session state and called everything else "starting".
+
+Decision:
+- The orchestrator's task stays in the private organization (its chat and its reads stay sealed for the user alone,
+  ADR-082 §9.6, §4 above). Its **model access** is re-scoped: a main session whose effective profile is the built-in
+  `orchestrator` (no operation type) in a private organization of the verified log whose user member its owner is takes
+  the pool (token files and shared subscriptions, `model.operator`) **of the first organization of the owner that the
+  pool serves** (`agent_runner.model.hosted.pool_org`) - never the owner's own subscription or API key and never
+  `platform` (that budget is the private organization's). The pool's own rules apply: the most room first, a pause
+  with `model_quota_exhausted` only while every entry is used up, continued by itself at the earliest release; the
+  pause rules of task 01a2421b apply as to every session of that organization. The renewal (`model.gateways`) and the
+  used-up check (`model.fallback`) judge the bound session for that organization too (`hosted.org_for`).
+- Everything that widens the access comes from this device's verified logs (the private organization, the owner's
+  membership in the pool organization, the pool's grant); the profile from the hub only narrows the session. A user who
+  belongs to no organization the pool serves keeps the walk of every session.
+- §1a: the page shows the hub's computed status and continues a paused orchestrator (above).
+- The stale reading of the user's own subscription (quota readings of 2026-12-01) is no longer a cause here: the
+  orchestrator does not use that subscription.
 
 ## Consequences
 - Hub: `hub.hosted_orchestrator` (migration `0053`), `agents/hosted.py`, `POST /v1/tasks` `orchestrator`,

@@ -4,14 +4,19 @@
 // the owner, ADR-320 section 2): the unlocked identity of the signed-in browser session is the approval. Steps, each
 // reported through `progress`:
 //
-// 1. `find`: `GET /v1/me/orchestrator` names the hosted orchestrator (task, newest main session, its agent) or none.
-// 2. `create` (none, or its task is closed): a task in the default workgroup of the user's private organization (the
+// 1. `find`: `GET /v1/me/orchestrator` names the hosted orchestrator (task, newest main session, its agent and the
+//    `status` the hub computes, ADR-320 section 1a) or none. The page shows that status as it is and derives nothing.
+// 2. `create` (none, or the status `closed`): a task in the default workgroup of the user's private organization (the
 //    verified log: private, founded by the user, no other active user member, `privateOf`) with the fixed first prompt
 //    and `orchestrator: true` (`POST /v1/tasks`; the hub gives it the built-in profile `orchestrator` and refuses a
 //    second one). No private organization: `orchestrator_unavailable`.
-// 3. `session`: the main session runs (`working` or `idle`, read every `POLL_MS`, at most `START_MS`). A task whose main
-//    session ended gets the first prompt again as a follow-up, which starts a new main session.
-// 4. `pairing`: unless the session's agent is `active` already, the steps of ADR-082 section 6 without a dialog: the
+// 3. `session`: the page follows the status (read every `POLL_MS`) until it is `running` or `connecting`: `starting`
+//    and `stopping` are waited for (at most `START_MS`); `ended` gets the first prompt again as a follow-up, which
+//    starts a new main session; a `paused` one that is `resumable` gets the resume prompt (`resume`, once) - opening
+//    the page continues a paused orchestrator (ADR-320 section 4); a `paused` one that is not resumable (its quota or
+//    its organization's credit still used up), or one still paused `RESUME_MS` after the resume prompt, ends the start
+//    with `Held`: the page shows why and since when, when it continues by itself, and "Continue now" where possible.
+// 4. `pairing`: unless the status is `running` (its agent `active`), the steps of ADR-082 section 6 without a dialog: the
 //    request (`requestOrchestrator`), the keys the session's device registers (`waitForPairing`), the check of the
 //    private organization, the keys' fingerprint and the device's signature under the device key of the verified
 //    platform log (`checkSessionPairing`; `pairing_mismatch` stops here), the confirmation (`preparePairing`,
@@ -44,13 +49,29 @@ import { type ConfirmContext, confirmPairing, pairingGen, pairingOutcome, prepar
 export const POLL_MS = 2_000;
 export const START_MS = 10 * 60_000;
 export const CLAIM_MS = 3 * 60_000;
-/** The session states in which the session's VM runs and can draw the keys. */
-export const RUNNING: readonly string[] = ['working', 'idle'];
-/** The states of a main session that ended: a follow-up starts a new one. */
-export const ENDED: readonly string[] = ['stopped', 'failed'];
+/** How long a paused orchestrator may stay paused after the resume prompt before the page shows it as held. */
+export const RESUME_MS = 60_000;
 
-export const STEPS = ['find', 'create', 'session', 'pairing', 'ready'] as const;
+export const STEPS = ['find', 'create', 'session', 'resume', 'pairing', 'ready'] as const;
 export type Step = (typeof STEPS)[number];
+
+/** The phases of `status` (`contracts/api/me-orchestrator-get.response.json`). */
+export const PHASES = ['closed', 'ended', 'stopping', 'starting', 'paused', 'connecting', 'running'] as const;
+export type Phase = (typeof PHASES)[number];
+
+/** The state the hub computes for the page (ADR-320 section 1a). */
+export interface HostedStatus {
+  readonly phase: Phase;
+  /** The session state of a start (`starting`), else null. */
+  readonly step: string | null;
+  readonly since: number;
+  /** The failure, pause or waiting reason, else null. */
+  readonly reason: string | null;
+  /** When a model-quota pause ends by itself, else null. */
+  readonly until: number | null;
+  /** A prompt of the user continues the orchestrator now. */
+  readonly resumable: boolean;
+}
 
 export interface HostedSession {
   readonly sessionId: string;
@@ -66,6 +87,7 @@ export interface Hosted {
   readonly createdAt: number;
   readonly session: HostedSession | null;
   readonly agent: { readonly agentId: string; readonly state: string } | null;
+  readonly status: HostedStatus;
 }
 
 function fail(code: string): never {
@@ -74,6 +96,20 @@ function fail(code: string): never {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : fail('header_invalid'));
 const nullableText = (value: unknown): string | null => (value === null ? null : text(value));
+
+function parseStatus(value: unknown): HostedStatus {
+  if (!isRecord(value)) fail('header_invalid');
+  const phase = text(value.phase);
+  if (!(PHASES as readonly string[]).includes(phase) || typeof value.resumable !== 'boolean') fail('header_invalid');
+  return {
+    phase: phase as Phase,
+    step: nullableText(value.step),
+    since: parseTime(value.since),
+    reason: nullableText(value.reason),
+    until: value.until === null ? null : parseTime(value.until),
+    resumable: value.resumable,
+  };
+}
 
 function parseSession(value: unknown): HostedSession | null {
   if (value === null) return null;
@@ -101,6 +137,7 @@ export function parseHosted(body: unknown): Hosted | null {
     createdAt: parseTime(found.created_at),
     session: parseSession(found.session),
     agent: parseAgent(found.agent),
+    status: parseStatus(found.status),
   };
 }
 
@@ -125,6 +162,8 @@ export interface HostedEnv extends Waiting {
   readonly rootKey: string;
   /** The first prompt of the orchestrator's task and the label the browser seals for it (in the user's language). */
   readonly prompt: string;
+  /** The prompt that continues a paused orchestrator (in the user's language). */
+  readonly resume: string;
   readonly title: string;
   readonly label: string;
 }
@@ -142,22 +181,40 @@ async function create(env: HostedEnv): Promise<void> {
   await sendTask(env.tasks, { ...prepared, body: { ...prepared.body, orchestrator: true } });
 }
 
-/** The hosted orchestrator once its main session runs (step 3 of the module comment). */
-async function running(env: HostedEnv, first: Hosted): Promise<Hosted> {
+/** A start that ends without a running orchestrator (step 3 of the module comment): the page shows `status`;
+ * `resumed` says the resume prompt was sent already (the page then offers "Continue now" instead of sending it again by
+ * itself). */
+export interface Held {
+  readonly held: HostedStatus;
+  readonly resumed: boolean;
+}
+
+async function prompt(env: HostedEnv, taskId: string, words: string): Promise<void> {
+  const task = await loadTask(env.tasks, taskId);
+  await sendFollowUp(env.tasks, task, await prepareFollowUp(env.tasks, task, words));
+}
+
+/** The hosted orchestrator once its main session runs, or `Held` (step 3 of the module comment). */
+async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promise<Hosted | Held> {
   const until = env.now() + START_MS;
   let current = first;
-  let prompted = false;
-  while (current.session === null || !RUNNING.includes(current.session.state)) {
-    if (!prompted && (current.session === null || ENDED.includes(current.session.state))) {
-      prompted = true;
-      const task = await loadTask(env.tasks, current.taskId);
-      await sendFollowUp(env.tasks, task, await prepareFollowUp(env.tasks, task, env.prompt));
+  let prompted: number | null = null;
+  for (;;) {
+    const { status } = current;
+    if (status.phase === 'running' || status.phase === 'connecting') return current;
+    if (status.phase === 'closed') fail('unavailable'); // closed while the page waited: the next attempt creates one
+    if (status.phase === 'paused' && (!status.resumable || (prompted !== null && env.now() - prompted >= RESUME_MS)))
+      return { held: status, resumed: prompted !== null };
+    if (prompted === null && (status.phase === 'ended' || status.phase === 'paused')) {
+      prompted = env.now();
+      progress('resume', status);
+      await prompt(env, current.taskId, status.phase === 'ended' ? env.prompt : env.resume);
     }
     if (env.now() >= until || env.live?.() === false) fail('unavailable');
     await env.sleep(POLL_MS);
     current = (await loadHosted(env.tasks.client)) ?? fail('unavailable');
+    progress('session', current.status);
   }
-  return current;
 }
 
 /** Steps 4 of the module comment for the running session `sessionId` of `org`. */
@@ -181,23 +238,29 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
   }
 }
 
-/** The hosted orchestrator started (module comment); `progress` names each step as it begins. */
-export async function startHosted(env: HostedEnv, progress: (step: Step) => void = () => undefined): Promise<Started> {
+/** The step that begins and the hub's status of the orchestrator at that moment (null before it is read). */
+export type Progress = (step: Step, status: HostedStatus | null) => void;
+
+/** The hosted orchestrator started, or held with its status (module comment); `progress` names each step. */
+export async function startHosted(env: HostedEnv, progress: Progress = () => undefined): Promise<Started | Held> {
   if (env.tasks.store.getState().me.identity === null) fail('unauthorized');
-  progress('find');
+  progress('find', null);
   let hosted = await loadHosted(env.tasks.client);
-  if (hosted === null || hosted.taskState === 'closed') {
-    progress('create');
+  if (hosted === null || hosted.status.phase === 'closed') {
+    progress('create', null);
     await create(env);
     hosted = (await loadHosted(env.tasks.client)) ?? fail('unavailable');
   }
-  progress('session');
-  hosted = await running(env, hosted);
+  progress('session', hosted.status);
+  const followed = await follow(env, hosted, progress);
+  if ('held' in followed) return followed;
+  hosted = followed;
+  // `running` and `connecting` name a running main session
   const session = hosted.session!;
-  if (hosted.agent?.state !== 'active') {
-    progress('pairing');
+  if (hosted.status.phase !== 'running') {
+    progress('pairing', hosted.status);
     await pair(env, hosted.orgId, session.sessionId);
   }
-  progress('ready');
+  progress('ready', hosted.status);
   return { orgId: hosted.orgId, taskId: hosted.taskId, sessionId: session.sessionId };
 }

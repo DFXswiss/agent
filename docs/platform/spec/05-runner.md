@@ -1912,6 +1912,12 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   bound since that reading and 2 points per older bound session; a file without a reading starts from the mean of the
   known ones and counts 10 points per session bound to it (ADR-081 §3) -, then fewest bound sessions, unused
   longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
+- **The hosted orchestrator** (ADR-320, change of 2026-12-04; `model.hosted`): a main session whose effective profile
+  is the built-in `orchestrator` in a private organization of the verified log whose user member its owner is has one
+  step only - the operator pool for the first organization of the verified logs where the owner is an active user
+  member and the pool serves it; never the owner's own subscription or API key and never `platform`. The renewal and
+  the used-up check judge its binding for that organization (`hosted.org_for`). Without such an organization the
+  session walks the preference's steps like every other.
 - **Wait.** No allowed access left: `until` = the earliest release of the skipped accesses (an own credential that
   cannot be used right now: `now + 300 s`), `choice` = a `dfx` access would be available but the crossing rule bars it
   (never while the organization's credit is exhausted). Without any release time (only blocked files): `failed`
