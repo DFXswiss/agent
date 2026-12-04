@@ -4,13 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
 import type { PreparedRequest, RequestView } from '../../../src/core/requests/client';
-import {
-  ended,
-  FALLBACK_READS_PER_MINUTE,
-  POLL_MS,
-  tickEvery,
-  watchRequest,
-} from '../../../src/core/requests/watch';
+import { ended, FALLBACK_READS_PER_MINUTE, POLL_MS, tickEvery, watchRequest } from '../../../src/core/requests/watch';
 import { noteResponse } from '../../../src/core/store/slices/requests';
 import { taskWorld } from '../tasks/world';
 
