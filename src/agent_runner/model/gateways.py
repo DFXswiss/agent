@@ -40,10 +40,11 @@ A session's gateway holds the credential it was provisioned with at the start (`
   replaced file (a renewed short-lived token) is provisioned again at the next renewal (the task
   `operator_subscriptions` runs it every few seconds for bound sessions). A bound file that is blocked (`401`/`403`
   for the content the session holds), gone or no longer usable, or that refused the session's model (HOT-26), moves
-  the session to another usable file that is not known to refuse that model; when none is usable the gateway keeps
-  what it holds. A file deferred by a `429` keeps its sessions. When the organization is no
-  longer approved the access is withdrawn. The owner's record does not matter for a bound session (a purge of it does
-  not withdraw it).
+  the session to another usable file that is not known to refuse that model; for a session on a required model
+  (`required_week`, ADR-641 section 6) so does a file whose week of that model's family is used up, and the other file
+  must have that week left. When none is usable the gateway keeps what it holds (and `model.fallback` pauses it). A
+  file deferred by a `429` keeps its sessions. When the organization is no longer approved the access is withdrawn.
+  The owner's record does not matter for a bound session (a purge of it does not withdraw it).
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
@@ -78,6 +79,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import ATTRIBUTE as SERVICE_ATTRIBUTE
 from agent_runner.sessions.service import SessionService
 from agent_runner.sessions.stop import stop_guest
+from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
 
 LIVE = frozenset({"sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "resuming"})
@@ -137,6 +139,21 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
     return Stamp(access=str(kind), owner_id=owner, version=version), body
 
 
+async def required_week(env: SessionEnv, session: LocalSession) -> str | None:
+    """The model whose family's week counts for a running session (ADR-641 section 6): the model it runs when that is
+    a required one - the task's (`model_required` of its entry, `desired_of`) or the `model_id` a subagent asked for
+    (`subagents.instructions.requested_model`) -, else None: the whole windows only."""
+    if session.model_id is None:
+        return None
+    if desired_of(env, session).model_required:
+        return session.model_id
+    if session.depth == 0:
+        return None
+    async with store_session(env.db) as conn:
+        requested = await instructions.requested_model(conn, session.id)
+    return session.model_id if requested else None
+
+
 async def operator_target(
     env: SessionEnv, session: LocalSession, name: str
 ) -> tuple[Stamp, dict[str, Any] | None] | str | None:
@@ -147,10 +164,11 @@ async def operator_target(
         _line(env, f"operator_access_revoked session_id={session.id}")
         return None
     model = revocation.model_of(env.context, session)
-    usable = pool.allowed(name, session.org_id) and not pool.refuses(name, model)
+    week = await required_week(env, session)
+    usable = pool.allowed(name, session.org_id) and not pool.refuses(name, model) and pool.week_full(name, week) is None
     current = pool.current(name) if usable else None
     if current is None:
-        other = pool.choose(exclude=(name,), org_id=session.org_id, model=model)
+        other = pool.choose(exclude=(name,), org_id=session.org_id, model=model, week=week)
         if other is None:
             pool.note(f"exhausted:{session.id}", name, f"operator_pool_exhausted session_id={session.id} file={name}")
             return KEEP
@@ -294,8 +312,9 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     live = await live_sessions(env, busy, RENEWED)
     found = provisions(env.context)
     keep = {s.id for s in await live_sessions(env, set())} | busy
-    for stale in [sid for sid in found.stamps if sid not in keep]:
-        del found.stamps[stale]
+    for kept in (found.stamps, found.models):
+        for stale in [sid for sid in kept if sid not in keep]:
+            del kept[stale]
     done_at = reprovisions(env.context).done_at
     for stale in [sid for sid in done_at if sid not in keep]:
         del done_at[stale]

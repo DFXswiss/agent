@@ -3,19 +3,21 @@ and 9, ADR-017) with the contract-checking hub of the RUN-07 kit and the fake gu
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
+from agent_runner.model import gateways
 from agent_runner.prompts.resume import Resumer, desired_of
 from agent_runner.sessions import records
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER
+from ..sessions.kit import OWNER, wire
 from .kit import PROMPT, PURPOSE, TASK, run, setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -205,6 +207,17 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
         assert await resumer._child_model(unchanged) == unchanged
         main = desired_of(senv, await found.stored(parent))
         assert await resumer._child_model(main) == main
+        # the week of its model's family counts for a running child on its requested model (ADR-641 section 6)
+        flash_row = await found.stored(flash)
+        assert await gateways.required_week(senv, flash_row) == flash_row.model_id
+        assert await gateways.required_week(senv, replace(flash_row, model_id=None)) is None
+        assert await gateways.required_week(senv, await found.stored(plain)) is None
+        main_row = await found.stored(parent)
+        assert await gateways.required_week(senv, main_row) is None
+        # a main session on its task's model: the hub's entry requires it
+        listed = wire(replace(main, model_id_pref=main_row.model_id, model_required=True))
+        senv.desired = {"sessions": [listed]}
+        assert await gateways.required_week(senv, main_row) == main_row.model_id
 
     run(rig, body)
 

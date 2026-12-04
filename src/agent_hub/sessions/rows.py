@@ -7,7 +7,9 @@ and output in events. In a task row `main_session_id` is the **current** main se
 newest `task.meta` event of the task. A session row also names how a new main session continued the conversation
 (`context_restore`: `restored` from the task's checkpoint, `fallback` with `context_reason` when it had to start a new
 conversation, null while nothing was reported; ADR-072 section 7). `github_identity` is the GitHub identity chosen
-for the session (ADR-078 section 3, null without a choice); `triggered_by` who triggered it (the author of the prompt
+for the session (ADR-078 section 3, null without a choice); a task row's `model_id` the model chosen for the task
+(KONZEPT E-57, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on;
+`triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise;
 an ended session keeps it), `failover_of` names, for a session the hub started on another device after a device
@@ -63,6 +65,7 @@ TASK_FIELDS = (
     "main_session_id",
     "title_event_id",
     "github_identity",
+    "model_id",
     "agent_profile",
     "number",
     "name_event_id",
@@ -78,7 +81,7 @@ TASK_COLUMNS = (
     " (SELECT s.id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC"
     " LIMIT 1),"
     " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'task.meta' ORDER BY e.scope_seq DESC LIMIT 1),"
-    " t.github_identity, t.agent_profile, t.number,"
+    " t.github_identity, t.model_id, t.agent_profile, t.number,"
     " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'task.agent_name'"
     " ORDER BY e.scope_seq DESC LIMIT 1),"
     " t.analysis, t.status, t.urgency, t.assignee_id, t.topic_id, t.placement_device_id, t.placement_vm_id,"

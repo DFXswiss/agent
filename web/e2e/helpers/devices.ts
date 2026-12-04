@@ -47,6 +47,7 @@ export const RUNNER_FEATURES = [
   'github.identities',
   'prompt.withdraw',
   'subscriptions',
+  'task.model',
 ] as const;
 
 const WS_TARGET = '/v1/device/ws';

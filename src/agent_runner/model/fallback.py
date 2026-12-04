@@ -5,7 +5,9 @@ the daemon task of the same name (every `TICK_S`). Each session is handled under
 so no prompt is handed over in between; every pause is recorded in `runner.model_pause` (`model.pauses`) before the
 guest is asked anything.
 
-For a running session (`working`, `idle`) without a pause whose access is used up (`model.limits`):
+For a running session (`working`, `idle`) without a pause whose access is used up (`model.limits`; for a session on a
+required model also when the latest reading shows the week of its model's family used up, `limits.Limits.used_up`,
+ADR-641 section 6 - the pause's `until` is then that week's release):
 
 1. **Same kind** - a session on a used-up operator file whose pool has another selectable file is left to its renewal
    (`model.gateways`, in place, the model stays);
@@ -206,16 +208,19 @@ async def _pause_guest(env: SessionEnv, session: LocalSession, pause: pauses.Pau
 
 async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.Limit] | None:
     """The label and the limit of a running session's used-up access that its renewal cannot fix in place (step 1),
-    None when its access is not used up."""
+    None when its access is not used up. A session on a required model counts the week of its model's family as well
+    (`limits.Limits.used_up`, `gateways.required_week`; ADR-641 section 6): Claude Code would change the model itself
+    when that week is used up, which a required model must not."""
     label, key = await label_of(env, session)
-    limit = None if key is None else limits.limits_for(env.context).active(key)
+    week = await gateways.required_week(env, session)
+    limit = None if key is None else limits.limits_for(env.context).used_up(key, week)
     if key is None or limit is None:
         return None
     if key.startswith(limits.OPERATOR):
         # the pool with its shared subscriptions read (after a restart it may not have been built yet)
         pool = await operator.refreshed(env.context)
         exclude = (key[len(limits.OPERATOR) :],)
-        other = None if pool is None else pool.choose(exclude=exclude, org_id=session.org_id, model=session.model_id)
+        other = None if pool is None else pool.choose(exclude, session.org_id, session.model_id, week)
         if other is not None:
             return None  # step 1: the renewal moves it to another file
     return label, limit

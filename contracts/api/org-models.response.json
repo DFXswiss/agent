@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-models.response.json",
+  "title": "GET /v1/orgs/{org}/models response",
+  "description": "The models a person can choose for a task of the organization (ADR-641 section 4), in the order of the model catalog: per model each access with whether it offers the model now and why not; the models the provider does not offer at all (withheld) with the reason; the caller's default (settings). One source for the web client and the agent tool: neither holds a list of models of its own.",
+  "type": "object",
+  "properties": {
+    "default": {
+      "type": "object",
+      "properties": {
+        "model_access": {
+          "$ref": "../common.json#/$defs/model_access_pref"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "model_access",
+        "model_id"
+      ],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "$ref": "../common.json#/$defs/model_id"
+          },
+          "label": {
+            "$ref": "../common.json#/$defs/label_text"
+          },
+          "retires": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the day the provider retires the model, null when none is announced"
+          },
+          "context_window": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "max_output": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "price_per_mtok": {
+            "type": "object",
+            "description": "list prices in USD per million tokens",
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cache_read": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cache_write": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "input",
+              "output",
+              "cache_read",
+              "cache_write"
+            ],
+            "additionalProperties": false
+          },
+          "available": {
+            "type": "boolean",
+            "description": "at least one access offers the model now"
+          },
+          "access": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "subscription",
+                    "operator",
+                    "api_key",
+                    "platform"
+                  ],
+                  "description": "subscription: the caller's own Claude subscription; operator: the DFX subscriptions the organization may use; api_key: the caller's own Anthropic API key; platform: DFX access over OpenRouter"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "not_offered",
+                        "no_access",
+                        "quota_used_up"
+                      ],
+                      "description": "not_offered: the model catalog does not allow the model for this access (a refusal of the provider that only a runner learns, HOT-26, is not listed: the runner leaves that subscription out for the model); no_access: the caller has no such access for tasks of the organization; quota_used_up: every subscription of this access has used up a window that counts for the model (for Fable also the week of Fable) until `until`"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "until": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "available",
+                "reason",
+                "until"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "model_id",
+          "label",
+          "retires",
+          "context_window",
+          "max_output",
+          "price_per_mtok",
+          "available",
+          "access"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 256
+    },
+    "withheld": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "$ref": "../common.json#/$defs/model_id"
+          },
+          "label": {
+            "$ref": "../common.json#/$defs/label_text"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "verified_organizations_only",
+              "retired"
+            ],
+            "description": "verified_organizations_only: the provider offers the model only to organizations it verified; retired: the provider no longer serves the model"
+          }
+        },
+        "required": [
+          "model_id",
+          "label",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 256
+    }
+  },
+  "required": [
+    "default",
+    "models",
+    "withheld"
+  ],
+  "additionalProperties": false
+}

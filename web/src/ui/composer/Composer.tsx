@@ -16,6 +16,9 @@
 // default automatic).
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
 // the task as `modes` (left out when none is chosen).
+// The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
+// /v1/orgs/{org}/models`), "Default (settings)" first; a chosen model goes with the task as `model_id`. While the list
+// is not read (or a hub of an older release has none) the field is not shown and the task takes the default.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -23,6 +26,7 @@ import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
 import { applyAutomatic, samePlacement } from '../../core/tasks/placement';
+import { selectable } from '../../core/tasks/models';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
@@ -33,6 +37,7 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
+import { DEFAULT_MODEL, ModelChoice, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
@@ -74,6 +79,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
   const [modes, setModes] = useState<readonly string[]>([]);
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const models = useOrgModels(org);
+  // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
+  // in another organization that this one lists without an access is not kept)
+  const chosenModel =
+    models.status === 'ready' && models.list.models.some((item) => item.modelId === model && selectable(item))
+      ? model
+      : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
@@ -113,7 +126,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         sameObjects(known.attachments, refs) &&
         samePlacement(known.placement, choice) &&
         (known.body.github_identity ?? AUTOMATIC) === identity &&
-        sameModes(known.body.modes ?? [], modes)
+        sameModes(known.body.modes ?? [], modes) &&
+        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -123,6 +137,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               placement: choice,
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
+              ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
             });
       prepared.current = task;
       const sent = await sendTask(app.tasks, task, {
@@ -219,6 +234,15 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           disabled={sending}
           testId="composer.identity"
         />
+        {models.status === 'ready' && (
+          <ModelChoice
+            list={models.list}
+            value={chosenModel}
+            onChange={setModel}
+            disabled={sending}
+            testId="composer.model"
+          />
+        )}
         <ModeChoice value={modes} onChange={setModes} disabled={sending} />
         <div className="flex items-center gap-3">
           <button

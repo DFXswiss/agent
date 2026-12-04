@@ -15,8 +15,10 @@
    again instead of sending `--resume` to a VM that never had the transcript;
 3. guest health assigned to the workgroup, model access and credential as for a start (the owner's preference from
    the desired state - for a session not listed yet that of an entry of the same task and owner, HOT-31 -, else the
-   session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; a child that
-   asked for a model at its start keeps it as a required model, `Desired.model_required`);
+   session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; the task's
+   model as a required model when the entry carries one, `model.policy.task_model`, ADR-641 section 2 - so a resume
+   runs a changed task model with `--model`; a child that asked for a model at its start keeps it as a required model,
+   `Desired.model_required`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -105,7 +107,9 @@ def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     """The session as the start needs it: the hub's entry (owner preferences) when it is listed and well-formed,
     else the local row with the owner's preference of an entry of the same task and owner (`model.policy.preference`,
-    a subagent the hub does not list yet: its parent's; HOT-31), without one the recorded access as preference."""
+    a subagent the hub does not list yet: its parent's; HOT-31), without one the recorded access as preference. Such a
+    session takes the task's model of that entry as a required model when it carries one (`model.policy.task_model`,
+    ADR-641 section 2), else its recorded model as a preference."""
     entry = listed(env, session.id)
     if entry is not None:
         with contextlib.suppress(ValueError):
@@ -114,6 +118,7 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
                     return found
     owner = session.owner_id or ""
     preference = policy.preference(env.desired, task_id=session.task_id, owner_id=owner, parent_id=session.parent_id)
+    task = policy.task_model(env.desired, task_id=session.task_id, owner_id=owner, parent_id=session.parent_id)
     return Desired(
         session_id=session.id,
         task_id=session.task_id,
@@ -124,7 +129,8 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         depth=session.depth,
         owner_id=owner,
         model_access_pref=preference or session.model_access or "auto",
-        model_id_pref=session.model_id,
+        model_id_pref=task or session.model_id,
+        model_required=task is not None,
     )
 
 
@@ -193,8 +199,9 @@ class Resumer:
         return RESUMED
 
     async def _child_model(self, desired: Desired) -> Desired:
-        """A child that asked for a model at its start keeps it as a required model (the hub's entry names only the
-        owner's model; HOT-31)."""
+        """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
+        model or the owner's default, never the child's own; HOT-31). One that asked for none keeps what `desired_of`
+        found: the task's model as a required model (ADR-641 section 2) or the owner's default."""
         if desired.depth == 0:
             return desired
         async with self.env.transaction() as conn:

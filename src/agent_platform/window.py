@@ -17,7 +17,8 @@ switched-off computer never stop, pause or change the session; opening it again 
   `retire_local_session`): the icon `DFX Agent.command` on the desktop, the private tmux server of local sessions with
   the Claude Code sessions in it, and the bridge that carried them to the platform; it says in words what it ended.
   Nothing else is installed: `ssh` is part of macOS.
-- `window new [--wg WG]`: creates the task at once - no question - and opens its window.
+- `window new [--wg WG] [--model MODEL]`: creates the task at once - no question - and opens its window; `--model`
+  chooses the task's model (ADR-641). The desktop program passes none and asks nothing (E-56): the person's default.
 - `window open TASK`: the window of any task the person may read, also one not created here and on another computer.
   In a terminal it says in one line that Claude Code is starting while the main session has no pane yet, then attaches
   (`terminal.attach`) and gives this terminal to `ssh`: full screen, colours, resize, scrolling, mouse, copy and paste
@@ -329,15 +330,16 @@ def window_install(account: Account, local: Local, org: str | None, wg: str | No
     return {"program": str(path), "org_id": found_org, "wg_id": chosen, "done": steps, "ended": ended}
 
 
-def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]:
-    """A new task whose main session starts without a first prompt, then its window (module docstring)."""
+def window_new(account: Account, local: Local, wg: str | None, model: str | None = None) -> dict[str, Any]:
+    """A new task whose main session starts without a first prompt, then its window (module docstring); `model` the
+    task's model (ADR-641), None for the person's default."""
     _org, chosen = choose_workgroup(account, local, None, wg)
     title = TITLE.format(when=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
-    created = _create(account, local, chosen, title)
+    created = _create(account, local, chosen, title, model)
     return {**created, **window_open(account, local, str(created["task_id"]))}
 
 
-def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
+def _create(account: Account, local: Local, wg: str, title: str, model: str | None = None) -> dict[str, Any]:
     """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
     up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`);
     a send that was still in flight then and makes the hub answer `id_conflict` is looked up instead: a retry never
@@ -346,7 +348,7 @@ def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, An
     told = False
     while True:
         try:
-            return tasks.task_create(account, wg, None, title=title, task=task)
+            return tasks.task_create(account, wg, None, title=title, task=task, model_id=model)
         except PlatformError as error:
             if told and error.fields.get("hub_error") == "id_conflict":
                 # an earlier send was still in flight when the lookup answered `not_found`: the task is there
@@ -708,7 +710,7 @@ def _install(account: Account, args: argparse.Namespace, context: Context) -> di
 
 
 def _new(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_new(account, local_for(context.environ), args.wg)
+    return window_new(account, local_for(context.environ), args.wg, args.model)
 
 
 def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -747,6 +749,7 @@ def register(tree: Tree) -> None:
         then="agent-platform window open <task_id>",
     )
     sub.add_argument("--wg", help="the workgroup (default: the default workgroup of the only organization)")
+    sub.add_argument("--model", help="the task's model, a model ID of `agent-platform models` (default: the settings')")
     sub = tree.command(
         group,
         "open",

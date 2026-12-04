@@ -55,6 +55,8 @@ export interface TaskRow {
    * merged; absent otherwise and from an older hub.
    */
   readonly no_pr_at?: string;
+  /** The model chosen for the task (ADR-641 section 1); null or absent: the person's default (`settings.model_id`). */
+  readonly model_id?: string | null;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

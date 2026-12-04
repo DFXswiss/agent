@@ -7,11 +7,12 @@ commit), the reads in `agent_hub.tasks.read` and `agent_hub.tasks.queue`. Reads 
 malformed and forbidden IDs alike; writes `403 forbidden` on a known task without `task:write` (03-api.md section 1).
 There is no project level anywhere (R-2.10): organization → workgroup → task. The task's GitHub identity
 (`github_identity` of `POST /v1/tasks`, ADR-078) is checked by the service; `PUT /v1/tasks/{task}/github-identity`
-lives in `agent_hub.github.routes`. The ticket fields (ADR-107, E-41): `POST /v1/tasks` with only the `task.meta`
-captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, urgency, person and topic
-(`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
-HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
-pull requests all ended as completed (`agent_hub.tasks.completion`).
+lives in `agent_hub.github.routes`. The task's model (`model_id` of `POST /v1/tasks`, KONZEPT E-57, ADR-641) is
+checked by the service; `PUT /v1/tasks/{task}/model` lives in `agent_hub.models.routes`. The ticket fields (ADR-107,
+E-41): `POST /v1/tasks` with only the `task.meta` captures a task without an agent, `PUT /v1/tasks/{task}/fields`
+changes status, urgency, person and topic (`agent_hub.tasks.fields`), and the task list filters by them.
+`POST /v1/device/pr-outcomes` (`device:session`, HOT-53): the device reports what became of the pull requests its
+sessions opened, and the system books a task whose pull requests all ended as completed (`agent_hub.tasks.completion`).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.device.access import device_view
@@ -80,6 +82,8 @@ class CreateTaskRequest(BaseModel):
     """The user's hosted orchestrator (ADR-320 section 1)."""
     start: StrictBool = False
     """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
+    model_id: ModelId | None = None
+    """The task's model (KONZEPT E-57, ADR-641 section 1); omitted: the owner's default. Null is no model ID."""
 
 
 class FieldsRequest(BaseModel):
@@ -164,6 +168,8 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
             raise HubError("request_invalid", detail={"pointers": ["/placement/vm_id"]})
         requested = (body_id(body.placement.device_id, "/placement/device_id"), vm)
     identity = None if body.github_identity is None else body_id(body.github_identity, "/github_identity")
+    if "model_id" in body.model_fields_set and body.model_id is None:
+        raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     ticket = service.Ticket(
         urgency=fields.URGENCIES[1]
         if body.urgency is None
@@ -182,6 +188,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         ticket=ticket,
         orchestrator=body.orchestrator,
         start=body.start,
+        model_id=body.model_id,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
