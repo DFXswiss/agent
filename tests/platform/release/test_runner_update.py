@@ -75,6 +75,8 @@ class FakeDevice:
 
     def __init__(self, base: Path, home: Path) -> None:  # noqa: PLR0915 - one attribute per behaviour of the fake
         self.base = base
+        self.plist = base / "plist"
+        """The installed LaunchDaemon (`bootstrap` loads it)."""
         self.home = home
         self.calls: list[list[str]] = []
         self.lines: list[str] = []
@@ -128,6 +130,10 @@ class FakeDevice:
         """Once the daemon of this release is stopped, no release's `status` reads the store."""
         self.probe_takes = 0.0
         """The clock time every health probe takes."""
+        self.source = ""
+        """`agent_runner/__init__.py` of the installation a legacy plist starts (`adopt`)."""
+        self.source_sha = OLD
+        self.source_dirty = ""
         self.hang: str | None = None
         """The `status` of this release does not end: a call without a timeout would hang, a probe ends with 124."""
 
@@ -213,7 +219,7 @@ class FakeDevice:
             if not self.loaded:
                 return ru.Done(113, "", "not found")
             return ru.Done(0, "state = running\n" if self.started is not None else "state = waiting\n")
-        assert args == ["bootstrap", "system", str(self.base / "plist")]
+        assert args == ["bootstrap", "system", str(self.plist)]
         self.loaded = True
         target = Path(os.readlink(self.base / "current")).name
         self.started = target
@@ -238,6 +244,13 @@ class FakeDevice:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
                 return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
+            elif sub == "rev-parse":  # the checkout of the installation the legacy daemon runs from
+                return ru.Done(0, self.source_sha + "\n")
+            elif sub == "status":
+                return ru.Done(0, self.source_dirty)
+            return ru.Done(0)
+        if word == "mkdir":
+            Path(argv[-1]).mkdir(parents=True, exist_ok=True)
             return ru.Done(0)
         if word == "rm":
             path = Path(argv[-1])
@@ -309,6 +322,8 @@ class FakeDevice:
 
     def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
+        if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
+            return ru.Done(0 if self.source else 1, self.source)
         python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
         release = Path(python).parents[2].name
         args = argv[argv.index("agent_runner") + 1 :]
@@ -415,6 +430,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     assert at("drain") < stopped < at("pg_ctl") < at("-cpR") < words.index("launchctl bootstrap") < at("resume")
     assert (device.pg_stops, device.resumed) == (1, [NEW])
     assert [found.split(" seconds=")[0] for found in device.lines] == [
+        "release.adopt state=adopted",
         f"release.component runner change base={OLD[:12]} paths=1 first=src/runner.py",
         f"release.component golden change base={OLD[:12]} paths=1 first=src/golden.py",
         f"release.component workvm change base={OLD[:12]} paths=1 first=src/workvm.py",
@@ -1140,8 +1156,9 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
-        (None, "conf_missing"),
+        (None, "conf_unreadable"),  # there, but not readable: never taken for absent
         ("RELEASE_BASE=/x\nnot a line\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\n", "conf_invalid"),  # another layout than the daemon starts from
         ("release_base=/x\nPYTHON=p\n", "conf_invalid"),
         ("RELEASE_BASE=/x\n", "conf_invalid"),
         ('RELEASE_BASE=/x\nPYTHON=p\nIMAGES="golden other"\n', "conf_invalid"),
@@ -1169,6 +1186,7 @@ def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reas
     conf = device.base.parent / "release.conf"
     if text is None:
         conf.unlink()
+        conf.mkdir()
     else:
         conf.write_text(text, encoding="utf-8")
     assert main(device, "preflight", "--commit", NEW) == 1
@@ -1202,6 +1220,100 @@ def test_a_daemon_not_installed_from_current_is_red(device: FakeDevice, data: An
         plist.write_bytes(plistlib.dumps(data))
     assert main(device, "preflight", "--commit", NEW) == 1
     assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+# -- adopt: a device switches over by itself ------------------------------------------------------------------------
+
+
+def legacy(device: FakeDevice, tmp_path: Path) -> list[str]:
+    """The device as `service install` left it: the plist starts the venv of its installation (an editable install of a
+    checkout of `OLD`), no release layout and no settings file. Returns the arguments that name plist and settings."""
+    install = tmp_path / "install"
+    (install / ".venv/bin").mkdir(parents=True)
+    (install / ".venv/pyvenv.cfg").write_text("home = /opt\nexecutable = /opt/python3.12\n", encoding="utf-8")
+    plist = device.base / "plist"
+    data = plistlib.loads(plist.read_bytes())
+    data["ProgramArguments"][0] = str(install / ".venv/bin/python")
+    plist.write_bytes(plistlib.dumps(data))
+    device.source = str(install / "src/agent_runner/__init__.py")
+    device.base = tmp_path / ru.DEFAULT_BASE  # beside the runner home
+    return ["--conf", str(tmp_path / "absent.conf"), "--plist", str(plist)]
+
+
+def test_the_first_release_switches_a_device_over_without_a_step_by_hand(device: FakeDevice, tmp_path: Path) -> None:
+    args = legacy(device, tmp_path)
+    plist = Path(args[-1])
+    assert ru.main(["adopt", "--commit", NEW, *args], device.system()) == 0
+    assert line(device, "release.adopt").startswith(f"release.adopt commit={OLD[:12]} state=switched_over")
+    assert current(device) == OLD
+    assert (device.base / "releases" / OLD / ru.MARKER).is_file()
+    program = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+    assert program == [str(device.base / "current/.venv/bin/python"), "-m", "agent_runner", "run"]
+    assert not any(call[0] == "launchctl" and call[1] in ("bootout", "bootstrap") for call in device.calls)
+    assert device.started == OLD  # nothing restarted: the daemon runs on, the same commit
+    # the next release runs on it with the base from the plist and the Python of the running venv; adopt: nothing
+    (device.base / "releases" / OLD / ".venv/pyvenv.cfg").write_text("executable = /opt/python3.12\n", encoding="utf-8")
+    device.lines.clear()
+    assert ru.main(["all", "--commit", NEW, *args], device.system()) == 0
+    assert line(device, "release.adopt").startswith("release.adopt state=adopted")
+    assert (current(device), device.started) == (NEW, NEW)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [("wheel", "adopt_source"), ("sha", "adopt_source"), ("dirty", "adopt_dirty"), ("plist", "adopt_plist")],
+)
+def test_a_device_that_cannot_be_adopted_stays_as_it_is(
+    device: FakeDevice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trouble: str, reason: str
+) -> None:
+    args = legacy(device, tmp_path)
+    plist = Path(args[-1])
+    before = plist.read_bytes()
+    if trouble == "wheel":
+        device.source = ""  # not an editable install of a checkout
+    elif trouble == "sha":
+        device.source_sha = "not-a-commit"
+    elif trouble == "dirty":
+        device.source_dirty = " M src/agent_runner/cli.py\n"  # the daemon does not run that commit
+    else:
+        original = os.replace
+
+        def replace(source: Any, target: Any) -> None:
+            if str(target) == str(plist):
+                raise PermissionError(str(target))
+            original(source, target)
+
+        monkeypatch.setattr(ru.os, "replace", replace)
+    assert ru.main(["adopt", "--commit", NEW, *args], device.system()) == 1
+    assert device.lines[-1] == f"release.red phase=adopt reason={reason} exit=1"
+    assert plist.read_bytes() == before  # the daemon keeps starting its installation
+    assert not any(call[0] == "launchctl" and call[1] == "bootout" for call in device.calls)
+    if trouble == "plist":  # the next run takes the release prepared before as it is
+        monkeypatch.undo()
+        pips = sum("pip" in call for call in device.calls)
+        assert ru.main(["adopt", "--commit", NEW, *args], device.system()) == 0
+        assert sum("pip" in call for call in device.calls) == pips
+        program = plistlib.loads(plist.read_bytes())["ProgramArguments"][0]
+        assert program == str(device.base / "current/.venv/bin/python")
+
+
+def test_the_python_of_new_releases_is_the_one_of_the_running_venv(tmp_path: Path) -> None:
+    interpreter = tmp_path / ".venv/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    config = tmp_path / ".venv/pyvenv.cfg"
+    with pytest.raises(ru.Red, match="python_unknown"):
+        ru.venv_python(interpreter)  # no pyvenv.cfg
+    config.write_text("home = /opt/py/bin\nexecutable = /opt/py/bin/python3.12\nversion = 3.12.8\n", encoding="utf-8")
+    assert ru.venv_python(interpreter) == "/opt/py/bin/python3.12"
+    config.write_text("home = /opt/py/bin\n", encoding="utf-8")  # an older venv without `executable`
+    assert ru.venv_python(interpreter) == "/opt/py/bin/python3"
+    for text in ("version = 3.12\n", "home = relative\n"):
+        config.write_text(text, encoding="utf-8")
+        with pytest.raises(ru.Red, match="python_unknown"):
+            ru.venv_python(interpreter)
+    config.write_bytes(b"home = /opt\xff\n")
+    with pytest.raises(ru.Red, match="python_unknown"):
+        ru.venv_python(interpreter)
 
 
 # -- cleanup, usage and the entry point -------------------------------------------------------------------------
@@ -1282,8 +1394,10 @@ def test_usage_errors_exit_64(device: FakeDevice, argv: list[str]) -> None:
     assert ru.main(argv, device.system()) == 64
 
 
-def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--conf", "/nonexistent"])
+def test_the_script_runs_as_a_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--conf", str(tmp_path)])
     previous = signal.getsignal(signal.SIGHUP)
     try:
         with pytest.raises(SystemExit) as ended:
@@ -1292,7 +1406,7 @@ def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: p
     finally:
         signal.signal(signal.SIGHUP, previous)
     assert ended.value.code == 1
-    assert capsys.readouterr().out == "release.red phase=preflight reason=conf_missing exit=1\n"
+    assert capsys.readouterr().out == "release.red phase=preflight reason=conf_unreadable exit=1\n"
 
 
 class GoneCaller:

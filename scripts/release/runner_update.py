@@ -7,10 +7,15 @@ as the runner account named in the installed LaunchDaemon, with the daemon's env
 Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `releases/<sha>/` (a worktree of the
 commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and
 `previous`, a link to the release before it (the way back by hand: switch `current` to it and restart). The
-LaunchDaemon starts `<RELEASE_BASE>/current/.venv/bin/python -m agent_runner run` (installed once from that path,
-runbook "Switch-over"), so a release is one atomic switch of `current`.
+LaunchDaemon starts `<RELEASE_BASE>/current/.venv/bin/python -m agent_runner run`, so a release is one atomic switch of
+`current`. No setting is written on a device: the base and the Python come from the installed LaunchDaemon, the rest
+has defaults (`load_conf`, KONZEPT E-50).
 
 Phases (`all` runs them in this order; each prints `release.<phase> … seconds=<n>`):
+
+- `adopt`: a device whose LaunchDaemon still starts its installation's venv is switched over to this layout once,
+  without a restart (`adopt`); on a switched-over device nothing (`state=adopted`). Every other phase refuses a device
+  not switched over (`not_switched_over`).
 
 - `plan`: which parts of this device the release changes - the runner (everything the daemon loads, against `current`)
   and each configured image (its bundle, against the commit it was last built from, `BUILT`) - decided by
@@ -39,9 +44,10 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
   (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
-  command, each only when the plan builds it, then recorded in `BUILT`; only once the release's runner runs or when the
-  release keeps the runner (`not_switched`). The daemon serves with the ready golden meanwhile; a failed build keeps it
-  and records nothing, so the next release builds it again (exit 4).
+  command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
+  ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
+  with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
+  (exit 4).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -73,6 +79,9 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 CONF = "/usr/local/etc/agent-runner-release.conf"
+"""Optional overrides of `DEFAULTS` (`load_conf`); a device needs none."""
+DEFAULT_BASE = "agent-release"
+"""The release layout of a device `adopt` switches over: this directory beside the runner home (`AGENT_RUNNER_HOME`)."""
 LOG_PATH = Path("/var/log/agent-runner-release.log")
 LOCK_PATH = Path("/var/run/agent-runner-release.lock")
 """One run at a time on a device (`lock`): a run started while one still goes on (after a dropped SSH connection) is
@@ -232,8 +241,10 @@ class System:
 
 @dataclass
 class Conf:
-    base: Path
-    python: str
+    base: Path | None
+    """`RELEASE_BASE`; none: from the installed LaunchDaemon (`load_device`)."""
+    python: str | None
+    """`PYTHON`; none: the interpreter of the running daemon's venv (`venv_python`)."""
     repo_url: str
     extras: str
     images: list[str]
@@ -250,13 +261,16 @@ NUMBER = re.compile(r"[0-9]+")
 
 
 def load_conf(path: Path) -> Conf:
-    """`KEY=VALUE` lines (`CONF_LINE`, `#` comments); `RELEASE_BASE` and `PYTHON` are required, the rest has
-    `DEFAULTS`."""
+    """Optional overrides, `KEY=VALUE` lines (`CONF_LINE`, `#` comments). A device needs no file: every setting has
+    `DEFAULTS` or comes from the installed LaunchDaemon (`RELEASE_BASE`, `PYTHON`; `load_device`), so nothing has to
+    be written on a device by hand (KONZEPT E-50). A file that exists but cannot be read is red."""
     try:
         with path.open(encoding="utf-8", newline="") as handle:  # no newline translation: a CR stays as a shell sees it
             text = handle.read()
+    except FileNotFoundError:
+        text = ""
     except OSError:
-        raise Red("conf_missing") from None
+        raise Red("conf_unreadable") from None
     except UnicodeDecodeError:
         raise Red("conf_invalid") from None
     values = dict(DEFAULTS)
@@ -272,7 +286,7 @@ def load_conf(path: Path) -> Conf:
         key, quoted, plain = found.groups()
         values[key] = quoted if quoted is not None else plain
     for key in ("RELEASE_BASE", "PYTHON"):
-        if not values.get(key):
+        if key in values and not values[key]:
             raise Red("conf_invalid")
     images = values["IMAGES"].split()
     numbers = (values["HEALTH_TIMEOUT_S"], values["DRAIN_WAIT_S"])
@@ -282,8 +296,8 @@ def load_conf(path: Path) -> Conf:
     if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + PG_STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
         raise Red("conf_invalid")  # the marker must still hold while the new runner is checked (`drain.py`)
     return Conf(
-        base=Path(values["RELEASE_BASE"]),
-        python=values["PYTHON"],
+        base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
+        python=values.get("PYTHON"),
         repo_url=values["REPO_URL"],
         extras=values["EXTRAS"],
         images=images,
@@ -301,19 +315,26 @@ class Device:
     user: str
     env: dict[str, str]
     plist: Path
+    base: Path
+    """`RELEASE_BASE`: the setting, else the directory of `current` the plist starts from, else (a device not adopted
+    yet) `DEFAULT_BASE` beside the runner home."""
+    python: str
+    """`PYTHON`: the setting, else the interpreter of the running daemon's venv."""
+    legacy: Path | None = None
+    """The interpreter the plist starts when it does not start `current` (a device `adopt` has not switched over)."""
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
 
     @property
     def current(self) -> Path:
-        return self.conf.base / "current"
+        return self.base / "current"
 
     @property
     def repo(self) -> Path:
-        return self.conf.base / "repo.git"
+        return self.base / "repo.git"
 
     def release(self, sha: str) -> Path:
-        return self.conf.base / "releases" / sha
+        return self.base / "releases" / sha
 
     @property
     def store(self) -> Path:
@@ -370,8 +391,7 @@ def facts(document: dict[str, object], name: str) -> list[dict[str, object]]:
     return [fact for fact in found if isinstance(fact, dict) and fact.get("fact") == f"runner.{name}"]
 
 
-def load_device(system: System, conf: Conf, plist: Path) -> Device:
-    """The runner account and environment of the installed LaunchDaemon; it must start the `current` release."""
+def read_plist(plist: Path) -> dict[str, Any]:
     try:
         with plist.open("rb") as handle:
             data = plistlib.load(handle)
@@ -380,11 +400,81 @@ def load_device(system: System, conf: Conf, plist: Path) -> Device:
     user, env, program = data.get("UserName"), data.get("EnvironmentVariables"), data.get("ProgramArguments")
     if not isinstance(user, str) or not isinstance(env, dict) or not isinstance(program, list) or not program:
         raise Red("plist_invalid")
-    if "AGENT_RUNNER_HOME" not in env:
+    if "AGENT_RUNNER_HOME" not in env or not isinstance(program[0], str) or not program[0].startswith("/"):
         raise Red("plist_invalid")
-    if program[0] != str(conf.base / "current/.venv/bin/python"):
-        raise Red("not_switched_over")  # the one-time switch-over of the runbook is missing
-    return Device(system, conf, user, {str(k): str(v) for k, v in env.items()}, plist)
+    return dict(data)
+
+
+def venv_python(interpreter: Path) -> str:
+    """The Python a venv was made with (`pyvenv.cfg` of the venv `interpreter` lives in: `executable`, else `home`):
+    new releases get their venv from the same Python as the running daemon."""
+    try:
+        text = (interpreter.parent.parent / "pyvenv.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Red("python_unknown") from None
+    pairs = (line.partition("=") for line in text.splitlines())
+    values = {key.strip(): value.strip() for key, sep, value in pairs if sep}
+    if values.get("executable", "").startswith("/"):
+        return values["executable"]
+    if values.get("home", "").startswith("/"):
+        return str(Path(values["home"]) / "python3")
+    raise Red("python_unknown")
+
+
+def load_device(system: System, conf: Conf, plist: Path, *, adopting: bool = False) -> Device:
+    """The runner account and environment of the installed LaunchDaemon. It starts `<base>/current/.venv/bin/python`
+    (the base follows from it); a plist that starts anything else is a device not adopted yet - only `adopt` takes it
+    (`not_switched_over` otherwise)."""
+    data = read_plist(plist)
+    program = Path(data["ProgramArguments"][0])
+    env = {str(key): str(value) for key, value in data["EnvironmentVariables"].items()}
+    legacy = None
+    if program.parts[-4:-1] == ("current", ".venv", "bin"):
+        base = program.parents[3]
+        if conf.base is not None and conf.base != base:
+            raise Red("conf_invalid")  # the setting names another layout than the daemon starts from
+    elif not adopting:
+        raise Red("not_switched_over")
+    else:
+        base, legacy = conf.base or Path(env["AGENT_RUNNER_HOME"]).parent / DEFAULT_BASE, program
+    python = conf.python or venv_python(program)
+    return Device(system, conf, data["UserName"], env, plist, base, python, legacy)
+
+
+def adopt(device: Device) -> None:
+    """Switch a device over to the release layout without a step by hand (KONZEPT E-50): the commit the running daemon
+    loads (the checkout of its editable install, clean) is prepared as `releases/<sha>` like any release, `current`
+    points to it and the plist starts `current` from now on. Nothing restarts: launchd keeps the loaded definition until
+    the next switch starts the daemon again, and both paths run the same commit. A device adopted already: nothing."""
+    started = device.system.clock()
+    if device.legacy is None:
+        device.say("adopt", started, state="adopted")
+        return
+    where = "import agent_runner, sys; sys.stdout.write(agent_runner.__file__)"
+    source = device.must(device.with_env([str(device.legacy), "-c", where]), "adopt_source").stdout.strip()
+    git = ["git", "-C", str(Path(source).parents[2])]
+    sha = device.must(device.as_user([*git, "rev-parse", "HEAD"]), "adopt_source").stdout.strip()
+    if not SHA.fullmatch(sha):
+        raise Red("adopt_source")
+    if device.must(device.as_user([*git, "status", "--porcelain", "--untracked-files=no"]), "adopt_source").stdout:
+        raise Red("adopt_dirty")  # the daemon does not run that commit: no release of it
+    device.must(device.as_user(["/bin/mkdir", "-p", str(device.base / "releases")]), "adopt_layout")
+    fetch(device, sha)
+    if not (device.release(sha) / MARKER).is_file():
+        build(device, sha)
+    switch_link(device, sha)
+    data = read_plist(device.plist)
+    data["ProgramArguments"] = [str(device.current / ".venv/bin/python"), *data["ProgramArguments"][1:]]
+    fresh = device.plist.with_name(f".{device.plist.name}.new")
+    try:
+        with fresh.open("wb") as handle:
+            plistlib.dump(data, handle)
+        os.chmod(fresh, device.plist.stat().st_mode & 0o777)
+        os.replace(fresh, device.plist)
+    except OSError:
+        raise Red("adopt_plist") from None
+    device.legacy = None
+    device.say("adopt", started, commit=sha[:12], state="switched_over")
 
 
 def active(device: Device) -> str:
@@ -411,7 +501,7 @@ def preflight(device: Device) -> None:
     started = device.system.clock()
     commit = active(device)
     current = device.release(commit)
-    if device.system.free_gib(device.conf.base) < MIN_FREE_GIB:
+    if device.system.free_gib(device.base) < MIN_FREE_GIB:
         raise Red("disk_low")
     if last_connect(device, current) == "never":
         raise Red("hub_never_connected")
@@ -438,7 +528,7 @@ def fetch(device: Device, sha: str) -> None:
 def built_from(device: Device) -> dict[str, str]:
     """The commit each image was last built from (`BUILT`); unreadable or missing entries are unknown."""
     try:
-        found = json.loads((device.conf.base / BUILT).read_text(encoding="utf-8"))
+        found = json.loads((device.base / BUILT).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(found, dict):
@@ -454,9 +544,9 @@ def record_built(device: Device, name: str, sha: str) -> None:
     """Note that image `name` is built from `sha` (as the runner account, written beside and renamed)."""
     built = {**built_from(device), name: sha}
     script = "import os,sys; open(sys.argv[1],'w').write(sys.argv[2]); os.replace(sys.argv[1],sys.argv[3])"
-    target = device.conf.base / BUILT
-    fresh = str(device.conf.base / f".{BUILT}.new")
-    argv = [device.conf.python, "-c", script, fresh, json.dumps(built, sort_keys=True), str(target)]
+    target = device.base / BUILT
+    fresh = str(device.base / f".{BUILT}.new")
+    argv = [device.python, "-c", script, fresh, json.dumps(built, sort_keys=True), str(target)]
     device.must(device.as_user(argv), "built_record", EXIT_IMAGES)
 
 
@@ -491,7 +581,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.conf.extras]
         for name in device.conf.images:
             args += ["--base", f"{name}={built.get(name, 'unknown')}"]
-        argv = [device.conf.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
+        argv = [device.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
         done = device.system.run(device.as_user(argv))
         if done.returncode != 0:
             raise Red("plan_failed")
@@ -532,6 +622,14 @@ def prepare(device: Device, sha: str) -> None:
         return
     if active(device) == sha:  # the plan needs it (images to build with the running release)
         raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook switch-over)
+    build(device, sha)
+    device.say("prepare", started, commit=sha[:12], state="prepared")
+
+
+def build(device: Device, sha: str) -> None:
+    """`releases/<sha>` from the fetched commit: worktree, venv, `pip install -e .[<EXTRAS>]`, Chromium of the login
+    extra, `--version`, then the marker; whatever an earlier run left without its marker is removed first."""
+    target = device.release(sha)
     git = ["git", "-C", str(device.repo)]
     # whatever an earlier prepare left (a worktree without its marker) goes; nothing there is no failure
     device.system.run(device.as_user([*git, "worktree", "remove", "--force", str(target)]))
@@ -539,7 +637,7 @@ def prepare(device: Device, sha: str) -> None:
     device.must(device.as_user([*git, "worktree", "prune"]), "worktree")
     device.must(device.as_user([*git, "worktree", "add", "--detach", "--quiet", str(target), sha]), "worktree")
     venv = target / ".venv"
-    device.must(device.as_user([device.conf.python, "-m", "venv", str(venv)]), "venv")
+    device.must(device.as_user([device.python, "-m", "venv", str(venv)]), "venv")
     python = str(venv / "bin/python")
     spec = f"{target}[{device.conf.extras}]" if device.conf.extras else str(target)
     device.must(device.as_user([python, "-m", "pip", "install", "--quiet", "-e", spec]), "pip")
@@ -549,7 +647,6 @@ def prepare(device: Device, sha: str) -> None:
         device.must(device.as_user([*install, "chromium"]), "chromium")
     device.must(device.as_user([python, "-m", "agent_runner", "--version"]), "version")
     device.must(device.as_user(["/usr/bin/touch", str(target / MARKER)]), "marker")
-    device.say("prepare", started, commit=sha[:12], state="prepared")
 
 
 def drain_supported(device: Device, release: Path) -> bool:
@@ -568,7 +665,7 @@ def switch_pending(device: Device) -> bool:
     """Whether `SWITCH_PENDING` exists; unreadable counts as an unfinished switch (never `Path.exists`, which reads an
     `OSError` as absent)."""
     try:
-        (device.conf.base / SWITCH_PENDING).stat()
+        (device.base / SWITCH_PENDING).stat()
     except FileNotFoundError:
         return False
     except OSError:
@@ -592,11 +689,11 @@ def link(device: Device, sha: str, name: str = "current") -> Done:
     """Point the link `name` below the base at release `sha` atomically (a new link renamed over the old one), as the
     runner account."""
     script = "import os,sys; os.symlink(sys.argv[1], sys.argv[2]); os.replace(sys.argv[2], sys.argv[3])"
-    fresh = str(device.conf.base / f".{name}.new")
+    fresh = str(device.base / f".{name}.new")
     device.system.run(device.as_user(["/bin/rm", "-f", fresh]))
     python = str(device.release(sha) / ".venv/bin/python")
     return device.system.run(
-        device.as_user([python, "-c", script, str(device.release(sha)), fresh, str(device.conf.base / name)])
+        device.as_user([python, "-c", script, str(device.release(sha)), fresh, str(device.base / name)])
     )
 
 
@@ -610,7 +707,7 @@ def recorded_previous(device: Device) -> str | None:
     missing. An unreadable link is red (`previous_unreadable`): `cleanup` must never take it for absent and remove the
     way back."""
     try:
-        name = Path(os.readlink(device.conf.base / "previous")).name
+        name = Path(os.readlink(device.base / "previous")).name
     except FileNotFoundError:
         return None
     except OSError:
@@ -698,7 +795,7 @@ def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
 
 def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
-    pending = device.conf.base / SWITCH_PENDING
+    pending = device.base / SWITCH_PENDING
     if switch_pending(device):
         raise Red("switch_unfinished", EXIT_BROKEN)
     previous = active(device)
@@ -760,8 +857,10 @@ def switch(device: Device, sha: str) -> None:
 
 def switched(device: Device, sha: str, previous: str, drained: str, started: float) -> None:
     """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back."""
-    pending = device.conf.base / SWITCH_PENDING
-    resume(device, device.release(sha), drained)  # only now: nothing ran twice if the way back had come
+    pending = device.base / SWITCH_PENDING
+    release = device.release(sha)
+    # only now: nothing ran twice if the way back had come (a release from before the drain has nothing to end)
+    resume(device, release, drained if drain_supported(device, release) else "unsupported")
     device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
     link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
     # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
@@ -847,8 +946,8 @@ def images(device: Device, sha: str) -> None:
     if not any(wanted.images.values()):
         device.say("images", started, commit=sha[:12], state="unchanged")
         return
-    # the build registers the image in the store the daemon serves from: only with the release's runner running, or
-    # when the release does not change the runner (then its code is the running code)
+    # the build registers the image in the store the release's runner serves from: only once `current` is the release,
+    # or when the release does not change the runner (then its code is the running code)
     if wanted.runner and active(device) != sha:
         raise Red("not_switched")
     if not (device.release(sha) / MARKER).is_file():
@@ -872,7 +971,7 @@ def images(device: Device, sha: str) -> None:
 def cleanup(device: Device, keep: Sequence[str]) -> None:
     started = device.system.clock()
     removed = 0
-    releases = device.conf.base / "releases"
+    releases = device.base / "releases"
     for path in sorted(releases.iterdir()) if releases.is_dir() else []:
         if path.name in keep:
             continue
@@ -884,7 +983,7 @@ def cleanup(device: Device, keep: Sequence[str]) -> None:
     device.say("cleanup", started, removed=removed)
 
 
-PHASES = ("plan", "preflight", "prepare", "switch", "images", "cleanup", "all")
+PHASES = ("adopt", "plan", "preflight", "prepare", "switch", "images", "cleanup", "all")
 
 
 def parse(argv: Sequence[str]) -> argparse.Namespace:
@@ -912,8 +1011,11 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
     try:
         conf = load_conf(Path(args.conf))
         system.lock()
-        device = load_device(system, conf, Path(args.plist))
+        adopting = args.phase in ("adopt", "all")
+        device = load_device(system, conf, Path(args.plist), adopting=adopting)
         sha = args.commit
+        if adopting:
+            adopt(device)
         if args.phase in ("plan", "all"):
             plan(device, sha, say=True)
         if args.phase == "preflight" or (args.phase == "all" and plan(device, sha).needed):
