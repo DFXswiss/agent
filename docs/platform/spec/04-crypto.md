@@ -722,7 +722,9 @@ passkey without PRF output is removed again by the previous session
 (`DELETE /v1/passkeys/{id}`, KOR-22). Passkey removal: `DELETE /v1/passkeys/{id}` (not the
 last one). With ADR-563 (AUTH-03, AUTH-06): the slot upload carries `method_sig` (§4.18) and the fresh proof of
 §5.14.5; a new passkey without PRF is kept and gets a passphrase (§5.14.4); removal refuses only the account's last
-sign-in method (`last_method`), whatever its kind. Adding a password or an access key: §5.14.5.
+sign-in method (`last_method`), whatever its kind. Adding a password or an access key: §5.14.5. Until §5.14.5 is
+built, the passkey assertion of `POST /v1/me/recovery/begin` is the only fresh proof of a further passkey; §5.14.5's
+`proof` of `POST /v1/me/proof/begin` (which keeps `me/recovery/begin` as its alias) then takes its place.
 
 ### 5.7 Inviting a user or device to an org
 
