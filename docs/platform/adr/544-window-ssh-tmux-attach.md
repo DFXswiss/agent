@@ -96,6 +96,10 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
   for whom, how long and how many bytes (`terminal.connect {session_id, access}`, `terminal.close`), never content.
   Nothing of the screen or the keys is stored anywhere ([E-46](../KONZEPT.md#e-46): only recording and storing are
   forbidden, clarified 2026-12-04; the live transmission of [E-56](../KONZEPT.md#e-56) stores nothing).
+- **Rights before anything happens on the device:** before the device wakes a suspended session or says whether it
+  runs there, it checks the requester's right to read the session's task in the verified log of its organization
+  (`agent_runner.terminal.requests.readable`); without it the answer is `no_terminal`, as for a session that is not
+  there, and nothing is resumed.
 - **Rights while the tunnel is open:** the hub checks the person's right again every minute
   (`agent_hub.terminal.routes.RECHECK_SECONDS`) and closes the tunnel when the person may no longer read the task or
   the access changed (a lost `task:write`, an ended support release); the window asks again and gets what the person

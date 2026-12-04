@@ -151,6 +151,12 @@ def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
     return state == PROMPT_DELIVERING and depth == 0 and waited is None
 
 
+def delivering_since(since: datetime, waited: datetime | None) -> datetime:
+    """Since when a delivery runs: the later of the state's start and the arrival of the prompt it waits for (a session
+    that waited at its terminal, `at_terminal`, starts a delivery only when a prompt reaches it)."""
+    return since if waited is None or waited < since else waited
+
+
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
     """The locked session is still to be ended now (module docstring)."""
     if found.state in WAITING:
@@ -159,9 +165,9 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
         return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now)
     if found.state == PROMPT_DELIVERING and found.depth == 0:
         # read again under the lock: a prompt routed meanwhile makes the waiting start a delivery that must end
-        return not at_terminal(found.state, 0, undelivered_since(connection, task.id, found.id)) and overdue(
-            found.state, found.since, now
-        )
+        waited = undelivered_since(connection, task.id, found.id)
+        delivering = delivering_since(found.since, waited)
+        return not at_terminal(found.state, 0, waited) and overdue(found.state, delivering, now)
     return overdue(found.state, found.since, now)
 
 
@@ -215,7 +221,8 @@ def run(context: Any) -> int:
         if state in WAITING:
             due = lost_prompt(waits[session_id], since, now)
         else:
-            due = overdue(state, since, now) and not at_terminal(state, depth, waits.get(session_id))
+            waited = waits.get(session_id)
+            due = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)
         if not due:
             continue
         effects = Effects()

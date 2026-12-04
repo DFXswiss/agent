@@ -145,11 +145,22 @@ def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Des
     assert desk.session(session)["state"] == "prompt_delivering"
     assert desk.prompt(writer, task).json()["session_id"] == session  # now something waits to be delivered
     keep_online(desk)
+    assert run(desk) == 0  # the delivery counts from the prompt's arrival, not from the long wait at the terminal
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + 1)
+    keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
     assert watchdog.at_terminal("prompt_delivering", 0, None)
     assert not watchdog.at_terminal("prompt_delivering", 1, None)
     assert not watchdog.at_terminal("agent_starting", 0, None)
+
+
+def test_delivering_since() -> None:
+    since = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    later = since + timedelta(hours=3)
+    assert watchdog.delivering_since(since, None) == since
+    assert watchdog.delivering_since(since, later) == later
+    assert watchdog.delivering_since(later, since) == later  # a prompt older than the state: the state counts
 
 
 def test_lost_prompt() -> None:

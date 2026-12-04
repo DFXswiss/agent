@@ -46,6 +46,8 @@ from websockets.exceptions import WebSocketException
 
 from agent_guest.attach import ACCESS, KEY_RE
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session as org_session
 from agent_runner.prompts import deliver
 from agent_runner.requests.service import Flow
 from agent_runner.sessions import records
@@ -75,6 +77,7 @@ CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "c
 
 Locate = Callable[[Any, str], Awaitable[tuple[str, str | None] | None]]
 Wake = Callable[[Any, str], Awaitable[object]]
+Readable = Callable[[Any, str, str], Awaitable[bool]]
 Shell = Callable[[Any, str, Sequence[str], float], Awaitable[tuple[int, bytes]]]
 Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
 
@@ -95,6 +98,21 @@ async def locate(context: Any, session_id: str) -> tuple[str, str | None] | None
     if row is None or not await guest_features.current_guest(context.pool, local.vm_id, GUEST):
         return local.state, None  # no VM, or a golden from before the helper: no terminal there
     return local.state, row.lima_name
+
+
+async def readable(context: Any, session_id: str, user: str) -> bool:
+    """Whether `user` may read the task of the session on this device, by the verified log of its organization
+    (`OrgState.can_read` on its workgroup): checked before the device wakes the session or says anything about it, so
+    a person without the right causes no resume and learns nothing (the hub checks again at the pairing)."""
+    async with context.pool.connection() as conn:
+        local = await records.get(conn, session_id)
+    if local is None:
+        return False
+    book = book_for(context)
+    async with org_session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+    log = book.log(local.org_id)
+    return log is not None and log.state.can_read(user, "wg", local.wg_id)
 
 
 async def wake(context: Any, session_id: str) -> object:
@@ -171,6 +189,7 @@ class TerminalOptions:
     connect: Connect = websocket_connect
     locate: Locate = locate
     wake: Wake = wake
+    readable: Readable = readable
     shell: Shell = vm_shell
     spawn: Spawn = vm_spawn
 
@@ -277,6 +296,9 @@ async def terminal_attach(flow: Flow) -> None:
         return
     session, _window, public_key = found
     opts = options(flow.context)
+    if not await opts.readable(flow.context, session, flow.user):
+        await _fail(flow, "no_terminal")
+        return
     vm = await ready(flow, session, opts)
     if vm is None:
         await _fail(flow, "no_terminal")

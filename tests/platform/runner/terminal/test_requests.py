@@ -109,6 +109,10 @@ async def _raise(error: BaseException) -> None:
     raise error
 
 
+async def may_read(_context: Any, _session: str, _user: str) -> bool:
+    return True
+
+
 def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
     async def locate(_context: Any, session: str) -> tuple[str, str | None] | None:
         return ("working", "agent-vm-1") if session == SESSION else None
@@ -120,6 +124,7 @@ def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
     values: dict[str, Any] = {
         "pair_wait": 5.0,
         "connect": wire.connector(),
+        "readable": may_read,
         "locate": locate,
         "shell": shell,
         "spawn": cat,
@@ -398,6 +403,77 @@ def test_locate_reads_the_session_and_its_vm(monkeypatch: pytest.MonkeyPatch) ->
         None,
         ("idle", None),
     ]
+
+
+def test_a_requester_without_the_right_wakes_nothing_and_learns_nothing() -> None:
+    """The device checks the requester's right on the session's task before it wakes the session or says whether it
+    runs here: someone without it gets `no_terminal`, as for a session that is not there, and nothing is resumed."""
+    woken: list[str] = []
+
+    async def locate(_context: Any, _session: str) -> tuple[str, str | None]:
+        return "suspended", "agent-vm-1"
+
+    async def wake(_context: Any, session: str) -> object:
+        woken.append(session)
+        return "resumed"
+
+    async def refused(_context: Any, session: str, user: str) -> bool:
+        assert (session, user) == (SESSION, "alice")
+        return False
+
+    flow = Flow(dict(BODY))
+    flow.context.terminal_options = options(Wire(), locate=locate, wake=wake, readable=refused)
+    asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+    assert woken == []
+
+
+def test_readable_reads_the_right_from_the_verified_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = {
+        "a": SimpleNamespace(org_id="org-1", wg_id="wg-1"),
+        "b": SimpleNamespace(org_id="org-gone", wg_id="wg-1"),
+    }
+
+    async def get(_conn: Any, session: str) -> Any:
+        return rows.get(session)
+
+    class State:
+        def can_read(self, user: str, scope: str, scope_id: str) -> bool:
+            return (user, scope, scope_id) == ("alice", "wg", "wg-1")
+
+    class Book:
+        loaded = 0
+
+        async def ensure_loaded(self, _conn: Any) -> None:
+            Book.loaded += 1
+
+        def log(self, org: str) -> Any:
+            return SimpleNamespace(state=State()) if org == "org-1" else None
+
+    class Pool:
+        @contextlib.asynccontextmanager
+        async def connection(self) -> AsyncIterator[object]:
+            yield object()
+
+    @contextlib.asynccontextmanager
+    async def org_session(_pool: Any) -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(records, "get", get)
+    monkeypatch.setattr(terminal, "book_for", lambda _context: Book())
+    monkeypatch.setattr(terminal, "org_session", org_session)
+    context = SimpleNamespace(pool=Pool())
+
+    async def main() -> list[bool]:
+        return [
+            await terminal.readable(context, "a", "alice"),
+            await terminal.readable(context, "a", "mallory"),
+            await terminal.readable(context, "b", "alice"),
+            await terminal.readable(context, "unknown", "alice"),
+        ]
+
+    assert asyncio.run(main()) == [True, False, False, False]
+    assert Book.loaded == 3
 
 
 def test_wake_asks_the_prompt_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
