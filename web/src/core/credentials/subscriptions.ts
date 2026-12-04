@@ -481,23 +481,37 @@ export type BatchStarted =
 /** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
 export const MAX_BATCH = 200;
 
-/** The pause between two starts of a batch: a start is two requests (the record, then the login), and a batch starts
- *  at most 300 requests a minute, half of what the hub allows a browser session (as `subscriptions add-many`). */
-export const START_SPACING_MS = 400;
+/** The requests of one start of a batch: the record read (`GET /v1/subscriptions/{id}`), the own keys
+ *  (`GET /v1/wraps`), the record written and the login posted. */
+export const START_REQUESTS = 4;
+
+/** The pause between two starts of a batch: a batch starts at most 300 requests a minute, half of what the hub allows
+ *  a browser session (600, `agent_hub.http.limits`; as `subscriptions add-many`). */
+export const START_SPACING_MS = (START_REQUESTS * 60_000) / 300;
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+export interface BatchOptions {
+  /** How a pause is waited (tests). */
+  readonly wait?: (ms: number) => Promise<void>;
+  /** Called with each start as soon as it is known, so its progress can be shown at once. */
+  readonly onStarted?: (started: BatchStarted) => void;
+  /** Asked before each start: false starts no further login (the dialog was closed). */
+  readonly active?: () => boolean;
+}
+
 /** Starts one login per entry on a parallel device (module comment), one after another `START_SPACING_MS` apart; each
- *  entry has its own outcome. */
+ *  entry has its own outcome, reported as it is known (`onStarted`); once `active` says false no further one starts. */
 export async function addSubscriptions(
   context: RequestsContext,
   device: string,
   entries: readonly BatchEntry[],
-  wait: (ms: number) => Promise<void> = pause,
+  options: BatchOptions = {},
 ): Promise<BatchStarted[]> {
   const found: BatchStarted[] = [];
   for (const [index, entry] of entries.entries()) {
-    if (index > 0) await wait(START_SPACING_MS);
+    if (index > 0) await (options.wait ?? pause)(START_SPACING_MS);
+    if (options.active?.() === false) break;
     const subscriptionId = newSubscriptionId();
     const input: LoginInput = {
       subscriptionId,
@@ -505,11 +519,14 @@ export async function addSubscriptions(
       create: entry.record,
       ...(entry.account !== undefined && { account: entry.account }),
     };
+    let started: BatchStarted;
     try {
-      found.push({ subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) });
+      started = { subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) };
     } catch (error) {
-      found.push({ subscriptionId, error: errorCode(error) });
+      started = { subscriptionId, error: errorCode(error) };
     }
+    found.push(started);
+    options.onStarted?.(started);
   }
   return found;
 }

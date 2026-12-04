@@ -16,6 +16,7 @@ import {
   MAX_BATCH,
   newRecordBody,
   setSubscriptionMailbox,
+  START_REQUESTS,
   START_SPACING_MS,
   startSubscriptionLogin,
   parallelAvailable,
@@ -265,6 +266,14 @@ describe('the parallel login', () => {
     const { t, hub } = await world();
     accept(t);
     const waits: number[] = [];
+    const reported: string[] = [];
+    // every request of the batch, the record ones the test hub answers included
+    const asked: string[] = [];
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      asked.push(`${method} ${target}`);
+      return request(method, target, options);
+    }) as typeof t.client.request;
     const started = await addSubscriptions(
       t.context,
       t.device.id,
@@ -273,11 +282,19 @@ describe('the parallel login', () => {
         { record: { name: 'Two' } },
         { record: { name: '' } },
       ],
-      async (ms) => void waits.push(ms),
+      {
+        wait: async (ms) => void waits.push(ms),
+        onStarted: (item) => void reported.push(item.subscriptionId),
+      },
     );
-    // a pause between two starts: two requests a start at 300 a minute (2026-12-04, batches of up to 200)
+    // each start reported as it is known, in order
+    expect(reported).toEqual(started.map((item) => item.subscriptionId));
+    // a pause between two starts (2026-12-04, batches of up to 200): a start is at most START_REQUESTS requests, and
+    // the starts stay at 300 requests a minute, half of the hub's 600 per browser session
     expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
-    expect(START_SPACING_MS).toBe((2 * 60_000) / 300);
+    expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / 300);
+    // the two starts that went out: four requests each (record read, own keys, record written, login posted)
+    expect(asked.filter((item) => item !== 'GET /v1/me/devices')).toHaveLength(2 * START_REQUESTS);
     expect(MAX_BATCH).toBe(200);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
@@ -288,6 +305,16 @@ describe('the parallel login', () => {
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(bodies.find((item) => item.mode === 'automatic')).toMatchObject({ account: { name: 'Ada' } });
     expect(hub.rows.size).toBe(2);
+    // once the dialog is closed (`active` false) no further login starts
+    let open = true;
+    const entries = [{ record: { name: 'A' } }, { record: { name: 'B' } }];
+    const stopped = await addSubscriptions(t.context, t.device.id, entries, {
+      wait: async () => undefined,
+      onStarted: () => void (open = false),
+      active: () => open,
+    });
+    expect(stopped).toHaveLength(1);
+    expect(hub.rows.size).toBe(3);
   });
 });
 

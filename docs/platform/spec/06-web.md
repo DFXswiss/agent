@@ -1580,10 +1580,13 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   written first (`PUT /v1/subscriptions/{id}`, `expected_version` 0, no token, `kind` `oauth_login`, with the mirror of
   the use), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
   it is automatic and may carry `account`.
-- "Add several subscriptions" (`AddSeveral`, shown only with such a device): rows (label, address, own mailbox, new
-  account) and one choice of organizations for all; "Log them all in" starts every login at once
-  (`addSubscriptions`, one record, request and slot each) and shows the progress of each subscription in its row
-  (stages, the check for humans, link and code, done or failed; "again" restarts that row's login).
+- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
+  address, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
+  after another, `START_SPACING_MS` (800 ms: four requests a start at 300 a minute, half of the hub's limit per browser
+  session) apart (`addSubscriptions`, one record, request and slot each), shows each row as soon as its login started
+  with the progress of that subscription (stages, the check for humans, link and code, done or failed; "again"
+  restarts that row's login) and starts no further login once the dialog is closed. The rows' fallback reads together
+  stay within 300 a minute (`watchRequest`, `tickEvery`).
 - **Check for humans** (`HumanCheck`): a `verify` response shows the newest picture of the login sandbox; the owner's
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`. The text says the owner does the check and the platform only carries the click. A

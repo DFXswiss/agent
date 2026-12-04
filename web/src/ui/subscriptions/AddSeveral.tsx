@@ -1,10 +1,10 @@
 // "Add several subscriptions" (KOR-73, ADR-100 section 2): one row per subscription (label, address, its own mailbox,
 // the data of a new account; at most `MAX_BATCH` rows), one choice of the organizations that may use them, and one
 // button that starts every login, paced, on a device that runs logins side by side (`addSubscriptions`, each in its
-// own sandbox and slot). The
-// progress of each subscription is shown in its row (`LoginRequest`: stages, the check for humans, link and code,
-// done or failed); "again" restarts the login of that row alone (its record exists by then).
-import { type FormEvent, useCallback, useState } from 'react';
+// own sandbox and slot; no further one once the dialog is closed). The progress of each subscription is shown in its
+// row as soon as its login started (`LoginRequest`: stages, the check for humans, link and code, done or failed);
+// "again" restarts the login of that row alone (its record exists by then).
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type BatchEntry,
   type BatchStarted,
@@ -134,26 +134,33 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     | { readonly kind: 'starting' }
     | { readonly kind: 'none' }
     | { readonly kind: 'error'; readonly code: string }
-    | {
-        readonly kind: 'started';
-        readonly device: string;
-        readonly entries: readonly BatchEntry[];
-        readonly started: readonly BatchStarted[];
-      }
+    | { readonly kind: 'started'; readonly device: string; readonly entries: readonly BatchEntry[] }
   >({ kind: 'form' });
+  const [startedRows, setStartedRows] = useState<readonly BatchStarted[]>([]);
   const entries = rows.map((row) => entryOf(row, orgs));
   const valid = entries.every((entry) => entry !== null);
   const change = (key: number, next: Partial<Row>) =>
     setRows(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
+  // closing the dialog starts no further login of the batch
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const start = async (event: FormEvent) => {
     event.preventDefault();
     const ready = entries.filter((entry): entry is BatchEntry => entry !== null);
     setPhase({ kind: 'starting' });
     try {
       const found = await subscriptionDevices(app.tasks);
-      if (found.preselected === null || !found.parallel) return setPhase({ kind: 'none' });
-      const started = await addSubscriptions(app.tasks, found.preselected, ready);
-      setPhase({ kind: 'started', device: found.preselected, entries: ready, started });
+      const device = found.preselected;
+      if (device === null || !found.parallel) return setPhase({ kind: 'none' });
+      // each row shows its progress as soon as its login started (the starts are paced, `START_SPACING_MS`)
+      setPhase({ kind: 'started', device, entries: ready });
+      const onStarted = (started: BatchStarted) => setStartedRows((rows) => [...rows, started]);
+      await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current });
     } catch (error) {
       setPhase({ kind: 'error', code: requestErrorCode(error) });
     }
@@ -248,7 +255,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
         <>
           <h5 className="font-semibold">{t('subscription-login.batch.progress')}</h5>
           <ul className="flex flex-col gap-2" data-testid="subbatch.progress">
-            {phase.started.map((started, index) => (
+            {startedRows.map((started, index) => (
               <Started
                 key={started.subscriptionId}
                 device={phase.device}

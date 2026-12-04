@@ -165,7 +165,13 @@ describe('adding several subscriptions', () => {
     expect(start).toBeEnabled();
     fireEvent.click(start);
     const progress = await screen.findByTestId('subbatch.progress');
-    await waitFor(() => expect(d.sent).toHaveLength(2));
+    // the first row shows its login before the second one starts (the starts are START_SPACING_MS apart)
+    const rows = () => progress.querySelectorAll('[data-testid^="subbatch.row."]').length;
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await waitFor(() => expect(rows()).toBe(1));
+    expect(d.sent).toHaveLength(1);
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 3000 });
+    await waitFor(() => expect(rows()).toBe(2));
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);
@@ -189,6 +195,18 @@ describe('adding several subscriptions', () => {
     noPassword();
     fireEvent.click(screen.getByTestId('subbatch.close'));
     expect(screen.getByTestId('submanage.add-several')).toBeVisible();
+  });
+
+  it('starts no further login once the dialog is closed', async () => {
+    const { d } = await page();
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('subbatch.close'));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1500)));
+    expect(d.sent).toHaveLength(1);
   });
 
   it('shows a refused start per subscription and starts it again', async () => {

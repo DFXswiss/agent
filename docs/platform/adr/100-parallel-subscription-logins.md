@@ -69,10 +69,14 @@ Status: Accepted (2026-11-26)
   the owner's own logins replace or not replace each other, which it can do anyway by not delivering).
 - Every login has its own working directory (`tmp/login-<request>`, PTY, `HOME`, `CLAUDE_CONFIG_DIR`; 05-runner
   §11.2) and its own browser sandbox (§3). Nothing of one login is visible to another.
-- **Adding several subscriptions** is one action for the owner: the client sends one `claude.login` per entry at
-  once (each with its own record and slot) and shows the progress of each from that request's responses – in the web
-  ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04. The limit is the
-  device's capacity (§3), never a fixed number.
+- **Adding several subscriptions** is one action for the owner: the client sends one `claude.login` per entry (each
+  with its own record and slot) and shows the progress of each from that request's responses as soon as it started –
+  in the web ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04. Since
+  2026-12-04 the starts follow one another at a paced rate (the web one every `START_SPACING_MS`, 800 ms for its four
+  requests; the agent tool one every `START_REQUESTS * 60 / REQUESTS_PER_MINUTE` s) and the following-up reads stay
+  within half of the hub's rate limit per browser session or agent, so a batch of 200 is never refused for the rate;
+  a batch holds at most 200 entries, the subscriptions a user may hold. How many logins run at once is the device's
+  capacity (§3).
 
 ### 3. Every login in its own sandbox
 - `LOGIN_SANDBOX` (runner setting, `vm` default, `process`):
