@@ -7,8 +7,9 @@ watchdog ended them after 20 minutes (`agent_hub.failover.watchdog`). `run(conte
 `INTERVAL_SECONDS`) moves such a session when all of this holds:
 
 - it is the newest main session of an open task, in state `requested` (placed on a device) or `vm_assigning`, has no
-  VM yet (`vm_id` NULL), never worked, is not interrupted, and has waited there for `MOVE_SECONDS` or more (since the
-  scheduler placed it, `placed_at`, else since its creation);
+  VM yet (`vm_id` NULL), never worked, is not interrupted, holds an undelivered prompt (the next attempt takes it; a
+  start without a first prompt stays), and has waited there for `MOVE_SECONDS` or more (since the scheduler placed it,
+  `placed_at`, else since its creation);
 - its task has no chosen device (`hub.task.placement_device_id`: a person's choice is kept, it waits there), no other
   live session (a subagent works with it) and no work VM that reported in the last `WORK_VM_SECONDS` (a `workvm`
   sample of any session of the task, `hub.metric_sample`): work in a VM is never moved;
@@ -44,6 +45,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, Placement, choose
+from agent_hub.sessions import prompts
 from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import apply
@@ -121,7 +123,8 @@ class Outcome:
 
 MOVED = "moved"
 STAYS_SKIPPED = "skipped"
-"""Another writer holds the task or the session, or it no longer waits (it started, ended or got a VM)."""
+"""Another writer holds the task or the session, it no longer waits (it started, ended or got a VM), or it holds no
+prompt for the next attempt."""
 STAYS_NOT_FULL = "not_full"
 """Its device is not full: it waits in an ordinary queue."""
 STAYS_NO_DEVICE = "no_device"
@@ -163,6 +166,9 @@ def handle(connection: Connection, session_id: UUID, now: datetime, online: int)
     if not found:
         return Outcome(STAYS_SKIPPED)
     item = found[0]
+    if not prompts.routing(connection, [item.task_id])[str(session_id)].pending:
+        # nothing for the next attempt to take (a start without a first prompt): ending it would fail the task
+        return Outcome(STAYS_SKIPPED)
     reason, device = target(connection, UUID(str(head[1])), UUID(str(head[2])), item.device_id, now, online)
     if device is None:
         return Outcome(reason)

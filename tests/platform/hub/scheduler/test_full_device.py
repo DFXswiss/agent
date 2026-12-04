@@ -15,7 +15,7 @@ import pytest
 from agent_hub.scheduler import jobs, load, move
 from agent_hub.scheduler.core import LAST_RESORT, Candidate, Capacity, NoPlacement, Placement, Vm, choose
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows, hints
 
 A = "01900000-0000-7000-8000-00000000000a"
@@ -276,6 +276,25 @@ def test_handle_skips_a_session_that_no_longer_waits(desk: Desk) -> None:
         assert move.handle(connection, session, ctx.clock(), 60).reason == move.STAYS_SKIPPED
         unknown = "01900000-0000-7000-8000-0000000000ff"
         assert move.handle(connection, unknown, ctx.clock(), 60).reason == move.STAYS_SKIPPED
+
+
+def test_a_start_without_a_first_prompt_stays(desk: Desk) -> None:
+    """KONZEPT E-56: nothing for the next attempt to take - ending it would fail the task, so it stays."""
+    device, other = desk.scene.device, desk.scene.other_device
+    desk.offline(other)
+    desk.online(device)
+    desk.vm(device, "running")
+    writer = desk.scene.writer
+    task = new_id()
+    meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    desk.online(device, FULL)
+    desk.online(other)
+    _wait(desk, move.MOVE_SECONDS)
+    assert _run(desk) == 0
+    assert _mains(desk, task) == [("requested", device.id)]
 
 
 def test_handle_skips_a_task_another_writer_holds(desk: Desk) -> None:
