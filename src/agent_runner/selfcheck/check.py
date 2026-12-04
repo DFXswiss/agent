@@ -10,7 +10,7 @@ Every `PROBE_S` the task `self-check` asks the process three things in the event
 never depends on a free thread of a pool: start a thread and wait for it (`start_thread`), open and close a pipe
 (`open_pipe`) and start `/usr/bin/true` (`start_process`). A refusal of the system is named by `refused`: `threads`
 (`RuntimeError: can't start new thread`, `threads.exhausted`), `open_files` (`EMFILE`, the process's own limit;
-`files.exhausted`), `open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN` of the process start: the
+`files.exhausted`), `open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN`: the
 processes of the runner's account or of the system). Any other failure of a probe is no verdict on the process: it ends
 the round (the supervisor logs it and restarts the task) and never restarts the daemon. CPython raises the same text
 whatever made `pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's

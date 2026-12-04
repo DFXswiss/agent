@@ -45,9 +45,9 @@ def test_the_guard_refuses_a_default_start(no_fork: list[str]) -> None:
 
 
 def test_run_goes_through_posix_spawn(no_fork: list[str]) -> None:
-    done = spawner.run([SH, "-c", 'read line; echo "out:$line"; echo err >&2; exit 5'], input="x\n", capture_output=True, text=True, timeout=20, check=False)
-    assert (done.returncode, done.stdout, done.stderr) == (5, "out:x\n", "err\n")
-    assert done.args == [SH, "-c", 'read line; echo "out:$line"; echo err >&2; exit 5']
+    argv = [SH, "-c", 'read line; echo "out:$line"; echo err >&2; exit 5']
+    done = spawner.run(argv, input="x\n", capture_output=True, text=True, timeout=20, check=False)
+    assert (done.returncode, done.stdout, done.stderr, done.args) == (5, "out:x\n", "err\n", argv)
     assert no_fork == [SH]
 
 

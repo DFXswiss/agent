@@ -98,7 +98,9 @@ class SlotCommand:
                 return False
             command = [*prefix, PARTIAL_VERB, instance.name]
             try:
-                done = spawner.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+                done: subprocess.CompletedProcess[str] = spawner.run(
+                    command, capture_output=True, text=True, timeout=timeout, check=False
+                )
             except subprocess.TimeoutExpired:
                 raise LimaTimeout("delete", detail="partial clone: timed out") from None
             answer = done.stdout.strip()

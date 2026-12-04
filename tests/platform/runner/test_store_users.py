@@ -17,7 +17,6 @@ from typing import Any
 
 import pytest
 
-from agent_cli import pg
 from agent_runner import registry
 from agent_runner.errors import RunnerError
 from agent_runner.store import tasks
