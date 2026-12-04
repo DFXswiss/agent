@@ -126,6 +126,13 @@ def test_desired_sessions_are_parsed() -> None:
     assert parsed.vm_dedicated is False
     assert desired_module.vm_choice(tested) == {"dedicated": tested.task_id}
     assert desired_module.vm_choice(parsed) == {}
+    # ADR-641 section 2: the task's model is a required model (absent, as from an older hub: a preference)
+    required = replace(desired(6), model_id_pref="claude-sonnet-5-5", model_required=True)
+    assert wire(required)["model_required"] is True
+    assert desired_module.parse(wire(required)) == required
+    assert desired_module.parse({**wire(required), "model_required": False}).model_required is False
+    assert "model_required" not in wire(desired(6))
+    assert parsed.model_required is False
 
 
 @pytest.mark.parametrize(
@@ -143,6 +150,9 @@ def test_desired_sessions_are_parsed() -> None:
         {"vm_id_pref": "vm-1"},
         {"vm_id_pref": 5},
         {"vm_dedicated": 1},
+        {"model_required": 1},
+        {"model_required": "true"},
+        {"model_required": None},
     ],
 )
 def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:

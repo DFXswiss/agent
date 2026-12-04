@@ -1,0 +1,191 @@
+"""U-RUN-prompts (ADR-641 section 3, 05-runner.md section 6.3): a changed task model applies from the next turn. An idle
+main session whose entry requires another model than the one it runs on is suspended at once and resumed on that
+model with its next prompt (`claude --resume` with the new `--model`); a prompt that reaches it before that suspends
+and resumes it first. A working session finishes its turn; a person's terminal, the main orchestrator's session and a
+refused suspend are left alone without a loop."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.terminal import attached
+
+from ..reconcile.rig import Rig
+from ..sessions.kit import desired, session_id, wire
+from .kit import CLAUDE_ID, MODEL, PKit, add_prompt, pull, run, setup
+
+AT = "2026-11-21T12:00:02.000Z"
+PRO = "deepseek/deepseek-v4-pro"
+"""The task's new model: allowed for the `platform` access the sessions of the prompt kit run on (with `MODEL`)."""
+
+
+def task_state(*numbers: int, model: str = PRO, required: bool = True) -> dict[str, Any]:
+    """The device state: the sessions `numbers` of a task whose model is `model` (ADR-641 section 2)."""
+    return {
+        "sessions": [
+            wire(desired(n, state="idle", model_access_pref="platform", model_id_pref=model, model_required=required))
+            for n in numbers
+        ]
+    }
+
+
+def suspends(pk: PKit, sid: str) -> int:
+    return pk.guest.calls.count(("control", (sid, "suspend")))
+
+
+def created(pk: PKit) -> list[dict[str, Any]]:
+    return [value for name, value in pk.guest.calls if name == "create_session"]
+
+
+def test_an_idle_session_is_suspended_at_once_and_resumed_on_the_tasks_new_model(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        senv = pk.kit.session_env
+        sid = await pk.add_session(state="idle")
+        working = await pk.add_session(2, state="working")
+        same = await pk.add_session(3, state="idle")
+        senv.desired = {"sessions": [*task_state(1, 2)["sessions"], *task_state(3, model=MODEL)["sessions"]]}
+        await pk.deliverer.suspend_idle()  # first sight, without waiting for the idle time
+        assert suspends(pk, sid) == 1
+        assert (await pk.session(sid)).state == "suspended"
+        assert any(f"model_switch session_id={sid} model={PRO} at=idle" in line for line in pk.lines)
+        # a working session finishes its turn; one on the task's model already is not touched
+        assert suspends(pk, working) == 0
+        assert suspends(pk, same) == 0
+        # the next prompt resumes it with the task's model, in the same conversation
+        event_id = add_prompt(env, 1, "follow", text="Weiter")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        [request] = created(pk)
+        assert (request["session_id"], request["resume_claude_session_id"]) == (sid, CLAUDE_ID)
+        assert request["model"]["model_id"] == PRO
+        assert (await pk.session(sid)).model_id == PRO
+        assert pk.guest.texts() == ["Weiter"]
+        # the turn on the task's model ends; idle on it: nothing more until the idle time
+        await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
+        await pk.journal(sid, state="idle", at=AT)
+        assert (await pk.session(sid)).state == "idle"
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 1
+
+    run(rig, body)
+
+
+def test_a_prompt_to_an_idle_session_on_another_model_suspends_and_resumes_it_first(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        senv = pk.kit.session_env
+        sid = await pk.add_session(state="idle")
+        senv.desired = task_state(1)
+        event_id = add_prompt(env, 1, "p", text="Neue Aufgabe")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)  # holds the session's lock: the suspend must not take it again
+        names = pk.guest.names()
+        assert names.index("control") < names.index("create_session") < names.index("register_prompt")
+        assert suspends(pk, sid) == 1
+        [request] = created(pk)
+        assert request["model"]["model_id"] == PRO
+        assert pk.guest.sent() == [event_id]
+        assert ("suspended", None) in await pk.kit.transitions(sid)
+        assert any(f"model_switch session_id={sid} model={PRO} at=prompt" in line for line in pk.lines)
+
+    run(rig, body)
+
+
+def test_a_cleared_task_model_changes_nothing_for_a_running_session(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="idle")
+        pk.kit.session_env.desired = task_state(1, required=False)  # the person's default: a preference only
+        await pk.deliverer.suspend_idle()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert suspends(pk, sid) == 0
+        assert created(pk) == []
+        assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+def test_a_refused_suspend_does_not_loop_and_is_tried_again_after_the_next_turn(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="idle")
+        pk.kit.session_env.desired = task_state(1)
+        pk.guest.fail["control"] = GuestRefused("control", 409, "state_conflict")
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 1
+        assert pk.deliverer.switched[sid] == PRO
+        # not again at once for the same model, neither by the idle rule's round nor by a prompt
+        await pk.deliverer.suspend_idle()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert suspends(pk, sid) == 1
+        assert pk.guest.sent() == [event_id]  # on its model
+        assert created(pk) == []
+        # the turn ran; idle again, the switch is tried once more and now taken
+        await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
+        await pk.deliverer.suspend_idle()
+        assert sid not in pk.deliverer.switched
+        await pk.journal(sid, state="idle", at=AT)
+        del pk.guest.fail["control"]
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 2
+        assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_refused_suspend_before_a_prompt_hands_it_over_on_the_sessions_model(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="idle")
+        pk.kit.session_env.desired = task_state(1)
+        pk.guest.fail["control"] = GuestRefused("control", 409, "state_conflict")
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert suspends(pk, sid) == 1
+        assert created(pk) == []
+        assert pk.guest.sent() == [event_id]
+        assert (await pk.session(sid)).model_id == MODEL
+
+    run(rig, body)
+
+
+def test_a_terminal_and_the_main_orchestrator_keep_their_session(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        watched = await pk.add_session(state="idle")
+        orchestrator = await pk.add_session(2, state="idle")
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at, handed_over_at)"
+                " VALUES (%s, %s, 'handed_over', now(), now())",
+                (orchestrator, session_id(9)),
+            )
+        pk.kit.session_env.desired = task_state(1, 2)
+        first = add_prompt(env, 1, "p1")
+        second = add_prompt(env, 2, "p2")
+        await pull(env)
+        with attached.held(watched):
+            await pk.deliverer.suspend_idle()
+            await pk.route(watched, 1, first)
+            await pk.deliverer.advance(watched)
+        await pk.route(orchestrator, 2, second)
+        await pk.deliverer.advance(orchestrator)
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, watched) == 0
+        assert suspends(pk, orchestrator) == 0
+        assert created(pk) == []
+        assert sorted(pk.guest.sent()) == sorted([first, second])
+
+    run(rig, body)

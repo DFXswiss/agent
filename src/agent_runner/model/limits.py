@@ -27,8 +27,13 @@ are required for this model"; per access key, model and the identity of the cont
 `full_until(windows, now)` is the rule of a readable quota: only the windows of the whole subscription count
 (`five_hour`, `seven_day`; a per-model `weekly:<model>` window does not, Claude Code changes the model itself); the
 access is used up when one of them reports `used_percent >= 100` with `resets_at` in the future, until the latest
-such `resets_at`. `fullest(windows)` is the highest `used_percent` of those windows (the operator pool chooses the
-file with the most room first).
+such `resets_at`. This holds for every session. A session with a required model (`Desired.model_required`, ADR-641
+section 6) counts besides the week of that model's family: `model_week_until(windows, model, now)` is the latest
+future `resets_at` of a `weekly:<name>` window at `used_percent >= 100` whose name contains the family word (`FAMILIES`:
+fable, opus, sonnet, haiku) that the model ID contains too, and `Limits.week_until(key, model)` applies it to the latest
+reading of an access; such an access is skipped for that model until then (`model.access`, `model.operator`), without
+a mark of the whole access. `fullest(windows)` is the highest `used_percent` of those windows (the operator pool
+chooses the file with the most room first).
 """
 
 from __future__ import annotations
@@ -55,6 +60,9 @@ RECHECK_S = 300.0
 REFUSED_MODEL_S = 6 * 3600.0
 """A model an access refused ("not in the plan", HOT-26) is tried on that access again after this time."""
 WHOLE = ("five_hour", "seven_day")
+MODEL_WEEK = "weekly:"
+FAMILIES = ("fable", "opus", "sonnet", "haiku")
+"""The family words of the Claude models whose week a subscription counts per model (ADR-641 section 6)."""
 EXHAUSTED = "exhausted"
 BLOCKED = "blocked"
 OWN = "own:"
@@ -125,6 +133,14 @@ class Limits:
             return False
         until, refused = found
         return refused == identity and until > (self.wall() if now is None else now)
+
+    def week_until(self, key: str, model: str | None, now: float | None = None) -> float | None:
+        """The reset of the week of `model`'s family that the latest reading of `key` shows used up (`model_week_until`;
+        ADR-641 section 6), None without a model, a readable reading or such a week."""
+        reading = self.readings.get(key)
+        if model is None or reading is None or not reading.readable:
+            return None
+        return model_week_until(reading.windows, model, self.wall() if now is None else now)
 
     def blocks(self) -> dict[str, str]:
         """Operator file name -> identity text of the persisted `401`/`403` blocks."""
@@ -233,6 +249,31 @@ def full_until(windows: Iterable[Mapping[str, Any]], now: float) -> float | None
         when
         for window in windows
         if window.get("window") in WHOLE and window.get("used_percent", 0) >= 100
+        for when in [resets(window)]
+        if when is not None and when > now
+    ]
+    return max(found) if found else None
+
+
+def family(model: str) -> str | None:
+    """The family word of a model ID (`FAMILIES`), None for a model of no family (another provider's)."""
+    lowered = model.lower()
+    return next((word for word in FAMILIES if word in lowered), None)
+
+
+def model_week_until(windows: Iterable[Mapping[str, Any]], model: str, now: float) -> float | None:
+    """The release of the week of `model`'s family when a reading shows it used up (module docstring), else None."""
+    word = family(model)
+    if word is None:
+        return None
+    found = [
+        when
+        for window in windows
+        for name in [window.get("window")]
+        if isinstance(name, str)
+        and name.startswith(MODEL_WEEK)
+        and word in name[len(MODEL_WEEK) :].lower()
+        and window.get("used_percent", 0) >= 100
         for when in [resets(window)]
         if when is not None and when > now
     ]

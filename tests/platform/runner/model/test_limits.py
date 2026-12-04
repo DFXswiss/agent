@@ -61,6 +61,33 @@ def test_access_keys_and_the_rule_of_a_readable_quota() -> None:
     assert limits.resets({}) is None
 
 
+def test_the_week_of_a_model_family_by_the_rule_of_adr_641() -> None:
+    """ADR-641 section 6: a required model counts the week of its family (`weekly:<name>` naming the family word that
+    the model ID names too); the whole windows stay the rule of `full_until`."""
+    later, latest = AT + 600, AT + 7200
+    sonnet = [window("weekly:Sonnet", 100, later), window("weekly:claude-sonnet-5-5", 130, latest)]
+    assert limits.model_week_until(sonnet, "claude-sonnet-5-5", T0) == latest  # the latest release of them
+    assert limits.model_week_until(sonnet, "claude-opus-5-5", T0) is None  # another family's week
+    assert limits.model_week_until([window("weekly:Fable", 100, later)], "claude-fable-5-2", T0) == later
+    assert limits.model_week_until(sonnet, "deepseek/deepseek-v4-pro", T0) is None  # a model of no family
+    assert limits.model_week_until([window("weekly:Sonnet", 99.9, later)], "claude-sonnet-5-5", T0) is None
+    assert limits.model_week_until([window("weekly:Sonnet", 100, T0 - 1)], "claude-sonnet-5-5", T0) is None
+    assert limits.model_week_until([window("weekly:Sonnet", 100, None)], "claude-sonnet-5-5", T0) is None
+    assert limits.model_week_until([window("seven_day", 100, later)], "claude-sonnet-5-5", T0) is None
+    assert limits.model_week_until([{"used_percent": 100}], "claude-sonnet-5-5", T0) is None
+    assert (limits.family("Claude-HAIKU-4-5"), limits.family("gpt")) == ("haiku", None)
+    assert limits.full_until(sonnet, T0) is None  # the whole windows only, for every session
+    # the latest reading of an access: readable, and with a model
+    found = limits.Limits(wall=Wall())
+    found.readings[OWN] = Reading(True, tuple(sonnet), T0)
+    found.readings["operator:a"] = Reading(False, tuple(sonnet), T0)
+    assert found.week_until(OWN, "claude-sonnet-5-5") == latest
+    assert found.week_until(OWN, "claude-sonnet-5-5", latest) is None
+    assert found.week_until(OWN, None) is None
+    assert found.week_until("operator:a", "claude-sonnet-5-5") is None
+    assert found.week_until("operator:b", "claude-sonnet-5-5") is None
+
+
 def test_the_memory_answers_active_limits_and_blocks() -> None:
     holder = SimpleNamespace()
     found = limits.limits_for(holder)
