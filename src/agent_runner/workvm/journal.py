@@ -16,7 +16,8 @@ before anything starts.
 
 A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, or while the session
 leaves with a released or cut main session, a call gets the tool error `unavailable` with `moving.MOVING` (nothing
-runs). A call is counted in `running` the moment it is taken, and one that ran is recorded as an effect of its task.
+runs). A call is counted in `running` the moment it is taken, and one that reached a VM (`moving.reached`) is
+recorded as an effect of its task.
 
 A body that is not `{pending_id, tool, arguments}` with a UUID, a known tool and valid arguments (`RULES`, and the
 combinations of `COMBINED`) is refused
@@ -41,7 +42,7 @@ from agent_runner.mac.service import macs_for
 from agent_runner.operations.journal import storable
 from agent_runner.profiles import check as profile_check
 from agent_runner.sessions.journal import JournalRecordInvalid
-from agent_runner.sessions.moving import MOVING, effect_of, moves_of
+from agent_runner.sessions.moving import MOVING, effect_of, moves_of, watch
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm.browser import Browsers
@@ -342,8 +343,7 @@ class Calls:
         begun: float = 0.0,
     ) -> None:
         """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`); a call
-        that ran - not refused, and more than the answer that its VM still starts (`moving.effect_of`) - is recorded as
-        an effect of its task at `begun`."""
+        that reached a VM (`moving.watch`, `moving.effect_of`) is recorded as an effect of its task at `begun`."""
         try:
             if refused is not None:
                 answer = _error("forbidden", refused)
@@ -358,8 +358,10 @@ class Calls:
                     if tool in BROWSER_RULES
                     else {key: value for key, value in arguments.items() if key != "target"}
                 )
-                answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
-                if effect_of(tool, answer):
+                with watch() as found:
+                    answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
+                # a call on the dedicated Mac reaches it; a work VM or browser call only once it reached its VM
+                if effect_of(tool, on_mac or bool(found)):
                     moves_of(env.context).effect(session.task_id, begun)
         finally:
             self.running[session.id] -= 1

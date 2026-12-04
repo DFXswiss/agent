@@ -15,8 +15,9 @@ the task or is refused by it - nothing slips between the two:
   prompt started the running turn, whether a prompt the runner wrote (`platform_prompt`) or text typed into the pane
   (`typed_prompt`) started it, and the store time of that transaction;
 - **effects outside the platform** (`effects`, written by `workvm.journal.Calls` when a call ended): per task the
-  newest time a work VM call other than `NO_EFFECT_TOOLS` or a browser action began, unless it only answered that its
-  VM is still starting (nothing ran);
+  newest time a call began that reached a VM (`reached`: `WorkVms._tool` ran it, or a browser action went to its
+  browser VM), `NO_EFFECT_TOOLS` aside. A call answered `starting` while its implicit start waits, and a call that
+  failed before it reached a VM, ran nothing and is no effect (ADR-631 section 6 step 2);
 - **operations the gate refused** (`refused`, bounded): the pipeline ends them without registration, and a cut
   decision does not count them.
 
@@ -26,7 +27,9 @@ began - an effect from before the restart is never missed.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -94,13 +97,33 @@ class Moves:
             self.turns.pop(session_id, None)
 
 
-def effect_of(tool: str, answer: Mapping[str, Any]) -> bool:
-    """Whether a work VM or browser call with this answer may have reached outside the platform: every tool but
-    `NO_EFFECT_TOOLS`, unless its answer only says that the VM is still starting (nothing ran)."""
-    if tool in NO_EFFECT_TOOLS:
-        return False
-    result = answer.get("result")
-    return not (answer.get("status") == "ok" and isinstance(result, Mapping) and result.get("state") == "starting")
+_REACHED: ContextVar[list[bool] | None] = ContextVar("moving_reached", default=None)
+"""The mark of the call the current asyncio task answers (`watch`): set once the call reached a VM."""
+
+
+@contextmanager
+def watch() -> Iterator[list[bool]]:
+    """Watch one call (`workvm.journal.Calls`): the list holds True once `reached` ran for it in this task."""
+    found: list[bool] = []
+    token = _REACHED.set(found)
+    try:
+        yield found
+    finally:
+        _REACHED.reset(token)
+
+
+def reached() -> None:
+    """The call of this task reached a VM: `WorkVms._tool` runs it, or a browser action goes to its browser VM. A call
+    answered `starting` while its implicit start waits, or one that failed before, never gets here."""
+    found = _REACHED.get()
+    if found is not None and not found:
+        found.append(True)
+
+
+def effect_of(tool: str, reached_vm: bool) -> bool:
+    """Whether a work VM or browser call counts for the bound of a cut (ADR-631 section 6 step 2): it reached a VM, and
+    it is not one of `NO_EFFECT_TOOLS`."""
+    return reached_vm and tool not in NO_EFFECT_TOOLS
 
 
 def moves_of(context: Any) -> Moves:

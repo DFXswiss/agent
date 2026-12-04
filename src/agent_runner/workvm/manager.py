@@ -59,8 +59,9 @@
   running and a VM whose sessions all ended give their slot back, so no slot stays held.
 - **a move of the task** (ADR-631 sections 3 and 6, `prompts.release`): the release decision reads the task's VMs,
   starts, calls and jobs (`task_vms`, `in_flight`, `waiting`, `booting`, `calls_in`, `jobs_running`) and takes the
-  VM locks only when they are free (`vm_lock`), never `slot_lock`; the cut of a turn takes the task's waiting requests
-  out of the queue (`withdraw`): each ends `device_short` and its place goes to the others.
+  VM locks only when they are free (`vm_lock`), never `slot_lock`; the cut of a turn takes the task's waiting starts
+  out of the queue (`withdraw`): an implicit start is cancelled, a request ends `device_short`, and the places go to
+  the others. A call counts for the bound of a cut only once `_tool` runs it (`sessions.moving.reached`).
 - **paused sessions** (KOR-43, ADR-080 section 4): `pause` stops the session's VM (no RAM, no runtime); a request or
   call of the resumed session starts it again (`_resume`) through the queue, in its own slot.
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
@@ -112,6 +113,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.failplace import PassAlarm, describe, note
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.registry import TEARDOWN
+from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
@@ -2182,17 +2184,26 @@ class WorkVms:
                 return True
         return False
 
-    def withdraw(self, task_id: str) -> list[Waiter]:
-        """Take the waiting requests of the task out of the queue for the cut of its turn: each ends `device_short`
-        (`_queued`; the operation of a `workvm.request` fails with it, an implicit start ends), its place in the
-        admission and the queue go to the others at once. Returns them; each sets `left` once it is out."""
+    async def withdraw(self, task_id: str) -> list[Waiter]:
+        """Take the waiting starts of the task out of the queue for the cut of its turn (ADR-631 section 6 step 3.3):
+        an implicit start is cancelled (`_cancel_starts`, its scope's teardown reason `session_ended`; returned when it
+        has ended), every other request - a `workvm.request`, `browser.open` or the start of a stopped VM - ends
+        `device_short` at its next look (`_queued`), so its operation fails with it. Their places in the admission and
+        the queue go to the others at once. Returns the other requests; each sets `left` once it is out."""
         found = self.waiting(task_id)
-        for waiter in found:
+        tickets = {waiter.ticket for waiter in found}
+        keys = [key for key, start in self.starting.items() if start.ticket is not None and start.ticket in tickets]
+        implicit = {self.starting[key].ticket for key in keys}
+        plain = [waiter for waiter in found if waiter.ticket not in implicit]
+        for waiter in plain:
             waiter.withdrawn = True
-        if found:
+        if plain:
             self._wake()
-            self.deps.log(f"runner.workvm withdrawn task_id={task_id} requests={len(found)}")
-        return found
+        if found:
+            self.deps.log(f"runner.workvm withdrawn task_id={task_id} requests={len(plain)} starts={len(keys)}")
+        if keys:
+            await self._cancel_starts(keys, reason="session_ended")
+        return plain
 
     def _busy_here(self, vm: WorkVm) -> bool:
         """This daemon works on the VM now: its start waits or runs (queue, implicit start) or its lock is held."""
@@ -2483,6 +2494,7 @@ class WorkVms:
         begun: float,
         choice: Choice | None = None,
     ) -> dict[str, Any]:
+        moving.reached()  # the call reaches its VM: it counts for the bound of a cut (ADR-631 section 6 step 2)
         try:
             if tool == "workvm_exec":
                 assert choice is not None  # `call` sizes every exec

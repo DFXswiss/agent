@@ -23,18 +23,25 @@ at}`, in the order of the desired sessions:
   it), so no work VM call, browser action or operation of the task begins during the decision. `cutting` only when
   `within_s` has not passed; the main session is `working` on the turn that the queue prompt `prompt_event_id` started
   (not a `platform_prompt`, not a `typed_prompt`, not a later turn; a turn this daemon did not see begin is not known);
-  a work VM request of the task waits in the queue and none clones or boots; no call runs, and none with an effect
-  outside the platform began since the turn began (`moving.effect_of`); no operation of the task's sessions recorded
-  since then is of a class other than `read` (`contracts/ops/classes.json`, `READ_TYPES`) in any state but `rejected`
-  and `denied` - the executing `workvm.request` or `browser.open` of the main session whose start waits aside, and
-  those the gate refused; no other session of the task works, resumes or starts; and none of the cases of section 5
-  (orchestrator, a terminal, a held continuation). Otherwise `busy`, and the gate opens again.
+  a work VM start of the task waits in the queue and none clones or boots (the waiting start's own start in flight is
+  no reason); no call of the task's sessions is in progress (`Calls.running`) and none that reached a VM began since
+  the turn began (`moving.effect_of`: the call answered `starting` whose implicit start waits, and a call that failed
+  before it reached a VM, are set aside); no delivery row of the session is open and no queue prompt other than
+  `prompt_event_id` was handed to it in the turn; no job runs in a work VM of the task or of a subagent; no
+  operation of the task's sessions recorded since then is of a class other than `read` (`contracts/ops/classes.json`,
+  `READ_TYPES`) in any state but `rejected` and `denied` - the executing `workvm.request` or `browser.open` of the
+  main session whose start waits aside, and those the gate refused; no other session of the task works, resumes or
+  starts; and none of the cases of section 5 (orchestrator, a terminal, a held continuation). Otherwise `busy`, and
+  the gate opens again.
 - **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
   and operations are refused from now on), the main session moves to `stopping` with `device_short` - the Deliverer
   refuses a session in that state, a child's instruction is an operation and refused, and a typed turn needs the
-  pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, a cut takes the task's waiting requests out
-  of the queue (`WorkVms.withdraw`: the `workvm.request` ends `failed` `device_short`, the slot goes to the others) and
-  interrupts the turn (`Deliverer.control`), and the item is written; then the locks are let go. The session then ends
+  pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, a cut takes the task's waiting starts out
+  of the queue (`WorkVms.withdraw`: an implicit start is cancelled, a `workvm.request` or `browser.open` ends `failed`
+  `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`), and the item is written;
+  then the locks are let go. The repeat of a cut turn on the next session (section 6 step 4) is the hub's `failovers`
+  entry with `cut` (`sessions.failover`): the prompt delivery reopens the accepted row of the cut session for it, and
+  the restore waits for the cut session's final checkpoint. The session then ends
   `stopped` with `device_short` (`sessions.stop.stop_session`, in the background), its subagents with it (the
   controller ends the children of an ended parent), its work VMs as `session_ended` and its final checkpoint as at
   every end (the observers of the guest's `stopped`). The leaving mark of a session goes once it ended.
@@ -329,18 +336,25 @@ class Releaser:
                 return "orchestrator"
             if sid in await continued(conn):
                 return "kept"
+            if sid in await queue.sessions_with_open_rows(conn) or await self._handed(
+                conn, sid, turn.prompt_id, turn.at
+            ):
+                return "prompt"  # a follow-up handed over would be typed after the interrupt and never repeated
             if await self._effect_operations(conn, session, turn.at):
                 return "operation"
         if self.moves.effects.get(task_id, float("-inf")) >= turn.at:
             return "effect"
         if self.workvms is None or not self.workvms.waiting(task_id) or self.workvms.booting(task_id):
             return "no_start"
-        return await self._workvm_busy(session, ids, vms, cut=True)
+        if (busy := await self._workvm_busy(session, ids, vms, cut=True)) is not None:
+            return busy
+        # a job of the task's or a subagent's VM (also one started with `wait_seconds` 0) would end with the cut
+        return "workvm" if await self.workvms.jobs_running(vms) else None
 
     async def _cutting(self, session: LocalSession) -> str:
-        """The cut under the locks (the session is `stopping` already): the waiting requests out of the queue, the
-        turn interrupted, `cutting` written."""
-        waiting = self.workvms.withdraw(session.task_id)
+        """The cut under the locks (the session is `stopping` already): the waiting starts out of the queue (an
+        implicit one cancelled, a request ended `device_short`), the turn interrupted, `cutting` written."""
+        waiting = await self.workvms.withdraw(session.task_id)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(asyncio.gather(*(waiter.left.wait() for waiter in waiting)), WITHDRAW_S)
         await self.deliverer.control(session.id, "interrupt")
@@ -403,6 +417,16 @@ class Releaser:
             "SELECT 1 FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
             f" AND ((i.accepted_at IS NULL AND {instructions.LIVE}) OR i.accepted_at >= %s) LIMIT 1",
             (child_ids, datetime.fromtimestamp(seen.wall, UTC)),
+        )
+        return await cur.fetchone() is not None
+
+    @staticmethod
+    async def _handed(conn: Any, session_id: str, prompt_id: str | None, since: float) -> bool:
+        """A queue prompt other than the one that started the turn was handed to the session since the turn began."""
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.prompt_delivery WHERE session_id = %s AND event_id::text IS DISTINCT FROM %s"
+            " AND state IN ('registered', 'typed', 'accepted') AND updated_at >= to_timestamp(%s) LIMIT 1",
+            (session_id, prompt_id, since),
         )
         return await cur.fetchone() is not None
 

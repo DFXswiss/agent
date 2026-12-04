@@ -593,6 +593,113 @@ def test_a_turn_that_is_not_free_to_cut_is_busy_and_the_gate_opens_again(  # noq
     go(rig, tmp_path, body)
 
 
+@pytest.mark.parametrize(("case", "expected"), [("open_row", "prompt"), ("handed", "prompt"), ("job", "workvm"),
+                                                ("reached", "effect")])  # fmt: skip
+def test_a_cut_is_busy_with_a_follow_up_a_job_or_a_call_that_reached_a_vm(
+    rig: Rig, tmp_path: Path, case: str, expected: str
+) -> None:
+    """ADR-631 section 6 step 3.2: an open delivery row of the session or a second queue prompt handed over in the turn
+    (the guest would type it after the interrupt, and it would never be repeated), a job running in a subagent's work
+    VM of the task, and a `workvm_exec` that reached the task VM in the turn each keep the turn from being cut."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        await r.child(state="idle")
+        child = await r.local(CHILD)
+        if case in ("open_row", "handed"):
+            second = add_prompt(r.env, 2, "p2")
+            await pull(r.env)
+            await r.pk.route(MAIN, 2, second)
+            if case == "handed":
+                await r.sql("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", second)
+        elif case == "job":
+            await r.vms.request(child, {"scope": "session"})
+            r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
+        else:
+            r.world.scripts["true"] = (b"", "exited", 0)
+            await r.vms.request(await r.local(), {})
+            call = r.calls.spawn(
+                r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()),
+                tool="workvm_exec", arguments={"command": "true", "sync": "none"},
+            )  # fmt: skip
+            assert call is not None
+            await asyncio.wait_for(call, 5)
+            assert TASK in r.moves.effects
+        waiting = await r.waiting_request(CHILD if case == "reached" else MAIN)  # a session of the task without a VM
+        await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 5)
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], [expected])
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body, slots=1 if case in ("open_row", "handed") else 2)
+
+
+def test_a_turn_whose_only_call_was_answered_starting_is_cut_and_its_implicit_start_cancelled(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """The turn's only call is a `workvm_exec` that began the implicit start of the task VM and was answered without
+    running anything while that start waits: it is no effect, the turn is cut, the start is cancelled (its marker and
+    its place in the queue go, the slot is free for the others) and the session ends `stopped` with `device_short`."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        polled = asyncio.Event()
+
+        async def hold(_seconds: float) -> None:
+            polled.set()
+            await asyncio.Event().wait()
+
+        r.vms.deps.sleep = hold
+        call = r.calls.spawn(
+            r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()),
+            tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0},
+        )  # fmt: skip
+        assert call is not None
+        await asyncio.wait_for(polled.wait(), 5)
+        await asyncio.wait_for(call, 5)
+        assert (r.moves.effects, list(r.vms.starting), r.calls.running.get(MAIN)) == ({}, [("task", TASK)], 0)
+        await r.ask(cut=True, prompt=prompt)
+        assert await r.answers() == [(MAIN, CUTTING)]
+        assert (r.vms.starting, r.vms.queue) == ({}, [])
+        await r.releaser.settle()
+        assert (await r.pk.kit.transitions(MAIN))[-1] == ("stopped", "device_short")
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("same_device", [True, False])
+def test_the_next_session_of_a_cut_turn_gets_its_prompt_again(rig: Rig, tmp_path: Path, same_device: bool) -> None:
+    """ADR-631 section 6 step 4: the hub names the next session in `failovers` with `cut`. On the same device the cut
+    session's accepted row of `prompt_event_id` is reopened for it (without the entry it stays with the cut session);
+    on another device the row is new. Either way the prompt is handed to the next session once more."""
+
+    async def body(r: R) -> None:
+        nxt = session_id(4)
+        if same_device:
+            prompt = await r.turn()
+            await r.pk.journal(MAIN, state="stopping")
+            await r.pk.journal(MAIN, state="stopped")
+            await r.pk.add_session(4, "idle")
+            await r.pk.route(nxt, 1, prompt)
+            assert (await r.pk.row(prompt)).session_id == MAIN  # no entry: the accepted row stays where it is
+        else:
+            prompt = add_prompt(r.env, 1, "p1")
+            await pull(r.env)
+            await r.pk.add_session(4, "idle")
+        r.pk.kit.session_env.desired = {
+            "failovers": [{"session_id": nxt, "from_session": MAIN, "cancelled_runs": 0, "cut": True}]
+        }
+        await r.pk.route(nxt, 1, prompt)
+        row = await r.pk.row(prompt)
+        assert (row.session_id, row.state) == (nxt, "pending")
+        await r.pk.deliverer.advance(nxt)
+        assert r.guest.sent()[-1] == prompt
+
+    go(rig, tmp_path, body)
+
+
 def test_operations_of_class_read_refused_or_rejected_and_the_waiting_request_do_not_keep_a_turn(
     rig: Rig, tmp_path: Path
 ) -> None:

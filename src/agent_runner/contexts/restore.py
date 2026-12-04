@@ -17,7 +17,9 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    desired state names the session in `failovers {session_id, from_session, cancelled_runs}`: when `from_session` is
    the source, nothing is waited for (the failed device never sends that final checkpoint) and the hub's `context`
    (the checkpoint it pinned at the move) and the local cache are ordered as below. A malformed `failovers` entry is
-   ignored (the restore then waits as for any source of another device).
+   ignored (the restore then waits as for any source of another device). An entry with `cut` (ADR-631 section 6
+   step 4: the source's waiting turn was cut for a move and its device ended it as at every end) still waits for the
+   final checkpoint, and its sentence says that the turn's instruction is repeated.
 2. **Which checkpoint** (review nos. 6, 10): every cached object of the task (refused ones too: their local copy is
    complete) and the hub's `context {object_id, session_id, created_at, size}`, ordered like the hub orders them
    (`agent_hub.contexts.store`): the session first - the session itself, then the source, then the others by the
@@ -296,7 +298,19 @@ def restored_line(restored: Restored, *, where: str, stale: bool, failover: Fail
     """The one sentence about what changed (`restore.note` of the create request); `where` is `same_vm`, `other_vm`,
     `golden` (the session's VM was switched to a newer golden, ADR-093) or `other_device`; `failover` gives the
     variant after a device failure (ADR-087 sections 3.5 and 3.7: another device, or this one after its restart;
-    nothing was waited for, so it is never `stale`)."""
+    nothing was waited for, so it is never `stale`); a failover with `cut` the variant after a turn cut for a move
+    (ADR-631 section 6 step 4: its final checkpoint was waited for)."""
+    if failover is not None and failover.cut:
+        moved = (
+            "on a VM of another device because the device it ran on had no room for its work VM"
+            if where == "other_device"
+            else "after its waiting turn was ended to move it to a device with room"
+        )
+        return (
+            f"This is your own earlier conversation of this task, continued {moved}, from its checkpoint of"
+            f" {restored.manifest['ts']}; {workspace_text(restored.context)}. Nothing ran in that turn outside this"
+            f" platform: the instruction of that turn is repeated next.{STALE_TEXT if stale else ''}{WORK_VM_TEXT}"
+        )
     if failover is not None:
         moved = (
             "on a VM of another device because the device it ran on failed"
@@ -376,7 +390,8 @@ class Restorer:
                 return await self.fallback(session, request, "restore_failed")
             ref = None
         else:
-            if source is not None and failover is None:
+            # a failed device uploads no final checkpoint; a session whose turn was cut for a move does (ADR-631)
+            if source is not None and (failover is None or failover.cut):
                 ref, stale = await self.wait_final(session, source, ref)
             chosen = choose(await self.candidates(session, source, ref))
         if chosen is None:

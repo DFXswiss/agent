@@ -66,11 +66,11 @@ def test_a_withdrawn_request_ends_device_short_and_gives_its_place_to_the_next(w
         waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
         await asyncio.wait_for(polled.wait(), 5)
         found = [len(vms.waiting(TASK)), len(vms.waiting(TASK_B)), vms.booting(TASK)]
-        withdrawn = vms.withdraw(TASK)
+        withdrawn = await vms.withdraw(TASK)
         with pytest.raises(OperationFailed) as ended:
             await asyncio.wait_for(waiting, 5)
         await asyncio.wait_for(withdrawn[0].left.wait(), 5)
-        return [*found, len(withdrawn), ended.value.code, ended.value.message, vms.queue, vms.withdraw(TASK)]
+        return [*found, len(withdrawn), ended.value.code, ended.value.message, vms.queue, await vms.withdraw(TASK)]
 
     found = world.run(body)
     assert found == [1, 0, False, 1, "device_short", manager.WITHDRAWN, [], []]
@@ -79,7 +79,7 @@ def test_a_withdrawn_request_ends_device_short_and_gives_its_place_to_the_next(w
     assert row is not None
     assert row[0] == 0
     assert [line for line in world.logs if "withdrawn" in line] == [
-        f"runner.workvm withdrawn task_id={TASK} requests=1"
+        f"runner.workvm withdrawn task_id={TASK} requests=1 starts=0"
     ]
 
 
@@ -134,3 +134,33 @@ def test_the_views_of_a_task_name_its_vms_starts_calls_and_jobs(world: World) ->
         True,
         True,
     ]
+
+
+def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: World) -> None:
+    """A `workvm_exec` without a VM began the implicit start of the task VM, which waits for the only slot; the call
+    itself was answered without running anything. The withdrawal cancels that start (`_cancel_starts`): it leaves the
+    queue, its marker goes, what it left is torn down with `session_ended`, and nothing is returned to wait for."""
+    world.scripts["true"] = (b"", "exited", 0)
+    working(world, (OTHER, TASK_B), (SESSION, TASK))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(session(OTHER, task_id=TASK_B), {})
+        polled = await held(vms)
+        call = asyncio.ensure_future(
+            vms.call(None, session(SESSION, task_id=TASK), "workvm_exec", {"command": "true", "wait_seconds": 0})
+        )
+        await asyncio.wait_for(polled.wait(), 5)
+        await asyncio.gather(call, return_exceptions=True)
+        before = [len(vms.waiting(TASK)), list(vms.starting)]
+        returned = await vms.withdraw(TASK)
+        return [*before, returned, vms.queue, vms.starting]
+
+    found = world.run(body)
+    assert found == [1, [("task", TASK)], [], [], {}]
+    assert [line for line in world.logs if "withdrawn" in line] == [
+        f"runner.workvm withdrawn task_id={TASK} requests=0 starts=1"
+    ]
+    assert any(
+        kind == "workvm.state" and body["state"] == "deleted" and body["reason"] == "session_ended"
+        for _identity, kind, body in world.events
+    )

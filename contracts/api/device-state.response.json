@@ -765,7 +765,7 @@
         },
         "failovers": {
           "type": "array",
-          "description": "live main sessions of this device that continue a session of a failed device (ADR-087 section 3); the runner does not wait for a final checkpoint of from_session. Absent from older hubs.",
+          "description": "live main sessions of this device that continue a session of a failed device (ADR-087 section 3); the runner does not wait for a final checkpoint of from_session. Absent from older hubs. With cut (ADR-631 section 6 step 4): the session repeats the turn the device of from_session cut for a move; the runner reopens the accepted row of the cut prompt for it, also on the same device, and waits for the final checkpoint of from_session.",
           "items": {
             "type": "object",
             "properties": {
@@ -777,6 +777,11 @@
               },
               "cancelled_runs": {
                 "$ref": "../common.json#/$defs/count"
+              },
+              "cut": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 6 step 4: from_session ended stopped with device_short after its waiting turn was cut, and its final checkpoint is uploaded (absent: a failed device)"
               }
             },
             "required": [
