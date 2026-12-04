@@ -1620,7 +1620,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   das Textprotokoll bleibt als `window log`; `window new` fragt nicht mehr nach einem Text. **Folgt der
   Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
-  nichts (kein `pipe-pane`, kein Abgreifen der Verbindung, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web), die
+  nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
   Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; ein getippter
   Turn handelt für niemanden) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf

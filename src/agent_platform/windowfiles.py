@@ -60,7 +60,7 @@ PLACE_WAIT_S = 120
 """How long the window waits for the device's answer to a follow-up."""
 OSASCRIPT = "/usr/bin/osascript"
 CLIPBOARD_SCRIPT = "the clipboard as «class PNGf»"
-_CLIPBOARD_RE = re.compile(r"«data PNGf([0-9A-Fa-f]+)»\s*")
+_CLIPBOARD_RE = re.compile(r"«data PNGf((?:[0-9A-Fa-f]{2})+)»\s*")
 CLIPBOARD_SECONDS = 10
 _PLAIN_RE = re.compile(rb"[^\x00-\x1f\x7f]+[ \t]*")
 """One read of plain text, as a drag into a terminal without bracketed paste types it."""
@@ -105,13 +105,14 @@ def clipboard_png(run: Callable[..., subprocess.CompletedProcess[str]] = subproc
 
 
 def refusal(error: PlatformError) -> str:
-    """Why the files did not reach the session, in one plain line: as the window says every failure (`window.problem`
-    with the next steps of `errors`), with the name of the file it concerns."""
+    """Why the files did not reach the session, in one plain line that starts with what matters (the terminal's last
+    row cuts it to its width): as the window says every failure (`window.problem` with the next steps of `errors`),
+    with the name of the file it concerns."""
     from agent_platform.window import problem  # noqa: PLC0415 - the window imports this module (through `terminal`)
 
     file = error.fields.get("file")
     named = f"{os.path.basename(file)}: " if isinstance(file, str) else ""
-    return f"{named}{problem(error)} Nothing was put into the session."
+    return f"Nothing was put into the session. {named}{problem(error)}"
 
 
 @dataclass
@@ -155,6 +156,8 @@ class Filter:
     clipboard: Callable[[], bytes | None] = clipboard_png
     is_file: Callable[[str], bool] = os.path.isfile
     clock: Callable[[], float] = time.time
+    temporary: Callable[[], str] = lambda: tempfile.mkdtemp(prefix="dfx-paste-")
+    """A private (0700) temporary directory for the clipboard's image."""
     pasting: bytearray | None = None
     """A bracketed paste being collected (from its start marker on), None outside one."""
     placed: list[list[str]] = field(default_factory=list)
@@ -220,20 +223,31 @@ class Filter:
         return self._placed(paths, trailing)
 
     def _clipboard(self) -> bytes | None:
-        """The session's path of the clipboard's image (Ctrl+V); None without an image (the key goes on)."""
+        """The session's path of the clipboard's image (Ctrl+V); None without an image (the key goes on); b"" when
+        this computer cannot write it into a private temporary file (said like any refusal, nothing is typed)."""
         image = self.clipboard()
         if image is None:
             return None
-        directory = tempfile.mkdtemp(prefix="dfx-paste-")
         try:
-            name = time.strftime("clipboard-%Y%m%d-%H%M%S.png", time.localtime(self.clock()))
-            path = os.path.join(directory, name)
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(image)
+            directory = self.temporary()
+        except OSError:
+            return self._unprepared()
+        try:
+            path = os.path.join(directory, time.strftime("clipboard-%Y%m%d-%H%M%S.png", time.localtime(self.clock())))
+            try:
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(image)
+            except OSError:
+                return self._unprepared()
             return self._placed([path], " ")
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+
+    def _unprepared(self) -> bytes:
+        """The clipboard's image could not be written on this computer (a full or closed temporary directory)."""
+        self.say(refusal(PlatformError("internal")))
+        return b""
 
     def _placed(self, paths: list[str], trailing: str) -> bytes:
         """The files placed in the session and their paths for the pane; b"" after a refusal (nothing is typed)."""

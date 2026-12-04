@@ -4,13 +4,16 @@ Without files into the window, `ssh` runs on the person's terminal itself. To lo
 (`agent_platform.windowfiles.Filter`), the window starts `ssh` on a pseudo terminal of its own instead and passes the
 bytes between the two, as `script` or `tmux` do:
 
-- this terminal goes into raw mode while `ssh` runs (as `ssh` puts it itself otherwise) and back when it ended;
+- this terminal goes into raw mode once `ssh` put its own terminal (the pseudo terminal) into raw mode, as `ssh` does
+  when the session is up (`_follow`), and back when it ended; before that Ctrl-C interrupts the window as without
+  files (the pseudo terminal is nobody's controlling terminal, so only this terminal can make the signal);
 - what `ssh` writes goes to this terminal unchanged (`_out`); what the person types goes through `feed` to `ssh`
-  (`_in`), in its order: while `feed` uploads a file, the keys typed meanwhile wait;
+  (`_in`), in its order: while `feed` uploads a file, the keys typed meanwhile wait; should `feed` fail unexpectedly,
+  the keys go on as typed;
 - a change of this terminal's size goes to the pseudo terminal and `ssh` is told (`SIGWINCH`), so tmux in the VM
   follows it as before;
-- `say` writes one plain line of the window on the terminal's last row, the cursor kept where it was (tmux draws
-  that row again with its next update).
+- `say` writes one plain line of the window on the terminal's last row, cut to its width, the cursor kept where it
+  was (tmux draws that row again with its next update).
 
 Nothing is stored, logged or sent anywhere but to `ssh` and to this terminal (KONZEPT E-46).
 """
@@ -35,6 +38,8 @@ from typing import Any
 READ_BYTES = 65536
 KEY_BYTES = 4096
 JOIN_SECONDS = 2.0
+MODE_POLL_S = 0.05
+"""How often the key thread looks whether `ssh` put the pseudo terminal into raw mode yet (`Relay._follow`)."""
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -72,8 +77,8 @@ class Relay:
         finally:
             os.close(slave)
         self.saved = termios.tcgetattr(stdin) if os.isatty(stdin) else None
-        if self.saved is not None:
-            tty.setraw(stdin)
+        self.raw = False
+        """This terminal is in raw mode (`_follow`)."""
         self.lock = threading.Lock()
         self.ended = False
         self.wake_read, self.wake_write = os.pipe()
@@ -94,13 +99,20 @@ class Relay:
     def _in(self) -> None:
         """What the person types, through `feed` to `ssh`, until the window ends or this terminal closes."""
         while True:
-            ready, _, _ = select.select([self.stdin, self.wake_read], [], [])
+            self._follow()
+            wait = None if self.raw or self.saved is None else MODE_POLL_S
+            ready, _, _ = select.select([self.stdin, self.wake_read], [], [], wait)
             if self.wake_read in ready:
                 return
+            if not ready:
+                continue
             data = _read(self.stdin, KEY_BYTES)
             if not data:
                 return
-            out = self.feed(data)
+            try:
+                out = self.feed(data)
+            except Exception:
+                out = data  # the filter failed unexpectedly: the keys go on as typed, never lost or held
             if self.ended:
                 return  # the window ended while a file was put into the session: nothing goes to a closed `ssh`
             try:
@@ -108,21 +120,31 @@ class Relay:
             except OSError:
                 return
 
+    def _follow(self) -> None:
+        """This terminal goes raw once `ssh` put the pseudo terminal into raw mode (module docstring)."""
+        if self.raw or self.saved is None:
+            return
+        with contextlib.suppress(termios.error):
+            if not termios.tcgetattr(self.master)[3] & termios.ICANON:
+                tty.setraw(self.stdin)
+                self.raw = True
+
     def _write(self, data: bytes) -> None:
         with self.lock, contextlib.suppress(OSError):
             _write_all(self.stdout, data)
 
     def say(self, line: str) -> None:
-        """One plain line of the window on the terminal's last row (module docstring); nothing after the end."""
+        """One plain line of the window on the terminal's last row, cut to its width (module docstring); nothing after
+        the end."""
         if self.ended:
             return
         text = _CONTROL.sub("", line)
         size = size_of(self.stdout)
-        rows = struct.unpack("HHHH", size)[0] if size is not None else 0
-        if rows < 1:
+        rows, cols = struct.unpack("HHHH", size)[:2] if size is not None else (0, 0)
+        if rows < 1 or cols < 2:
             self._write(f"{text}\r\n".encode())
             return
-        self._write(f"\x1b7\x1b[{rows};1H\x1b[2K{text}\x1b8".encode())
+        self._write(f"\x1b7\x1b[{rows};1H\x1b[2K{text[: cols - 1]}\x1b8".encode())
 
     def resized(self, _signum: int = signal.SIGWINCH, _frame: object = None) -> None:
         """This terminal changed its size: the pseudo terminal takes it and `ssh` is told."""

@@ -95,6 +95,8 @@ class Flow(FakeFlow):
         self.answers: list[tuple[str, dict[str, Any], bool]] = []
         self.closed: str | None = None
         """A code: the hub no longer takes answers to follow-ups (`RequestClosed`)."""
+        self.broken = 0
+        """So many answers to follow-ups fail with another error (the device's database)."""
 
     async def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
@@ -112,6 +114,9 @@ class Flow(FakeFlow):
             return
         if self.closed is not None:
             raise RequestClosed(self.closed)
+        if self.broken:
+            self.broken -= 1
+            raise RuntimeError("the device's database went away: secret detail")
         self.answers.append((to.request.id, dict(body), final))
 
 
@@ -698,6 +703,17 @@ def test_an_unexpected_error_fails_that_follow_up_only() -> None:
     assert answers[0][1] == {"step": "failed", "code": "upstream_error"}
     assert not any(final for _id, _body, final in answers)
     assert "runner.terminal files_failed error=ValueError" in flow.log()
+    assert "secret detail" not in flow.log()
+
+
+def test_an_answer_that_cannot_be_sent_ends_nothing() -> None:
+    """Sending one answer fails with another error than the hub's refusal: logged by its type, and the next follow-up
+    of the connection is still answered."""
+    flow = Flow(dict(BODY))
+    flow.broken = 1
+    answers = _answers(flow, "write", Placed(), FILES, FILES)
+    assert [answer[0] for answer in answers] == ["0193a000-0000-7000-8000-00000000f002"]
+    assert "runner.terminal files_unanswered error=RuntimeError" in flow.log()
     assert "secret detail" not in flow.log()
 
 

@@ -2196,7 +2196,8 @@ not verify or one the guest's import refuses `failed upstream_error`, a hub, VM 
 upstream_error`; one follow-up's failure never ends the connection or the next follow-ups. No answer
 to a follow-up is final (a final one ends the whole chain at the hub, and the connection with it). Logged:
 `runner.terminal files_placed count=…`, `files_refused code=…`, `files_failed error=<type>` or
-`files_unanswered code=…` (the hub no longer takes the answer), never a name, path or content.
+`files_unanswered code=…|error=<type>` (the hub no longer takes the answer, or it could not be sent), never a name,
+path or content.
 
 ### 11.4 GitHub connect (ADR-015)
 

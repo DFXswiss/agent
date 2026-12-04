@@ -42,8 +42,8 @@ tool made for this one connection.
    connection with it.
 
 Nothing of the connection is stored or logged but its start and end and, for files, their number or the code or error
-type of a refusal (`runner.terminal` lines `attached`, `closed`, `failed`, `files_placed`, `files_refused`,
-`files_failed`, `files_unanswered`; no name, path or content).
+type of a refusal or of an answer that could not be sent (`runner.terminal` lines `attached`, `closed`, `failed`,
+`files_placed`, `files_refused`, `files_failed`, `files_unanswered`; no name, path or content).
 """
 
 from __future__ import annotations
@@ -325,7 +325,8 @@ def files_of(body: Mapping[str, object], session: str) -> list[dict[str, object]
 async def files(flow: Flow, session: str, access: str, opts: TerminalOptions) -> None:
     """Answer the window's follow-ups while the connection lasts (module docstring, 6). Every follow-up gets an answer
     while the hub takes one: an unexpected error (the device's database, a key that does not open) fails that
-    follow-up (`upstream_error`, logged by its type), never the connection or the next follow-ups."""
+    follow-up (`upstream_error`, logged by its type); an answer that cannot be sent is logged by its code or type.
+    Neither ends the connection or the next follow-ups."""
     while (follow := await flow.wait_follow_up(flow.remaining())) is not None:
         try:
             answer = await _placed(flow, follow, session, access, opts)
@@ -337,6 +338,9 @@ async def files(flow: Flow, session: str, access: str, opts: TerminalOptions) ->
             await flow.respond(answer, to=follow)  # never final: that would end the chain and the connection
         except RequestClosed as closed:
             _line(flow, f"files_unanswered code={closed.code}")
+        except Exception as error:
+            # the answer could not be sealed or its number stored (the device's database): the next follow-ups go on
+            _line(flow, f"files_unanswered error={type(error).__name__}")
 
 
 async def _placed(flow: Flow, follow: FollowUp, session: str, access: str, opts: TerminalOptions) -> dict[str, object]:

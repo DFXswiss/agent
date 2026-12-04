@@ -181,6 +181,23 @@ def test_ctrl_v_with_an_image_on_the_clipboard_pastes_it_into_the_session(tmp_pa
     assert filtered(Placer(), b"\x16", clipboard=None) == (b"\x16", [])
 
 
+def test_a_clipboard_image_this_computer_cannot_write_is_refused(tmp_path: Path) -> None:
+    """A full or closed temporary directory: a plain line in the window's words, nothing typed, nothing uploaded, and
+    the keys after it go on."""
+
+    def full() -> str:
+        raise OSError(28, "No space left on device")
+
+    for temporary in (full, lambda: str(tmp_path / "gone")):  # no directory, or one where the file cannot be made
+        place = Placer()
+        said: list[str] = []
+        keys = windowfiles.Filter(place, said.append, clipboard=lambda: PNG, temporary=temporary)
+        assert keys.feed(b"\x16x") == b"x"
+        assert place.given == []
+        assert said == ["Nothing was put into the session. This computer stopped it: internal. An unexpected error"
+                        " happened; run the command again."]  # fmt: skip
+
+
 def test_a_refusal_is_one_plain_line_and_nothing_is_typed(tmp_path: Path) -> None:
     one = shot(tmp_path)
     paste = windowfiles.PASTE_START + escaped(one).encode() + windowfiles.PASTE_END
@@ -188,11 +205,11 @@ def test_a_refusal_is_one_plain_line_and_nothing_is_typed(tmp_path: Path) -> Non
     out, said = filtered(refused, paste)
     assert out == b""
     assert said[-1] == (
-        "agent.dfx.swiss refused it: no_write_access. The user has no write access to this workgroup; ask an admin of"
-        " the organization for it. Nothing was put into the session."
+        "Nothing was put into the session. agent.dfx.swiss refused it: no_write_access. The user has no write access to"
+        " this workgroup; ask an admin of the organization for it."
     )
     out, said = filtered(Placer(PlatformError("hub_unreachable")), escaped(one).encode())
-    unreachable = "agent.dfx.swiss is not reachable (network or hub). Nothing was put into the session."  # as ever
+    unreachable = "Nothing was put into the session. agent.dfx.swiss is not reachable (network or hub)."
     assert (out, said[-1]) == (b"", unreachable)  # as the window says it (`window.problem`)
     out, _said = filtered(Placer(PlatformError("hub_unreachable")), b"\x16", clipboard=PNG)
     assert out == b""
@@ -242,8 +259,7 @@ def test_the_words_of_a_refusal(error: PlatformError, line: str) -> None:
     """Every refusal in the window's own words (`window.problem`) and the next steps of `errors`; never a text of its
     own, so `task prompt --file` and the window say a refused file alike."""
     said = windowfiles.refusal(error)
-    assert said.startswith(line)
-    assert said.endswith(" Nothing was put into the session.")
+    assert said.startswith("Nothing was put into the session. " + line)  # what matters first: the row cuts the rest
     assert (
         f"{attachment.MAX_BYTES // (1024 * 1024)} MiB" in errors.NEXT_FOR_REASON[("invalid_argument", "size_exceeded")]
     )
@@ -267,6 +283,7 @@ def test_the_clipboard_image_is_read_with_osascript() -> None:
     assert calls[0] == [windowfiles.OSASCRIPT, "-e", windowfiles.CLIPBOARD_SCRIPT]
     assert windowfiles.clipboard_png(answering("", 1)) is None  # no image on the clipboard
     assert windowfiles.clipboard_png(answering("some text")) is None
+    assert windowfiles.clipboard_png(answering("«data PNGf89504»")) is None  # an odd number of hex digits
 
     def missing(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError(argv[0])  # no osascript: not a Mac
@@ -504,7 +521,8 @@ def test_ctrl_c_during_a_connection_ends_ssh_and_gives_the_terminal_back(
 
 CHILD = r"""
 import os, signal, struct, fcntl, termios, sys, tty
-tty.setraw(0)
+if os.environ.get("CHILD_RAW", "1") == "1":
+    tty.setraw(0)  # as ssh does once the session is up
 def size(*_):
     rows, cols = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))[:2]
     os.write(1, f"<size {cols}x{rows}>".encode())
@@ -574,8 +592,9 @@ def test_keys_go_through_the_filter_and_the_screen_comes_back_unchanged() -> Non
 
     relay = started(child(), feed, term, CHILD_STATUS="0")
     try:
-        assert termios.tcgetattr(term.near) != before  # raw while ssh runs
         term.read_until(b"<size 100x30>")  # the pseudo terminal has this terminal's size
+        settled(lambda: relay.raw)
+        assert termios.tcgetattr(term.near) != before  # raw once ssh's own terminal is raw
         term.type(b"axb")
         term.read_until(b"<got aYb>")
         term.size(40, 120)
@@ -591,11 +610,64 @@ def test_keys_go_through_the_filter_and_the_screen_comes_back_unchanged() -> Non
     assert b"".join(fed) == b"axbq"
 
 
+def settled(done: Callable[[], bool], seconds: float = 5) -> None:
+    end = time.monotonic() + seconds
+    while not done() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert done()
+
+
+def test_this_terminal_stays_as_it_is_until_ssh_goes_raw() -> None:
+    """While `ssh` still connects (its terminal not raw yet), this terminal keeps its mode: Ctrl-C makes its signal and
+    interrupts the window as without files, and the keys go on line by line."""
+    term = Terminal()
+    before = termios.tcgetattr(term.near)
+    relay = started(child(), lambda data: data, term, CHILD_RAW="0")
+    term.read_until(b"<size")
+    time.sleep(5 * ptyrelay.MODE_POLL_S)
+    assert not relay.raw
+    assert termios.tcgetattr(term.near) == before
+    assert termios.tcgetattr(term.near)[3] & termios.ISIG  # Ctrl-C still makes SIGINT here
+    term.type(b"ab\n")
+    term.read_until(b"<got ab")  # the whole line, once it was ended (the terminals translate its end)
+    relay.terminate()
+    assert relay.wait(10) == -signal.SIGTERM
+    term.close()
+
+
+def test_a_long_line_is_cut_to_the_terminals_width() -> None:
+    """A line wider than the terminal would wrap on the last row and scroll the screen: it is cut, the start kept."""
+    term = Terminal(24, 20)
+    relay = started(child(), lambda data: data, term)
+    term.read_until(b"<size")
+    relay.say("Nothing was put into the session. agent.dfx.swiss is not reachable.")
+    term.read_until(b"\x1b7\x1b[24;1H\x1b[2KNothing was put int\x1b8")
+    relay.terminate()
+    relay.wait(10)
+    term.close()
+
+
+def test_a_filter_that_fails_unexpectedly_lets_the_keys_go_on() -> None:
+    def broken(_data: bytes) -> bytes:
+        raise RuntimeError("a defect of the filter")
+
+    term = Terminal()
+    relay = started(child(), broken, term)
+    term.read_until(b"<size")
+    settled(lambda: relay.raw)
+    term.type(b"k")
+    term.read_until(b"<got k>")  # as typed, and the next keys still arrive
+    term.type(b"q")
+    assert relay.wait(10) == 3
+    term.close()
+
+
 def test_the_terminal_is_given_back_as_it_was() -> None:
     term = Terminal()
     before = termios.tcgetattr(term.near)
     relay = started(child(), lambda data: data, term, CHILD_STATUS="5")
     term.read_until(b"<size")
+    settled(lambda: relay.raw)
     term.type(b"q")
     assert relay.wait(10) == 5
     assert termios.tcgetattr(term.near) == before
@@ -649,6 +721,7 @@ def test_keys_typed_while_the_window_ends_go_nowhere() -> None:
 
     relay = started(child(), slow, term)
     term.read_until(b"<size")
+    settled(lambda: relay.raw)
     term.type(b"z")
     assert entered.wait(10)
 
@@ -679,6 +752,7 @@ def test_a_closed_ssh_side_ends_the_keys() -> None:
 
     relay = started(child(), gone, term)
     term.read_until(b"<size")
+    settled(lambda: relay.raw)
     term.type(b"k")
     relay.threads[1].join(10)
     assert not relay.threads[1].is_alive()
@@ -719,6 +793,7 @@ def test_outside_the_main_thread_the_size_is_not_followed() -> None:
     (relay,) = made
     assert relay.previous is None
     term.read_until(b"<size")
+    settled(lambda: relay.raw)
     term.type(b"q")
     relay.wait(10)
     term.close()

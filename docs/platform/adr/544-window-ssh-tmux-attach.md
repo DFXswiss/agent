@@ -93,7 +93,8 @@ because Claude Code reads the VM's clipboard. Asked whether dragging and pasting
 said "ja". Now:
 
 1. **Where the keys are looked at.** For a device that announces `terminal.files`, the window starts `ssh` on a pseudo
-   terminal of its own (`agent_platform.ptyrelay`: raw mode, resize, the window's own lines on the last row) and
+   terminal of its own (`agent_platform.ptyrelay`: raw mode once `ssh` put its pseudo terminal into raw mode, so Ctrl-C
+   interrupts a connection that is still being set up as before; resize; the window's own lines on the last row) and
    passes the person's keys through `agent_platform.windowfiles.Filter` before they go to `ssh`. A drag in macOS
    Terminal types the files' paths, shell-escaped or quoted, followed by a space, inside the bracketed-paste markers
    (Claude Code asks for them, tmux passes that on) or as one read of plain text. A paste whose whole text is one or
@@ -119,8 +120,10 @@ said "ja". Now:
    response, and the connection with it.
 4. **The pane** gets those paths instead of the Mac paths as one bracketed paste, so Claude Code takes an image as an
    image and another file by its path. While the upload runs, the window says so on the last row; a refusal (too many,
-   too large, unreadable, a reader's window, no answer within 120 s) is one plain line there and nothing is typed. Keys
-   typed meanwhile wait and follow in their order.
+   too large, unreadable, a reader's window, no answer within 120 s, a temporary file this computer cannot write) is
+   one plain line there, cut to the terminal's width and starting with "Nothing was put into the session.", in the
+   words of the window's other failures (`window.problem`, `errors`), and nothing is typed. Keys typed meanwhile wait
+   and follow in their order; should the filter fail unexpectedly, the keys go on as typed.
 5. **Unrecorded (E-46).** Only the files go through the attachment path. The terminal's bytes are passed on, looked at
    only on the person's computer for a drag or Ctrl+V, and stored or sent nowhere else; the device logs the number of
    files placed, never a name or content.
@@ -180,8 +183,11 @@ said "ja". Now:
   text that is stored nowhere, so E-56 needs no exception. Storing or recording stays forbidden.
 - **ADR-106**: its relay and records also carry terminal tunnels.
 - **REVIEW.md "Text only (E-46)"** reads "records or stores" since 2026-12-04, so the window needs no exception there;
-  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`; nothing of the person's connection is captured, piped or stored - the existing
-  `capture-pane` of the prompt delivery reads the input box to check a delivery and stores nothing).
+  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`; nothing of the person's connection is
+  captured or stored by the platform - the existing `capture-pane` of the prompt delivery reads the input box to check
+  a delivery and stores nothing). Since the section "Files into the window", the window on the person's own computer
+  passes the connection through a pseudo terminal of its own and looks at the keys on the way, only for a drag or
+  Ctrl+V; it stores and sends none of them, only the file goes through the attachment path.
 
 ## Acceptance
 | Point | How | Test |
