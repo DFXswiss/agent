@@ -70,6 +70,9 @@ CONTRACT_TESTS = (
 )
 QUIET = ("docs/", "web/", "e2e/", "README.md", "KONZEPT.md", "CHANGELOG.md")
 """Prefixes whose changes need no target of their own (module docstring)."""
+MODULE_ROOTS = ("scripts/probes/", "deploy/monitoring/", "scripts/", "src/")
+"""The directories whose Python files are importable by their path below them (`sys.path` roots, mypy's
+`mypy_path`), the longest first: `scripts/probes/probelib/stats.py` is `probelib.stats`."""
 REGISTRIES = {
     "agent_hub": ("src/agent_hub/registry.py", "src/agent_hub/app.py"),
     "agent_runner": ("src/agent_runner/registry.py",),
@@ -243,13 +246,16 @@ def _reader_targets(root: Path, path: str) -> list[str]:
 
 
 def module_of(path: str) -> str | None:
-    """The dotted module of a Python file below `src/` or `tests/`; None for anything else."""
+    """The dotted module of a Python file below a module root (`MODULE_ROOTS`, the longest first) or `tests/`; None for
+    anything else."""
     if not path.endswith(".py"):
         return None
-    parts = path[:-3].split("/")
-    if parts[0] == "src":
-        parts = parts[1:]
-    elif parts[0] != "tests":
+    root = next((root for root in MODULE_ROOTS if path.startswith(root)), None)
+    if root is not None:
+        parts = path[len(root) : -3].split("/")
+    elif path.startswith("tests/"):
+        parts = path[:-3].split("/")
+    else:
         return None
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
@@ -289,9 +295,9 @@ def imports_of(source: str, module: str, package: bool) -> set[str]:
 
 @functools.cache
 def importers(root: Path) -> dict[str, set[str]]:
-    """`module -> the files that import it` over every Python file below `src/` and `tests/`."""
+    """`module -> the files that import it` over every Python file below a module root and `tests/`."""
     found: dict[str, set[str]] = {}
-    for top in ("src", "tests"):
+    for top in (*(base.rstrip("/") for base in MODULE_ROOTS), "tests"):
         for file in sorted((root / top).rglob("*.py")):
             if "node_modules" in file.parts:
                 continue
@@ -340,9 +346,11 @@ def _tested(paths: list[str], root: Path) -> list[str]:
             continue
         module = module_of(path) or ""
         for name in imports_of((root / path).read_text("utf-8", "replace"), module, path.endswith("__init__.py")):
-            for candidate in (f"src/{name.replace('.', '/')}.py", f"src/{name.replace('.', '/')}/__init__.py"):
-                if candidate.startswith(COVERED) and (root / candidate).is_file():
-                    found.append(candidate)
+            relative = name.replace(".", "/")
+            for base in MODULE_ROOTS:
+                for candidate in (f"{base}{relative}.py", f"{base}{relative}/__init__.py"):
+                    if candidate.startswith(COVERED) and (root / candidate).is_file():
+                        found.append(candidate)
     return sorted(set(found))
 
 

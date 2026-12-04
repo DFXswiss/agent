@@ -110,7 +110,10 @@ def test_a_module_and_what_it_imports_are_read_from_its_source() -> None:
     assert SCRIPT.module_of("src/agent_guest/__init__.py") == "agent_guest"
     assert SCRIPT.module_of("tests/platform/hub/kit.py") == "tests.platform.hub.kit"
     assert SCRIPT.module_of("docs/x.md") is None
-    assert SCRIPT.module_of("scripts/x.py") is None
+    assert SCRIPT.module_of("scripts/x.py") == "x"
+    assert SCRIPT.module_of("scripts/probes/probelib/stats.py") == "probelib.stats"
+    assert SCRIPT.module_of("deploy/monitoring/agent_monitoring/sample.py") == "agent_monitoring.sample"
+    assert SCRIPT.module_of("deploy/other/x.py") is None
     assert SCRIPT.module_of("src/__init__.py") is None
     source = "import a.b.c\nfrom d import e\nfrom . import f\nfrom ..g import h\nfrom .. import *\n"
     assert SCRIPT.imports_of(source, "p.q.r", False) == {
@@ -145,6 +148,10 @@ def _graph(root: Path) -> None:
         "tests/platform/guest_linux/test_reads.py": 'DATA = ROOT / "docs/platform/linux/data.json"\n',
         "src/agent_guest/sandbox/selftest.py": "",
         "src/agent_hub/registry.py": "",  # loads the areas by their names: whatever uses it uses every area
+        "src/agent_runner/github/signing.py": "",
+        "scripts/probes/probelib/__init__.py": "",
+        "scripts/probes/probelib/github_identity.py": "from agent_runner.github import signing\n",
+        "tests/platform/probes/test_github_identity.py": "from probelib import github_identity\n",
         "src/agent_hub/area/routes.py": "",
         "tests/platform/tool/realhub/support.py": "from agent_hub import registry\n",
         "tests/platform/tool/realhub/test_pulls.py": "from . import support\n",
@@ -305,3 +312,17 @@ def test_a_change_reaches_the_tests_of_registries_data_and_gated_modules(tmp_pat
     assert "tests/platform/runner/usage" in SCRIPT.affected(["tests/platform/runner/vm/fixtures/list.jsonl"], root)
     # a changed test gates the modules it imports, so their tests run too
     assert "tests/platform/runner" in SCRIPT.affected(["tests/platform/hub/stream/kit.py"], root)
+
+
+def test_code_outside_src_on_its_own_root_links_a_change_to_its_tests(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    # src -> scripts/probes/probelib -> the probe tests
+    assert "tests/platform/probes" in SCRIPT.affected(["src/agent_runner/github/signing.py"], root)
+    # a changed probe test gates the probe library it imports
+    assert SCRIPT._cover(["tests/platform/probes/test_github_identity.py"], root) == [
+        "scripts/probes/probelib/__init__.py",
+        "scripts/probes/probelib/github_identity.py",
+    ]
