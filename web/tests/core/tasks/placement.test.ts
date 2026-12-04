@@ -67,6 +67,7 @@ describe('the devices of a workgroup', () => {
     const found = await loadWorkgroupDevices(t.context, t.wg);
     // the hub's effective default, never the stored one (KONZEPT E-57)
     expect(found.effective).toEqual({ device_id: 'd1', vm_id: null });
+    expect(found.servesEffective).toBe(true);
     expect(found.devices).toEqual([
       {
         device_id: 'd1',
@@ -86,7 +87,8 @@ describe('the devices of a workgroup', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
     expect((await loadWorkgroupDevices(t.context, t.wg)).vmPerTask).toBe(true);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
-    expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toBeNull();
+    const older = await loadWorkgroupDevices(t.context, t.wg);
+    expect([older.effective, older.servesEffective]).toEqual([null, false]); // an older hub
     // the shared fixture (the hub tests produce it, the agent tool prints it): a default whose VM is gone
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);
     expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toEqual(derived.effective_placement);

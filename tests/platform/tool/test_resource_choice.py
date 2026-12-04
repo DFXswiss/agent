@@ -275,7 +275,10 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
     assert tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]["reason"] == "response_invalid"
-    hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": None, "effective_placement": 1})
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (
+        200,
+        {"placement": None, "effective_placement": 1},
+    )
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
 
 

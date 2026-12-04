@@ -96,7 +96,13 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
     vms: dict[str, list[dict[str, Any]]] = {}
     for device, vm_id, _wg, state, sessions, golden, upgrade in _vm_rows(connection, "v.wg_id = %s", (wg_id,)):
         vms.setdefault(str(device), []).append(
-            {"vm_id": vm_id, "state": state, "sessions": int(sessions), "golden_version": golden, "upgrade": shown(upgrade)}
+            {
+                "vm_id": vm_id,
+                "state": state,
+                "sessions": int(sessions),
+                "golden_version": golden,
+                "upgrade": shown(upgrade),
+            }
         )
     devices = []
     for found in connection.execute(

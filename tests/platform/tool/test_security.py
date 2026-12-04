@@ -104,7 +104,9 @@ def test_agents(tool: Tool, hub: HubFake, account: User) -> None:
     fixture = json.loads(MAIN.read_text())
     hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, fixture)
     printed = tool.run("agents", "list")[1]["agents"]
-    assert [(row["agent_id"], row["main"]) for row in printed] == [(row["agent_id"], row["main"]) for row in fixture["agents"]]
+    assert [(row["agent_id"], row["main"]) for row in printed] == [
+        (row["agent_id"], row["main"]) for row in fixture["agents"]
+    ]
     del hub.hooks[("GET", "/v1/me/agents")]
     revoked = tool.run("agents", "revoke", "--id", other)[1]
     assert (revoked["revoked"], revoked["this_agent_revoked"], hub.agents[other].state) == (1, False, "revoked")

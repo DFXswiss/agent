@@ -197,6 +197,26 @@ describe('composer', () => {
     expect(puts()).toHaveLength(0);
   });
 
+  it('names "Automatic" over a stale stored default, so a default that holds again never pins the task', async () => {
+    const t = await taskWorld();
+    const d1 = '0190f000-0000-7000-8000-0000000000d1';
+    // the stored default's device is no longer a candidate: the hub serves automatic, the composer shows it
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
+      placement: { device_id: 'gone', vm_id: null },
+      effective_placement: null,
+      default_stale: true,
+    }));
+    t.client.on('POST /v1/tasks', (body) => created(t, body));
+    const router = mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue('auto'));
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
+    expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ placement: 'automatic' });
+    expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
+  });
+
   it('preselects the default as the hub applies it, not as stored (KONZEPT E-57)', async () => {
     const t = await taskWorld();
     // the shared fixture (the hub tests produce it, the agent tool prints it): the stored VM is gone

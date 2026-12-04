@@ -9,8 +9,8 @@
 // connection state is loaded once when first needed; a typed reference shows the hint only once the state is known (a
 // connected user sees nothing flash). The offer sits below the form: its token field belongs to no form, and Enter
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
-// "Automatic" while the hub reports a default that would apply (`effective_placement`) goes as `placement:
-// "automatic"`, so that default does not apply (one request, no follow-up); without one the field is left out.
+// "Automatic" goes as `placement: "automatic"` to a hub that serves `effective_placement`, so no workgroup default
+// applies (one request, no follow-up); an older hub gets no field.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
@@ -77,9 +77,9 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
-  // "Automatic" over a default the hub would apply (`effective_placement`) is named; without one nothing is named
-  // (the field is left out, the request is the same as before)
-  const placement = choice ?? (devices?.effective == null ? null : AUTOMATIC_PLACEMENT);
+  // "Automatic" is named whenever the hub serves `effective_placement` (it takes "automatic"), so no default - also a
+  // stale one that holds again by the time of sending - applies; an older hub gets no field, as before
+  const placement = choice ?? (devices?.servesEffective === true ? AUTOMATIC_PLACEMENT : null);
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
