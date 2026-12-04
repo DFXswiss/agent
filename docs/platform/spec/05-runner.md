@@ -216,10 +216,11 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation scratch, wiped at start).
 - Store authentication: the cluster accepts only the role `agent` with the cluster's own password over `127.0.0.1`
   (`scram-sha-256`, `pg_hba.conf` holds that one rule and nothing else). The password is random per cluster and kept
-  in `pg/pgpass` (libpq password file, 0600); the store's DSN names that file, never the password. A new cluster is
+  in `pg/pgpass` (libpq password file, 0600), on the drive (file and directory entry) before the cluster depends on
+  it; the store's DSN names that file, never the password. A new cluster is
   created with it (`initdb --auth=scram-sha-256`); a cluster of an older runner (`--auth=trust`) gets the password and
-  the rule at its next start (a reload, no restart; `store.cluster.ensure_device_cluster`). Every start checks what
-  the running server admits and ends only when it refuses a login without the password, so a start that stopped
+  the rule at its next start (a reload, no restart; `store.cluster.ensure_device_cluster`). Every start waits until
+  the server answers logins, checks what it admits and ends only when it refuses a login without the password, so a start that stopped
   half way is finished by the next one. A cluster that needs its password and has lost `pg/pgpass` does not start
   (`store_unavailable`); it is never given a new password. `doctor` fails `postgresql` with `store_auth` when
   `pg_hba.conf` holds anything else.

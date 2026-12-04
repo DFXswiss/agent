@@ -7,7 +7,9 @@ test server; the lifecycle test runs a real `initdb`/`pg_ctl` cluster under a te
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
+import os
 import re
 import shutil
 import socket
@@ -28,6 +30,7 @@ from agent_cli.pg import PgError
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
+from agent_runner.store import cluster as cluster_module
 from agent_runner.store import migrate as migrate_module
 from agent_runner.store.cluster import (
     AUTH_METHOD,
@@ -1177,8 +1180,10 @@ def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> 
         assert _logs_in(pg_dir) is False
         # a lost password file is never replaced by a new password the role does not know
         (pg_dir / PASSFILE).unlink()
-        with pytest.raises(PgError, match="missing"):
+        with pytest.raises(PgError, match="password"):  # the server asks for the password the start no longer has
             ensure_device_cluster(pg_dir)
+        with pytest.raises(PgError, match="missing"):
+            store_password(pg_dir, create=False)
         with pytest.raises(RunnerError) as caught:
             start_store(pg_dir)
         assert caught.value.code == "store_unavailable"
@@ -1247,6 +1252,67 @@ def test_a_failure_that_is_not_the_password_question_decides_nothing(tmp_path: P
     (pg_dir / "data" / HBA_FILE).write_text(HBA, encoding="utf-8")
     with pytest.raises(PgError):
         require_password(pg_dir, nowhere, "0" * 64)
+
+
+def test_a_start_waits_for_the_server_before_asking_it_about_the_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server that another process is still starting answers no login yet: the start waits until it answers
+    (`agent_cli.pg.wait_ready`) before it asks whether the server admits the role without a password."""
+    pg_dir = tmp_path / "pg"
+    calls: list[str] = []
+    wait_ready = pg.wait_ready
+    probe = cluster_module.admits_without_password
+
+    def ready(dsn: str, timeout: float = 10.0) -> None:
+        calls.append("ready")
+        wait_ready(dsn, timeout)
+
+    def asked(where: Path, dsn: str) -> bool:
+        calls.append("asked")
+        return probe(where, dsn)
+
+    monkeypatch.setattr(pg, "wait_ready", ready)
+    monkeypatch.setattr(cluster_module, "admits_without_password", asked)
+    try:
+        ensure_device_cluster(pg_dir)
+        assert calls[:2] == ["ready", "asked"]
+    finally:
+        stop_store(pg_dir)
+
+
+def test_the_password_file_is_on_the_drive_before_it_is_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`store_password` hands out the password only after the file and its directory entry are written through:
+    `fsync` of the directory and of the file, the file through the drive's cache (`F_FULLFSYNC`) where the system
+    has it."""
+    pg_dir = tmp_path / "pg"
+    pg_dir.mkdir(mode=0o700)
+    synced: list[int] = []
+    full: list[tuple[int, int]] = []
+    real_fsync = os.fsync
+
+    def fsync(descriptor: int) -> None:
+        synced.append(os.fstat(descriptor).st_ino)
+        real_fsync(descriptor)
+
+    def fcntl_call(descriptor: int, operation: int, *_rest: object) -> int:
+        full.append((os.fstat(descriptor).st_ino, operation))
+        return 0
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    password = store_password(pg_dir)
+    passfile = pg_dir / PASSFILE
+    assert pg_dir.stat().st_ino in synced
+    synced.clear()
+    monkeypatch.setattr(fcntl, "F_FULLFSYNC", 51, raising=False)
+    monkeypatch.setattr(fcntl, "fcntl", fcntl_call)
+    assert store_password(pg_dir) == password
+    assert synced == [pg_dir.stat().st_ino]
+    assert full == [(passfile.stat().st_ino, 51)]
+    monkeypatch.delattr(fcntl, "F_FULLFSYNC")
+    synced.clear()
+    assert store_password(pg_dir) == password
+    assert synced == [pg_dir.stat().st_ino, passfile.stat().st_ino]
 
 
 def test_the_password_file(tmp_path: Path) -> None:

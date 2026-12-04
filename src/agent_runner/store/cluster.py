@@ -7,13 +7,15 @@ The runner keeps its data in the database `agent_runner` of that cluster.
 Authentication (`ensure_device_cluster`, the `ensure` of `device_tools()`): the store accepts exactly one login, the
 role `agent` with the cluster's own password over 127.0.0.1 (`scram-sha-256`; `pg_hba.conf` is `HBA` and nothing
 else). The password is random per cluster and kept in `pg/pgpass` (libpq's password file, 0600, in the 0700 `pg/`);
-the DSN names that file (`passfile`), never the password. A new cluster is created that way (`initdb
---auth=scram-sha-256` with the password, then `HBA`), so it never runs without the password. A cluster of an older
-runner (created by `agent_cli.pg` with `--auth=trust`) is changed at its next start: the role gets the password (a
-SCRAM verifier computed by the client, so the password itself never reaches the server), then `HBA` replaces
-`pg_hba.conf` (a new file renamed over the old one) and the server reloads it (no restart). Whether there is work is
-decided by the running server, not only by the file: a start does nothing only when `pg_hba.conf` is `HBA` and the
-server refuses a login without the password (`admits_without_password`), and a change holds once it does. Every step
+the DSN names that file (`passfile`), never the password. The file and its directory entry are on the drive
+(`_write_through`, as the durability below requires) before the cluster depends on the password. A new cluster is
+created that way (`initdb --auth=scram-sha-256` with the password, then `HBA`), so it never runs without the password.
+A cluster of an older runner (created by `agent_cli.pg` with `--auth=trust`) is changed at its next start: the role
+gets the password (a SCRAM verifier computed by the client, so the password itself never reaches the server), then
+`HBA` replaces `pg_hba.conf` (a new file renamed over the old one) and the server reloads it (no restart). Whether
+there is work is decided by the running server once it answers logins (`agent_cli.pg.wait_ready`), not only by the
+file: a start does nothing only when `pg_hba.conf` is `HBA` and the server refuses a login without the password
+(`admits_without_password`), and a change holds once it does. Every step
 can run again: a start that stopped half way (also after writing the rule but before the reload) finishes at the next
 start with the same password file. A new password is made only for a new cluster or one whose running server still
 admits the role without a password; a cluster that needs its password and has lost its password file is
@@ -123,13 +125,35 @@ def store_password(pg_dir: Path, *, create: bool = True) -> str:
     whose server already asks for the password holds that password's verifier, which a new one would not match."""
     path = pg_dir / PASSFILE
     try:
-        return _read_password(path)
+        password = _read_password(path)
     except FileNotFoundError:
         if not create:
             raise pg.PgError("the store's password file is missing") from None
-    with contextlib.suppress(RunnerError):  # `identity_exists`: written by a concurrent start
-        write_new_file(path, f"*:*:*:{ROLE}:{secrets.token_hex(32)}\n".encode())
-    return _read_password(path)
+        with contextlib.suppress(RunnerError):  # `identity_exists`: written by a concurrent start
+            write_new_file(path, f"*:*:*:{ROLE}:{secrets.token_hex(32)}\n".encode())
+        password = _read_password(path)
+    _write_through(path)
+    return password
+
+
+def _write_through(path: Path) -> None:
+    """Put the file `path` and its directory entry on the drive before the cluster depends on it (module docstring):
+    `fsync` of its directory, then of the file - through the drive's write cache (`F_FULLFSYNC`) where the system has
+    it (macOS)."""
+    directory = os.open(path.parent, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        full = getattr(fcntl, "F_FULLFSYNC", None)
+        if full is None:
+            os.fsync(descriptor)
+        else:
+            fcntl.fcntl(descriptor, full)
+    finally:
+        os.close(descriptor)
 
 
 def _create_cluster(pg_dir: Path, password: str) -> None:
@@ -219,10 +243,11 @@ def ensure_device_cluster(pg_dir: Path) -> str:
     if not pg.cluster_exists(pg_dir):
         _create_cluster(pg_dir, store_password(pg_dir))
     dsn = make_conninfo(pg.start_cluster(pg_dir), passfile=str(pg_dir / PASSFILE))
+    # a server that another process is still starting answers no login yet: wait for it before asking it anything
+    pg.wait_ready(dsn)
     # a new password only for a cluster whose server still admits the role without one (`store_password`)
     password = store_password(pg_dir, create=admits_without_password(pg_dir, dsn))
     require_password(pg_dir, dsn, password)
-    pg.wait_ready(dsn)
     return dsn
 
 
