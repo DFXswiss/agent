@@ -4,7 +4,7 @@
 |---|---|
 | `mac key` | create the runner's SSH key `<home>/mac/id_ed25519` once and print its public half |
 | `mac add --name --host --serial --model --chip --cpus --memory-gib --disk-gib --erase [--port]` | add a box |
-| `mac ready NAME --host-key SHA256:...` | verify a box in `setup` or `failed` with the fingerprint of its host key read on the box; free when the check of ADR-325 section 7 holds |
+| `mac ready NAME --host-key FP` | verify a box in `setup` or `failed`; FP: its host key's fingerprint read on it |
 | `mac erase NAME` | erase a box that is not assigned |
 | `mac retire NAME` | take a box that is not assigned out of the stock |
 | `mac restore NAME` | the emergency path: DFU restore of a box from this controller (the daemon runs it) |
