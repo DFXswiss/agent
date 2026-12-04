@@ -1276,6 +1276,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
   wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
 
+<a id="e-53"></a>
+
+### E-53 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
+
+- **Datum:** 2026-12-03
+- **Regel:** Ein Runner-Gerät ist nur Hardware, die Lima-VMs für agent.dfx.swiss bereitstellt. Es meldet sich als
+  Gerät beim Hub an, nimmt Aufträge an, legt VMs aus dem Golden an, startet, stoppt und löscht sie, meldet Kapazität,
+  Zustand und Messwerte und leitet Daten zwischen der Plattform und seinen VMs weiter, ohne sie lesen oder benutzen zu
+  können. Sonst nichts: Es hält, speichert, erneuert, misst oder meldet keine Abos und keine Zugangsdaten an (Claude-
+  Abos, auch die des Betreibers, Postfächer, GitHub, Modell-Schlüssel), führt keine Operation mit Zugangsdaten aus und
+  braucht dafür weder Claude Code noch ein anderes Anmeldeprogramm. Alles andere verwaltet die Plattform zentral, nie
+  auf einem Runner. Die Regel gilt vollständig, auch für Geräte, die heute schon laufen.
+- **Wortlaut:** „DFX-Abos haben nichts auf dem runner verloren. ein runner ist nur eine hardware welche lima vm laufen
+  lässt die von agent bestellt werden. der runner selbst […] darf keine abos managen, oder sonstige sachen managen.
+  das einzige was er tut sind lima vm für agent zur verfügung stellen, er ist nur hardware. sonst nichts!!!! alles
+  andere muss zentral von agent gemanaged werden, niemals auf dem runner“ – „diese regel muss vollständig
+  durchgesetzt werden auch auf bestehender hardware“; dazu: Die Regel ist eine Regel der Plattform selbst und steht
+  verbindlich in diesem Repository.
+- **Bezug:** schärft [E-50](#e-50) (alles zentral) und [E-31](#e-31) (Abos zentral): „zentral“ heisst nicht „auf jedem
+  Plattform-Gerät“, sondern bei einem zentralen Dienst der Plattform. **Ändert** die Rolle des Ausführungsgeräts in
+  [§5](#k-5) und [§3 Punkt 8](#k-3-b8): Was dort das Ausführungsgerät entschlüsselt und nach aussen aufruft, tut
+  künftig ein zentraler Ausführungsdienst der Plattform; das Runner-Gerät stellt nur die VMs. Die Hub-Anwendung bleibt
+  blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
+  das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
+- **Umsetzung:** offen – [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
+  [Offene Abweichungen](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1443,4 +1470,5 @@ Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-53](#e-53) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`) | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P6 |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

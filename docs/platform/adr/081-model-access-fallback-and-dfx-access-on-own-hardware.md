@@ -5,6 +5,7 @@ exhaustion moves running sessions, blocks survive a restart, the operator's subs
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-53): §7: the DFX key issuer and its management key are central.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no

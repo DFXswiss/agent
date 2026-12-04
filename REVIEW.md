@@ -44,6 +44,10 @@ rendering of the same data, such as a card list and a table of the same rows. Th
 
 A change that records, transmits or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.
 
+## A runner device is only hardware (E-53)
+
+A change that gives a runner device (`src/agent_runner`, its install profiles and its runbooks) a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting that names a credential file. Fixes of the functions that still exist there until the strip of ADR-538 (its open deviation in KONZEPT part D) are allowed; moving them to the central executor is the way forward.
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement. Each of these is a defect:

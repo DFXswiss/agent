@@ -5,6 +5,7 @@ private organization only the own record of the person who gave the instruction 
 no operator's account); in a team organization a company record acts only in the workgroups an admin enabled it for;
 a commit of a company record has it as author and committer, is signed with its key and names that person as
 `Co-authored-by`.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-53): §7: the operator's token file is replaced by a GitHub identity record of the operator.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)

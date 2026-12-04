@@ -1,0 +1,204 @@
+# ADR-538: A runner device is only hardware – every credential function runs centrally
+
+Status: Accepted (2026-12-03; rule E-53 of the owner). Supersedes in part ADR-011, ADR-015, ADR-052, ADR-053,
+ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-100, ADR-465 (the `login` part of the platform profile) and
+ADR-470 §2 and §3 (who holds the platform key); section 10 lists each part.
+
+- [KONZEPT](../KONZEPT.md): [E-53](../KONZEPT.md#e-53), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
+- Deviates from DESIGN.md: no
+- Summary: A runner device only provides Lima VMs: it authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs. Every function that holds, opens, renews, measures or logs in a credential - Claude subscriptions (also the operator's), mailboxes, GitHub, the model-access keys, `dfx.debug` - moves to the central executor, a principal of the platform that runs on a host the platform operates and never on a runner device. Model requests of a session leave its VM through the central model relay, which injects the provider credential, so no provider credential reaches a runner device or a VM. The rollout makes the central path live first and strips the runner devices last; running tasks keep their model access at every step.
+
+The owner, 2026-12-03: "DFX-Abos haben nichts auf dem runner verloren. ein runner ist nur eine hardware welche lima vm
+laufen lässt die von agent bestellt werden. […] alles andere muss zentral von agent gemanaged werden, niemals auf dem
+runner" – "diese regel muss vollständig durchgesetzt werden auch auf bestehender hardware". (Numbered after its pull
+request, `adr/README.md`.)
+
+## Context
+
+- Rule E-50 (2026-12-02) put every credential on agent.dfx.swiss. [ADR-470](470-platform-key.md) read "central" as
+  "usable on every platform device": the platform key is wrapped for **every** certified platform device, and each one
+  opens every person's credentials. That made every runner device a holder of every credential of the platform.
+- Today the runner process on each device (inventory in pull request #538, with file and line):
+  - logs Claude subscriptions in: the setup-token relay drives `claude setup-token` in a terminal on the host
+    (`login/relay.py`), the full login and the mailbox automation drive Chromium with Playwright and read the magic
+    link over IMAP (`login/automation.py`, `login/sandbox.py`, `login/unattended.py`); the platform install profile
+    installs the `login` extra and Chromium (`login/profile.py`), the installer downloads Claude Code for the host
+    (`install/hosttools.py`), and `doctor` checks it (`login_cli`);
+  - renews further subscriptions at the provider's token endpoint (`quota/renewal.py`) and measures every
+    subscription's quota (`quota/subscription.py`, `quota/further.py`, `quota/operator.py`, `quota/reader.py`) and the
+    platform key's spend (`quota/openrouter.py`);
+  - reads operator secrets from files: subscription token files (`OPERATOR_SUBSCRIPTION_DIR`, `model/operator.py`),
+    the operator's GitHub token (`OPERATOR_GITHUB_TOKEN_FILE`, `github/operator.py`), the platform OpenRouter key
+    (`OPENROUTER_KEY_FILE`, `model/provision.py`) and the OpenRouter management key of the DFX key issuer
+    (`OPENROUTER_MANAGEMENT_KEY_FILE`, `dfxkeys/`);
+  - holds the platform key and the credential keys `CK` of every person, opens every credential record and seals `CK`
+    for the platform key (`platformkey/sync.py`, `credentials/`, `orgs/keys.py`);
+  - hands model credentials in plaintext to the gateway in the VM (`model/gateways.py`, `PUT
+    /v1/sessions/{id}/credential`), so the runner process can read every provider credential it provisions;
+  - executes every operation and device request that needs a credential: all `github.*` operations with the
+    connection's token and the identity's signing key (`github/`), GitHub connect by device flow (`github/device_flow.py`),
+    `mail.find` (`mail/`), `dfx.debug` (`dfxdebug/`), `credential.check` and `mailbox.check` (`login/requests.py`), the
+    revocation at GitHub (`github/revoke.py`) and the branch keeper's GitHub reads (`github/keeper.py`).
+- The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
+  take these functions over in its own process.
+
+## Decision
+
+### 1. Two roles
+
+- **Runner device (hardware).** Authenticates to the hub as a device, takes orders, creates, starts, stops and deletes
+  Lima VMs from the golden, reports capacity, health and metrics, and carries data between the platform and its VMs.
+  It holds no platform key, no `CK`, no credential record, no operator secret and no signing key; it opens no
+  credential, calls no provider with a credential and runs no login program. Claude Code and Chromium are not
+  installed on its host. `GUEST_OPERATOR_ROOT` stays: it concerns the VMs only ([ADR-465](465-operator-profiles.md)
+  §6).
+- **Central executor.** A principal of the platform that runs on a host the platform operates – the hub host, under its
+  own service account and process, or a service VM there – never on a runner device. It is the only holder of the
+  platform key and runs every function of section 2. It is certified by the operator with the platform root like a
+  device today ([04-crypto.md](../spec/04-crypto.md) §4.8), but in a root-signed **central certificate** of its own
+  (`{cert: {principal, kem, sig_key, seq, v: 1}, sig}` under `P‖"central-cert\0"`), an object outside the platform log
+  as the platform-key certificate of ADR-470 §1 is, so that older verifiers do not stop at an unknown entry type. More
+  than one central executor may run; the existing election of the measuring device picks one per owner for the
+  periodic work, and any of them answers a request.
+- **The hub stays blind.** The central executor shares no key, account or process with the hub application; the hub
+  stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
+  rights and metadata only.
+
+### 2. What moves where
+
+| Function today on the runner | Central executor |
+|---|---|
+| Setup-token relay, full login, mailbox automation (`claude.login`), `credential.check`, `mailbox.check` | The same handlers in the central executor; Claude Code and Chromium are installed on its host only. The hub offers these device requests only to a central executor. |
+| Renewal of further subscriptions, quota of every subscription, the operator pool's quota, the platform key's spend | The central executor's periodic tasks; the election of ADR-090 §4 runs among central executors only. |
+| Operator subscription token files | Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; no token file exists any more. |
+| Operator GitHub token file | A GitHub identity record of the operator (company record of the operator organization, [ADR-078](078-github-identities.md)). |
+| `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records sealed to the platform key (the step (c) of ADR-470 §6), authored by the operator. The DFX key issuer runs in the central executor. |
+| Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive platform-key wraps (ADR-470 §2) and seal `CK` (ADR-470 §3). |
+| Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
+| `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads | Executed by the central executor (section 4). |
+
+### 3. Model access through the central model relay
+
+- The gateway in the VM keeps its role towards the session (session token, model allow-list, budget, usage journal,
+  [05-runner.md](../spec/05-runner.md) §10.2), but its upstream is the **central model relay** of the central
+  executor, never a provider. The runner provisions the gateway with the relay's URL and a **session grant**: a token
+  the central executor issues for exactly one session, valid while the session is active, sealed to the guest
+  gateway's key of the current boot (an X25519 key the guest creates in memory and reports in its session start
+  answer). The runner carries the sealed grant and cannot open it.
+- The relay checks the grant, picks the access (own subscription, API key, operator pool, platform key – the order of
+  §10.1), injects the provider credential, streams the answer unchanged and reads usage, refusals and exhaustion from
+  it. Quota measurement therefore sees every request of every session centrally; the polling of the usage endpoint
+  stays for the windows the answers do not carry.
+- No provider credential ever reaches a runner device or a VM. A grant that leaks gives model access for one session
+  until it ends, metered to that session.
+- **Devices of an organization** (a customer's own hardware): their sessions' model traffic would pass DFX's central
+  relay. That is open decision D-538-1 (section 9); until it is taken they use the same relay.
+
+### 4. Operations and device requests with credentials
+
+- The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
+  every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
+  `github.pull_status`) to a central executor. Registration, rights and dedupe at the hub do not change.
+- The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*`, task
+  operations). Where a GitHub operation touches a workspace, the runner is the transport: `github.checkout` – the
+  central executor fetches the archive and hands it to the runner, which writes it into the VM; `github.commit` – the
+  runner takes the workspace snapshot from the VM and hands it to the central executor, which builds, signs and pushes.
+  The signing keys stay central.
+
+### 5. Migration of existing data
+
+- `claude_subscription` and GitHub identity records keep their IDs, bodies and owners. The central executor opens them
+  through the platform key exactly as a platform device does today (ADR-470 §3): the `CK` sealed for the platform key
+  by today's platform devices is valid for the central executor once it holds the epoch.
+- Operator token files: the operator logs each subscription in once as a further subscription with `use: pool` (or
+  imports the current token of the file into such a record with the operator CLI, which seals it to the platform key's
+  public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
+- Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
+- After the strip the platform key moves to a new epoch without the runner devices (section 7 step P5). A runner device
+  that held `CK` of persons keeps the epochs it held (ADR-470 §5); a rotation of the affected users' `CK` is
+  recommended and stays a later step of ADR-470.
+
+### 6. Settings, programs and checks of a runner device after the strip
+
+- Refused with `config_invalid <NAME>`: `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
+  `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`,
+  `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`,
+  `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`,
+  `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`. They become settings of the central executor.
+- Removed from the runner: the `login` area, the quota, renewal and DFX key issuer tasks, the credential cache, the
+  platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login` extra in the install
+  profile and the download of Claude Code for the host.
+- `doctor` has no `login_cli` check. The check `hardware_only` reports every credential setting set, every login
+  program on the service `PATH` and every login tool left in the runner home; it warns while anything is left (from
+  this decision on) and fails after the strip (step P6).
+
+### 7. Rollout – the central path first, the runner devices last
+
+Running tasks keep their model access at every step: each step adds the central path next to the old one, and the old
+path is removed only after every running session moved over by itself.
+
+1. **P0** (this pull request): rule E-53, this decision, the `hardware_only` check, the runbooks with the strip
+   procedure. No behaviour of a running device changes.
+2. **P1 hub**: central certificate, routing of device requests and operations to central executors, a flag in the
+   desired state that tells runner devices which functions are central. Without a central executor nothing changes.
+3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
+   renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
+   says so.
+4. **P3 central model relay**: new sessions and every renewal of a running session's provisioning get a relay grant
+   (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
+   access. The operator's secrets are imported as records; the pool serves from records only.
+5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug` and `github.connect` run centrally.
+6. **P5 platform key**: the hub stops wrapping the platform key for runner devices; a new epoch without them.
+7. **P6 strip**: the runner code of section 6 is removed, the settings are refused, `hardware_only` fails on anything
+   left, and every existing runner device is stripped with the runbook
+   ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
+
+### 8. Threat model
+
+- *Compromised runner device*: before, it could open every credential of the platform (ADR-470); now it holds none at
+  rest and no key. Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
+  run, also by giving the central executor a key of its own instead of the guest's when the grant is sealed; Apple
+  virtualization offers no attestation that would close this. What it can take is the session grants of its own running
+  sessions and the content of those sessions (A7), never a provider credential, a token, a signing key or `CK`.
+- *Compromised central executor*: every credential, as a compromised platform device today – on one host the operator
+  hardens instead of every device.
+- *Hub*: unchanged; it never holds the platform key, `CK` or a credential.
+
+### 9. Open decisions
+
+- **D-538-1** Model traffic of organization devices: (a) the central relay as for platform devices, or (b) the provider
+  credential sealed end to end to the guest gateway of the organization device (the runner carries it and cannot open
+  it), so the content of the customer's sessions does not pass DFX's central executor. Recommendation: (b) for
+  organization devices, because their purpose is that the content stays on the customer's hardware.
+- **D-538-2** Where the central executor runs: a process under its own account on the hub host, or a service VM on the
+  hub host. Recommendation: a service VM, so that the hub application and the central executor share no kernel.
+
+### 10. Superseded parts
+
+- [ADR-011](011-claude-subscription-login.md): "both run on the execution device host" – they run in the central
+  executor.
+- [ADR-015](015-github-app-device-flow-rest-only.md): the device flow and every GitHub REST call run in the central
+  executor, not on the runner device.
+- [ADR-052](052-operator-subscriptions.md): the token files and their settings are replaced by further subscriptions
+  of the operator with `use: pool`.
+- [ADR-053](053-operator-github-account.md), [ADR-078](078-github-identities.md) §7: the token file is replaced by a
+  GitHub identity record of the operator.
+- [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §7: the DFX key issuer and the management key
+  are central.
+- [ADR-090](090-every-subscription-logged-in-centrally.md) §2 and §4,
+  [ADR-092](092-full-subscription-login-and-renewal-on-the-device.md),
+  [ADR-100](100-parallel-subscription-logins.md): login, renewal and measurement by "the platform device" mean the
+  central executor.
+- [ADR-465](465-operator-profiles.md): the platform profile no longer installs the `login` extra and Chromium;
+  `GUEST_OPERATOR_ROOT` stays.
+- [ADR-470](470-platform-key.md) §2 and §3: the platform key is wrapped for central executors only, and only they seal
+  `CK` for it.
+
+## Consequences
+
+- The rule [E-53](../KONZEPT.md#e-53) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P6;
+  [05-runner.md](../spec/05-runner.md) §10 and §11 describe today's state until their packages change them.
+- Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
+  limit of the platform (more than one central executor, section 1).
+- New devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps stay for
+  the devices that still run the old path.

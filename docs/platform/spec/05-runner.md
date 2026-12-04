@@ -1609,6 +1609,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-53](../KONZEPT.md#e-53)): a runner device holds
+> no provider credential; the gateway's upstream becomes the central model relay, and selection, quota measurement,
+> renewal and the operator pool run in the central executor. This section describes the state built today until the
+> packages P2–P6 of ADR-538 change it (open deviation in [KONZEPT part D](../KONZEPT.md#d-offen)).
+
 ### 10.1 Selection
 
 Inputs: owner's `user_settings.model_access` (from `GET /v1/device/state`), owner's credentials decryptable on
@@ -1935,6 +1940,12 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - Operator subscriptions stay on platform devices; no token of the pool reaches an org device.
 
 ## 11. Credentials, device requests, subscription login (ADR-011)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-53](../KONZEPT.md#e-53)): every device
+> request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
+> `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device; a runner
+> device holds no credential record. This section describes the state built today until the packages P2–P6 of
+> ADR-538 change it.
 
 ### 11.1 Device request handling
 
