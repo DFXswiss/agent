@@ -1,8 +1,9 @@
 """U-RUN-credentials: credential records and `CK` wraps of the owner's agents (ADR-082 sections 9.5 and 9.14): a record
 of the owner's active agent verifies; a record of a former agent of the owner (removed or replaced) is refused like
 anybody else's until the owner's client re-signs it, so no session is offered what the owner's readers call
-unverifiable; a `CK` wrap of a former agent still opens, but the device never seals a new record under an epoch only a
-former agent wrapped."""
+unverifiable; a `CK` wrap of a former agent still opens for an epoch not above the newest one the owner's readers gave
+the device, but the device never seals a new record under an epoch only a former agent wrapped, and a former agent's
+wrap of a newer epoch is refused and keeps no slot."""
 
 from __future__ import annotations
 
@@ -84,13 +85,15 @@ def test_a_ck_wrap_of_a_former_agent_opens_but_is_never_sealed_under(store_dsn: 
         log.agent_add("bob5", "bot5", "bob5", 1)
 
     world = agent_world(removed)
-    forged = {**wrap_for("zed", "cred", ALICE, 4), "wrapped_by": pid("bot")}
+    forged = {**wrap_for("zed", "cred", ALICE, 2), "wrapped_by": pid("bot")}
     world.wraps += [
         wrap_for("alice", "cred", ALICE, 1),
-        wrap_for("bot", "cred", ALICE, 2),  # the former agent rotated before it was removed
-        wrap_for("bob", "cred", ALICE, 3),  # a stranger
+        wrap_for("alice", "cred", ALICE, 3),  # the owner rotated after the removal
         forged,  # a signature that is not the former agent's
+        wrap_for("bot", "cred", ALICE, 2),  # the former agent rotated before it was removed
+        wrap_for("bob", "cred", ALICE, 4),  # a stranger
         wrap_for("bot5", "cred", ALICE, 5),  # the agent of another user
+        wrap_for("bot", "cred", ALICE, 6),  # the former agent, above every epoch the owner's readers gave
     ]
 
     async def main() -> None:
@@ -99,10 +102,46 @@ def test_a_ck_wrap_of_a_former_agent_opens_but_is_never_sealed_under(store_dsn: 
                 "SELECT epoch, source FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s ORDER BY epoch",
                 ALICE,
             )
-            assert rows == [(1, "wrap"), (2, "former_agent")]
-            assert await cache.newest_epoch(env.context, ALICE) == 1
+            assert rows == [(1, "wrap"), (2, "former_agent"), (3, "wrap")]
+            assert await cache.newest_epoch(env.context, ALICE) == 3
             assert await cache.newest_epoch(env.context, pid("bob")) is None
             codes = sorted(a["detail"]["code"] for a in await env.audits())
-            assert codes == ["signature_invalid", "wrap_unauthorized", "wrap_unauthorized"]
+            assert codes == ["signature_invalid", "wrap_unauthorized", "wrap_unauthorized", "wrap_unauthorized"]
+
+    asyncio.run(main())
+
+
+def test_a_ck_wrap_of_a_former_agent_above_the_readers_epochs_is_refused_and_keeps_no_slot(store_dsn: str) -> None:
+    """A former agent's wrap of an epoch the owner's readers have not given the device: refused, so the record of that
+    epoch does not open with its key, and the owner's own wrap of that epoch is stored when it comes."""
+    world = agent_world(lambda log: log.add("remove", "alice", subject=pid("bot")))
+    world.wraps += [wrap_for("alice", "cred", ALICE, 1), wrap_for("bot", "cred", ALICE, 7)]
+
+    async def held(env: Env) -> list[tuple[int, str]]:
+        return [
+            (int(epoch), str(source))
+            for epoch, source in await env.rows(
+                "SELECT epoch, source FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s ORDER BY epoch",
+                ALICE,
+            )
+        ]
+
+    async def main() -> None:
+        async with kit_env(store_dsn, world) as env:
+            assert await held(env) == [(1, "wrap")]
+            assert [a["detail"]["code"] for a in await env.audits()] == ["wrap_unauthorized"]
+            env.hub.records[(ALICE, "personal_rules")] = make_record(
+                {"text": "rules"}, kind="personal_rules", version=2, epoch=7, author="alice"
+            )
+            with pytest.raises(cache.CredentialUnavailable) as missing:
+                async with cache.opened(env.context, ALICE, "personal_rules"):
+                    pass
+            assert missing.value.reason == "key_missing"
+            world.wraps.append(wrap_for("alice", "cred", ALICE, 7))
+            await env.verify_logs()
+            assert await held(env) == [(1, "wrap"), (7, "wrap")]
+            assert await cache.newest_epoch(env.context, ALICE) == 7
+            async with cache.opened(env.context, ALICE, "personal_rules") as opened:
+                assert opened == {"text": "rules"}
 
     asyncio.run(main())

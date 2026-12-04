@@ -5,7 +5,8 @@ A scope key (`org`, `wg` or `cred`, one per epoch) is kept in `runner.scope_key`
 scope or epoch does not open. Keys are opened only into memory, for the duration of one use.
 
 `source` is `wrap` (an unwrapped key wrap, reconcile step 3), `former_agent` (a `CK` wrap a former agent of the owner
-made: it opens records, nothing new is sealed under it, ADR-082 section 9.5), `package` (an invitation package, org
+made, kept only for an epoch not above the newest one the device holds from any other source, `newest_held`: it opens
+records, nothing new is sealed under it, ADR-082 section 9.5), `package` (an invitation package, org
 devices, RUN-06) or `platform` (ADR-470: the platform key itself, scope `platform` with the nil scope ID, or a user's
 `CK` that came sealed for the platform key; platform devices only). Such a `CK` keeps the platform device that sealed
 it and the `seq` of that device's certification (`wrapped_by`, `wrapper_seq`), so the device can drop it once that
@@ -84,6 +85,16 @@ async def load_scope_key(
     if row is None:
         return None
     return open_local(storage_key, "scope_key", scope_key_context(scope, scope_id, epoch), bytes(row[0]))
+
+
+async def newest_held(conn: AsyncConnection[Any], scope: str) -> dict[str, int]:
+    """Scope ID -> the newest epoch of `scope` the device holds from a source other than `FORMER_AGENT` (the epochs it
+    may seal under)."""
+    cur = await conn.execute(
+        "SELECT scope_id::text, max(epoch) FROM runner.scope_key WHERE scope = %s AND source <> %s GROUP BY scope_id",
+        (scope, FORMER_AGENT),
+    )
+    return {str(scope_id): int(epoch) for scope_id, epoch in await cur.fetchall()}
 
 
 async def held_slots(conn: AsyncConnection[Any]) -> set[Slot]:
