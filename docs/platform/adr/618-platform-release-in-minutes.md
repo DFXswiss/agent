@@ -69,7 +69,8 @@ release commit):
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
-before a way back can run once more on the old one.
+before a way back stays final in the store the old one starts on (only a restore of the clone by hand could run it
+once more).
 
 The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
 executes nothing until the release saw it healthy and ended the drain, so an operation accepted before the stop is

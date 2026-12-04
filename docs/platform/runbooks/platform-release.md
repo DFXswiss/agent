@@ -116,17 +116,20 @@ The drain lasts across a restart: `agent-runner operations resume` ends it once 
 release does that itself); a drain older than 20 minutes holds nothing. While it lasts, accepted operations wait (log
 `runner.operations drain_held`); the hub keeps them 30 minutes. A device whose running release is from before the
 drain (its first release after the switch-over) switches without one (`drain=unsupported`): what still executes ends
-with `timeout`, and an operation the new runner executes before a way back can run once more on the old one.
+with `timeout`, and an operation the new runner executes before a way back stays final in the store the old one starts
+on (only a restore of `pg.before-release` by hand could run it once more).
 
 ### 2.3 Way back by hand
 
 The link `previous` names the release before `current`. Switch back: `ln -sfn <base>/releases/<previous> <base>/current`
 as the runner account, then `sudo launchctl kickstart -k system/swiss.dfx.agent-runner`. Its store stays the new one: the
 runner store is forward-only ([ADR-504 §8](../adr/504-migration-ids-instead-of-numbers.md)). A release whose runner
-migration the previous release does not know needs a fix-forward release instead, or - only while `pg.before-release`
-of that switch is there (the next switch replaces it) - a restore of the store before the switch: stop the daemon and
-its PostgreSQL (`pg_ctl -D <runner home>/pg/data -m fast stop`), move `pg` aside and `pg.before-release` to `pg` as the
-runner account, switch `current` back and start; what the new runner recorded since the switch is lost.
+migration the previous release does not know needs a fix-forward release instead. A green switch removes
+`pg.before-release`; only after a switch that did not end green (exit 2 on the store the new runner left, exit 3
+`way_back_migrated`) is it still there, until the next switch replaces it, for a restore of the store before that
+switch: stop the daemon and its PostgreSQL (`pg_ctl -D <runner home>/pg/data -m fast stop`), move `pg` aside and
+`pg.before-release` to `pg` as the runner account, link `current` to the release before (the link `previous` is only
+written by a green switch) and start; what the new runner recorded since the switch is lost.
 
 ## 3. The hub's side
 
@@ -146,7 +149,7 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
 | `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (`unchanged`) and the daemon of `current` does not run | as exit 3 below |
 | `reason=way_back_unknown` (exit 3) | the new release was started and unhealthy; after its stop neither release's `status` read the store's last hub connection, so the previous release was not started | both daemons are stopped, the store is the new release's (`pg.before-release` the one before); `agent-runner status` of `previous` for the error, then start the previous release or fix forward (§2.3) |
-| `reason=way_back_migrated` (exit 3, after `release.switch … way_back=none store=migrated`) | the new release changes the runner store's migrations, its daemon was started (the link had moved) and it did not start or connect in time (a failed link goes back with the clone, exit 2); its daemon migrated the store, which the previous release refuses (`migration_unknown`) | `current` is the new release, its daemon stopped while the drain held (with `+daemon_did_not_stop`: it may still run - stop it first); read its `runner.err.log`. Fix forward: start it (`launchctl bootstrap system <plist>`); once it runs with the hub (`agent-runner status`), `operations resume` and finish as for `switch_unfinished`, or release a fixed commit after that. Or go back by hand (§2.3): put `pg.before-release` in place as the store, link `current` to `previous`, start - what the new daemon recorded is lost, and the held operations run once on the previous release |
+| `reason=way_back_migrated` (exit 3, after `release.switch … way_back=none store=migrated from=<old>`) | the new release changes the runner store's migrations, its daemon was started (the link had moved) and it did not start or connect in time (a failed link goes back with the clone, exit 2); its daemon migrated the store, which the previous release refuses (`migration_unknown`) | `current` is the new release, its daemon stopped while the drain held (with `+daemon_did_not_stop`: it may still run - stop it first); read its `runner.err.log`. Fix forward: start it (`launchctl bootstrap system <plist>`); once it runs with the hub (`agent-runner status`), `operations resume` and finish as for `switch_unfinished`, or release a fixed commit after that. Or go back by hand (§2.3): put `pg.before-release` in place as the store, link `current` to the release `from=` names (not `previous`: only a green switch writes it), start - what the new daemon recorded is lost, and the held operations run once on the previous release |
 | `reason=store_restore` (exit 3) | the new release never started (its link failed) and `pg.before-release` did not become the store again | the store is the new one or, while `pg.after-release` exists, there; put `pg.before-release` in place as the runner account, then start the previous release |
 | `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (in `all`, after a green switch): the new release runs - run `images` and `cleanup` again on their own |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
