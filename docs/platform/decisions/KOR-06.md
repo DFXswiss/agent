@@ -43,7 +43,8 @@ A-12, A-13, A-15).
 8. **Resolved once in the pipeline.** `HubPipeline` resolves the source at the start of every HTTP request and
    WebSocket upgrade (`scope["agent_hub.source"]`); `source_address(scope)` returns it, so the anonymous limit, the
    failed-signature limit and the per-source limit of `recovery/begin` (auth area, unchanged) all use the same
-   source.
+   source. (Superseded on 2026-12-04: those three limits take `limit_source(scope)`, the same source with an IPv6
+   address reduced to its /64 network.)
 9. **IPv4-mapped networks refused.** Peers and entries in `::ffff:0:0/96` are compared as IPv4, so a trusted network
    inside that range could never match; the start fails instead of silently trusting nothing.
 10. **Accepted limits (review).** Parsing is lenient where only a trusted proxy writes the entry (a bad port is
