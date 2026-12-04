@@ -24,11 +24,32 @@ _SIGTERM_GRACE_S = 2
 
 _CLEAR_GITHUB = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR")
 # The only variables of this process a local check command in a task worktree
-# keeps: process basics, locale and the agent home path. Store DSNs, provider
-# keys and every other value of the coordinator stay here; the caller adds the
-# check's own metadata through ``env``.
+# keeps: process basics, locale, the agent home path, the operator settings of
+# the A38 runner (a38.py, a38_job_adapters/common.py) and the local Docker
+# endpoint its adapters use. Store DSNs, provider keys and every other value of
+# the coordinator stay here; the caller adds the check's own metadata through
+# ``env``.
 CHECK_ENV_KEEP = frozenset(
-    {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "TZ", "LANG", "LANGUAGE", "AGENT_HOME"}
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TMPDIR",
+        "TERM",
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "AGENT_HOME",
+        "A38_LOCAL_CI_REVISION",
+        "A38_MAX_IN_FLIGHT",
+        "A38_LOCK_ROOT",
+        "A38_LOCK_POLL_SECONDS",
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "DOCKER_CONFIG",
+    }
 )
 CHECK_ENV_KEEP_PREFIX = "LC_"
 _CHILD_LOCK = threading.RLock()

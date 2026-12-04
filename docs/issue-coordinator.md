@@ -406,14 +406,18 @@ for worker in workers.values():
   temporary `GH_CONFIG_DIR`. Script operations that need GitHub select their
   configured account through `Account.runner`; trusted check/readiness scripts
   must do the same (see [github-accounts.md](github-accounts.md)).
-- A check that runs locally in a worktree (`check_argv`, the A38 trusted
-  precheck, `readiness_argv`, the A38 suite's `policy`, `run` and `verify`
-  steps, and the conflict remedy's `check_argv`) does not inherit the
-  coordinator's environment. It starts from an allow-list of the coordinator's
-  variables, `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`,
-  `TZ`, `LANG`, `LANGUAGE`, `AGENT_HOME` and every `LC_*` variable
-  (`CHECK_ENV_KEEP` in `src/agent_cli/coordinator_exec.py`), plus the
-  context variables above and the empty `GH_CONFIG_DIR`. The store DSN, model
+- A check command the coordinator runs locally (`check_argv`, the A38 trusted
+  precheck and `readiness_argv` in the worktree, the A38 suite's `policy`,
+  `run` and `verify` steps, of which `run` reads the worktree, and the
+  conflict remedy's `check_argv`) does not inherit the coordinator's
+  environment. It starts from an allow-list of the coordinator's variables:
+  `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `TZ`, `LANG`,
+  `LANGUAGE`, every `LC_*` variable, `AGENT_HOME`, the A38 runner's settings
+  `A38_LOCAL_CI_REVISION`, `A38_MAX_IN_FLIGHT`, `A38_LOCK_ROOT` and
+  `A38_LOCK_POLL_SECONDS`, and the local Docker endpoint `DOCKER_HOST`,
+  `DOCKER_CONTEXT` and `DOCKER_CONFIG` (`CHECK_ENV_KEEP` in
+  `src/agent_cli/coordinator_exec.py`), plus the context variables above and
+  the empty `GH_CONFIG_DIR`. The store DSN, model
   and provider keys and every other variable stay with the coordinator; a
   check that needs a secret reads it itself. A delegated check starts the
   trusted operator command with the coordinator's environment and passes the

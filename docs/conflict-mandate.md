@@ -404,9 +404,10 @@ exists on GitHub, without Git, a lane, or a comment.
    recomputed range as signed. A failing check's complete output is masked
    before its bounded tail is selected for publication. The check child
    starts from the allow-listed check environment (`CHECK_ENV_KEEP` in
-   `src/agent_cli/coordinator_exec.py`: `PATH`, `HOME`, `USER`, `LOGNAME`,
-   `SHELL`, `TMPDIR`, `TERM`, `TZ`, `LANG`, `LANGUAGE`, `AGENT_HOME` and every
-   `LC_*` variable) with an empty unconfigured GitHub profile, plus the
+   `src/agent_cli/coordinator_exec.py`, listed in
+   [issue-coordinator.md](issue-coordinator.md): process basics, locale,
+   `AGENT_HOME`, the A38 runner's settings and the local Docker endpoint) with
+   an empty unconfigured GitHub profile, plus the
    `AGENT_CONFLICTS_HEAD`, `AGENT_CONFLICTS_BASE`, `AGENT_CONFLICTS_REPO`,
    `AGENT_CONFLICTS_PR`, `AGENT_CONFLICTS_SESSION`, and
    `AGENT_CONFLICTS_WORKTREE` variables. `AGENT_CONFLICTS_BASE` is the sha of

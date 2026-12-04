@@ -225,7 +225,14 @@ def test_check_environment_keeps_only_the_allow_list(
     monkeypatch.setenv("LC_ALL", "C")
     monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
     monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
-    assert coordinator_exec.check_environment() == {"PATH": "/usr/bin", "LC_ALL": "C"}
+    monkeypatch.setenv("A38_LOCAL_CI_REVISION", "c" * 40)
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/docker.sock")
+    assert coordinator_exec.check_environment() == {
+        "PATH": "/usr/bin",
+        "LC_ALL": "C",
+        "A38_LOCAL_CI_REVISION": "c" * 40,
+        "DOCKER_HOST": "unix:///run/docker.sock",
+    }
 
 
 @pytest.mark.no_pg
