@@ -27,6 +27,8 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..operations.kit import TASK, WG
+from ..reconcile.rig import pid
+from ..sessions.kit import ORG, verify_world
 from ..sync.fakehub import SCHEMAS
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -276,6 +278,30 @@ def test_what_cannot_be_read_is_logged_and_tried_again(store_dsn: str, start_git
             await conn.execute("UPDATE runner.operation SET session_id = %s WHERE id = %s", (uuid7(), missing))
         assert await outcomes.round(env) == 0
         assert any("reason=session" in line for line in r.ok.lines)
+        assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_pull_request_of_a_person_who_left_is_read_for_nobody(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The person who opened the pull request was removed from the organization: their connection is not used, the
+    read is `actor_gone` and GitHub is not asked."""
+    github = start_github(world=world())
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        log = r.ok.env.world.orgs[ORG].log
+        log.add("role", "alice", subject=pid("bob"), role="admin")
+        log.add("remove", "bob", subject=pid("alice"))
+        await verify_world(r.ok.env)
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
+        assert any("pr_outcome_unread" in line and "reason=actor_gone" in line for line in r.ok.lines)
+        assert reads(github) == 0
         assert hub.sent == []
 
     run10(store_dsn, github, tmp_path, body)

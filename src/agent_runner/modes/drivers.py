@@ -13,6 +13,9 @@ driver and a live main session of its task on this device, one step each when it
    no row for a mode **takes it over** from the state the hub reported last (`driver` of the section, ADR-087: the
    task moved here) or starts at `START`. A mode that is no longer in the section is off: its row is deleted - the
    driver stops at this step boundary (operations it already requested stay, waiting ones run out as the session's).
+   While the verified log no longer gives the chooser `wg:write` on the session's workgroup
+   (`credentials.acting.still_acting`), the mode is **held**: no step, no operation, no wake and no change of its state,
+   until the hub switches it off (`chooser_left`, ADR-098 section 3) and its row is deleted.
 2. **Rate budget**: a step that reads GitHub (`Step.github` of the driver's declaration `reads_github`) takes one unit
    of the budget of the GitHub identity it acts for (`Budget`: `BUDGET_PER_HOUR` per identity and hour, shared by
    every driver of the device); without a unit the step waits for the next window.
@@ -20,9 +23,7 @@ driver and a live main session of its task on this device, one step each when it
    step (None: none until the mode changes), the operations to request and whether to wake the session.
 4. **Operations**: every request is recorded as an operation of the task's main session in state `received` with the
    chooser of the mode as acting user (A15: drivers act with the rights of the person who chose the mode) and goes
-   through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result. A
-   chooser who no longer writes in the session's workgroup (`credentials.acting.still_acting`) is nobody: the
-   operation and the wake are recorded without an acting user.
+   through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result.
 5. **Wake-up**: when the step has work for the model, the session is resumed if it is paused and gets a content-free
    platform sentence naming the operation (`wake`; the path of the continuation after a model or credit pause,
    ADR-081 section 5, with a stable prompt ID per operation). Models never poll and never wait. The wake is a prompt
@@ -180,11 +181,8 @@ async def _current(conn: AsyncConnection[Any], mode: TaskMode) -> tuple[str, dic
     )
 
 
-async def request(
-    conn: AsyncConnection[Any], session: LocalSession, chooser: str | None, op_type: str, params: Any
-) -> str:
-    """Record one operation of the driver as an operation of the task's main session (module docstring, step 4);
-    `chooser` None: the person who chose the mode no longer writes in the workgroup, the operation acts for nobody."""
+async def request(conn: AsyncConnection[Any], session: LocalSession, chooser: str, op_type: str, params: Any) -> str:
+    """Record one operation of the driver as an operation of the task's main session (module docstring, step 4)."""
     operation_id = uuid7()
     await operations.insert(
         conn,
@@ -208,11 +206,18 @@ async def request(
 
 async def wake(context: Any, session_id: str, ref: str, actor: str | None = None) -> bool:
     """Resume a paused session and hand it the platform sentence of the operation (module docstring, step 5); False
-    when it must wait for a later pass. `actor`: the person who chose the mode, stored with the wake."""
+    when it must wait for a later pass. `actor`: the person who chose the mode, stored with the wake; while that person
+    no longer writes in the session's workgroup the wake is held (module docstring, step 1)."""
     deliverer = deliverer_for(context)
-    if deliverer is None or not await _instruction_first(deliverer, session_id):
+    if deliverer is None:
         return False
     env = deliverer.env
+    if actor is not None:
+        async with env.transaction() as conn:
+            if await acting.still_acting(context, conn, session_id, actor) is None:
+                return False
+    if not await _instruction_first(deliverer, session_id):
+        return False
     prompt_id = stable_ping_id("mode.wake", ref)
     async with deliverer.lock(session_id):
         row = await _wake_vm(deliverer, session_id)
@@ -220,7 +225,6 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
             return False
         try:
             async with env.transaction() as conn:
-                actor = await acting.still_acting(context, conn, session_id, actor)
                 await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -344,6 +348,8 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
         session = await _main_session(conn, mode.task_id)
         if session is None or (next_at is not None and next_at > at):
             return False
+        if await acting.still_acting(context, conn, session.id, mode.chosen_by) is None:
+            return False  # held: the hub switches the mode off (`chooser_left`), the state stays as it is
         if driver.reads_github:
             waiting = await budget.take(conn, f"github:{mode.chosen_by}", at)
             if waiting is not None:
@@ -352,8 +358,7 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
         outcome = await driver.step(Current(mode.task_id, mode.mode, mode.chosen_by, step_name, counters))
         if outcome.step == step_name and dict(outcome.counters) == counters and not outcome.requests:
             return False
-        chooser = await acting.still_acting(context, conn, session.id, mode.chosen_by)
-        refs = [await request(conn, session, chooser, op_type, params) for op_type, params in outcome.requests]
+        refs = [await request(conn, session, mode.chosen_by, op_type, params) for op_type, params in outcome.requests]
         later = None if outcome.next_in is None else at + timedelta(seconds=outcome.next_in)
         ref = refs[-1] if outcome.wake and refs else None
         await _save(conn, mode, step=outcome.step, counters=dict(outcome.counters), next_at=later, at=at, wake_ref=ref)

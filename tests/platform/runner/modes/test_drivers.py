@@ -151,12 +151,12 @@ def test_a_step_becomes_an_operation_of_the_main_session(store_dsn: str, rig_fac
     _run(store_dsn, body)
 
 
-def test_a_chooser_who_no_longer_writes_in_the_workgroup_is_nobody(
+def test_a_mode_whose_chooser_no_longer_writes_in_the_workgroup_is_held(
     store_dsn: str, gone: set[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The person who chose the mode lost the write right on the session's workgroup: the driver's operation and its
-    wake are recorded without an acting user."""
-    gone.add(CHOOSER)
+    """The person who chose the mode lost the write right on the session's workgroup: until the hub switches the mode
+    off (`chooser_left`) the driver takes no step, requests nothing, keeps its state and hands over no wake."""
+    ref = "0193000c-0000-7000-8000-000000000034"
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Env(pool)
@@ -171,13 +171,18 @@ def test_a_chooser_who_no_longer_writes_in_the_workgroup_is_nobody(
         async with pool.connection() as conn:
             await session(conn)
         await rig.store(section())
+        gone.add(CHOOSER)
+        assert await drivers.run_once(rig.context, now=NOW) == 0
+        assert await rig.rows("SELECT count(*) FROM runner.operation") == [(0,)]
+        assert await rig.rows("SELECT count(*) FROM runner.mode_driver") == [(0,)]
+        assert not await drivers.wake(rig.context, MAIN, ref, CHOOSER)  # a wake left from before is held as well
+        assert await rig.rows("SELECT count(*) FROM runner.platform_prompt") == [(0,)]
+        assert env.prompts == []
+        gone.clear()  # writes again (or the mode was chosen anew): the driver goes on from where it stood
         assert await drivers.run_once(rig.context, now=NOW) == 1
-        [(op_id, actor)] = await rig.rows("SELECT id::text, actor_id FROM runner.operation")
-        assert actor is None
-        prompt_id = stable_ping_id("mode.wake", op_id)
-        stored = await rig.rows("SELECT actor_id, cause FROM runner.platform_prompt WHERE prompt_id = %s", prompt_id)
-        assert stored == [(None, drivers.CAUSE)]
-        assert [sent for _sid, sent, _text in env.prompts] == [prompt_id]
+        [(op_id, actor)] = await rig.rows("SELECT id::text, actor_id::text FROM runner.operation")
+        assert actor == CHOOSER
+        assert [sent for _sid, sent, _text in env.prompts] == [stable_ping_id("mode.wake", op_id)]
 
     _run(store_dsn, body)
 

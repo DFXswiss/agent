@@ -1618,7 +1618,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
-  operations would use (ADR-078), and reports the ended ones to `POST /v1/device/pr-outcomes`; the hub's answer per
+  operations would use (ADR-078) - only while the person it acts for still writes in the session's workgroup
+  (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
+  `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
 
@@ -1943,9 +1945,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   so it is checked again when the continuation is stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a
   person whom the verified log still gives `wg:write` on the session's workgroup - or a support person while the
   workgroup is released to support with `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL), so the
-  continued turn uses no personal connection. The same check applies to the branch keeper's notice and its rounds, the
-  moved-target check (both use no personal connection then) and the operations and wake of a working mode's driver
-  (the person who chose the mode). The sender line stays the platform's
+  continued turn uses no personal connection. The same check applies to the branch keeper's notice and its rounds,
+  the moved-target check and the read of a pull request's outcome (`contexts.outcomes`; all three use no personal
+  connection then), and to the person who chose a working mode: its driver holds the mode - no step, no operation, no
+  wake - until the hub switches it off (`chooser_left`). The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
   `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).

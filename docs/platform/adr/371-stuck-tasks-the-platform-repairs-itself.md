@@ -160,7 +160,7 @@ What existed (and is reused, not duplicated):
   turn's acting user became unknown, and every `github.*` operation of the turn was refused with
   `github_not_connected` (`acting.NO_ACTOR`).
 - Now the renewal sentence is recorded first with the person of the interrupted turn (`acting.turn_actor`, cause
-  `model`), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
+  `model`; only while that person still writes in the session's workgroup, `acting.still_acting`, else nobody), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
   person. A structural test keeps the class closed: a prompt reaches a guest only through `prompts.speaker.register`,
   and every module that hands over a prompt with a platform sender line records its person first.
 - The other continuation paths keep the person already: a runner restart keeps `runner.session.turn_actor` in the

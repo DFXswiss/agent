@@ -45,3 +45,20 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
     ]
     for name, text in callers.items():
         assert text.count("acting.still_acting(") >= text.count("acting.continuation("), name
+
+
+def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
+    """The person of a session's last turn stays after `idle`; a module outside `credentials` that reads it to act in
+    the background (a GitHub identity, a continuation) checks it with `acting.still_acting`."""
+    readers = {
+        name: text for name, text in _modules().items() if "turn_actor" in text and not name.startswith("credentials/")
+    }
+    assert sorted(readers) == [
+        "contexts/outcomes.py",
+        "github/keeper.py",
+        "github/moved_target.py",
+        "model/fallback.py",
+        "model/retry.py",
+    ]
+    for name, text in readers.items():
+        assert "acting.still_acting(" in text, name
