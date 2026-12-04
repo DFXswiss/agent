@@ -13,6 +13,10 @@ import errorCatalog from '../i18n/errors.en.json';
 import { checkResponse, type HubKey, requestText, type SentRequest, sha256Hex } from './responseCheck';
 
 export const NONCE_BYTES = 16;
+/** The subprotocol the hub names in its answer to a browser's signed upgrade (`agent_hub.http.subprotocol`). */
+export const TUNNEL_PROTOCOL = 'agent-tunnel-v1';
+/** The prefix of the subprotocol that carries the signature of the upgrade. */
+export const AUTH_PROTOCOL = 'agent-auth.';
 /** The renewal prompt appears this long before `expires_at` (06-web.md section 2.6). */
 export const RENEW_BEFORE_MS = 5 * 60 * 1000;
 
@@ -138,9 +142,8 @@ export class SignedClient {
     this.#options.onSession?.(notice);
   }
 
-  async #send(method: string, target: string, options: RequestOptions, accept: string) {
+  async #sign(method: string, target: string, body: Uint8Array): Promise<{ sent: SentRequest; signature: string }> {
     const session = this.checkSession();
-    const body = options.body === undefined ? new Uint8Array(0) : utf8(JSON.stringify(options.body));
     const sent: SentRequest = {
       keyId: session.keyId,
       nonce: b64uEncode(random(NONCE_BYTES)),
@@ -155,7 +158,23 @@ export class SignedClient {
       sent.nonce,
       await sha256Hex(body),
     );
-    const signature = b64uEncode(await p256SignRaw(session.privateKey, text));
+    return { sent, signature: b64uEncode(await p256SignRaw(session.privateKey, text)) };
+  }
+
+  /**
+   * The subprotocols of a signed WebSocket upgrade to `target` (`agent_hub.http.subprotocol`): a browser cannot set
+   * headers on an upgrade, so `agent-auth.` carries the four signature values (b64u of their lines) and the hub
+   * answers with `agent-tunnel-v1`.
+   */
+  async upgradeProtocols(target: string): Promise<string[]> {
+    const { sent, signature } = await this.#sign('GET', target, new Uint8Array(0));
+    const values = [sent.keyId, sent.agentTime, sent.nonce, signature].join('\n');
+    return [TUNNEL_PROTOCOL, `${AUTH_PROTOCOL}${b64uEncode(utf8(values))}`];
+  }
+
+  async #send(method: string, target: string, options: RequestOptions, accept: string) {
+    const body = options.body === undefined ? new Uint8Array(0) : utf8(JSON.stringify(options.body));
+    const { sent, signature } = await this.#sign(method, target, body);
     const headers: Record<string, string> = {
       accept,
       ...options.headers,

@@ -109,6 +109,8 @@ export const NAME_RE = /^[ -;=?-~]{1,255}$/;
 const B64U_32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 /** The OpenSSH form of an Ed25519 public key with an optional comment. */
 const SSH_PUBLIC_RE = /^ssh-ed25519 [A-Za-z0-9+/]{68}( [!-~]{1,64})?$/;
+/** The OpenSSH form of an Ed25519 public key without a comment (`agent_guest.attach.KEY_RE`). */
+export const SSH_KEY_RE = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
 
 /** The identity's own signing key (`signing_key` of `contracts/credentials/github.json`). */
 export interface SigningKey {
@@ -153,8 +155,12 @@ export type ResponseBody =
     }
   | { readonly step: 'progress'; readonly stage: (typeof PROGRESS_STAGES)[number] }
   | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage }
+  /** `terminal.attach`: the tunnel key (b64u, 32 bytes) and the VM's SSH host key (KONZEPT E-56). */
+  | { readonly step: 'terminal'; readonly key: string; readonly host_key: string }
   | {
       readonly step: 'done';
+      /** `terminal.attach`: why the connection ended. */
+      readonly reason?: TerminalEnd;
       readonly login?: string;
       readonly email?: string;
       readonly valid?: boolean;
@@ -276,15 +282,28 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
         (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
       );
+    case 'terminal.attach':
+      // the browser terminal (KONZEPT E-56 change of 2026-12-04): the session, the page's window and the public line
+      // of the Ed25519 key the page made for this one connection
+      return (
+        !followUp &&
+        keysAre(body, ['session', 'window', 'public_key']) &&
+        isUuid7(body.session) &&
+        isUuid7(body.window) &&
+        matches(body.public_key, SSH_KEY_RE)
+      );
     case 'vnc.open':
     case 'mac.restore':
     case 'process.profile':
-    case 'terminal.attach':
-      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325), a profile (ADR-465) and a
-      // terminal (ADR-544); the browser sends none of them
+      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325) and a profile (ADR-465); the
+      // browser sends none of them
       return false;
   }
 }
+
+/** Why a terminal connection ended (`done` of `contracts/requests/terminal.attach.response.json`). */
+export const TERMINAL_ENDS = ['closed', 'refused', 'unpaired', 'timeout', 'broken', 'unreachable'] as const;
+export type TerminalEnd = (typeof TERMINAL_ENDS)[number];
 
 /** A fraction of a picture's width or height. */
 const isFraction = (value: unknown): boolean => typeof value === 'number' && value >= 0 && value <= 1;
@@ -387,12 +406,22 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
       case 'github.pull_status':
         return registered.get(kind)?.response(body) ?? false;
+      case 'terminal.attach':
+        if (body.step === 'terminal')
+          return (
+            keysAre(body, ['step', 'key', 'host_key']) &&
+            matches(body.key, B64U_32_RE) &&
+            matches(body.host_key, SSH_KEY_RE)
+          );
+        return (
+          body.step === 'done' &&
+          keysAre(body, ['step', 'reason']) &&
+          (TERMINAL_ENDS as readonly unknown[]).includes(body.reason)
+        );
       case 'vnc.open':
       case 'mac.restore':
       case 'process.profile':
-      case 'terminal.attach':
-        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b; terminal.attach:
-        // ADR-544)
+        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b)
         return false;
     }
   })();

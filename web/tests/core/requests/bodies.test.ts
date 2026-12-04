@@ -236,13 +236,46 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
-describe('process.profile and terminal.attach (ADR-544)', () => {
-  it('are never sent by the browser, which reads only their failure', () => {
-    for (const kind of ['process.profile', 'terminal.attach'] as const) {
-      expect(isRequestKind(kind)).toBe(true);
-      expect(validRequestBody(kind, { session: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(false);
-      expect(checkResponseBody(kind, { step: 'terminal', key: 'x', host_key: 'y' })).toBeNull();
+describe('process.profile (ADR-465)', () => {
+  it('is never sent by the browser, which reads only its failure', () => {
+    expect(isRequestKind('process.profile')).toBe(true);
+    expect(validRequestBody('process.profile', { session: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(false);
+    expect(checkResponseBody('process.profile', { step: 'terminal', key: 'x', host_key: 'y' })).toBeNull();
+    expect(checkResponseBody('process.profile', { step: 'failed', code: 'no_terminal' })).not.toBeNull();
+  });
+});
+
+describe('terminal.attach (ADR-544, KONZEPT E-56 change of 2026-12-04)', () => {
+  const session = '0190f000-0000-7000-8000-0000000000e1';
+  const window = '0190f000-0000-7000-8000-0000000000e2';
+  const publicKey = `ssh-ed25519 ${'A'.repeat(68)}`;
+  const tunnelKey = 'A'.repeat(43);
+
+  it('is sent by the browser terminal with the session, its window and its own public key', () => {
+    expect(validRequestBody('terminal.attach', { session, window, public_key: publicKey }, false)).toBe(true);
+    expect(validRequestBody('terminal.attach', { session, window, public_key: publicKey }, true)).toBe(false);
+    expect(validRequestBody('terminal.attach', { session, window }, false)).toBe(false);
+    expect(validRequestBody('terminal.attach', { session, window, public_key: `${publicKey} me` }, false)).toBe(false);
+    expect(validRequestBody('terminal.attach', { session: 'x', window, public_key: publicKey }, false)).toBe(false);
+    expect(validRequestBody('terminal.attach', { session, window: 'x', public_key: publicKey }, false)).toBe(false);
+    expect(validRequestBody('terminal.attach', { session, window, public_key: publicKey, x: 1 }, false)).toBe(false);
+  });
+
+  it('reads the tunnel key and the host key, the end of the connection and a failure', () => {
+    expect(checkResponseBody('terminal.attach', { step: 'terminal', key: tunnelKey, host_key: publicKey })).toEqual({
+      step: 'terminal',
+      key: tunnelKey,
+      host_key: publicKey,
+    });
+    expect(checkResponseBody('terminal.attach', { step: 'terminal', key: 'x', host_key: publicKey })).toBeNull();
+    expect(checkResponseBody('terminal.attach', { step: 'terminal', key: tunnelKey, host_key: 'y' })).toBeNull();
+    expect(checkResponseBody('terminal.attach', { step: 'terminal', key: tunnelKey })).toBeNull();
+    for (const reason of ['closed', 'refused', 'unpaired', 'timeout', 'broken', 'unreachable']) {
+      expect(checkResponseBody('terminal.attach', { step: 'done', reason })).not.toBeNull();
     }
+    expect(checkResponseBody('terminal.attach', { step: 'done', reason: 'other' })).toBeNull();
+    expect(checkResponseBody('terminal.attach', { step: 'done' })).toBeNull();
+    expect(checkResponseBody('terminal.attach', { step: 'progress', stage: 'verified' })).toBeNull();
     expect(checkResponseBody('terminal.attach', { step: 'failed', code: 'no_terminal' })).not.toBeNull();
   });
 });

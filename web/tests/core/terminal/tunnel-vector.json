@@ -1,0 +1,29 @@
+{
+  "about": "Records of a terminal tunnel (agent_runner.vnc.tunnel, ADR-106 section 3): written by this test.",
+  "chunks": {
+    "c2d": [
+      "SSH-2.0-agent-browser",
+      "\u0003",
+      ""
+    ],
+    "d2c": [
+      "SSH-2.0-OpenSSH_9.6",
+      "\u001b[2J\u001b[H",
+      ""
+    ]
+  },
+  "key": "FOpYAqiwxxDNXCGQV8PXC7zK4ATod-rmByBwMZDHFv8",
+  "records": {
+    "c2d": [
+      "xQC1S0cXGD_89upL34m_nqp5OvzPWj8v8R4xYc-vz8m2Yu3OVQ",
+      "wNjFAEKZBr3yKNufINpzQqw",
+      "VTE7iVElUwSu_D2_NZ9BAQ"
+    ],
+    "d2c": [
+      "SRXLo6_FQRDTWqI9so7d5Z6pVgD00P4xcXutG-ZX5CgHiI0",
+      "bhmu_Cv_vQBVwxWzNFTzDLwGhffXoGE",
+      "2z2BVZFUbQvbyTouyvfqZw"
+    ]
+  },
+  "request_id": "01a24224-0af1-7068-9d51-8df40839013b"
+}
