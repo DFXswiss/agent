@@ -13,8 +13,8 @@ the store with the operations still `accepted` and executes each of them once. A
 longer holds anything, so a release that stopped halfway never blocks a device for long.
 
 The check and the step to `executing` happen in one transaction under the shared advisory lock `LOCK_SHARED`; the drain
-sets the marker under the exclusive `LOCK`. So a drain that counts no executing operation has seen every executor that started
-before it, and none starts after it.
+sets the marker under the exclusive `LOCK`. So a drain that counts no executing operation has seen every executor that
+started before it, and none starts after it.
 """
 
 from __future__ import annotations

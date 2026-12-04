@@ -30,8 +30,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
   `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
-  `previous`; neither, or one without its `.release-images`: built), only for the commit `current` names (`not_switched`). The daemon serves with the ready
-  golden meanwhile; a failed build keeps it (exit 4).
+  `previous`; neither, or one without its `.release-images`: built), only for the commit `current` names
+  (`not_switched`). The daemon serves with the ready golden meanwhile; a failed build keeps it (exit 4).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
