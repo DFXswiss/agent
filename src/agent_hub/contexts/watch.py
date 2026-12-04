@@ -67,7 +67,8 @@ AUDIT = "pr.conflict"
 WAKE_REASON = "platform_branch"
 """The reason of the first transition of a main session the hub starts for a conflict notice (module docstring)."""
 ASSIGNED_MAX = 500
-"""The links one read assigns at most (newest first); a device with more watches the rest in later reads."""
+"""The links one read assigns at most, the least recently checked first (never checked before all): a device with more
+watches the rest in its next reads, as its reports move the checked ones to the end."""
 NOTICES_MAX = 50
 """The waiting notices one read hands out at most (oldest first)."""
 ITEMS_MAX = 100
@@ -83,7 +84,8 @@ _ASSIGNED = (
     f" JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " WHERE l.wg_id = ANY(%s) AND t.state <> 'closed' AND l.outcome IS NULL AND l.sealed IS NOT NULL"
-    ' AND n.device_id = %s ORDER BY l.created_at DESC, l.epoch DESC, l.tag COLLATE "C" DESC LIMIT %s'
+    " AND n.device_id = %s ORDER BY w.checked_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
+    ' l.tag COLLATE "C" DESC LIMIT %s'
 )
 _NOTICES = (
     "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"

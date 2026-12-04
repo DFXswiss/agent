@@ -298,6 +298,11 @@
    "LIST_MAX": "page",
    "max_object_bytes": "size"
   },
+  "src/agent_hub/contexts/watch.py": {
+   "ASSIGNED_MAX": "page",
+   "ITEMS_MAX": "answer",
+   "NOTICES_MAX": "page"
+  },
   "src/agent_hub/credentials/records.py": {
    "MAX_CT_CHARS": "size",
    "MAX_GITHUB_RECORDS": "open",
@@ -693,6 +698,9 @@
   },
   "src/agent_runner/crypto/log/events.py": {
    "SIZE_LIMITS": "size"
+  },
+  "src/agent_runner/crypto/prnotice.py": {
+   "TEXT_MAX": "size"
   },
   "src/agent_runner/crypto/request.py": {
    "MAX_CT_BYTES": "size"
@@ -1530,6 +1538,16 @@
   },
   "contracts/api/device-pr-outcomes-post.response.json": {
    "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/device-pr-watch-post.request.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/device-pr-watch-post.response.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/device-pr-watch.response.json": {
+   "/properties/items/maxItems": "page",
+   "/properties/notices/maxItems": "page"
   },
   "contracts/api/device-pull.request.json": {
    "/properties/cursor/maxItems": "answer"

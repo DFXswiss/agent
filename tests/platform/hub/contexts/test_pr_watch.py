@@ -96,6 +96,14 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
     # a failed newest main session is still watched by its device
     state(checkpoints, session, "failed")
     assert {entry["session_state"] for entry in watched(checkpoints)["items"]} == {"failed"}
+    # the least recently checked come first, so a device with more links than one read assigns reads them all in turn
+    assert report(checkpoints, item("clean", tag=person), item("clean")) == (
+        200,
+        {"items": [answer(tag=person), answer()]},
+    )
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
+    assert report(checkpoints, item("clean", tag=person))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]
 
 
 def test_closed_tasks_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoints: Checkpoints) -> None:

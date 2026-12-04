@@ -24,7 +24,7 @@ from agent_doubles.github.objects import Commit, Signature
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_base, merge_prep, ops, pulls, signing, snapshot, tasks
+from agent_runner.github import keeper, merge_base, merge_prep, ops, pulls, signing, snapshot, tasks, watch
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
@@ -1125,12 +1125,17 @@ def test_the_daemon_task_runs_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
         if len(rounds) == 2:
             raise RuntimeError("boom")
 
+    async def watched(deliverer: object) -> None:
+        raise ValueError(str(deliverer))  # a failing round of the central watch (ADR-608) never stops the keeper's
+
     found = iter([None, "d1", "d2"])
     monkeypatch.setattr(tasks, "deliverer_for", lambda _context: next(found))
     monkeypatch.setattr(keeper, "run_once", once)
+    monkeypatch.setattr(watch, "run_once", watched)
     asyncio.run(tasks.run_keeper(Context()))
     assert rounds == ["d1", "d2"]
     assert "keeper_tick_failed error=RuntimeError" in Context.log.getvalue()
+    assert Context.log.getvalue().count("watch_tick_failed error=ValueError") == 2
     assert [spec.name for spec in tasks.TASKS] == ["github_operator_users", "github_branch_keeper"]
 
 

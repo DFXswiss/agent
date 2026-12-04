@@ -642,6 +642,17 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
             ),
+            # its merge state and a conflict notice that waits for a session (ADR-608)
+            (
+                "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, conflict_since,"
+                " told_key, told_at, told_session_id) VALUES (%s, 1, 'tag', 'conflict', %s, %s, %s, %s, %s, %s)",
+                (wg, "K" * 42 + "Q", now, now, "J" * 42 + "Q", now, self.session),
+            ),
+            (
+                "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
+                " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
+                (wg, self.task, "K" * 42 + "Q", "sealed", now),
+            ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (
                 "INSERT INTO hub.attachment_object (id, org_id, wg_id, author_id, state, chunks, size, digest,"
