@@ -180,6 +180,11 @@ icon on the desktop.
   right `local_session_starter` stay (stored events).
 
 ## Acceptance
+Changed by E-56 (ADR-544): the window no longer asks for a text and has no `log`/`input` panes, so the tests of
+points 1 to 5 that name the text, the paste, the panes or the real tmux window of this ADR are replaced by those of
+ADR-544's acceptance table (`tests/platform/tool/test_window.py`, `test_terminal_e2e.py`); `window log` keeps its
+tests.
+
 | Point | How | Test |
 |---|---|---|
 | 1. one program, one install command, asks for a text | `window install`, `DFX Cloud Task.command` runs `window new` | `test_install_puts_the_program_on_the_desktop`, `test_new_asks_for_the_text_and_creates_a_normal_task` |

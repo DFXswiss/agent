@@ -538,7 +538,9 @@ point 9).
   `vm replace` that waits) takes no new session in any of these steps (§3.3.1 "Closed VMs").
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
-  [code=]` - the chosen VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum,
+  [code=] [wg_wait_ms=]` - `wg_wait_ms` the wait for the workgroup's lock, from `WG_WAIT_NOTED_S` (1 s) on (every
+  choice of a workgroup, with the clone or restart it ends in, runs under that lock, one after the other) -, the chosen
+  VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum,
   `disk=low`), the VMs passed over with their result
   (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
   when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
@@ -782,7 +784,9 @@ has nothing to save (HOT-24): it never worked (no prompt accepted for it on this
 its newest request found no complete turn and it never had a checkpoint (`nothing`: guest `state_conflict`, archive
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
-`session_active` (a session that is not paused, also the main orchestrator, which is never suspended), `subagent` (a
+`session_active` (a session that is not paused, also the main orchestrator, which is never suspended; at the last
+check before the stop also a paused session whose agent unit still runs, or without `session_id` a VM whose agent
+units cannot be read, step 3 below), `subagent` (a
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
 `subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
@@ -830,7 +834,11 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
 3. a running VM is stopped – the retire hooks take the final checkpoints of its sessions – and judged again; a hold
-   then leaves it stopped as it is;
+   then leaves it stopped as it is. Right before `limactl stop` the agent units that run in a VM with live sessions
+   are read (`VmManager.active_agents`): a unit of a session on the VM that has not ended, or a VM that does not
+   answer the read (at most 3 passes in a row, then the store decides, `vm.golden_stop_unread`), leaves the VM
+   running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an ended session holds
+   nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
 4. a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned and
    running; then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and `runner.golden_switch` records
    it. A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
@@ -1436,7 +1444,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `end_turn` (a guest that has it), which reports `idle` only when the session waits for input there - quiet for a
   minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
   after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
-- Idle: `idle` (or, since ADR-544, `prompt_delivering` without an open prompt: a session waiting in its terminal) for
+- Idle: `idle` (or, since ADR-544 and on a guest with that change, `prompt_delivering` without an open prompt: a
+  session waiting in its terminal; an older guest's is not asked and keeps its VM) for
   `SESSION_IDLE_SECONDS`, counted from when the last attached terminal left → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
@@ -1598,7 +1607,13 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   when their results are needed; the work VM sentence. Log `context_restored … failover=true`. A malformed
   `failovers` entry is ignored; an old hub sends none. The interrupted instruction (ADR-087 §3.4): a prompt whose
   delivery row is `accepted` for the lost session is moved to the successor as `pending` when the hub routes it there
-  and delivered once more (`queue.route(..., failover_from=)`); every other final row stays final.
+  and delivered once more (`queue.route(..., failover_from=)`); every other final row stays final. The hub's attempt
+  after a failure of its own (ADR-371) names the session whose turn was interrupted as `from_session` as well, also
+  through a chain of attempts that delivered nothing; when that is not its `resume_from` (the attempt before it), the
+  restore waits for the final checkpoint of `resume_from` as for any source and writes no failover sentence - the
+  entry then only hands the interrupted instruction over. A routing that cannot take effect is logged once
+  (`route_elsewhere`, `route_waiting`) and repeated with every reconcile; every write of the delivery names the
+  session it acts for.
 - Lost VMs after a restart (ADR-087 §3.7): once the startup reconciliation of the VM area ran, the task `guestlink`
   fails every session that has not ended, is not `idle` or `suspended`, and whose VM row is `deleted` or missing (a
   host reboot took the instance) with `guest_unreachable` through the outbox (`SessionService.vms_lost`, log
@@ -1635,9 +1650,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   growing (ADR-086 §3, `limits.TerminalLimits`) → journal `session.terminal` → runner → encrypted events (≤ 64 KiB).
   An event holds ≤ 16 KiB data, a record's body JSON ≤ 64 KiB − 16 bytes; the runner splits a well-formed record
   of an older guest whose sealed event would still be too large into several `session.terminal` events (KOR-02).
-- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events
-  and authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4), but no API
-  that carries keys is built. Latency target pane → browser p95 < 1 s.
+- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events and
+  authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys
+  reach the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys.
+  Latency target pane → browser p95 < 1 s.
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -2148,21 +2164,25 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 
 Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), no
 follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`). Sent by the person or the person's
-agent alike (E-49). The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
-`working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended main session is woken first
-without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited (180 s); else `failed no_terminal`.
-The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed upstream_error` when it cannot be
-read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device joins
-`GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
+agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
+must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
+`failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
+(`agent_starting`, `prompt_delivering`, `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a
+suspended main session is woken first without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited
+(180 s); else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
+upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
+joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
-`agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection, the forced command
-`tmux attach` to the session's pane, read-only for `read` (`agent_guest.attach`) - and joins its standard input and
-output with the tunnel (`vnc/tunnel.py`). It ends `closed` (the person detached or left, the pane ended, the tunnel
-went), `timeout`, `broken` or `unreachable`; the `sshd` ends with its input (killed after 5 s otherwise); final
-`{step:"done", reason}`. While a connection is joined the session is not suspended for idleness
-(`terminal.attached`). Nothing of the stream is logged, only `runner.terminal attached|closed|failed` lines. A turn
-of text typed into a main session's pane (an accepted prompt the runner never delivered) is reported `working` with
-the reason `typed_prompt` (`sessions/journal.py`), which the hub does not count as a delivered prompt.
+`agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
+directory `/run/sshd` made when missing), the forced command `tmux attach` to the session's pane, read-only for `read`
+(`agent_guest.attach`) - and joins its standard input and output with the tunnel (`vnc/tunnel.py`). It ends `closed`
+(the person detached or left, the pane ended, the tunnel went), `timeout`, `broken` or `unreachable`; the `sshd` ends
+with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
+not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
+connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
+logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
+accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
+(`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
 ### 11.4 GitHub connect (ADR-015)
 

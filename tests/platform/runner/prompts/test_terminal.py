@@ -19,6 +19,12 @@ AT = "2026-11-21T12:00:02.000Z"
 TYPED = "0193a000-0000-7000-8000-0000000000c1"
 
 
+async def takes_a_waiting_terminal(env: Any) -> None:
+    """The golden's guest has the change that suspends a session waiting in its terminal (ADR-544)."""
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.golden SET guest_changes = array_append(guest_changes, 'ADR-544')")
+
+
 def test_a_typed_turn_is_reported_as_one_and_a_delivered_prompt_as_before(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)
@@ -70,6 +76,7 @@ def test_a_session_waiting_in_its_terminal_is_suspended_like_an_idle_one(rig: Ri
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=60)
         sid = await pk.add_session(state="prompt_delivering")
+        await takes_a_waiting_terminal(env)
         await pk.deliverer.suspend_idle()
         env.clock.now += 3600
         with attached.held(sid):
@@ -79,6 +86,59 @@ def test_a_session_waiting_in_its_terminal_is_suspended_like_an_idle_one(rig: Ri
         await pk.deliverer.suspend_idle()
         assert ("control", (sid, "suspend")) in pk.guest.calls
         assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_short_attach_between_two_rounds_restarts_the_idle_time(rig: Rig) -> None:
+    """An attach that begins and ends between two rounds of the idle suspension still counts: the idle time restarts
+    from that round, and the session is not suspended right after the person left."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="idle")
+        await pk.deliverer.suspend_idle()
+        env.clock.now += 3600
+        with attached.held(sid):
+            pass  # attached and gone before the next round
+        await pk.deliverer.suspend_idle()
+        assert (await pk.session(sid)).state == "idle"
+        env.clock.now += 3600
+        await pk.deliverer.suspend_idle()
+        assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_an_older_guest_keeps_a_session_waiting_in_its_terminal(rig: Rig) -> None:
+    """A guest before ADR-544 refuses to suspend a session in `prompt_delivering`: the runner does not ask it (neither
+    for idleness nor for a pause), so it is not refused again at every round."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="prompt_delivering")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = '{}'")
+        await pk.deliverer.suspend_idle()
+        env.clock.now += 3600
+        await pk.deliverer.suspend_idle()
+        assert await pk.deliverer.pause([sid]) == {sid: False}
+        assert ("control", (sid, "suspend")) not in pk.guest.calls
+        assert (await pk.session(sid)).state == "prompt_delivering"
+
+    run(rig, body)
+
+
+def test_a_pause_leaves_a_session_waiting_in_its_terminal_to_the_idle_time(rig: Rig) -> None:
+    """The VM switch pauses `idle` sessions only (`vm/golden_switch.py` passes no other); a session waiting in its
+    terminal is suspended by the idle time instead."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="prompt_delivering")
+        await takes_a_waiting_terminal(env)
+        assert await pk.deliverer.pause([sid]) == {sid: False}
+        assert (await pk.session(sid)).state == "prompt_delivering"
 
     run(rig, body)
 

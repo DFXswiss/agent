@@ -16,7 +16,8 @@ E-56, ADR-544). The window (`agent_platform.window`) uses it; nothing of the ter
    read-only for `read`. No further local connection is accepted.
 4. `ssh` draws on this terminal and takes every key, the resizes and the mouse itself: it is a real tmux client over
    SSH. The result is its exit status: 0 after a detach (`Ctrl-b d`), `GONE` when the session's pane ended, anything
-   else (255) when the connection broke; and why the local side ended.
+   else when the connection broke (255) or `FAILED` when the tmux client in the VM failed (`agent_guest.attach.FAILED`)
+   - the window then connects again; and why the local side ended.
 
 The hub and the device only pass on SSH's encrypted bytes; the screen and the keys exist only in the person's terminal
 and in the VM.
@@ -62,6 +63,8 @@ session (`agent_runner.terminal.requests.WAKE_SECONDS`) and read the VM's host k
 wake is never cut off and asked for again."""
 GONE = 3
 """The exit status of the forced command when the session's pane is not there (any more) (`agent_guest.attach`)."""
+FAILED = 4
+"""The exit status of the forced command when the tmux client failed while the pane is there (`agent_guest.attach`)."""
 SSH = "/usr/bin/ssh"
 
 Start = Callable[[Sequence[str]], Any]
