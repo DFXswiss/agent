@@ -187,9 +187,12 @@ A move therefore uses a request of its own:
      turn, section 6) and the pending prompts - is not empty; today it returns when nothing is pending
      (`prompts.py:295`), and the prompt of a cut turn is not pending but in the separate list `route` keeps for it
      (`prompts.py:172-173`). For an end with `cut`, `redeliver_event_id` is set to `prompt_event_id` before routing,
-     so a plain cut with nothing else pending creates exactly one next session. The session is created after the last
-     carried prompt, and `triggered_by` is the author of
-     the first carried one (today both are taken from the pending prompts, `prompts.py:298` and `:316`);
+     so a plain cut with nothing else pending creates exactly one next session. The hub takes `cut` and
+     `prompt_event_id` from the device's own answer, not from its mark: the device names both in
+     `session.release {outcome: "cutting"}` and in its `stopped`/`device_short` end of a cut session, so a cut whose
+     answer arrives after the timeout of step 5 is repeated as well. The session is created after the last carried
+     prompt, and `triggered_by` is the author of the first carried one (today both are taken from the pending prompts,
+     `prompts.py:298` and `:316`);
    - its two guards stay as they are: none for a task that was closed meanwhile (`prompts.py:275`) or after a
      person's `session.control` stop of the session (`:284-291`).
    At most one next session is created per release (`carry_over` runs once per end, under the task's lock). It comes
@@ -200,10 +203,11 @@ A move therefore uses a request of its own:
    `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the hint is lost and the device reads the
    request at its 30 s reconcile) the hub clears it, and then, as on `busy`, the held-back prompts are delivered to the
    session as today, the task's operations are accepted again, and the task stays; no cooldown starts, since nothing
-   moved, and the next round may ask again. A
-   `releasing` or an end with `device_short` that still arrives later (the outbox's delivery has no upper bound) is
-   handled like one in time: the end creates the next session with every undelivered prompt; without a stored target
-   it goes to the next best device with room, else to the scheduler.
+   moved, and the next round may ask again. A `releasing` or `cutting`, or an end with `device_short`, that still
+   arrives later (the outbox's delivery has no upper bound) is handled like one in time: the end creates the next
+   session with every undelivered prompt and, after a cut, with `prompt_event_id` delivered again with `failover_of`
+   and `cut` (step 4, taken from the device's answer); without a stored target it goes to the next best device with
+   room, else to the scheduler.
 
 ### 4. An idle or suspended main session
 
@@ -359,12 +363,18 @@ The case of the incident: a turn whose work VM start (a `workvm.request`, an imp
      `restore.amend` skips `wait_final` for every failover, `agent_runner/contexts/restore.py:352-380`, because a
      failed device uploads none); then `prompt_event_id` is delivered, and the prompts that arrived meanwhile follow
      in event order;
+   - `cut` travels with `failover_of` (added): on the session row (`agent_hub/sessions/rows.py:125`,
+     `contracts/api/objects.json`) and on the `failovers` entry of the device state
+     (`agent_hub/failover/device_state.py`
+     `provide`, read by `agent_runner/sessions/failover.py` `failover_of`, where the restore reads it);
    - every other place that reads `failover_of` reads `cut` as well (added): the task view names the move, not a
-     device failure (`agent_platform/tasks.py:304-320`, the note of section 9); the restore line says that the turn
-     was cut and is repeated on a device with room (`restore.py:395`, `restored_line(..., failover=)`); and the next
-     attempts of a refused or failed start carry `cut` along with `failover_of` and `restore_object`
+     device failure (`agent_platform/tasks.py:304-320`, and the web's `deviceFailure` in
+     `web/src/core/sessions/failover.ts`, the note of section 9); the restore line says that the turn was cut and is
+     repeated on a device with room (`restore.py:395`, `restored_line(..., failover=)`); and the next attempts of a
+     refused or failed start carry `cut` along with `failover_of` and `restore_object`
      (`agent_hub/sessions/retry.py:165`, `agent_hub/sessions/recovery.py:293`), so they still wait for the final
-     checkpoint.
+     checkpoint. `deliver.py:319` reads `failover_of` only to route the prompt to the new session, which a cut needs as
+     it is.
 5. **When the bound does not hold** (the hub's check fails, or the device answers `busy`): no cut. The turn goes on,
    its start waits as today (and gets `timeout` after `WORKVM_QUEUE_SECONDS`), and the hub sets the mark
    `move_after_turn` on the task. As soon as the main session is `idle` the release request of section 3 is sent at
@@ -475,7 +485,9 @@ switch `AGENT_HUB_CAPACITY_MOVE` stays off until 5 is merged (decided 2026-12-04
 and test runs can go elsewhere as well.
 
 1. Contracts (hub first): the release request with `cut` and `prompt_event_id`, the item `session.release` with the
-   outcomes `releasing`, `cutting` and `busy`, the transition reason `device_short`, the listing of a child for another
+   outcomes `releasing`, `cutting` (with `prompt_event_id`) and `busy`, the transition reason `device_short` (the end
+   of a cut session names `cut` and `prompt_event_id`), `cut` on the session row and on the `failovers` entry of the
+   device state, the listing of a child for another
    device and the routed child prompt with its acceptance, the handover of a test run with its workspace copy and of a
    CI check (`ci.handover`), the audit row `task.moved`.
 2. Runner, between turns and the cut (sections 3 and 6): the release request
@@ -517,7 +529,8 @@ and test runs can go elsewhere as well.
    `read` in any state but `rejected` and `denied` registered since the delivery of the turn's prompt (one test per
    class), and an operation that arrives while the mark is set fails its registration and is not counted; a task
    with a child on another device that works, has a running job or has an instruction not yet accepted is neither
-   released nor cut; a plain cut with no other prompt pending creates exactly one next session, on the target; a
+   released nor cut; a plain cut with no other prompt pending creates exactly one next session, on the target; a late
+   `cutting` and its end after the timeout still repeat `prompt_event_id` exactly once, with `failover_of` and `cut`; a
    next attempt of a refused start keeps `cut`; the hub's check is a pre-filter and a lagging outbox does not let an
    operation of the turn pass (the device refuses the cut); a
    turn that cannot be cut, also after `busy`, moves right after its end without cooldown; no cooldown after `busy`
@@ -554,7 +567,9 @@ and test runs can go elsewhere as well.
    the same files and modes; the copy is readable only with the workgroup scope key; a CI check that would not start
    runs on a device with room from the controller's archive, a `cancel` (`superseded`) ends it there, a restart of
    either runner answers `not_found`, and its commit status is set by the short device's controller.
-6. Web and docs: the note of section 9 on the task page and the audit row `task.moved`; 02-data-model.md (the marks,
+6. Web and docs: the note of section 9 on the task page and the audit row `task.moved`; `deviceFailure`
+   (`web/src/core/sessions/failover.ts`) reads `cut` and shows the move instead of a device failure, with its tests
+   (`web/tests/core/sessions/failover.test.ts`, `web/tests/ui/tasks.test.tsx`); 02-data-model.md (the marks,
    the reason), 03-api.md sections 4.6.2, 4.6.3 (held-back prompts, carry-over) and 4.6.5, 05-runner.md (delivery,
    the release, the cut, remote children), 06-web (the note), 13-work-vm.md (test runs elsewhere), the runbook
    work-vms.md, and an addendum to ADR-087 (a task now also moves off a device that is short of room, and a cut turn
