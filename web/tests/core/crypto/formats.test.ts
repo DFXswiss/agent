@@ -316,9 +316,7 @@ describe('dedupe', () => {
     expect(await codeOf(() => dedupe.dedupeFields('github.rerun', { ...base, failed_only: 'no' }))).toBe(
       'header_invalid',
     );
-    expect(await codeOf(() => dedupe.dedupeFields('github.rerun', { ...base, run_attempt: 0 }))).toBe(
-      'header_invalid',
-    );
+    expect(await codeOf(() => dedupe.dedupeFields('github.rerun', { ...base, run_attempt: 0 }))).toBe('header_invalid');
   });
 });
 

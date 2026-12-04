@@ -212,11 +212,9 @@ class Excerpt:
             self._close()
 
     def _open(self, before: int) -> None:
-        """Bring the window up to the current line, with `before` lines before it that no window took yet (joined
-        with the open window when they touch)."""
+        """Bring the window up to the current line, with `before` lines before it that no window took yet. An open
+        window holds every line up to the one before (it takes each line while it is open), so it simply goes on."""
         start = max(self.number - before, self.emitted + 1, self.recent[0][0])
-        if self.current is not None and self.current.last + 1 < start:
-            self._close()
         if self.current is None:
             self.current = Window(start)
         for number, line in self.recent:

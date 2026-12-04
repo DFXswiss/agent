@@ -1783,7 +1783,8 @@ class _Handler(DoubleHandler):
             raise Reply(403, render.error_body(403, "Must have admin rights to Repository."))
         if run.status != "completed":
             raise Reply(403, render.error_body(403, "This workflow is already running"))
-        jobs = [job for job in run.jobs if job.conclusion not in GOOD_CONCLUSIONS] if failed_only else run.jobs
+        failed = [job for job in run.jobs if job.status == "completed" and job.conclusion not in GOOD_CONCLUSIONS]
+        jobs = failed if failed_only else run.jobs
         if not jobs:
             raise Reply(403, render.error_body(403, "This workflow run has no failed jobs to re-run"))
         for job in jobs:

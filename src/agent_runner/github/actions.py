@@ -99,7 +99,7 @@ class LogSink:
     """Takes the pieces of one job log and feeds them to its `Excerpt` in pieces of `bulkio.PIECE_BYTES`, each off the
     event loop (`bulkio.run`), at most `LOG_BYTES` in all (`LogFull` then)."""
 
-    def __init__(self, excerpt: joblogs.Excerpt, limit: int = LOG_BYTES) -> None:
+    def __init__(self, excerpt: joblogs.Excerpt, limit: int) -> None:
         self.excerpt, self.limit = excerpt, limit
         self.buffer = bytearray()
         self.taken = 0
@@ -212,7 +212,7 @@ def _failed(value: object, run_id: int, wanted: str | None) -> dict[str, Any] | 
 async def _log(github: GitHubClient, repo: str, job: dict[str, Any], size: int) -> None:
     """Read the log of `job` and add `log`, `excerpts` and `cut` to it (module docstring, step 3)."""
     excerpt = joblogs.Excerpt(size=size)
-    sink = LogSink(excerpt)
+    sink = LogSink(excerpt, LOG_BYTES)
     path = f"/repos/{repo}/actions/jobs/{job['id']}/logs"
     try:
         await github.download(path, sink.write, max_bytes=2 * LOG_BYTES, allowed=log_allowed)

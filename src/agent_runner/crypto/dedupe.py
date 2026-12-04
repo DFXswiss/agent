@@ -18,7 +18,7 @@ the runner (Python) and the web client (TypeScript) produce the same tag for the
 | `subagent.request` | `session` (parent), `prompt` = sha256_hex(UTF-8 purpose || 0x00 || UTF-8 prompt) |
 | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
-| `github.rerun` | `repo`, `run_id`, `run_attempt` (the run's attempt the pre-check read), `jobs` = `failed` (`failed_only`, the default) or `all` (ADR-552) |
+| `github.rerun` | `repo`, `run_id`, `run_attempt` (read by the pre-check), `jobs` = `failed` or `all` (ADR-552) |
 
 Repository names are lowercased, branch names lose a leading `refs/heads/`, SHAs are lowercased. A branch or ref
 name that is not printable ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes (canonical JSON is ASCII-only).

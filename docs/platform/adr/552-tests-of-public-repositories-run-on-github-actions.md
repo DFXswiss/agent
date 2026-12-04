@@ -46,7 +46,9 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    repository the task never fetched through the platform, or fetched before this change, counts as not public: the
    rule never blocks a private repository by mistake.
 5. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
-   the pull request with `github.get_checks`, name that result as evidence; A38 needs no local CI report there.
+   the pull request with `github.get_checks`, name that result as evidence, read the logs of failed jobs with
+   `github.get_job_logs` and re-run a run of the pull request with `github.rerun` (Consequences); A38 needs no local
+   CI report there.
 
 The refusal reuses the existing codes (`repo_not_allowed` for the operation, `params_invalid` for the tool), so no
 contract, hub or web change is needed: both already carry a message.
@@ -100,3 +102,15 @@ enforcing `platform-static`. The guard already reconciles when any of these work
   (`platform-web-e2e.yml`), never on a pull request or a push.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the
   message explains it, and `workvm_exec` stays available.
+- The logs of a GitHub Actions job and the re-run of a run need a sign-in at GitHub, so at first a person had to read a
+  failed job's log and re-run a run by hand (the owner, 2026-12-04). Two operations close that gap for every public
+  repository (`contracts/changes/ADR-552-actions.md`, 03-api.md section 9): `github.get_job_logs` (class `read`) reads
+  the failed jobs of one run, or of the newest runs of a pull request's head or of a ref, with the token of the task's
+  GitHub identity and gives each with the excerpts of its log around the places of failure (`github.joblogs`: error
+  annotations, tracebacks, failed tests, the lines before an exit code or a time limit), bounded per job and in all;
+  `github.rerun` (class `write`) re-runs the failed jobs (or every job) of a finished run, only of the head of a pull
+  request the task opened or found with `github.create_pull_request` - checked against the pull request at GitHub,
+  never against the run's own list of pull requests - and is `rights_denied` otherwise or while the run still runs.
+  Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
+  logs, read and write for a re-run), an OAuth connection (scope `repo`) has both. The session rules and the refusal
+  message of section 1 name both operations.
