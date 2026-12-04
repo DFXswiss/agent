@@ -1,0 +1,91 @@
+// U-WEB-session (ADR-103 section 5, the owner's bug of 2026-12-04): the session detail names below its facts the Claude
+// subscriptions that served the session (`GET /v1/sessions/{id}` `subscriptions`) with their figures and the one in use
+// now; a session on no subscription says so with its access; an older hub and a malformed block say "not reported"
+// while the rest of the detail stays.
+import { screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { loadSession } from '../../src/core/store/slices/sessions';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
+import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { MAIN, mount, TASK } from './chat-world';
+
+const SUB = '0190f000-0000-7000-8000-000000000801';
+const OWNER = '0190f000-0000-7000-8000-0000000000c9';
+
+const served = {
+  subscription_id: SUB,
+  owner_id: OWNER,
+  primary: false,
+  first_at: '2026-12-04T10:00:00.000Z',
+  last_at: '2026-12-04T10:05:00.000Z',
+  requests: 2,
+  input_tokens: 70,
+  output_tokens: 10,
+  cache_read_tokens: 15,
+  cache_write_tokens: 5,
+  tokens: 100,
+  token_share: 1,
+};
+
+async function page(subscriptions: unknown): Promise<TaskWorld> {
+  const t = await taskWorld();
+  putTasks(t.store, [taskRow(t) as TaskRow]);
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
+  t.client.on(`GET /v1/sessions/${MAIN}`, () => ({
+    session: sessionRow(t, { session_id: MAIN, state: 'working' }),
+    ...(subscriptions === undefined ? {} : { subscriptions }),
+  }));
+  mount(t, [{ path: '/o/:org/s/:session', element: <SessionScreen /> }], `/o/${t.org}/s/${MAIN}`);
+  return t;
+}
+
+describe('the subscriptions of a session', () => {
+  it('names the subscription in use now with its figures', async () => {
+    await page({
+      access: 'subscription',
+      current: { ...served, primary: false },
+      served: [served],
+      unattributed_tokens: 0,
+    });
+    const line = await screen.findByTestId('session.subscriptions');
+    await waitFor(() => expect(line).toHaveAttribute('data-current', SUB));
+    expect(line).toHaveTextContent(
+      '(in use now): 100 tokens (100%; input 70, output 10, cache read 15, cache write 5)',
+    );
+    expect(line).toHaveTextContent('requests: 2');
+    expect(line).not.toHaveTextContent(SUB);
+    expect(line).toHaveTextContent('Subscription of');
+  });
+
+  it('says that a session on an API key runs on no subscription', async () => {
+    await page({ access: 'api_key', current: null, served: [], unattributed_tokens: 40 });
+    await waitFor(() =>
+      expect(screen.getByTestId('session.subscriptions')).toHaveTextContent(
+        'Subscriptions: none reported · now on no subscription (API key) · 40 tokens without a subscription',
+      ),
+    );
+  });
+
+  it.each([
+    ['an older hub', undefined],
+    ['a malformed block', { served: 'x' }],
+  ])('says "not reported" for %s and keeps the rest of the detail', async (_name, subscriptions) => {
+    const t = await page(subscriptions);
+    await waitFor(() => expect(t.store.getState().sessions.details[MAIN]?.status).toBe('ready'));
+    expect(screen.getByTestId('session.subscriptions')).toHaveTextContent('Subscriptions: not reported by the hub');
+    expect(screen.getByTestId('session.screen')).toBeInTheDocument();
+  });
+
+  it('keeps the subscriptions while the session is read again and after a failed read', async () => {
+    const t = await page({ access: 'subscription', current: null, served: [served], unattributed_tokens: 0 });
+    await waitFor(() => expect(t.store.getState().sessions.details[MAIN]?.subscriptions?.served).toHaveLength(1));
+    t.client.on(`GET /v1/sessions/${MAIN}`, () => {
+      throw new Error('offline');
+    });
+    await loadSession(t.context, MAIN);
+    expect(t.store.getState().sessions.details[MAIN]).toMatchObject({ status: 'error' });
+    expect(t.store.getState().sessions.details[MAIN]?.subscriptions?.served).toHaveLength(1);
+  });
+});

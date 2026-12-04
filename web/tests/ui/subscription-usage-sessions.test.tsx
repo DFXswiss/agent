@@ -10,6 +10,7 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { parseUsage } from '../../src/core/subscriptions/usage';
 import { SubscriptionUsageScreen } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
+import { SESSIONS_SHOWN } from '../../src/ui/subscriptions/UsageOverview';
 import { credWorld, type CredWorld } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
@@ -28,11 +29,12 @@ const S3 = '0190f000-0000-7000-8000-0000000007a3';
 const S4 = '0190f000-0000-7000-8000-0000000007a4';
 const S5 = '0190f000-0000-7000-8000-0000000007a5';
 
-const use = (session: string, task: string | null, wg: string | null, tokens: number) => ({
+const use = (session: string, task: string | null, wg: string | null, tokens: number, org: string | null = null) => ({
   session_id: session,
   task_id: task,
   readable: wg !== null,
   wg_id: wg,
+  org_id: wg === null ? null : org,
   first_at: iso(NOW - 3600_000),
   last_at: iso(NOW - 600_000),
   requests: 4,
@@ -119,21 +121,23 @@ beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('the sessions of every person', () => {
-  it('lists each session with its task where the user reads it, and says when the list was cut', async () => {
-    await world((t) => [
+  it('lists the latest sessions with their task where the user reads it, and names how many more there are', async () => {
+    const t = await world((w) => [
       person(
-        t.me.id,
+        w.me.id,
         [
-          use(S1, TASK, t.wg, 6_000),
+          use(S1, TASK, w.wg, 6_000, w.org),
           use(S2, HIDDEN, null, 2_000),
           use(S3, null, null, 500),
-          use(S4, UNVERIFIED, t.wg, 500),
-          use(S5, LOADING, t.wg, 500),
+          use(S4, UNVERIFIED, w.wg, 500, w.org),
+          use(S5, LOADING, w.wg, 500, w.org),
+          // more than are shown: the latest ten
+          ...Array.from({ length: 7 }, (_, index) => use(`${S5.slice(0, -2)}b${index}`, null, null, 1)),
         ],
         true,
       ),
     ]);
-    await waitFor(() => expect(screen.getAllByTestId('subusage.session')).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByTestId('subusage.session')).toHaveLength(SESSIONS_SHOWN));
     expect(row(S1)).toHaveAttribute('data-user');
     expect(row(S1)).toHaveTextContent(`Session ${S1.slice(0, 8)},`);
     expect(within(row(S1)).getByTestId('subusage.session.task')).toHaveTextContent('Quota study');
@@ -141,20 +145,40 @@ describe('the sessions of every person', () => {
     expect(row(S1)).toHaveTextContent('requests: 4');
     expect(within(row(S2)).getByTestId('subusage.session.task')).toHaveTextContent('a task you do not read');
     expect(within(row(S3)).getByTestId('subusage.session.task')).toHaveTextContent('task no longer known');
-    expect(within(row(S4)).getByTestId('subusage.session.task')).toHaveTextContent('task title not verifiable');
-    // a readable task the browser does not hold yet: loaded like a linked task's
-    expect(within(row(S5)).getByTestId('subusage.session.task')).toHaveTextContent('loading the task');
-    expect(screen.getByTestId('subusage.session.cut')).toHaveTextContent('Only the latest 500 sessions');
+    expect(within(row(S4)).getByTestId('subusage.session.task')).toHaveTextContent(
+      'Title cannot be verified (signature_invalid)',
+    );
+    // a readable task the browser holds no title of yet: the titles are loaded once for the whole list
+    expect(within(row(S5)).getByTestId('subusage.session.task')).toHaveTextContent('Loading the task…');
+    const more = screen.getByTestId('subusage.session.more');
+    expect(more).toHaveTextContent('2 more sessions of this person in this period');
+    expect(more).toHaveTextContent('The hub lists the latest 500');
+    expect(more).toHaveAttribute('data-cut', 'yes');
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0));
   });
 
-  it('shows no session rows for an older hub and leaves a malformed row out', async () => {
+  it('says how many more without a cut, shows no session rows for an older hub and leaves a malformed row out', async () => {
     await world((t) => [
       person(t.me.id, undefined),
-      person('0190f000-0000-7000-8000-0000000000a2', [{ session_id: S5 }, use(S5, TASK, t.wg, 10)]),
+      person('0190f000-0000-7000-8000-0000000000a2', [
+        { session_id: S5 },
+        // readable, but from a hub that names no workgroup: no title can be loaded for it
+        use(S5, LOADING, t.wg, 10, null),
+        ...Array.from({ length: SESSIONS_SHOWN }, (_, index) => use(`${S5.slice(0, -2)}c${index}`, null, null, 1)),
+      ]),
     ]);
     await waitFor(() => expect(screen.getAllByTestId('subusage.person')).toHaveLength(2));
-    expect(screen.getAllByTestId('subusage.session')).toHaveLength(1);
-    expect(screen.queryByTestId('subusage.session.cut')).toBeNull();
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(SESSIONS_SHOWN);
+    expect(within(row(S5)).getByTestId('subusage.session.task')).toHaveTextContent('Loading the task…');
+    expect(screen.getByTestId('subusage.session.more')).toHaveAttribute('data-cut', 'no');
+    expect(screen.getByTestId('subusage.session.more')).not.toHaveTextContent('500');
+  });
+
+  it('reads no title when no shown session has a readable task', async () => {
+    const t = await world((w) => [person(w.me.id, [use(S2, HIDDEN, null, 1)])]);
+    await waitFor(() => expect(screen.getAllByTestId('subusage.session')).toHaveLength(1));
+    expect(screen.queryByTestId('subusage.session.more')).toBeNull();
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
   });
 });
 
@@ -174,13 +198,16 @@ describe('reading the sessions', () => {
       },
     ],
   });
-  const good = use(S1, TASK, 'wg', 1);
+  const good = use(S1, TASK, 'wg', 1, 'org');
 
   it.each([
     ['not an object', 'x'],
     ['no session ID', { ...good, session_id: 7 }],
     ['no flag', { ...good, readable: 'yes' }],
     ['a task that is no text', { ...good, task_id: 7 }],
+    ['no task at all', { ...good, task_id: undefined }],
+    ['a workgroup that is no text', { ...good, wg_id: 7 }],
+    ['an organization that is no text', { ...good, org_id: 7 }],
     ['a count that is no count', { ...good, requests: -1 }],
     ['a time that is no time', { ...good, first_at: 'today' }],
     ['no last use', { ...good, last_at: null }],
@@ -190,7 +217,12 @@ describe('reading the sessions', () => {
     expect(found!.bySessionTruncated).toBe(false);
   });
 
-  it('reads a list that is no list as none', () => {
+  it('reads a list that is no list as none, and a row of a hub before the workgroup was named', () => {
     expect(parseUsage(answer('x')).subscriptions[0]!.people[0]!.bySession).toEqual([]);
+    const older: Record<string, unknown> = { ...good };
+    delete older.wg_id;
+    delete older.org_id;
+    const [found] = parseUsage(answer([older])).subscriptions[0]!.people;
+    expect(found!.bySession[0]).toMatchObject({ wgId: null, orgId: null, readable: true });
   });
 });

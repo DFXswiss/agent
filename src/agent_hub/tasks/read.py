@@ -355,5 +355,7 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
         "undelivered_control": controls.undelivered(connection, session, now, window),
-        "subscriptions": served.served_one(connection, session_id, session.get("model_access"), tokens),
+        "subscriptions": served.served_one(
+            connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
+        ),
     }

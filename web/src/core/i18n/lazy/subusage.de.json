@@ -38,9 +38,8 @@
   "dfx.none": "Keine Organisation gewählt.",
   "session": "Session {session}, {first} bis {last}:",
   "session.requests": "Anfragen: {requests}",
-  "session.loading": "Aufgabe wird geladen…",
-  "session.unverifiable": "Titel der Aufgabe nicht prüfbar",
   "session.unreadable": "eine Aufgabe, die du nicht liest",
   "session.gone": "Aufgabe nicht mehr bekannt",
-  "session.cut": "Nur die letzten 500 Sessions dieser Person sind aufgeführt; die Zahlen oben umfassen alle."
+  "session.more": "{count} weitere Sessions dieser Person in diesem Zeitraum – `agent-platform subscriptions usage` listet jede.",
+  "session.cut": "Der Hub listet die letzten 500; die Zahlen oben umfassen alle."
 }

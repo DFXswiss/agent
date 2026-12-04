@@ -38,9 +38,8 @@
   "dfx.none": "No organization chosen.",
   "session": "Session {session}, {first} to {last}:",
   "session.requests": "requests: {requests}",
-  "session.loading": "loading the task…",
-  "session.unverifiable": "task title not verifiable",
   "session.unreadable": "a task you do not read",
   "session.gone": "task no longer known",
-  "session.cut": "Only the latest 500 sessions of this person are listed; the figures above cover all."
+  "session.more": "{count} more sessions of this person in this period – `agent-platform subscriptions usage` lists every one.",
+  "session.cut": "The hub lists the latest 500; the figures above cover all."
 }

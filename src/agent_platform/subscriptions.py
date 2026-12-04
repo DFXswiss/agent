@@ -1012,6 +1012,7 @@ def _served_valid(block: dict[str, Any]) -> bool:
         and all(_served_entry_valid(item) for item in entries)
         and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
         and (current is None or isinstance(current.get("owner_id"), str))
+        and (current is None or isinstance(current.get("primary"), bool))
         and (block.get("access") is None or isinstance(block.get("access"), str))
         and _count(block.get("unattributed_tokens"))
     )
@@ -1059,6 +1060,7 @@ def _by_session_valid(rows: object) -> bool:
         and isinstance(row.get("session_id"), str)
         and (row.get("task_id") is None or isinstance(row.get("task_id"), str))
         and (row.get("wg_id") is None or isinstance(row.get("wg_id"), str))
+        and (row.get("org_id") is None or isinstance(row.get("org_id"), str))
         and isinstance(row.get("readable"), bool)
         and _figures_valid(row)
         for row in rows

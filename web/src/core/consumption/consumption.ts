@@ -104,6 +104,10 @@ export interface ServedBy {
   readonly firstAt: number;
   readonly lastAt: number;
   readonly requests: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
   readonly tokens: number;
   readonly tokenShare: number;
 }
@@ -169,20 +173,32 @@ const time = (value: unknown): number | null => {
 
 function servedBy(value: unknown): ServedBy | null {
   if (!isRecord(value)) return null;
-  const [requests, tokens] = [count(value.requests), count(value.tokens)];
+  const counts = [
+    count(value.requests),
+    count(value.input_tokens),
+    count(value.output_tokens),
+    count(value.cache_read_tokens),
+    count(value.cache_write_tokens),
+    count(value.tokens),
+  ];
   const [firstAt, lastAt] = [time(value.first_at), time(value.last_at)];
   const share = finite(value.token_share);
   if (typeof value.subscription_id !== 'string' || typeof value.owner_id !== 'string') return null;
-  if (typeof value.primary !== 'boolean' || requests === null || tokens === null || share === null) return null;
+  if (typeof value.primary !== 'boolean' || counts.includes(null) || share === null || share > 1) return null;
   if (firstAt === null || lastAt === null) return null;
+  const [requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, tokens] = counts as number[];
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
     primary: value.primary,
     firstAt,
     lastAt,
-    requests,
-    tokens,
+    requests: requests!,
+    inputTokens: inputTokens!,
+    outputTokens: outputTokens!,
+    cacheReadTokens: cacheReadTokens!,
+    cacheWriteTokens: cacheWriteTokens!,
+    tokens: tokens!,
     tokenShare: share,
   };
 }

@@ -21,7 +21,7 @@ platform saw.
 Per person also `by_session` (ADR-103 section 5): the sessions that used the subscription in the span, the latest use
 first (then the session ID), at most `BY_SESSION_MAX` (`by_session_truncated: true` when more were cut): the session
 and task IDs, `readable` (the caller reads the session's workgroup, so its client may open the task's title) with
-that workgroup's `wg_id` (null when not readable), the
+that workgroup's `wg_id` and `org_id` (null when not readable), the
 first and the last use (the start of the first and the end of the last five-minute slot) and the person's requests and
 four token counts in that session with their sum. The optional filter `session` and/or `task` keeps only the use of
 that session or of that task's sessions in `by_session`, leaves out every person and subscription without such use (an
@@ -49,6 +49,7 @@ import psycopg
 from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_uuid
 from agent_hub.orgs import rights
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
@@ -71,14 +72,14 @@ SESSIONS = (
     " WHERE credential_id = %s AND slot >= %s AND slot < %s"
 )
 BY_SESSION = (
-    "SELECT u.user_id, u.session_id, s.task_id, s.wg_id, min(u.slot), max(u.slot), "
+    "SELECT u.user_id, u.session_id, s.task_id, s.wg_id, s.org_id, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u LEFT JOIN hub.session s ON s.id = u.session_id"
     " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s"
     " AND (%(session)s::uuid IS NULL OR u.session_id = %(session)s::uuid)"
     " AND (%(task)s::uuid IS NULL OR s.task_id = %(task)s::uuid)"
     " AND (%(user)s::uuid IS NULL OR u.user_id = %(user)s::uuid)"
-    " GROUP BY u.user_id, u.session_id, s.task_id, s.wg_id"
+    " GROUP BY u.user_id, u.session_id, s.task_id, s.wg_id, s.org_id"
 )
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
@@ -123,11 +124,11 @@ class Narrow:
 
 
 def narrowed(session: str | None, task: str | None) -> Narrow:
-    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID)."""
+    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form)."""
     found: dict[str, UUID | None] = {}
     for name, value in (("session", session), ("task", task)):
         try:
-            found[name] = None if value is None else UUID(value)
+            found[name] = parse_uuid(value)
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
     return Narrow(**found)
@@ -156,7 +157,7 @@ def _by_session(
     readable: dict[UUID, bool] = {}
     found: dict[str, list[dict[str, Any]]] = {}
     for row in connection.execute(BY_SESSION, params).fetchall():
-        user, session, task, wg, first, last = row[:6]
+        user, session, task, wg, org, first, last = row[:7]
         if wg is not None and wg not in readable:
             readable[wg] = rights.wg_access(connection, wg, caller) is not None
         read = wg is not None and readable[wg]
@@ -166,9 +167,10 @@ def _by_session(
                 "task_id": None if task is None else str(task),
                 "readable": read,
                 "wg_id": str(wg) if read else None,
+                "org_id": str(org) if read else None,
                 "first_at": format_time(first),
                 "last_at": format_time(last + SLOT),
-                **figures(tuple(row[6:])),
+                **figures(tuple(row[7:])),
             }
         )
     for rows in found.values():

@@ -83,7 +83,7 @@
   "memory.short": "peak {peak}",
   "model.none": "no model",
   "subscriptions": "Subscriptions: {list}",
-  "subscriptions.entry": "{name}{now}: {tokens} tokens ({share}), {first} to {last}",
+  "subscriptions.entry": "{name}{now}: {tokens} tokens ({share}; input {input}, output {output}, cache read {read}, cache write {write}), requests: {requests}, {first} to {last}",
   "subscriptions.now": " (in use now)",
   "subscriptions.empty": "Subscriptions: none reported",
   "subscriptions.none": "now on no subscription ({access})",

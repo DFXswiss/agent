@@ -358,11 +358,11 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
     total_ai = dict.fromkeys(AI, 0)
     value = charged = runtime = 0
     bases: set[str] = set()
-    accesses: dict[UUID, tuple[str | None, int]] = {}
+    accesses: dict[UUID, served.Of] = {}
     for row in connection.execute(_SESSIONS, (task,)).fetchall():
         session_id, parent, depth, state, model, created, ended, access = row[:8]
         ai = _ai(row[8 : 8 + len(AI)])
-        accesses[session_id] = (access, ai["tokens"])
+        accesses[session_id] = (access, ai["tokens"], ended is not None)
         cost, basis, paid = int(row[-3]), row[-2], int(row[-1])
         ms = int(((ended or now) - created) / timedelta(milliseconds=1))
         figures = own.get(session_id)

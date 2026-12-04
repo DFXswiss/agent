@@ -83,7 +83,7 @@
   "memory.short": "Spitze {peak}",
   "model.none": "kein Modell",
   "subscriptions": "Abos: {list}",
-  "subscriptions.entry": "{name}{now}: {tokens} Token ({share}), {first} bis {last}",
+  "subscriptions.entry": "{name}{now}: {tokens} Token ({share}; Eingabe {input}, Ausgabe {output}, Cache gelesen {read}, Cache geschrieben {write}), Anfragen: {requests}, {first} bis {last}",
   "subscriptions.now": " (jetzt in Gebrauch)",
   "subscriptions.empty": "Abos: keines gemeldet",
   "subscriptions.none": "jetzt auf keinem Abo ({access})",

@@ -41,6 +41,9 @@ export interface SessionUse extends TokenFigures {
   readonly taskId: string | null;
   /** The caller reads the session's workgroup: the task's title may be opened. */
   readonly readable: boolean;
+  /** The session's workgroup and organization where `readable`, else null. */
+  readonly wgId: string | null;
+  readonly orgId: string | null;
   /** Unix ms: the start of the first and the end of the last five-minute slot with a request. */
   readonly firstAt: number;
   readonly lastAt: number;
@@ -121,9 +124,12 @@ function sessionUse(value: unknown): SessionUse | null {
   if (!isRecord(value) || typeof value.session_id !== 'string' || typeof value.readable !== 'boolean') return null;
   const found = tokenFigures(value);
   const [firstAt, lastAt] = [time(value.first_at), time(value.last_at)];
-  const taskId = value.task_id === null ? null : typeof value.task_id === 'string' ? value.task_id : undefined;
-  if (found === null || firstAt === null || lastAt === null || taskId === undefined) return null;
-  return { ...found, sessionId: value.session_id, taskId, readable: value.readable, firstAt, lastAt };
+  const idOrNull = (item: unknown) =>
+    item === null || item === undefined ? null : typeof item === 'string' ? item : undefined;
+  const [taskId, wgId, orgId] = [idOrNull(value.task_id), idOrNull(value.wg_id), idOrNull(value.org_id)];
+  if (found === null || firstAt === null || lastAt === null || value.task_id === undefined) return null;
+  if (taskId === undefined || wgId === undefined || orgId === undefined) return null;
+  return { ...found, sessionId: value.session_id, taskId, readable: value.readable, wgId, orgId, firstAt, lastAt };
 }
 
 function person(value: unknown): PersonUsage | null {

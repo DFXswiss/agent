@@ -13,25 +13,19 @@
 // never as use -, in the breakdown one row per test run and per job (all rows in one order, newest first). The pull
 // reads at most `MACHINE_PAGES` pages; when older events remain, a line says the figures miss them. A figure that was
 // never measured says "not measured", never 0. Every session row also names the Claude subscriptions that served it
-// (ADR-103 section 5, `servedText`): an own one as "My subscriptions" names it, another person's by its owner.
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+// with their figures (ADR-103 section 5, `ui/subscriptions/served.ts`).
+import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
   type Cpu,
   type Equivalent,
   loadTaskConsumption,
   type Memory,
-  type ServedBy,
   type SessionRow,
-  type SessionSubscriptions,
   type TaskConsumption,
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
-import { loadSubscriptions, type SubscriptionRow } from '../../../core/subscriptions/subscriptions';
-import { selectDirectory } from '../../../core/tasks/directory';
-import '../../../core/i18n/lazy/subusage';
-import { personName } from '../../names/names';
-import { useTexts } from '../../subscriptions/texts';
+import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
 import {
   type JobRow,
   type Machines,
@@ -69,8 +63,6 @@ import { useAppEnv } from '../../shell/context';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
-/** The name of a subscription that served a session as the reader may read it (`useServedName`). */
-export type ServedName = (served: ServedBy) => string;
 export type Item =
   | { readonly kind: 'session'; readonly row: SessionRow; readonly name: ServedName; readonly now: number }
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
@@ -196,80 +188,6 @@ export function memoryText(t: Translate, locale: Locale, memory: Memory | null):
     : t('consumption.memory.short', { peak: formatBytes(memory.peakBytes, locale) });
 }
 
-/** Which Claude subscriptions served a session (ADR-103 section 5): each named, with its tokens, its share of the
- * session's tokens and its first and last use, the one in use now marked; `none` with the access of a session that
- * runs on no subscription; the tokens no subscription holds. An older hub sends nothing: "not reported". */
-export function servedText(
-  t: Translate,
-  locale: Locale,
-  found: SessionSubscriptions | null,
-  name: ServedName,
-  now: number,
-): string {
-  if (found === null) return t('consumption.subscriptions.unknown');
-  const when = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
-  const parts = found.served.map((served) =>
-    t('consumption.subscriptions.entry', {
-      name: name(served),
-      now: served.subscriptionId === found.current ? t('consumption.subscriptions.now') : '',
-      tokens: formatNumber(served.tokens, locale),
-      share: new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(served.tokenShare),
-      first: when(served.firstAt),
-      last: when(served.lastAt),
-    }),
-  );
-  // the names of the access kinds the notifications use; an access no catalog names yet shows as the hub sends it
-  const access =
-    found.access === null
-      ? t('consumption.access.none')
-      : ACCESS_KINDS.includes(found.access)
-        ? t(`notifications.access.${found.access}`)
-        : found.access;
-  const lines = [
-    parts.length > 0
-      ? t('consumption.subscriptions', { list: parts.join('; ') })
-      : t('consumption.subscriptions.empty'),
-  ];
-  if (found.access !== 'subscription') lines.push(t('consumption.subscriptions.none', { access }));
-  if (found.unattributedTokens > 0)
-    lines.push(t('consumption.subscriptions.unattributed', { tokens: formatNumber(found.unattributedTokens, locale) }));
-  return lines.join(' · ');
-}
-
-/** The names of the subscriptions that served the task's sessions as the reader may read them: an own record as "My
- * subscriptions" names it (its records are opened once, only when an own record served a session), another person's
- * as "subscription of <person>". */
-export function useServedName(orgId: string, sessions: readonly SessionRow[]): ServedName {
-  const { app } = useAppEnv();
-  const { t, rowName, locale } = useTexts();
-  const me = useStore((state) => state.me.userId, app.store);
-  const directory = useStore(selectDirectory(orgId), app.store);
-  const own = sessions.some((row) => row.subscriptions?.served.some((served) => served.ownerId === me) === true);
-  const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
-  useEffect(() => {
-    if (!own || rows !== null) return undefined;
-    let live = true;
-    loadSubscriptions(app.tasks).then(
-      (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
-      () => live && setRows(new Map()),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, own, rows]);
-  // one namer while what it names by stays the same, so the breakdown is not rebuilt on every render
-  return useCallback<ServedName>(
-    (served) => {
-      if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
-      const row = rows?.get(served.subscriptionId);
-      return row === undefined ? t('subscriptions.unnamed') : rowName(row);
-    },
-    // `t` and `rowName` are new functions on every render and change only with the locale
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [me, directory, rows, locale],
-  );
-}
-
 function BreakdownRow({ item }: RowProps<Item>) {
   const { t, locale } = useI18n();
   if (item.kind === 'test' || item.kind === 'job') return <MachineRow item={item} />;
@@ -345,8 +263,6 @@ interface MachineView {
 }
 
 const NO_SESSIONS: readonly SessionRow[] = [];
-/** The access kinds the notifications name (`notifications.access.*`). */
-const ACCESS_KINDS: readonly string[] = ['subscription', 'api_key', 'platform'];
 const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
 
 function useMachines(
@@ -643,7 +559,9 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const [retry, setRetry] = useState(0);
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null, retry);
-  const name = useServedName(orgId, read.status === 'ready' ? read.found.sessions : NO_SESSIONS);
+  const sessions = read.status === 'ready' ? read.found.sessions : NO_SESSIONS;
+  const blocks = useMemo(() => sessions.map((row) => row.subscriptions), [sessions]);
+  const name = useServedName(orgId, blocks);
   const reload = () => {
     again();
     setRetry((n) => n + 1);

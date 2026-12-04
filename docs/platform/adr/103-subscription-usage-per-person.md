@@ -94,7 +94,8 @@ although `hub.subscription_usage` keeps every row per session.
   /v1/tasks/{task}/consumption` carry `subscriptions {access, current, served, unattributed_tokens}`: every record that
   served the session, the latest use first, with owner, `primary`, first and last use (exact to five minutes),
   requests, the four token counts, their sum and `token_share` of the session's tokens; `current` the record of the
-  latest use while the session's access is `subscription`, else null (the access names what it runs on instead);
+  latest use while the session's access is `subscription` and the session has not ended, else null (the access names
+  what it runs on instead);
   `unattributed_tokens` the session's tokens no row holds. Right `task:read`: every reader of the task sees the record
   IDs and figures, never a name or a token.
 - **Per person and session**: `GET /v1/me/subscriptions/usage` adds per person `by_session` (session and task ID,
@@ -105,9 +106,10 @@ although `hub.subscription_usage` keeps every row per session.
   `subscriptions list` do (opened only when an own record served), another person's by its owner, and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup. `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
-  every session row of the tab "Consumption" and, below each person, the sessions on the sub-page "Who used how much".
-  The tab "Sessions" shows no second copy: the tab "Consumption" is the usage view of the task's sessions (06-web.md
-  §12.3b, one presentation per piece of information).
+  every session row of the tab "Consumption", on the session detail page and, below each person, the latest ten
+  sessions on the sub-page "Who used how much" (a fixed small list; the agent tool lists every one). The tab
+  "Sessions" of the task page shows no second copy: the tab "Consumption" is the usage view of the task's sessions
+  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19).
 - **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
   the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests

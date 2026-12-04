@@ -70,6 +70,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         _block("subscription", None, {"subscription_id": own}),
         _block("subscription", {"owner_id": account.id}),
         _block("subscription", {"subscription_id": own}),
+        _block("subscription", {"subscription_id": own, "owner_id": account.id}),
         _block(7, None),  # type: ignore[arg-type]
         _block("subscription", None, unattributed=-1),
         _block("subscription", None, "x"),  # type: ignore[arg-type]
@@ -136,8 +137,11 @@ def test_task_usage_names_the_subscriptions_per_session(tool: Tool, hub: HubFake
 
 
 def _use(session: str, task: str | None, wg: str | None) -> Json:
-    return {"session_id": session, "task_id": task, "readable": wg is not None, "wg_id": wg, **SPAN, **FIGURES,
-            "tokens": 100}  # fmt: skip
+    return {"session_id": session, "task_id": task, "readable": wg is not None, "wg_id": wg,
+            "org_id": None if wg is None else ORG, **SPAN, **FIGURES, "tokens": 100}  # fmt: skip
+
+
+ORG = "01930001-0000-7000-8000-0000000000aa"
 
 
 def _person(user: str, *rows: Json, cut: bool = False) -> Json:
@@ -169,13 +173,10 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
     [entry] = found["subscriptions"]
     mine, theirs = entry["people"]
     assert entry["name"] == "Team"
-    assert [(row["session_id"], row["title"]) for row in mine["by_session"]] == [
-        (session, mine["by_session"][0]["title"]),
-        (hidden, None),
-        (gone, None),
-    ]
-    assert isinstance(mine["by_session"][0]["title"], str)
-    assert "Look into the quota" in mine["by_session"][0]["title"]
+    titles = [(row["session_id"], row["title"]) for row in mine["by_session"]]
+    assert [sid for sid, _title in titles] == [session, hidden, gone]
+    assert "Look into the quota" in titles[0][1]
+    assert (titles[1][1], titles[2][1]) == (None, None)
     assert (mine["by_session_truncated"], theirs["by_session"]) == (True, [])
     # narrowed to one session or one task: the hub gets the filter
     tool.run("subscriptions", "usage", "--period", "week", "--session", session)
@@ -188,6 +189,7 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
         [{"session_id": session}],
         [{**_use(session, 7, None)}],  # type: ignore[arg-type]
         [{**_use(session, task, None), "wg_id": 7}],
+        [{**_use(session, task, None), "org_id": 7}],
         [{**_use(session, task, None), "readable": "yes"}],
         *(
             [{**_use(session, task, wg), name: value}]

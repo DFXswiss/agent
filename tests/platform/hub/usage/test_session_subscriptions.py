@@ -131,14 +131,17 @@ def test_equal_uses_are_ordered_by_tokens_then_id(meter: Meter, monkeypatch: pyt
             tokens,
         )
     with meter.hub.pool.connection() as connection:
-        found = sessions.served_one(connection, UUID(session), "subscription", 0)
+        found = sessions.served_one(connection, UUID(session), ("subscription", 0, False))
+        ended = sessions.served_one(connection, UUID(session), ("subscription", 0, True))
+    # an ended session runs on no subscription now, whatever served it last
+    assert (ended["current"], len(ended["served"])) == (None, 4)
     assert [item["subscription_id"] for item in found["served"]] == [records[2], records[0], records[1], records[3]]
     assert {item["token_share"] for item in found["served"]} == {0.0}
     assert (found["current"]["subscription_id"], found["unattributed_tokens"]) == (records[2], 0)
     # the guard of the contract's bound keeps the latest uses
     monkeypatch.setattr(sessions, "SERVED_MAX", 2)
     with meter.hub.pool.connection() as connection:
-        cut = sessions.served_one(connection, UUID(session), "subscription", 200)
+        cut = sessions.served_one(connection, UUID(session), ("subscription", 200, False))
     assert ([item["subscription_id"] for item in cut["served"]], cut["unattributed_tokens"]) == (
         records[2:3] + records[:1],
         61,
@@ -169,6 +172,7 @@ def test_the_usage_lists_every_session_per_person(meter: Meter) -> None:
             "task_id": second_task,
             "readable": True,
             "wg_id": meter.desk.wg,
+            "org_id": meter.desk.org,
             "first_at": format_time(slot_of(meter.hub.clock())),
             "last_at": newest,
             "requests": 2,
@@ -180,6 +184,7 @@ def test_the_usage_lists_every_session_per_person(meter: Meter) -> None:
             "task_id": first_task,
             "readable": True,
             "wg_id": meter.desk.wg,
+            "org_id": meter.desk.org,
             "first_at": format_time(_slot(meter.time(-900))),
             "last_at": format_time(_slot(meter.time(-900)) + timedelta(minutes=5)),
             "requests": 1,
@@ -229,6 +234,7 @@ def test_a_session_the_owner_does_not_read(meter: Meter) -> None:
     [person] = entry["people"]
     found = {row["session_id"]: row for row in person["by_session"]}
     assert (found[session]["task_id"], found[session]["readable"], found[session]["wg_id"]) == (task, False, None)
+    assert found[session]["org_id"] is None
     assert (found[unknown]["task_id"], found[unknown]["readable"], found[unknown]["wg_id"]) == (None, False, None)
     # the person who used it sees their own row with its sessions on the other person's subscription
     [foreign] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
@@ -249,7 +255,18 @@ def test_a_long_breakdown_is_cut(meter: Meter, monkeypatch: pytest.MonkeyPatch) 
     assert (len(person["by_session"]), person["by_session_truncated"], person["sessions"]) == (1, True, 2)
 
 
-@pytest.mark.parametrize(("name", "value"), [("session", "x"), ("task", "not-a-uuid")])
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("session", "x"),
+        ("task", "not-a-uuid"),
+        # forms `UUID()` reads but the contract's canonical form does not have
+        ("session", "01930050-0000-7000-8000-00000000006A"),
+        ("task", "{01930050-0000-7000-8000-000000000060}"),
+        ("session", "urn:uuid:01930050-0000-7000-8000-000000000060"),
+        ("task", "0193005000007000800000000000006a"),
+    ],
+)
 def test_a_malformed_filter_is_refused(name: str, value: str) -> None:
     with pytest.raises(HubError) as refused:
         usage.narrowed(value if name == "session" else None, value if name == "task" else None)

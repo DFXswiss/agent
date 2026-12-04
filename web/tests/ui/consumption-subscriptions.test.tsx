@@ -94,10 +94,15 @@ describe('the subscriptions of every session', () => {
         { access: 'platform', current: null, served: [], unattributed_tokens: 6_500 },
       ),
     );
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team (in use now): 4,000 tokens (61.5%)'));
+    await waitFor(() =>
+      expect(line(MAIN)).toHaveTextContent(
+        'Team (in use now): 4,000 tokens (61.5%; input 4,000, output 0, cache read 0, cache write 0), requests: 3,',
+      ),
+    );
+    expect(line(MAIN)).not.toHaveTextContent(SUB);
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
     expect(line(MAIN)).toHaveTextContent('Subscription of');
-    expect(line(MAIN)).toHaveTextContent('2,000 tokens (30%)');
+    expect(line(MAIN)).toHaveTextContent('2,000 tokens (30%;');
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
@@ -130,7 +135,7 @@ describe('the subscriptions of every session', () => {
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, undefined));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscriptions: subscription: 10 tokens (100%)'));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscriptions: subscription: 10 tokens (100%;'));
     expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
   });
 
@@ -210,6 +215,8 @@ describe('reading the answer', () => {
     ['an entry without a flag', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), primary: 'no' }] }],
     ['an entry without a time', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), last_at: 'later' }] }],
     ['an entry without a share', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), token_share: -1 }] }],
+    ['an entry with a share above one', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), token_share: 1.5 }] }],
+    ['an entry without a count', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), cache_write_tokens: -1 }] }],
   ])('refuses %s, and with it the whole answer', (_name, value) => {
     expect(sessionSubscriptions(value)).toBeUndefined();
     const answer = consumptionBody(TASK);

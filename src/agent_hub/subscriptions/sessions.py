@@ -11,8 +11,9 @@ session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscri
   with a request) and `last_at` (the end of the last one), so both are exact to five minutes, the requests and the four
   token counts with their sum `tokens`, and `token_share`: those tokens over the session's tokens
   (`hub.usage_counter`, input + output + cache read + cache write; 0 without any).
-- `current`: the subscription in use now - the record of the latest use while the session's access is `subscription`,
-  else null (a session that moved to an API key or the platform runs on no subscription now).
+- `current`: the subscription in use now - the record of the latest use while the session's access is `subscription`
+  and the session has not ended (`ended_at` null), else null (a session that moved to an API key or the platform, or
+  that ended, runs on no subscription now).
 - `unattributed_tokens`: the session's tokens no subscription row holds (requests of an access that is no subscription,
   of a runner that did not name its subscription, or of a record that was removed since: its rows go with it).
 
@@ -50,8 +51,12 @@ def figures(values: tuple[Any, ...]) -> dict[str, int]:
     return {**found, "tokens": sum(found[name] for name in TOKENS)}
 
 
-def served(connection: Connection, sessions: Mapping[UUID, tuple[str | None, int]]) -> dict[UUID, dict[str, Any]]:
-    """Per session (`session ID -> (model_access, the session's tokens)`) its object `subscriptions` (module
+Of = tuple[str | None, int, bool]
+"""What `served` needs of a session: its `model_access`, its tokens and whether it has ended."""
+
+
+def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, dict[str, Any]]:
+    """Per session (`session ID -> (model_access, the session's tokens, ended)`) its object `subscriptions` (module
     docstring)."""
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
     for row in connection.execute(SERVED, (list(sessions),)).fetchall():
@@ -67,14 +72,14 @@ def served(connection: Connection, sessions: Mapping[UUID, tuple[str | None, int
             }
         )
     answer: dict[UUID, dict[str, Any]] = {}
-    for session, (access, tokens) in sessions.items():
+    for session, (access, tokens, ended) in sessions.items():
         entries = found[session]
         for entry in entries:
             entry["token_share"] = min(entry["tokens"] / tokens, 1.0) if tokens > 0 else 0.0
         entries.sort(key=lambda entry: entry["subscription_id"])
         # stable: equal uses keep the order of their IDs
         entries.sort(key=lambda entry: (entry["last_at"], entry["tokens"]), reverse=True)
-        newest = entries[0] if entries and access == "subscription" else None
+        newest = entries[0] if entries and access == "subscription" and not ended else None
         answer[session] = {
             "access": access,
             "current": None
@@ -86,6 +91,6 @@ def served(connection: Connection, sessions: Mapping[UUID, tuple[str | None, int
     return answer
 
 
-def served_one(connection: Connection, session: UUID, access: str | None, tokens: int) -> dict[str, Any]:
+def served_one(connection: Connection, session: UUID, of: Of) -> dict[str, Any]:
     """The object `subscriptions` of one session (module docstring)."""
-    return served(connection, {session: (access, tokens)})[session]
+    return served(connection, {session: of})[session]
