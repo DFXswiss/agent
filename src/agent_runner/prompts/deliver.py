@@ -102,7 +102,7 @@ from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import attachments, hub_queue, queue, speaker
 from agent_runner.prompts.attachments import AttachmentFetcher
-from agent_runner.prompts.resume import RESUMED, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, TERMINAL_WAKE, Resumer, vm_running
 from agent_runner.prompts.verify import STALE, Opened, PromptRefused, check_route, open_prompt
 from agent_runner.reconcile import wire
 from agent_runner.sessions import records
@@ -774,7 +774,7 @@ class Deliverer:
                 and not await guest_features.current_guest(conn, session.vm_id, WAITING_TERMINAL)
             }
         # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
-        on_pane = attached.touched()
+        on_pane = attached.touched(attached.DELIVERY)
         idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:
@@ -825,7 +825,8 @@ class Deliverer:
                 return None
             if pause.deferred(self.env, session):
                 return None
-            outcome = await self.resumer.resume(session)
+            # its resumed agent is reported `idle` once ready (`sessions.journal`: a person's terminal is connecting)
+            outcome = await self.resumer.resume(session, reason=TERMINAL_WAKE)
             self.line(f"woken session_id={session_id} outcome={outcome}")
             return outcome
 

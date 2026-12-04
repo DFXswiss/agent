@@ -6,13 +6,14 @@ The window of the agent tool asks for the person's terminal on the tmux pane of 
 per window, a reconnect of the same window replaces its former one, `requests.service.SLOTS`) and the Ed25519 key the
 tool made for this one connection.
 
-1. The requester must be able to read the session's workgroup in the verified org log and the session must be a main
-   session (`readable`), checked before anything else, else `failed` `no_terminal` (as for a session that is not
-   there: nothing is woken, nothing is said). The session must run here with its pane (`PANE_STATES`) in a VM of this
-   device, else `failed` `no_terminal`. A main session suspended for idleness is woken first, without a prompt
-   (`prompts.deliver.Deliverer.wake_session`), and its pane is awaited for at most `wake_wait`. While a terminal is
-   attached, the session is never suspended for idleness, and its idle time restarts when it leaves
-   (`terminal.attached`).
+1. The requester must be able to read the session's workgroup in the verified org log (`readable`), checked before
+   anything else, else `failed` `no_terminal` (as for a session that is not there: nothing is woken, nothing is said).
+   Every session of the task can be attached, a subagent's as well as the main session (E-56, change of 2026-12-04).
+   The session must run here with its pane (`PANE_STATES`) in a VM of this device, else `failed` `no_terminal`. A
+   session suspended for idleness is woken first, without a prompt (`wake`: a main session by the prompt delivery,
+   `prompts.deliver.Deliverer.wake_session`, a subagent by the subagent controller,
+   `subagents.turns.Turns.wake_child`), and its pane is awaited for at most `wake_wait`. While a terminal is attached,
+   the session is never suspended for idleness, and its idle time restarts when it leaves (`terminal.attached`).
 2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
    key go to the requester: `{step: "terminal", key, host_key}` (sealed to the requester like every response, never
    logged). A host key that cannot be read is `failed` `upstream_error`.
@@ -54,6 +55,7 @@ from agent_runner.orgs.db import session as org_session
 from agent_runner.prompts import deliver
 from agent_runner.requests.service import Flow
 from agent_runner.sessions import records
+from agent_runner.subagents import controller as subagent_controller
 from agent_runner.subagents import guest_features
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.terminal import attached
@@ -68,7 +70,7 @@ HELPER = "/usr/local/sbin/agent-guest-attach.sh"
 PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 """Session states in which the agent's tmux pane exists (`agent_guest.tmux`)."""
 RESUMABLE = frozenset({"suspended", "resuming"})
-"""A main session paused for idleness (or on its way back): woken for the person (`wake`)."""
+"""A session paused for idleness (or on its way back): woken for the person (`wake`)."""
 WAKE_SECONDS = 180.0
 POLL_SECONDS = 1.0
 GUEST = guest_features.Change("ADR-544")
@@ -106,10 +108,11 @@ async def locate(context: Any, session_id: str) -> tuple[str, str | None] | None
 async def readable(context: Any, session_id: str, user: str) -> bool:
     """Whether `user` may read the task of the session on this device, by the verified log of its organization
     (`OrgState.can_read` on its workgroup): checked before the device wakes the session or says anything about it, so
-    a person without the right causes no resume and learns nothing (the hub checks again at the pairing)."""
+    a person without the right causes no resume and learns nothing (the hub checks again at the pairing). A subagent's
+    session is read like its task's main session: the same task, the same workgroup."""
     async with context.pool.connection() as conn:
         local = await records.get(conn, session_id)
-    if local is None or local.depth != 0:  # only the main session's pane (KONZEPT E-56)
+    if local is None:
         return False
     book = book_for(context)
     async with org_session(context.pool) as conn:
@@ -119,14 +122,24 @@ async def readable(context: Any, session_id: str, user: str) -> bool:
 
 
 async def wake(context: Any, session_id: str) -> object:
-    """Resume a suspended main session without a prompt (`prompts.deliver.Deliverer.wake_session`); its outcome."""
+    """Resume a suspended session without a prompt; its outcome, None when nothing could wake it. A main session is
+    woken by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent controller
+    with its limits and harness line (`subagents.turns.Turns.wake_child`), as its next instruction would."""
+    async with context.pool.connection() as conn:
+        local = await records.get(conn, session_id)
+    if local is None:
+        return None
+    if local.depth > 0:
+        controller = subagent_controller.existing(context)
+        return None if controller is None else await controller.turns.wake_child(session_id)
     found = deliver.existing(context)
     return None if found is None else await found.wake_session(session_id)
 
 
 async def ready(flow: Flow, session: str, opts: TerminalOptions) -> str | None:
-    """The Lima instance of the session's VM once its pane is there (module docstring, 1): a suspended main session is
-    woken first and its pane awaited for at most `wake_wait`; None when the session has no pane here."""
+    """The Lima instance of the session's VM once its pane is there (module docstring, 1): a suspended session (main
+    or subagent) is woken first and its pane awaited for at most `wake_wait`; None when the session has no pane
+    here."""
     found = await opts.locate(flow.context, session)
     if found is not None and found[0] in RESUMABLE:
         _line(flow, "waking")

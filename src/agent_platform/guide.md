@@ -402,9 +402,11 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
+agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
@@ -422,7 +424,11 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 (Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
-elsewhere; `window log <task_id>` shows the text log. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
+elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
+(E-56, change of 2026-12-04), and closes once that session ended. `window install` also registers the handler of the
+button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
+`dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
+nothing. `window log <task_id>` shows the text log. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
 removed: `window install` removes that icon and ends its old tmux server with the Claude Code in it and its bridge,
 and says what it ended.
 

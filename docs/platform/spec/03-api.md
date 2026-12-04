@@ -585,8 +585,8 @@ device for the person's terminal on the session's tmux pane; its tunnel joins th
 `GET /v1/sessions/{session}/terminal/{request}` and the device's `GET /v1/device/terminal/{request}` (§6.1) the same
 way, with the audit rows `terminal.connect {session_id, access}` and `terminal.close {reason, seconds, bytes}`. It
 carries one SSH connection from the person's `ssh` to an `sshd` the device starts in the session's VM for it; the hub
-decides the access, the device attaches read-only for `read`. Only a task's main session is attached (a subagent's
-session is refused like an unknown one). The hub checks the person's right again every minute while the tunnel is
+decides the access, the device attaches read-only for `read`. Every session of a task can be attached, a subagent's
+as well as the main session (KONZEPT E-56, change of 2026-12-04): the rights are its task's. The hub checks the person's right again every minute while the tunnel is
 open and closes it when the right or the access changed, or when the check itself fails. Such a request expires after
 12 hours (a window connects again by itself).
 

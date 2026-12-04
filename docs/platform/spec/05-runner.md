@@ -2163,12 +2163,16 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 
 Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), no
 follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`). Sent by the person or the person's
-agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
-must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
-`failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
-(`agent_starting`, `prompt_delivering`, `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a
-suspended main session is woken first without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited
-(180 s); else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
+agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log before the
+device wakes the session or says anything about it (`terminal.readable`; else `failed no_terminal`, as for a session
+that is not there). Every session of a task can be attached, a subagent's as well as the main session (KONZEPT E-56,
+change of 2026-12-04). The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
+`working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
+prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
+controller with its limits and harness line (`subagents.turns.Turns.wake_child`), its `resuming` transition with the
+reason `terminal_wake`, kept as the row's `resume_reason` - and its pane awaited (180 s): once its guest reports the
+resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
+(`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
@@ -2177,10 +2181,13 @@ directory `/run/sshd` made when missing), the forced command `tmux attach` to th
 (`agent_guest.attach`) - and joins its standard input and output with the tunnel (`vnc/tunnel.py`). It ends `closed`
 (the person detached or left, the pane ended, the tunnel went), `timeout`, `broken` or `unreachable`; the `sshd` ends
 with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
-not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
-connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
-logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
-accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
+not suspended for idleness (`terminal.attached`) - a main session by the prompt delivery, a subagent by the subagent
+controller (`subagents.controller.Subagents.on_pane_at`; the end of its turn is still handled and pinged to its parent
+at once), and neither is ended by a VM move (`subagents.turns.Turns.rests`) -, and its idle time counts from when the
+last terminal left, also for a connection that began and ended between two rounds of the idle suspension
+(`attached.touched`, each of the two with its own view). Nothing of the stream is logged, only `runner.terminal
+attached|closed|failed` lines. A turn of text typed into a session's pane (an accepted prompt the runner never
+delivered - for a subagent no instruction of its parent) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
 ### 11.4 GitHub connect (ADR-015)
@@ -2564,7 +2571,17 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
   child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
   `StopFailure` fails the child `agent_exited`. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
-  like a main session (never while an instruction waits) and resumed with its conversation by the next instruction.
+  like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
+  counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
+  window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
+  turn a person types into its pane is no instruction's turn: the result of an instruction is the last message of its
+  own transcript turn (the newest of the child's messages with a `turn` at or above the instruction's `turn_floor`,
+  the turn its acceptance counted: one above the higher of the child's newest message turn and its last prompt's
+  turn, `prompt_turn`, and below its `turn_ceiling`, the turn counted for the next prompt the child accepted; without
+  one, the child's newest message when that prompt was accepted, `ceiling_message`, since the guest counts the turns
+  of one agent start only; runner migration `0070_subagent_result_message`), kept as
+  `result_message` once its end is handled, and the parent's ping for it does not wait for a typed turn that
+  followed at once.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
   suspended child is resumed, so the VM's measured room is checked, `limit_exceeded`).

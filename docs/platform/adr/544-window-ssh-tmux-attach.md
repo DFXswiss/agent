@@ -44,7 +44,8 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    (`attach.KEY_TABLES`): no command prompt, no new window or pane, no menu, no session chooser, no `run-shell` - a
    client can only type into its pane. The directory goes when the connection ends.
 3. **Rights: the hub decides, as for every prompt.** The client end joins only for the request's own user (the person
-   or the person's agent: [E-49](../KONZEPT.md#e-49)), the task's main session (never a subagent's, `depth = 0`) that
+   or the person's agent: [E-49](../KONZEPT.md#e-49)), a session of the task (since the change of 2026-12-04 below any
+   session, a subagent's as well as the main session; before, only the main session) that
    runs on the request's device and has not ended, and a person who may read its task (`task:read`, a support release
    included at the hub; the device checks the read right in the verified org log before it wakes the session);
    `write` when the person may write it (`task:write`, a support `write` release included, as for prompts), else
@@ -69,10 +70,11 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    the hub does not count such a turn as a delivered prompt (`agent_hub.sessions.prompts`). Before, the first typed
    turn made the hub take the next prompt a person sent through the platform as delivered, and it never reached the
    session.
-7. **The session stays while a person is on it.** The runner does not suspend an idle main session while a terminal
+7. **The session stays while a person is on it.** The runner does not suspend an idle session while a terminal
    is attached to it (`agent_runner.terminal.attached`), and its idle time counts from when the last terminal left,
    also for an attach between two of its rounds (`attached.touched`); a session that was suspended meanwhile is woken
-   without a prompt when a window opens (`Deliverer.wake_session`), and the window attaches once its pane is there.
+   without a prompt when a window opens (`Deliverer.wake_session`; a subagent's since the change of 2026-12-04 by
+   `subagents.turns.Turns.wake_child`), and the window attaches once its pane is there.
 8. **Lifetime.** A `terminal.attach` request lives 12 hours (hub `TTL_BY_KIND`, runner `EXPIRY_BY_KIND`); then the
    window connects again by itself, as after sleep or a lost network. `Ctrl-b d` detaches and ends the window; when
    the session's pane ends, the window waits for the task's next session.
@@ -127,6 +129,108 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
   holds no VM share and cost for ever; opening the window again wakes it. Nothing is stopped, as E-56 says. The VM
   switch still pauses `idle` sessions only.
 
+## Change of 2026-12-04: every session, and the button "tmux starten"
+
+The owner ([E-56](../KONZEPT.md#e-56), change note of 2026-12-04, verbatim there): "Können wir das so machen, dass ich
+mit tmux auf jede Claude Code Session zugreifen kann?", the button on a task's sessions ("bei der Session gibt es sowas
+wie Tmux starten als Button ... und dann startet das vollautomatisch"), and on the main-session-only rule: "Aber
+warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull request #643.
+
+1. **Every session of a task can be attached.** A subagent runs as an ordinary Claude Code in a pane `s-<session>` of
+   its VM's guest, like the main session; nothing in the guest, the helper or the forced command was specific to the
+   main session. The hub's client end (`agent_hub.terminal.routes.client_side`) and the device's right check
+   (`agent_runner.terminal.requests.readable`) no longer refuse a session with `depth > 0`; the rights are its task's,
+   unchanged (writers `write`, readers `read`, the per-minute recheck).
+2. **A subagent stays while a person is on it.** The subagent controller does not suspend an idle subagent while a
+   terminal is attached (`Subagents.on_pane_at`, fed from `attached.touched(SUBAGENTS)`; `Turns._suspend` checks again
+   under the child's lock), its rest counts from when the last terminal left, and a VM move does not end a child a
+   person is connecting to (`Turns.rests`). The end of its turn is still handled at once (the parent's
+   `subagent.finished` ping), so a parent waiting for its child is never held up by a watching person. The prompt
+   delivery and the subagent controller each read the attaches since their own last look (`attached.DELIVERY`,
+   `attached.SUBAGENTS`), so one never takes an attach away from the other. Opening a window on a suspended subagent
+   resumes it without an instruction, under the child's lock and the task's resume lock and with the child's limits
+   and harness line (`Turns.wake_child`), exactly as its next instruction would - except while the organization's
+   credit is used up or a model pause holds it (`billing.pause.deferred`, as `Deliverer.wake_session`).
+   **Found while building this, for every woken session:** a resumed session never enters the start chain again, so
+   the guest's `prompt_delivering` of its resumed agent was no transition and a session woken for a window stayed
+   `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the
+   hub's watchdog ended the session after 20 minutes in `resuming`. Now the wake's `resuming` transition carries the
+   reason `terminal_wake`, kept on the runner's row (`runner.session.resume_reason`, runner migration
+   `0070_subagent_result_message`), and such a session becomes `idle` when its guest reports the agent ready
+   (`sessions.journal`) - also when the window that woke it closed meanwhile: the step `resuming` -> `idle` of a
+   resumed agent without a prompt that the state machine already names (`agent_hub.sessions.derive`). A resume for a
+   prompt or an instruction clears the reason and keeps its former course. An idle woken session is suspended again by
+   the idle time once nobody is on its pane, a main session by the prompt delivery, a subagent by the subagent
+   controller.
+3. **A typed turn in a subagent's pane.** It is reported `working` with the reason `typed_prompt` when its prompt is no
+   instruction of the parent (`runner.subagent_instruction`, or the `subagent.request` of a child from before the
+   instructions): `sessions.journal.turn_reason`. It is no instruction: it does not count as one, the parent gets no
+   ping for it, an instruction of the parent waits until the typed turn ended (`turns.HANDABLE`), and its answer never
+   becomes the result of the parent's instruction, decided by the transcript turn every `session.output` names
+   (`turn`, the number of user entries with text so far: every prompt, and also an entry such as the summary of a
+   compaction inside a turn; a typed prompt starts a later turn), not by the order the guest writes the messages in -
+   it writes a turn's last message only once the transcript was quiet or the next prompt arrived, so that message may
+   come after `idle` and even after the next prompt's acceptance. Every accepted prompt of a child counts its turn
+   (`runner.session.prompt_turn`: one above the higher of the turn of its newest message and the turn of the prompt
+   before, so a late message never makes it count short); an instruction keeps that turn as its `turn_floor`, and the
+   next prompt the child accepts, a typed one too, sets it as the `turn_ceiling` of the instructions accepted before
+   it (runner migration `0070_subagent_result_message`, `subagents.session_state`). The instruction's result is the
+   newest message of a turn at or above its floor and below its ceiling (`results.final`), so the turn number may rise
+   inside its turn, read once its end is handled (`Turns._turn_ended`, with the row read again there) and kept as its
+   `message_id` (`result_message`; only numbers and IDs, never text), also after a restart of the daemon. An
+   instruction from before the columns, or one with no message at or above its floor and no ceiling yet, keeps the
+   former answer, the child's newest message. Once a later prompt bounds an instruction with no message between floor
+   and ceiling, its result is the child's newest message when that prompt was accepted (`ceiling_message`; empty when
+   the child had none): the guest counts the turns of one agent start only, in the transcript file it reads, so after
+   a resume that followed a `/clear` in the pane it counts from 1 again and the numbers lie below the floors; and one
+   whose own turn wrote no text has no answer of its own. One limit remains: an instruction's last message that the
+   guest writes only after a typed prompt was accepted is not taken when the turn number rose inside the instruction's
+   turn or the count began again; its result is then its message before it. A person who types at once after the end
+   does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
+   was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
+   the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211
+   (pull request #636, "the agent acts as the agent of its task"); until that is merged, a typed turn of a subagent has
+   no acting person, like one of the main session ([E-52](../KONZEPT.md#e-52)). Nothing here depends on the depth.
+4. **`window open TASK --session SESSION`** (`agent_platform.window`): the window of that session of the task. It
+   connects again after a break like the task's window, and closes once that session ended instead of waiting for the
+   task's next main session. A session that is not the task's is refused (`session_not_in_task`).
+5. **The button "tmux starten"** (`web/src/ui/task-tabs/sessions/TmuxButton.tsx`, 06-web.md section 5.3): on the tab
+   "Sessions" of a task every session that has not ended has the button below its row - the place where the task's
+   sessions are shown. It is a link `dfx-agent://open?task=<task>&session=<session>`. A browser cannot start a program
+   by itself, so `window install` registers a handler for the scheme `dfx-agent` once: the AppleScript applet
+   `~/Applications/DFX Agent Link.app` (`osacompile`, then its `Info.plist` gets the identifier `swiss.dfx.agent.link`,
+   the scheme and `LSUIElement`, an ad hoc signature again, `lsregister -f`). Its only handler is `on open location`,
+   which runs `do shell script quoted form of <program> & " window url " & quoted form of theLink`: the link reaches
+   the agent tool as one argument and never the shell. `window url` takes only the exact form (both IDs UUIDv7, no
+   other character, at most 120 characters) and opens a new Terminal window with `window open <task> --session
+   <session>`; it asks the hub nothing, the window it opens does. When no handler takes the link, the browser keeps
+   the focus, and after two seconds the row says in words: run `agent-platform window install` once on the Mac. A
+   repeated install compares the applet's source kept in its bundle and its `Info.plist`, builds nothing when both are
+   current and only registers again; a different app at that place is never replaced (`handler_failed`
+   `foreign_app`). macOS asks once - on the first click, and again after the handler was rebuilt with a new ad hoc
+   signature - whether "DFX Agent Link" may control Terminal; this one consent of macOS is the only step beside the
+   install, and the browser may ask once whether it may open the link with the handler. When Terminal cannot be
+   controlled (`osascript` fails, `terminal_refused`), the applet shows an alert that names the setting
+   (System Settings > Privacy & Security > Automation) instead of doing nothing. The page cannot see this: after the
+   click its focus went to the handler, so it shows no install hint.
+
+### Security reasoning of the change
+- **What a link can do:** open a Terminal window that runs `agent-platform window open` for one task and one session,
+  nothing else. A page that is not agent.dfx.swiss can show such a link as well, and the browser asks before it opens
+  an external handler the first time; following it gives the person a window on a session they may read anyway, with
+  the rights the hub grants them, and runs nothing they type. The applet never passes the link to a shell (`quoted
+  form of`), the agent tool refuses every other form before it runs anything (`parse_link`; tested with other schemes,
+  hosts, orders, extra parameters, fragments, line breaks, shell characters, encoded and upper-case characters and IDs
+  that are no UUIDv7), and the command it starts is built from the two checked IDs with `shlex.join`.
+- **Rights:** unchanged and decided by the hub, for a subagent's session as for the main session: its task's
+  `task:read` to watch, `task:write` to type, rechecked every minute.
+- **What a subagent's pane gives:** the same as the main session's: one pane of Claude Code inside the session's
+  sandbox, no shell, the reduced key tables.
+
+### What the change touches elsewhere
+[E-56](../KONZEPT.md#e-56) (change note), 03-api.md section 4.10, 05-runner.md section 11.3b, 06-web.md section 5.3,
+11-agent-access.md (`window`), 01-requirements.md (E-56), the agent guide.
+
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own
   terminal; `window new` asks for no text; `window log` stays. The local session's cleanup of `window install` stays.
@@ -147,6 +251,10 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 | the device end | `agent_runner.terminal` | `tests/platform/runner/terminal/test_requests.py` |
 | the window and the tool's bridge | `agent_platform.window`, `agent_platform.terminal` | `tests/platform/tool/test_window.py`, `tests/platform/tool/test_terminal.py` |
 | a session without a first prompt; typed turns; no suspension while attached | `start`, watchdog, `turn_reason`, `attached` | the hub's tasks, failover and sessions suites, the runner's prompts and sessions suites |
+| change of 2026-12-04: a subagent's pane paired with its task's rights | `client_side` | `test_terminal_tunnel.py` (`test_a_subagents_pane_is_paired_with_the_rights_of_its_task`) |
+| a subagent attached: not suspended, its turn still ends, woken for a window, not ended by a VM move; typed turns | `Subagents`, `Turns`, `turn_reason` | `tests/platform/runner/subagents/test_turns.py`, `test_vm_release.py`, `tests/platform/runner/prompts/test_terminal.py` |
+| `window open --session`, `window url`, the handler's install and reinstall | `agent_platform.window` | `tests/platform/tool/test_window.py` |
+| the button per session with its link, the install hint | `TmuxButton` | `web/tests/ui/tmux-button.test.tsx`, `web/e2e/devices/sessions.spec.ts` |
 
 The end-to-end test needs root, `sshd`, `ssh` and tmux on Linux, so the ordinary CI run skips it. It was run as root
 in an Ubuntu 24.04 container on 2026-12-04: it passed (key to echo: median 15.9 ms, 95th percentile 26.3 ms, the

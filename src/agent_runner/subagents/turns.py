@@ -25,7 +25,9 @@ answers of `get_subagent_result`.
   restart pings the last turn again with the same ID, which the guest recognises.
 - **Idle -> suspend**: a child `idle` for the device's idle time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, as a main
   session) whose newest instruction's turn ended gets the guest control `suspend` and becomes `suspended`; never while
-  an instruction is waiting or being handed over (the same per-child lock).
+  an instruction is waiting or being handed over (the same per-child lock), and never while a person's terminal is on
+  its pane (KONZEPT E-56, `terminal.attached`; the idle time counts from when the last one left,
+  `controller.Subagents.on_pane_at`). Opening a window on a suspended child wakes it (`wake_child`).
 - **End**: `stop` (the executor of `subagent.stop`) stops the child (`sessions.stop.stop_session`) and answers
   `{session_id, state}`; a child whose parent ended (`stopped`/`failed`) is stopped by the tick (`parent_ended`).
   The end of a child pings its parent with the ping ID of its newest instruction (`final_ping_id`).
@@ -42,6 +44,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import pauses as model_pauses
@@ -49,7 +52,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import RESUMED, RETRY, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE, Resumer, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
@@ -58,6 +61,7 @@ from agent_runner.store.pool import reader
 from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
+from agent_runner.terminal import attached
 
 KIND = "subagent.finished"
 HANDABLE = frozenset({"idle", "sandbox_ready", "agent_starting", "prompt_delivering"})
@@ -296,9 +300,11 @@ class Turns:
         parent is known and not kept (`kept_parents`; the parent's own state is the caller's judgement) and every
         ancestor above the parent rests as well: known, not kept, and `suspended`, ending or ended (a working
         grandparent may instruct the parent, which may instruct the child; above an ancestor that ends, everything
-        ends); None otherwise."""
+        ends); None otherwise, also while a person's terminal is connecting to the child (`terminal.attached`: it is
+        being woken for that person, KONZEPT E-56)."""
         child = await records.get(conn, child_id)
-        if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
+        connecting = child_id in attached.sessions()
+        if connecting or child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
             return None
         parent = await records.get(conn, child.parent_id)
         if parent is None or parent.id in kept:
@@ -389,6 +395,16 @@ class Turns:
             return False
         return self.key(child.id, newest) not in self.turned or idle_for >= self.c.idle_seconds
 
+    def ended_unhandled(self, child: LocalSession, newest: Instruction | None) -> bool:
+        """A `working` child whose newest instruction's turn ended and was not handled: a person typed into its pane
+        before the end was handled (KONZEPT E-56); `work` handles the end at once."""
+        return (
+            child.state == "working"
+            and newest is not None
+            and newest.ended_at is not None
+            and self.key(child.id, newest) not in self.turned
+        )
+
     async def work(self, child: LocalSession, newest: Instruction | None) -> None:
         """What `due` found: the end of the newest turn when it was not handled yet, else the suspension."""
         key = self.key(child.id, newest)
@@ -410,6 +426,26 @@ class Turns:
                 await stop_guest(self.env, child.id)
             return
         self.turned.add(key)
+        if newest is not None:
+            # the result is kept now, from the instruction's own transcript turn (KONZEPT E-56); its row is read again
+            # here, not taken from the tick's survey. A failure leaves the end unhandled, for the next tick.
+            try:
+                async with self.env.transaction() as conn:
+                    current = await instructions.get(conn, newest.operation_id) or newest
+                    found = await results.final(
+                        conn,
+                        self.env.storage_key,
+                        child,
+                        current.result_message,
+                        floor=current.turn_floor,
+                        ceiling=current.turn_ceiling,
+                        ceiling_message=current.ceiling_message,
+                    )
+                    await instructions.result_message(conn, newest.operation_id, found[1])
+            except BaseException:
+                self.turned.discard(key)
+                raise
+            self.texts[key] = found[0]
         instruction = "-" if newest is None else newest.operation_id
         self.c.line(f"turn_ended child_session_id={child.id} instruction_id={instruction}")
         await self.c.notify_parent(child, None if newest is None else ping_id(child.id, newest.operation_id))
@@ -439,6 +475,8 @@ class Turns:
     async def _suspend(self, child: LocalSession) -> None:
         env = self.env
         async with self.lock(child.id):
+            if child.id in attached.sessions():
+                return  # a person's terminal came onto the pane since the tick looked (KONZEPT E-56)
             async with store_session(env.db) as conn:
                 current = await records.get(conn, child.id)
                 newest = (await instructions.newest(conn, [child.id])).get(child.id)
@@ -462,6 +500,26 @@ class Turns:
             self.c.idle_since.pop(child.id, None)
             self.c.line(f"suspended child_session_id={child.id}")
 
+    async def wake_child(self, child_id: str) -> str | None:
+        """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
+        `terminal.requests.wake`), as the hand-over of its next instruction would: under the child's lock and the
+        task's resume lock, with its limits and harness line (`controller.Subagents.resume_request`). Its `resuming`
+        transition carries `TERMINAL_WAKE`; once its agent is ready it is `idle` (`sessions.journal`, a resumed agent
+        without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
+        outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
+        - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
+        session, `Deliverer.wake_session`)."""
+        async with self.lock(child_id):
+            async with store_session(self.env.db) as conn:
+                child = await records.get(conn, child_id)
+            if child is None or child.depth == 0 or child.state not in SUSPENDED or pause.deferred(self.env, child):
+                return None
+            async with self.lock(TASK_LOCK + child.task_id):
+                outcome = await self.resumer.resume(child, self.c.resume_request, TERMINAL_WAKE)
+        self.c.line(f"woken child_session_id={child_id} outcome={outcome}")
+        self.c.wake()
+        return outcome
+
     # -- get_subagent_result -------------------------------------------------------------------------------------
 
     async def view(self, row: LocalSession) -> dict[str, Any] | None:
@@ -473,7 +531,7 @@ class Turns:
             return None
         child_id, instruction_id = row.id, newest.operation_id
         if row.state in FINAL or row.state == "stopping":
-            return await self._ended_view(row, instruction_id)
+            return await self._ended_view(row, newest)
         key = self.key(child_id, newest)
         if newest.ended_at is None or not await self.settled(key, row.vm_id):
             state = row.state if row.state in START_CHAIN else "working"
@@ -481,31 +539,45 @@ class Turns:
         return {
             "session_id": child_id,
             "state": "suspended" if row.state in SUSPENDED else "idle",
-            "final_text": await self._text(key, row),
+            "final_text": await self._text(key, row, newest),
             "finished_at": time_text(newest.ended_at.timestamp()),
             "instruction_id": instruction_id,
         }
 
-    async def _ended_view(self, row: LocalSession, instruction_id: str) -> dict[str, Any]:
+    async def _ended_view(self, row: LocalSession, newest: Instruction) -> dict[str, Any]:
         if row.state == "stopping" or not await self.c.settled(row):
             return {"session_id": row.id, "state": "stopping"}
         assert row.ended_at is not None
         finished = time_text(row.ended_at.timestamp())
         if row.state == "failed":
             return {"session_id": row.id, "state": "failed", "finished_at": finished}
-        text = await self._text(row.id, row)
+        # the newest instruction's answer: the last message of its own turn (a turn typed into the pane later is none)
+        text = await self._text(row.id, row, newest)
         return {
             "session_id": row.id,
             "state": "stopped",
             "final_text": text,
             "finished_at": finished,
-            "instruction_id": instruction_id,
+            "instruction_id": newest.operation_id,
         }
 
-    async def _text(self, key: str, row: LocalSession) -> str:
+    async def _text(self, key: str, row: LocalSession, newest: Instruction) -> str:
+        """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
+        (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
+        `result_message`, `turn_floor`, `turn_ceiling` and `ceiling_message`), so a turn typed into the pane later is
+        not this instruction's result; an instruction from before these columns has the child's newest message, as
+        before."""
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:
-                text = await results.final_text(conn, self.env.storage_key, row)
+                text = await results.final_text(
+                    conn,
+                    self.env.storage_key,
+                    row,
+                    newest.result_message,
+                    floor=newest.turn_floor,
+                    ceiling=newest.turn_ceiling,
+                    ceiling_message=newest.ceiling_message,
+                )
             self.texts[key] = text
         return text
