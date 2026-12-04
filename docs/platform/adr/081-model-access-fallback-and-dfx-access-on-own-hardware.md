@@ -77,7 +77,9 @@ subscription.
   of the session that completed it (one block, deferral or mark per session per 10 min), so one guest cannot take
   the pool.
 - **Shared limit of the per-device DFX key** (§7): a `402` of an org device's `platform` session (the key's `limit`
-  is reached before the issuer raised it) marks `dfxkey:<device_id>` until `now + 120 s` (two issuer polls).
+  is reached before the issuer raised it) marks `dfxkey:<device_id>` until `now + 120 s` (two issuer polls). While the
+  issuer's room of the day is used up (§7) the limit is not raised until 00:00 UTC, so each further `402` marks it
+  again until then.
 
 ### 3. Order: the next available access of the same cost class
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator

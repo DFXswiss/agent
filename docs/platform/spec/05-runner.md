@@ -1878,7 +1878,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   marks nothing. The quota polls (§10.6, §10.8) mark and release with the same rule. Stored in
   `runner.access_limit` (access key, `until`, `readable`, `limited_at`; the `401`/`403` block of an operator file with
   the file's identity), read at start; a row whose `until` passed is released. A `402` of a `platform` session on an
-  org device marks `dfxkey:<device_id>` for 120 s.
+  org device marks `dfxkey:<device_id>` for 120 s, again at each further `402`; while the issuer's room of the day is
+  used up (below, **Measuring**) its limit stays until 00:00 UTC.
 - **Order** (`model.access.resolve`): the preference's steps, exhausted accesses skipped; the operator pool picks the
   file with the lowest estimated load first - the known `used_percent` of its fullest window plus 10 points per session
   bound since that reading and 2 points per older bound session; a file without a reading starts from the mean of the
