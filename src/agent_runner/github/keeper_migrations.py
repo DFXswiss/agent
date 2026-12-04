@@ -31,6 +31,15 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   is renamed and the findings are named. A new ID is never ambiguous, so
   these renames are never held; an old name that also names another migration (`Plan.ambiguous`) is renamed all the
   same, and only the references to it are left to the session.
+- **A repair branch** (ADR-504 sections 6 and 7): a branch that renames migrations of the base next to a duplicate
+  of the base (`Assessment.repairs`; `own_changes` pairs a removed and an added file of one series directory with the
+  same content, or else the only pair with the same name) is renumbered, converted or restamped in no such series - the
+  keeper names a new collision instead, and the session extends its repair. Such a rename that the check still finds
+  is told with its repair text (`Finding.repair`: the series is not unique and gapless after it, or, while
+  `released.txt` of the base (`Rivals.released`) cannot be trusted, the review decides which files are unreleased),
+  never with the undo text, and the closing sentence of the note says to move only unreleased migrations and to
+  rewrite the references to them, also in lines on the base. A rename in an ID series whose bytes differ only in
+  `-- requires:` lines (`Rivals.rewritten`, both blobs read) is judged as the check judges it from GitHub's patch.
 - A file the base has is never moved; `changed` (a migration of the base was edited), `name` for a file that is not
   `NNNN_<name>.sql` in a numbered series or neither numbered nor `<id>_<name>.sql` in an ID series, and `requires` (a
   requirement on a migration that is missing or not older) are only named - they need the session.
@@ -58,7 +67,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -71,16 +80,20 @@ from agent_runner.github.migration_numbers import (
     IDS_PATH,
     LAST_ID,
     NEW_STATUSES,
+    RELEASED_NAME,
     SERIES_PATH,
     Assessment,
     Change,
     Finding,
+    Released,
     Series,
     SeriesError,
     assess,
     parse_ids,
+    parse_released,
     parse_series,
     read_changes,
+    renamed_in,
     requirements_of,
 )
 from agent_runner.store.migration_files import FIRST_ID, version_text
@@ -122,6 +135,11 @@ class Rivals:
 
     requires: Mapping[str, tuple[str, ...] | None] = field(default_factory=dict)
     others: tuple[tuple[int, tuple[int, ...]], ...] = ()
+    released: Mapping[str, Released] = field(default_factory=dict)
+    """`released.txt` of the base for each series the branch renames a file in (a repair)."""
+    rewritten: frozenset[str] = frozenset()
+    """The new paths of renames in an ID series whose bytes differ only in `-- requires:` lines (both blobs read), as
+    GitHub's patch shows it to the check (`Change.requirements_only`)."""
 
 
 async def declared(client: GitHubClient, repo: str, base: Mapping[str, tuple[str, str]]) -> tuple[Series, ...]:
@@ -138,17 +156,50 @@ async def declared(client: GitHubClient, repo: str, base: Mapping[str, tuple[str
         return ()
 
 
+def _renames(o: Mapping[str, tuple[str, str]], head: Mapping[str, tuple[str, str]]) -> dict[str, str]:
+    """New path -> old path of the migrations the branch renamed: a removed and an added file of one directory with
+    the same content, or else the only removed and the only added one with the same name after the version."""
+    removed = [path for path in o if path not in head and ANY_FILE_RE.fullmatch(path.rpartition("/")[2])]
+    added = [path for path in head if path not in o and ANY_FILE_RE.fullmatch(path.rpartition("/")[2])]
+    pairs: dict[str, str] = {}
+    for old in sorted(removed):
+        same = [new for new in added if new not in pairs and new.rpartition("/")[0] == old.rpartition("/")[0]]
+        exact = [new for new in same if head[new][1] == o[old][1]]
+        name = old.rpartition("/")[2].partition("_")[2]
+        named = [new for new in same if new.rpartition("/")[2].partition("_")[2] == name]
+        if exact or len(named) == 1:
+            pairs[(exact or named)[0]] = old
+    return pairs
+
+
 def own_changes(o: Mapping[str, tuple[str, str]], head: Mapping[str, tuple[str, str]]) -> list[Change]:
-    """The branch's changes from the merge base `o` to its head, as GitHub lists the files of a pull request."""
+    """The branch's changes from the merge base `o` to its head, as GitHub lists the files of a pull request; a renamed
+    migration (`_renames`) is one `renamed` change, with `changes` 0 when its bytes stay."""
+    pairs = _renames(o, head)
+    gone = set(pairs.values())
     found: list[Change] = []
     for path in sorted(set(o) | set(head)):
-        if path not in o:
+        if path in pairs:
+            same = head[path][1] == o[pairs[path]][1]
+            found.append(Change(path, "renamed", pairs[path], head[path][1], 0 if same else None))
+        elif path not in o:
             found.append(Change(path, "added", sha=head[path][1]))
         elif path not in head:
-            found.append(Change(path, "removed"))
+            if path not in gone:
+                found.append(Change(path, "removed"))
         elif o[path] != head[path]:
             found.append(Change(path, "modified", sha=head[path][1]))
     return found
+
+
+def _without_requires(data: bytes) -> bytes:
+    """A migration without its `-- requires:` lines (`REQUIRES_LINE`)."""
+    return b"".join(line for line in data.splitlines(keepends=True) if REQUIRES_LINE.match(line) is None)
+
+
+def _marked(changes: list[Change], rewritten: frozenset[str]) -> list[Change]:
+    """`changes` with `requirements_only` set for the renames `rivals` found rewritten only in `-- requires:` lines."""
+    return [replace(change, requirements_only=True) if change.path in rewritten else change for change in changes]
 
 
 def _names(directory: str, files: Iterable[str]) -> list[str]:
@@ -201,8 +252,25 @@ async def rivals(
     """For a branch with new migrations in an ID series: their requirements (one blob each, also of a numbered one the
     keeper converts) and, when one of them has an ID, the IDs the other open pull requests on `base_ref` add (all of
     them, page by page, and their files, through the response cache; an answer that does not fit, or more than
-    `OTHERS_MAX_PAGES` pages, fails the round instead of renaming on a partial list); empty otherwise, without a
-    read."""
+    `OTHERS_MAX_PAGES` pages, fails the round instead of renaming on a partial list); for a branch that renames a
+    migration within its series: `released.txt` of the base in that series (one blob, a repair) and, in an ID series,
+    both blobs of a rename whose bytes changed (`Rivals.rewritten`). Nothing is read otherwise."""
+    released: dict[str, Released] = {}
+    rewritten: set[str] = set()
+    changes = own_changes(o, head)
+    for entry in renamed_in(series, changes):
+        record = base.get(f"{entry.dir}/{RELEASED_NAME}")
+        released[entry.name] = (
+            Released() if record is None else parse_released(await merge_base.blob(client, repo, record[1]))
+        )
+        for change in changes:
+            inside = change.path.rpartition("/")[0] == entry.dir
+            if entry.ids and inside and change.status == "renamed" and change.changes is None and change.previous:
+                before = await merge_base.blob(client, repo, o[change.previous][1])
+                after = await merge_base.blob(client, repo, head[change.path][1])
+                if _without_requires(before) == _without_requires(after):
+                    rewritten.add(change.path)
+    repair = Rivals(released=released, rewritten=frozenset(rewritten))
     own = [
         f"{entry.dir}/{name}"
         for entry in series
@@ -211,10 +279,10 @@ async def rivals(
         if ANY_FILE_RE.fullmatch(name)
     ]
     if not own:
-        return Rivals()
+        return repair
     requires = {path: requirements_of(await merge_base.blob(client, repo, head[path][1])) for path in own}
     if not any(_id_name(path) for path in own):
-        return Rivals(requires)
+        return replace(repair, requires=requires)
     listed = await client.items(
         f"/repos/{repo}/pulls?state=open&base={quote(base_ref, safe='')}", max_pages=OTHERS_MAX_PAGES
     )
@@ -236,7 +304,7 @@ async def rivals(
                 found.append(int(match["version"]))
         if found:
             others.append((other, tuple(found)))
-    return Rivals(requires, tuple(others))
+    return replace(repair, requires=requires, others=tuple(others))
 
 
 def _numbered_renames(
@@ -248,7 +316,7 @@ def _numbered_renames(
 ) -> list[tuple[str, str]]:
     renames: list[tuple[str, str]] = []
     for entry in series:
-        if entry.ids:
+        if entry.ids or entry.name in assessment.repairs:
             continue
         new = sorted((name for name in _fresh(entry, o, head, base) if FILE_RE.fullmatch(name)), key=_order)
         due = {item.file for item in assessment.findings if item.series == entry.name and item.code in RENUMBERABLE}
@@ -290,7 +358,7 @@ def _id_renames(
     renames: list[tuple[str, str]] = []
     last = first - 1
     for entry in series:
-        if not entry.ids:
+        if not entry.ids or entry.name in assessment.repairs:
             continue
         fresh = _fresh(entry, o, head, base)
         numbered = sorted((name for name in fresh if FILE_RE.fullmatch(name)), key=_order)
@@ -332,10 +400,11 @@ def check(
     assessment = assess(
         series,
         listing(series, base),
-        own_changes(o, head),
+        _marked(own_changes(o, head), extra.rewritten),
         requires=extra.requires,
         number=number,
         others=extra.others,
+        released=extra.released,
     )
     numbered = _numbered_renames(series, o, head, base, assessment)
     with_ids = _id_renames(
@@ -392,7 +461,13 @@ def _after(
         requires[moved.get(path, path)] = tuple(stems.get(stem, stem) for stem in found or ()) if restamped else found
     renamed = {moved.get(path, path): entry for path, entry in head.items()}
     again = assess(
-        series, listing(series, base), own_changes(o, renamed), requires=requires, number=number, others=extra.others
+        series,
+        listing(series, base),
+        _marked(own_changes(o, renamed), extra.rewritten),
+        requires=requires,
+        number=number,
+        others=extra.others,
+        released=extra.released,
     )
     return again.findings
 
@@ -522,6 +597,8 @@ def _id_name(path: str) -> bool:
 
 
 def _reason(item: Finding, base_ref: str, ids: bool) -> str:
+    if item.code == "changed" and item.repair:
+        return item.repair
     if item.code == "changed":
         return f"it is on {base_ref} already and must not change - undo the change and add a new migration instead"
     if item.code == "requires":
@@ -648,8 +725,19 @@ def note(
         items = [_finding(item, base_ref, targets, held, item.series in ids) for item in rest]
         more = f"; and {len(items) - NAMED_MAX} more" if len(items) > NAMED_MAX else ""
         parts.append("; ".join(items[:NAMED_MAX]) + more + ".")
-        parts.append(
-            "Rename only this branch's own new migrations and the references to them in this branch's own files; never"
-            f" change a migration or a reference to a migration or an ADR that is on {base_ref}."
-        )
+        parts.append(_closing(plan, base_ref))
     return " ".join(parts)
+
+
+def _closing(plan: Plan, base_ref: str) -> str:
+    """The closing sentence of a notice that names a finding to fix; on a repair branch the one of ADR-504 section 7."""
+    if plan.assessment.repairs:
+        return (
+            f"This branch repairs a duplicate on {base_ref}: move only unreleased migrations of the series from the"
+            " duplicate on, keep the dependency order, and rewrite the references to them, also in lines on"
+            f" {base_ref}."
+        )
+    return (
+        "Rename only this branch's own new migrations and the references to them in this branch's own files; never"
+        f" change a migration or a reference to a migration or an ADR that is on {base_ref}."
+    )

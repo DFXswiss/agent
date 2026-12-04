@@ -284,6 +284,51 @@ describe('rowsAt and historyChart', () => {
     expect(measuredLines(history, rows, T - 30 * MIN, T - 25 * MIN)).toEqual(new Set());
   });
 
+  it('counts a record the browser could not load in no total, as the page does (ADR-082 section 9.14)', () => {
+    const both = parseHistory(
+      {
+        subscriptions: [
+          // the hub's word: 90 % free and usable, for a record nobody signed for (an unknown author, a log missing)
+          { id: 'gone', samples: [sample(T - 4 * MIN, [win('five_hour', 10)])] },
+          { id: 'fine', samples: [sample(T - 4 * MIN, [win('five_hour', 80)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const shown = [
+      row('gone', { status: 'measured', code: 'author_not_writer' }),
+      row('fine'),
+      row('bad', { status: 'unverifiable', code: 'author_not_writer', use: null }), // left out of every total
+    ];
+    const [gone] = rowsAt(both, shown, T);
+    expect(gone).toMatchObject({ usage: null, fableUsage: null, fableWindows: null });
+    expect(gone!.reading).not.toBeNull(); // it keeps its reading
+    expect(historyChart(both, shown, false, T).series[0]!.values.at(-1)).toBe(20);
+  });
+
+  it('lets a record that does not verify measure no line, as in the CLI (ADR-082 section 9.14)', () => {
+    const samples = parseHistory(
+      {
+        subscriptions: [
+          // counted, its device offline for two hours
+          { id: 'old', samples: [sample(T - 120 * MIN, [win('five_hour', 40)], false)] },
+          // measured now, but it does not verify
+          { id: 'bad', samples: [sample(T - 4 * MIN, [win('five_hour', 10)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const bad = row('bad', { status: 'unverifiable', code: 'author_not_writer', use: null });
+    // the line has no fresh counted measurement: a gap, not the old figure
+    expect(historyChart(samples, [row('old'), bad], false, T).series[0]!.values.at(-1)).toBeNull();
+    // only records that do not verify: no line at all
+    expect(historyChart(samples, [bad], false, T).series).toEqual([]);
+  });
+
   it('counts an old reading as the page does while another subscription of the provider is measured', () => {
     const old = parseHistory(
       {

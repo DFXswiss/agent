@@ -22,7 +22,7 @@
   "close": "Schließen",
   "primary": "für den automatischen Login",
   "unnamed": "Postfach ohne Namen",
-  "unverifiable": "Dieses Postfach lässt sich nicht öffnen: {reason}",
+  "unverifiable": "Nicht prüfbar – dieses Postfach lässt sich nicht öffnen und wird nie verwendet: {reason}.",
   "released": "Freigegeben für diese Workgroups:",
   "released.none": "Für keine Workgroup freigegeben.",
   "edit": "Ändern",

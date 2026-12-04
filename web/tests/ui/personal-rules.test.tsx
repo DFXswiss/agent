@@ -9,6 +9,7 @@ import { parseJson } from '../../src/core/encoding/json';
 import { HubError } from '../../src/core/net/signedFetch';
 import { PersonalRulesSection, section } from '../../src/ui/settings/sections/personal-rules';
 import { credWorld as baseWorld, type CredWorld, seed } from '../core/credentials/world';
+import { actor } from '../core/log/world';
 import { mount } from './chat-world';
 
 const TEXT = '# Mine\n\n- Answer in German.';
@@ -124,6 +125,18 @@ describe('section', () => {
     fireEvent.click(screen.getByTestId('rules.save'));
     expect(await screen.findByTestId('rules.saved')).toBeVisible();
     expect(await storedText(t)).toBe(TEXT);
+  });
+
+  it('names the repair for rules whose author is no writer any more', async () => {
+    // ADR-082 §9.14: "not verifiable" with the catalog's text, not "remove them", which would lose the record
+    const t = await credWorld();
+    await seed(t, 'personal_rules', { text: TEXT }, { author: await actor('replaced agent') });
+    page(t);
+    const shown = await screen.findByTestId('rules.unverifiable');
+    expect(shown).toHaveAttribute('data-code', 'author_not_writer');
+    expect(shown).toHaveTextContent('Not verifiable (author_not_writer):');
+    expect(shown).toHaveTextContent('credentials rotate --force');
+    expect(shown).not.toHaveTextContent('or remove them');
   });
 
   it('reports a failed load and loads again', async () => {

@@ -305,6 +305,8 @@ def test_a_move_without_a_cause_and_towards_an_older_hub_writes_no_audit(store_d
         # own credential unusable: `unusable`, logged, but an older hub gets no audit
         async with found.env.pool.connection() as conn:
             await records.update(conn, session_id(), model_access="subscription")
+            # the session ran on the owner's own subscription (what its last resolution stored)
+            await conn.execute("UPDATE runner.session SET model_label = 'subscription' WHERE id = %s", (session_id(),))
         await operator.unbind(found.context, session_id())
         owner = desired().owner_id
         found.env.hub.records[(owner, "claude_subscription")] = make_record(

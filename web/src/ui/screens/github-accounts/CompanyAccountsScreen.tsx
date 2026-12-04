@@ -9,7 +9,9 @@
 // can a task choose it, a workgroup make it its default and the organization's default act). Members see the list
 // and the enabled workgroups without controls. In a private organization the screen says that every GitHub action
 // uses the person's own account and offers no company account. An organization whose log is not verified yet shows
-// "being checked".
+// "being checked". An account whose newest version a revoked agent wrote (ADR-082 section 9.14) says "not verifiable":
+// the devices refuse it until an admin connects it again into the same record ("Reconnect"), and it is not offered
+// as the default (one that is the default can still be cleared).
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
@@ -154,6 +156,12 @@ export function CompanyAccountsScreen() {
                     </span>
                   )}
                 </div>
+                {/* a revoked agent wrote it: the devices refuse it until it is connected again (ADR-082 §9.14) */}
+                {identity.revokedAuthor === true && (
+                  <p className="text-sm font-semibold text-red-800" data-testid="company-github.unverifiable">
+                    {t('identities.company.unverifiable')}
+                  </p>
+                )}
                 <p className="text-sm" data-testid="company-github.workgroups">
                   <span>{t('identities.company.workgroups')}: </span>
                   {enabled === null
@@ -177,17 +185,20 @@ export function CompanyAccountsScreen() {
                     >
                       {t('identities.company.workgroups.edit')}
                     </button>
-                    <button
-                      type="button"
-                      className={BUTTON}
-                      disabled={busy}
-                      onClick={() =>
-                        void act(() => setGithubDefault(app.tasks, 'org', org, isDefault ? null : identity.id))
-                      }
-                      data-testid={isDefault ? 'company-github.clear-default' : 'company-github.make-default'}
-                    >
-                      {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
-                    </button>
+                    {/* one that is not verifiable is never made the default; one that is the default can be cleared */}
+                    {(isDefault || identity.revokedAuthor !== true) && (
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() => setGithubDefault(app.tasks, 'org', org, isDefault ? null : identity.id))
+                        }
+                        data-testid={isDefault ? 'company-github.clear-default' : 'company-github.make-default'}
+                      >
+                        {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={BUTTON}

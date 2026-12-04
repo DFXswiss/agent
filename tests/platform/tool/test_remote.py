@@ -17,7 +17,7 @@ import pytest
 from agent_platform import remote
 from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError
 from agent_platform.pairing import Pairing
-from agent_platform.state import Home
+from agent_platform.state import PARALLEL_REASON, Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 
@@ -168,11 +168,33 @@ def test_wait_polls_until_the_confirmation(tool: Tool, hub: HubFake, monkeypatch
     assert looked[-1] == "confirmed"
 
 
+def test_an_unsound_journal_stops_the_wait_before_the_claim(tool: Tool, hub: HubFake) -> None:
+    user = hub.add_user()
+    start(tool, hub)
+    pairing_id = pending(tool)["pairing_id"]
+    back = hub.confirm_remote(pairing_id, user)
+    journal = tool.home / "replacements.jsonl"
+    journal.write_text("")
+    journal.chmod(0o644)
+    code, refused = wait(tool, "--return-code", back)
+    assert (code, refused["error"]) == (1, "state_damaged")
+    assert (tool.home / "pending.json").exists()  # the pairing waits until the journal is sound again
+    assert not (tool.home / "state.json").exists()
+
+
 def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user()
     (tool.root / "bin" / "security.fail").write_text("")
     first = pair_user(tool, hub, user)
-    start(tool, hub)
+    # never silent (ADR-082 section 9.14): the start is refused while this computer is paired, and `--wait` takes no
+    # `--replace` of its own (the reason belongs to the start)
+    refused = tool.run("pair", "--hub", hub.origin, "--remote")[1]
+    assert (refused["error"], refused["agent_id"]) == ("already_paired", first["agent_id"])
+    assert not (tool.home / "pending.json").exists()
+    for extra in (["--replace"], ["--reason", "x"]):
+        assert wait(tool, *extra)[1]["error"] == "invalid_argument", extra
+    start(tool, hub, "--replace", "--reason", "moved to the server")
+    assert (pending(tool)["reason"], pending(tool)["replacing"]) == ("moved to the server", first["agent_id"])
     assert pending(tool)["key_store"] == "file"
     assert stat.S_IMODE((tool.home / "pending.key").stat().st_mode) == 0o600
     # the paired state stays in place while the pairing is pending
@@ -184,8 +206,30 @@ def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool
     assert code == 0, document
     assert not (tool.home / "pending.key").exists()
     assert json.loads((tool.home / "state.json").read_text())["agent_id"] == pairing_id
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (first["agent_id"], pairing_id, "moved to the server")
+    ]
     (tool.root / "bin" / "security.fail").unlink()
     assert tool.run("status")[0] == 0
+
+
+def test_a_pairing_stored_here_after_the_start_is_replaced_only_with_a_line(tool: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: a pairing started on an empty computer finds, when it completes, a pairing that completed
+    here meanwhile. The person confirmed it, the hub replaced the other agent already: it is stored - never silently,
+    the journal names that it replaced one stored meanwhile."""
+    user = hub.add_user()
+    start(tool, hub)
+    pairing_id = pending(tool)["pairing_id"]
+    back = hub.confirm_remote(pairing_id, user)
+    local = pair_user(tool, hub, hub.add_user())  # an account of another person, paired here meanwhile
+    code, document = wait(tool, "--return-code", back)
+    assert (code, document["state"], document["agent_id"]) == (0, "connected", pairing_id)
+    assert json.loads((tool.home / "state.json").read_text())["agent_id"] == pairing_id
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (local["agent_id"], pairing_id, PARALLEL_REASON)
+    ]
 
 
 def test_keychain_lost_at_the_claim_keeps_the_key_in_the_file(tool: Tool, hub: HubFake) -> None:

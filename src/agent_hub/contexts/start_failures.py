@@ -84,9 +84,7 @@ def record(
     docstring); whether a row was written."""
     if restored is None or reason not in START_FAILURES:
         return False
-    row = connection.execute(
-        "SELECT task_id FROM hub.session WHERE id = %s AND depth = 0 AND NOT local_session", (session_id,)
-    ).fetchone()
+    row = connection.execute("SELECT task_id FROM hub.session WHERE id = %s AND depth = 0", (session_id,)).fetchone()
     if row is None:
         return False
     connection.execute(

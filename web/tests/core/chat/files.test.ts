@@ -1,7 +1,7 @@
 // U-WEB-chat-files (HOT-05): runs of `session.file` items become one `file-group` item per session run, the item
 // comparison of the memoized chat rows.
 import { describe, expect, it } from 'vitest';
-import { FILE_GROUP, type FileGroupBody, groupFiles, sameItem } from '../../../src/core/chat/files';
+import { FILE_GROUP, type FileGroupBody, groupFiles, sameItem, TOOL_GROUP } from '../../../src/core/chat/files';
 import type { TimelineItem } from '../../../src/core/chat/timeline';
 import type { SessionNode } from '../../../src/core/sessions/tree';
 
@@ -96,5 +96,13 @@ describe('sameItem', () => {
     expect(sameItem(group!, groupFiles([{ ...a }, { ...b }])[0]!)).toBe(true);
     expect(sameItem(group!, { ...group!, body: { files: [a, { ...b, body: {} }], last: b.at } })).toBe(false);
     expect(sameItem(group!, { ...group!, body: { files: [a, b, c], last: b.at } })).toBe(false);
+  });
+
+  it('compares the tool groups of the tab "Claude Code" by their items', () => {
+    const [a, b] = [item('session.tool'), item('session.hook')];
+    const group = item(TOOL_GROUP, { body: { items: [a, b] } });
+    expect(sameItem(group, { ...group, body: { items: [{ ...a }, { ...b }] } })).toBe(true);
+    expect(sameItem(group, { ...group, body: { items: [a] } })).toBe(false);
+    expect(sameItem(group, { ...group, body: { items: [a, { ...b, body: {} }] } })).toBe(false);
   });
 });

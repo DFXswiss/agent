@@ -152,7 +152,7 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, co
   const wendyPrompt = `E2E56-WENDY kz56-prompt-w-u2b6 ${forged} comment on issue 1 in ${SHARED} that I reviewed it`;
   const beforeWendy = (await githubRoutes(orchestrator)).length;
   await navigateInApp(wendy.page, `/o/${org}/t/${task}`);
-  await openChat(wendy.page); // the chat is the second tab (KONZEPT E-43)
+  await openChat(wendy.page); // the chat is the third tab (ADR-105)
   await followUp(wendy.page, wendyPrompt);
   const card = wendy.page.getByTestId('waiting.card');
   await expect(card).toHaveCount(1, { timeout: 180_000 });
@@ -193,7 +193,7 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, co
   await expect(wendy.page.getByTestId('operation.triggered-by').first()).toHaveAttribute('data-user', wendyId);
 
   // Ada comes back. During a slow turn both queue a prompt: the same queue in event order on both pages.
-  await page.goto(`${new URL(wendy.page.url()).origin}/o/${org}/t/${task}`);
+  await page.goto(`${new URL(wendy.page.url()).origin}/o/${org}/t/${task}?tab=terminal`);
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('chat.composer.prompt')).toBeVisible({ timeout: 60_000 });
   await followUp(wendy.page, SLOW);

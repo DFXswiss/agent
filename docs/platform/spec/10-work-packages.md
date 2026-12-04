@@ -193,8 +193,10 @@ ADR-027 §4 or after the owner has merged (strict dependency). Spec references p
    §4 (hub routers/jobs/CLI/outbox handlers/device-state sections, runner tasks/reconcile steps/journal handlers/
    executors/request handlers/hint handlers, guest routes/MCP tools/hook addons, web screens/nav/catalogs/settings
    sections/task tabs/chat items/header items/store slices/jobs, E2E specs/control routes/scenarios).
-2. Schemas: complete in M0 (HUB-01, RUN-01); later migrations take the next free number; duplicates refused by the
-   merge script.
+2. Schemas: complete in M0 (HUB-01, RUN-01); later migrations take the next free number - in a series that
+   `.agent/migration-ids.json` names an ID from `scripts/new_migration.py` (ADR-504 §2 and §6); the check
+   `agent/migrations` names a collision before the merge (ADR-386 §2), and a duplicate that reached develop is repaired
+   by moving only unreleased migrations (ADR-504 §7).
 3. Contracts: CTR-01/02 in M0; later only additive or defect fixes with `contracts/changes/<ID>.md`; `VERSION` derived;
    agent copy synced by the merge script.
 4. Fixtures: component conftests owned by HUB-01/HUB-02, RUN-01, GST-01, DBL-01, WEB-01, SCN-00; areas use

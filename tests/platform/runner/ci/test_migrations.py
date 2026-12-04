@@ -22,7 +22,7 @@ from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import Repository
 from agent_runner.github import gitobj
-from agent_runner.github.migration_numbers import CONTEXT, SERIES_PATH, Change, Series, SeriesError
+from agent_runner.github.migration_numbers import CONTEXT, SERIES_PATH, Change, Released, Series, SeriesError
 
 from .kit import REPO, SHA, config
 
@@ -81,6 +81,10 @@ class FakeReads:
         self.calls.append(("blob", sha))
         self._fail("blob")
         return self.blobs[sha]
+
+    async def released(self, repository: Repository, ref: str, directory: str) -> Released:
+        self.calls.append(("released", (ref, directory)))
+        return Released()
 
     async def status(
         self,

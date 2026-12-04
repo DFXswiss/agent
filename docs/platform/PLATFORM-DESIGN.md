@@ -32,14 +32,14 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
   [ADR-029](adr/029-m0-measurements-and-live03.md)).
 - **Every action is formal and auditable**: operations with formal checks and idempotency
   ([ADR-012](adr/012-operations-contracts-and-idempotency.md), [ADR-041](adr/041-runner-operation-pipeline.md)),
-  append-only audit and read log, read-only stored terminal ([ADR-016](adr/016-stored-read-only-terminal.md)).
+  append-only audit and read log, stored terminal ([ADR-016](adr/016-stored-read-only-terminal.md), recording removed by E-46, read-only rule removed by E-52).
 
 ## 2. Components
 
 | Component | Repository / path | Runs on | Responsibility |
 |---|---|---|---|
 | Hub | `src/agent_hub/` | hub device | passkey and device authentication, membership- and platform-log enforcement, rights, ciphertext store, task/session/operation state, duplicate detection on opaque tags, device scheduling, SSE/WebSocket fan-out, audit and read log, serves the web build ([03](spec/03-api.md), [02 §2](spec/02-data-model.md#2-hub-schema-hub)) |
-| Web client | `web/` | browser, phone | all user flows; identity bundle with PRF and recovery code; log verification; encryption, wrapping, rotation; countdown, chat, read-only terminal, whiteboards, monitoring ([06](spec/06-web.md), ADR-019, ADR-020) |
+| Web client | `web/` | browser, phone | all user flows; identity bundle with PRF and recovery code; log verification; encryption, wrapping, rotation; countdown, chat, terminal view, whiteboards, monitoring ([06](spec/06-web.md), ADR-019, ADR-020) |
 | Contracts | `contracts/` (one copy since ADR-061) | both | JSON Schemas of every message, closed enums, crypto vectors ([ADR-027 §2–§3](adr/027-work-package-conventions.md)) |
 | Runner | `src/agent_runner/` | runner device (macOS, LaunchDaemon) | identity and enrollment, scope keys, outbox/inbox sync, reconcile, VM pool and lifecycle, sessions, prompt delivery, operations (GitHub REST, subagents), credentials and model access, metrics ([05 §1–§3, §6, §10–§14](spec/05-runner.md), ADR-013, ADR-022, ADR-028, ADR-030–ADR-041) |
 | Guest agent | `src/agent_guest/` (stdlib only) | each Lima VM | session sandboxes, MCP platform API, hook policy, prompt-origin check, model gateway, terminal recording and transcript, journal, control socket ([05 §4–§9](spec/05-runner.md#4-sandbox-two-independent-layers-adr-008)) |

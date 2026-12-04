@@ -87,9 +87,11 @@ only named. In a series the base names in `.agent/migration-ids.json` (ADR-504 s
 the branch's new numbered migrations to IDs and restamps a new ID that is not unique - against the base, the branch or
 an open pull request with a lower number, whose files it reads for that (`keeper_migrations.rivals`) - from the time of
 the round (`SessionEnv.wall`), in the same merge commit; a requirement on a migration that is missing or not older is
-only named. When those reads (the other pull requests and the requirements of the branch's own new migrations) fail,
-the round fails and is tried again - but a conflict is still told, with a migration note that does without them (no
-tie-break and no requirement findings; nothing is renamed in that round). A notice handed over in a later round (step
+only named. On a branch that repairs a duplicate of the base (ADR-504 section 7) it renames nothing in that series
+and the note gives the repair text, with `released.txt` of the base read for it. When the reads of
+`keeper_migrations.rivals` (its docstring lists them) fail, the round fails and is tried again - but a conflict is
+still told, with a migration note that does without them (no tie-break and no requirement findings; nothing is
+renamed in that round). A notice handed over in a later round (step
 2) names the collisions again from the trees (without those reads when they fail, except for a `findings` notice,
 which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
 whenever there is one).
@@ -750,8 +752,8 @@ async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
     """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
     note its merge commit message carries ("" without one), otherwise from the trees - without the reads of
-    `keeper_migrations.rivals` (the other pull requests, the requirements of the branch's own new migrations) when
-    they fail, so a conflict or behind notice that waits is still handed over (it renames nothing). A `findings`
+    `keeper_migrations.rivals` (its docstring lists them) when they fail, so a conflict or behind notice that waits is
+    still handed over (it renames nothing). A `findings`
     notice is never named from such a partial read - an empty note would count as fixed - so the error stays and the
     notice waits for a later round."""
     if row.merge_sha is not None:

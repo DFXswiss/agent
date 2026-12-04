@@ -53,11 +53,38 @@ while no ID exists anywhere yet, since only the time of creation makes a first I
 A new ID below the highest ID of its series on the base is late: no finding, only information (`Assessment.late`,
 "applies after <id> on existing databases"). `overlaps` matches IDs across all ID series, numbers within their series.
 
-**Reads** (`read_series`, `read_listing`, `read_changes`, `read_requires`): `GET /repos/{r}/contents/<path>?ref=<base>`,
+**Repair of a duplicate on the base** (ADR-504 sections 6 and 7). When the base holds two migrations with the same
+version - a number twice in one series, or an ID twice in its ID series - a pull request may rename the migrations no
+release shipped. `released.txt` in each series directory (`RELEASED_NAME`, `parse_released`) lists the released stems,
+`<stem> <release>` per line, after a first line `# seed <release>`. A rename of a base migration within its series
+(`renamed`; GitHub's `changes` 0 when the bytes stay) next to such a duplicate is a repair (`Assessment.repairs`):
+
+- the series after the repair (the base without the moved files, with the pull request's new files) must hold every
+  version once (an ID also in no other ID series) and, numbered, `1`, `2`, ... without a gap; otherwise every rename
+  of the series stays `changed` with "repair of a duplicate: the series is not unique and gapless after it"
+  (`REPAIR_RESULT_TEXT`), so a repair that leaves the duplicate or opens a gap never passes;
+- a file `released.txt` lists (also while only the seed is listed), or one with a smaller version than the duplicate,
+  is never moved: its rename stays `changed` with the undo text;
+- while no release above the seed is listed, the file cannot be trusted: the rename stays `changed`, with the text
+  "repair of a duplicate: the review decides which files are unreleased" (`REPAIR_TEXT`) instead of the undo text;
+- once it can be trusted, the rename gives no finding when its bytes stay or, in an ID series, when only its
+  `-- requires:` lines changed (`Change.requirements_only`: the restamp rewrites the references to moved files); any
+  other change of the bytes stays `changed`;
+- the numbers and IDs of the pull request are judged against the base without the files it moves, so a repair may give
+  its files numbers the moved files had.
+
+`Finding.repair` holds the repair text of such a `changed` finding; the status and the keeper's notice name it
+instead of the undo text.
+
+A rename without a duplicate on the base stays `changed`, as before.
+
+**Reads** (`read_series`, `read_listing`, `read_changes`, `read_requires`, `read_released`):
+`GET /repos/{r}/contents/<path>?ref=<base>` (also `<dir>/released.txt` of a series the pull request renames a file in),
 `GET /repos/{r}/pulls/{n}/files` and, for the new files of an ID series, `GET /repos/{r}/git/blobs/{sha}`
 (`merge_base.blob`, which checks the content against its SHA) with the caller's client; they go through its response
 cache, so an unchanged answer is a `304` that GitHub does not count (HOT-52), and a blob, whose content never changes,
-is read once per content (ADR-370). A missing declaration or directory is empty, never an error.
+is read once per content (ADR-370). A missing declaration or directory is empty, a missing `released.txt` is
+`Released()`, never an error.
 """
 
 from __future__ import annotations
@@ -72,7 +99,7 @@ from typing import Any, Literal
 
 from agent_runner.github import merge_base
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.store.migration_files import FIRST_ID, requirements, version_text
+from agent_runner.store.migration_files import FIRST_ID, STEM_RE, requirements, version_text
 
 LAST_ID = 99_999_999_999_999
 """The largest ID: 14 digits."""
@@ -80,6 +107,16 @@ LAST_ID = 99_999_999_999_999
 SERIES_PATH = ".agent/migrations.json"
 IDS_PATH = ".agent/migration-ids.json"
 """The series of the base whose new migrations take an ID (ADR-504 section 6)."""
+RELEASED_NAME = "released.txt"
+"""The migrations releases shipped, in each series directory (ADR-504 sections 4 and 7)."""
+SEED_RE = re.compile(r"# seed (?P<release>[1-9][0-9]{0,5})")
+RELEASE_RE = re.compile(r"[1-9][0-9]{0,5}")
+REPAIR_TEXT = "repair of a duplicate: the review decides which files are unreleased"
+"""The `changed` finding of a repair while `released.txt` cannot be trusted (ADR-504 section 7)."""
+REQUIRES_LINE_RE = re.compile(r"--[ \t]*requires:[ \t]*\S+")
+"""A `-- requires:` line, stripped (`migration_files.requirements` reads them)."""
+REPAIR_RESULT_TEXT = "repair of a duplicate: the series is not unique and gapless after it"
+"""The `changed` finding of a repair that leaves a version twice or a gap in its series (ADR-504 section 6)."""
 CONTEXT = "agent/migrations"
 """The commit status context of the check (`agent_runner.ci.migrations`)."""
 MAX_SERIES = 8
@@ -126,6 +163,11 @@ class Change:
     status: str
     previous: str | None = None
     sha: str | None = None
+    changes: int | None = None
+    """GitHub's count of changed lines: 0 for a rename that keeps the bytes."""
+    requirements_only: bool = False
+    """A rename whose changed lines are all `-- requires:` lines (GitHub's `patch`; the keeper compares the blobs):
+    the restamp of an ID repair may rewrite them (ADR-504 section 6)."""
 
 
 @dataclass(frozen=True)
@@ -136,6 +178,9 @@ class Finding:
     free: int | None = None
     """The number the file has to take, in an ID series a suggested ID (None for `changed` and `requires`, and in an ID
     series also while no ID exists yet or none fits 14 digits)."""
+    repair: str | None = None
+    """The repair text of a `changed` rename next to a duplicate on the base (`REPAIR_TEXT`, `REPAIR_RESULT_TEXT`;
+    module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -157,6 +202,8 @@ class Assessment:
     """New IDs below the highest ID of their series on the base: (series, ID, that highest ID)."""
     ids: frozenset[str] = frozenset()
     """The series that take IDs."""
+    repairs: frozenset[str] = frozenset()
+    """The series in which the pull request repairs a duplicate of the base (module docstring)."""
 
     @property
     def blocked(self) -> bool:
@@ -182,6 +229,42 @@ class Inputs:
     base: Mapping[str, Sequence[str]]
     changes: tuple[Change, ...]
     requires: Mapping[str, tuple[str, ...] | None] = field(default_factory=dict)
+    released: Mapping[str, Released] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Released:
+    """`released.txt` of a series: the released stems with their release, and the seed's release."""
+
+    stems: Mapping[str, int] = field(default_factory=dict)
+    seed: int | None = None
+
+    @property
+    def trusted(self) -> bool:
+        """A release above the seed is listed: the release script keeps the file (ADR-504 section 7)."""
+        return self.seed is not None and any(release > self.seed for release in self.stems.values())
+
+
+def parse_released(raw: bytes) -> Released:
+    """`released.txt` (module docstring); a file that is not UTF-8, has no `# seed` first line or a line that does not
+    fit is `Released()`, which is never trusted."""
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return Released()
+    seed = SEED_RE.fullmatch(lines[0].strip()) if lines else None
+    if seed is None:
+        return Released()
+    stems: dict[str, int] = {}
+    for line in lines[1:]:
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        stem, _, release = text.partition(" ")
+        if STEM_RE.fullmatch(stem) is None or RELEASE_RE.fullmatch(release) is None or stem in stems:
+            return Released()
+        stems[stem] = int(release)
+    return Released(stems, int(seed["release"]))
 
 
 def parse_series(raw: bytes) -> tuple[Series, ...]:
@@ -274,21 +357,106 @@ def _id_versions(names: Iterable[str]) -> set[int]:
     return {int(match["version"]) for match in map(ID_FILE_RE.fullmatch, names) if match is not None}
 
 
+Rename = tuple[str, str, bool, bool]
+"""A base migration renamed within its series: old name, new name, whether its bytes stay, whether only `-- requires:`
+lines changed."""
+
+
 def _sorted_changes(
     series: Sequence[Series], listed: Mapping[str, set[str]], changes: Iterable[Change]
-) -> tuple[list[Finding], dict[str, list[str]]]:
-    """The `changed` findings and the new `*.sql` file names per series."""
+) -> tuple[list[Finding], dict[str, list[str]], dict[str, list[Rename]]]:
+    """The `changed` findings, the new `*.sql` file names per series and the renames of base migrations within their
+    series (judged by `_repairs`)."""
     findings: list[Finding] = []
     new: dict[str, list[str]] = {entry.name: [] for entry in series}
+    renames: dict[str, list[Rename]] = {entry.name: [] for entry in series}
     for change in changes:
         old = _member(series, change.previous if change.status == "renamed" else change.path)
+        current = _member(series, change.path)
         edits = change.status in ("removed", "modified", "changed", "renamed")
         if edits and old is not None and old[1] in listed[old[0].name]:
-            findings.append(Finding(old[0].name, "changed", old[1]))
-        current = _member(series, change.path)
+            if change.status == "renamed" and current is not None and current[0] == old[0]:
+                renames[old[0].name].append((old[1], current[1], change.changes == 0, change.requirements_only))
+            else:
+                findings.append(Finding(old[0].name, "changed", old[1]))
         if change.status in NEW_STATUSES and current is not None:
             new[current[0].name].append(current[1])
-    return findings, new
+    return findings, new, renames
+
+
+def renamed_in(series: Sequence[Series], changes: Iterable[Change]) -> list[Series]:
+    """The series in which a change renames a file within the series directory (whose `released.txt` a repair needs)."""
+    found: list[Series] = []
+    for change in changes:
+        old, current = _member(series, change.previous), _member(series, change.path)
+        same = change.status == "renamed" and old is not None and current is not None and old[0] == current[0]
+        if same and old is not None and old[0] not in found:
+            found.append(old[0])
+    return found
+
+
+def _duplicates(entry: Series, series: Sequence[Series], listed: Mapping[str, set[str]]) -> set[int]:
+    """The versions of this series that two migrations have: a number twice in this series, or an ID twice in the ID
+    series (in this one or in two of them) of which one file is in this one. Files are counted, not versions."""
+    if not entry.ids:
+        numbers = [int(match["version"]) for match in map(FILE_RE.fullmatch, listed[entry.name]) if match is not None]
+        return {number for number in numbers if numbers.count(number) > 1}
+    counts: dict[int, int] = {}
+    for other in series:
+        if other.ids:
+            for match in map(ID_FILE_RE.fullmatch, listed[other.name]):
+                if match is not None:
+                    counts[int(match["version"])] = counts.get(int(match["version"]), 0) + 1
+    return {version for version in _id_versions(listed[entry.name]) if counts[version] > 1}
+
+
+def _clean(entry: Series, series: Sequence[Series], result: Mapping[str, set[str]]) -> bool:
+    """The series after a repair holds every version once (an ID also in no other ID series) and, numbered, `1`, `2`,
+    ... without a gap."""
+    if _duplicates(entry, series, result):
+        return False
+    if entry.ids:
+        return True
+    numbers = sorted(int(match["version"]) for match in map(FILE_RE.fullmatch, result[entry.name]) if match is not None)
+    return numbers == list(range(1, len(numbers) + 1))
+
+
+def _repairs(
+    series: Sequence[Series],
+    listed: Mapping[str, set[str]],
+    changed: tuple[Mapping[str, list[Rename]], Mapping[str, list[str]]],
+    released: Mapping[str, Released],
+) -> tuple[list[Finding], dict[str, set[str]]]:
+    """The findings of the renames of base migrations and the files a repair moves, per series (module docstring);
+    `changed`: the renames and the new file names of the pull request."""
+    renames, new = changed
+    findings: list[Finding] = []
+    duplicates = {entry.name: _duplicates(entry, series, listed) for entry in series}
+    moved: dict[str, set[str]] = {
+        entry.name: {item[0] for item in renames[entry.name]} if duplicates[entry.name] else set() for entry in series
+    }
+    result = {
+        entry.name: (listed[entry.name] - moved[entry.name])
+        | {name for name in new[entry.name] if name.endswith(".sql")}
+        for entry in series
+    }
+    for entry in series:
+        record = released.get(entry.name, Released())
+        clean = _clean(entry, series, result)
+        first = min(duplicates[entry.name], default=0)
+        for old, _new, kept, rewritten in renames[entry.name]:
+            match = ANY_FILE_RE.fullmatch(old)
+            if not duplicates[entry.name]:
+                findings.append(Finding(entry.name, "changed", old))
+            elif not clean:
+                findings.append(Finding(entry.name, "changed", old, repair=REPAIR_RESULT_TEXT))
+            elif old.removesuffix(".sql") in record.stems or match is None or int(match["version"]) < first:
+                findings.append(Finding(entry.name, "changed", old))  # released, or before the duplicate
+            elif not record.trusted:
+                findings.append(Finding(entry.name, "changed", old, repair=REPAIR_TEXT))
+            elif not (kept or (entry.ids and rewritten)):
+                findings.append(Finding(entry.name, "changed", old))
+    return findings, moved
 
 
 def _numbered(
@@ -387,14 +555,18 @@ def assess(
     requires: Mapping[str, tuple[str, ...] | None] | None = None,
     number: int | None = None,
     others: Iterable[tuple[int, Iterable[int]]] = (),
+    released: Mapping[str, Released] | None = None,
 ) -> Assessment:
     """The findings of a pull request's changes against the base's file names per series (module docstring).
 
     `requires`: the requirements of the new files of ID series (path -> stems, None for a malformed line; a file it
     does not name requires nothing). `number` and `others` (the other open pull requests on the same base with the IDs
-    they add) give the tie-break of ADR-504 section 1."""
-    listed = {entry.name: {name for name in base.get(entry.name, ()) if name.endswith(".sql")} for entry in series}
-    findings, new = _sorted_changes(series, listed, changes)
+    they add) give the tie-break of ADR-504 section 1. `released`: `released.txt` of the series, for a repair."""
+    every = {entry.name: {name for name in base.get(entry.name, ()) if name.endswith(".sql")} for entry in series}
+    findings, new, renames = _sorted_changes(series, every, changes)
+    found, moved = _repairs(series, every, (renames, new), released or {})
+    findings.extend(found)
+    listed = {name: names - moved[name] for name, names in every.items()}
     added: dict[str, list[tuple[str, int]]] = {}
     free: dict[str, int] = {}
     for entry in series:
@@ -421,6 +593,7 @@ def assess(
         free,
         tuple(late),
         frozenset(entry.name for entry in with_ids),
+        frozenset(name for name, files in moved.items() if files),
     )
 
 
@@ -430,7 +603,7 @@ def settle(pulls: Mapping[int, Inputs | None]) -> dict[int, Assessment]:
     first = {
         number: Assessment()
         if found is None
-        else assess(found.series, found.base, found.changes, requires=found.requires)
+        else assess(found.series, found.base, found.changes, requires=found.requires, released=found.released)
         for number, found in pulls.items()
     }
     settled: dict[int, Assessment] = {}
@@ -440,7 +613,13 @@ def settle(pulls: Mapping[int, Inputs | None]) -> dict[int, Assessment]:
             continue
         others = [(other, item.new_ids) for other, item in first.items() if other != number and item.new_ids]
         settled[number] = assess(
-            found.series, found.base, found.changes, requires=found.requires, number=number, others=others
+            found.series,
+            found.base,
+            found.changes,
+            requires=found.requires,
+            number=number,
+            others=others,
+            released=found.released,
         )
     return settled
 
@@ -465,7 +644,9 @@ def _clip(text: str) -> str:
 
 def _reason(first: Finding, base_ref: str, ids: bool) -> str:
     if first.code == "changed":
-        return f"changes {first.file}, already on {base_ref}"
+        return (
+            f"renames {first.file}: {first.repair}" if first.repair else f"changes {first.file}, already on {base_ref}"
+        )
     if first.code == "name":
         return (
             f"{first.file} is not <id>_<name>.sql (scripts/new_migration.py)"
@@ -589,13 +770,33 @@ def _change(item: object) -> Change | None:
     )
     if not isinstance(path, str) or not isinstance(status, str):
         return None
-    return Change(path, status, previous if isinstance(previous, str) else None, sha if isinstance(sha, str) else None)
+    count, patch = item.get("changes"), item.get("patch")
+    return Change(
+        path,
+        status,
+        previous if isinstance(previous, str) else None,
+        sha if isinstance(sha, str) else None,
+        count if isinstance(count, int) and not isinstance(count, bool) else None,
+        isinstance(patch, str) and requirements_only(patch),
+    )
+
+
+def requirements_only(patch: str) -> bool:
+    """Whether every changed line of a patch (GitHub's `patch` of a file) is a `-- requires:` line."""
+    changed = [line[1:] for line in patch.splitlines() if line[:1] in ("+", "-")]
+    return bool(changed) and all(REQUIRES_LINE_RE.fullmatch(line.strip()) for line in changed)
 
 
 async def read_changes(client: GitHubClient, repo: str, number: int) -> tuple[Change, ...]:
     """The files of the pull request (GitHub's `pulls/{n}/files`, at most 3000)."""
     items = await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=MAX_FILE_PAGES)
     return tuple(change for change in (_change(item) for item in items) if change is not None)
+
+
+async def read_released(client: GitHubClient, repo: str, ref: str, directory: str) -> Released:
+    """`released.txt` of a series directory on `ref`; `Released()` (never trusted) when it is missing."""
+    raw = await _file(client, repo, ref, f"{directory}/{RELEASED_NAME}")
+    return Released() if raw is None else parse_released(raw)
 
 
 def requirements_of(raw: bytes) -> tuple[str, ...] | None:
@@ -636,11 +837,12 @@ async def read_requires(
 @dataclass
 class Reader:
     """The inputs of the assessments of several pull requests with one client (`inputs`; the caller assesses them with
-    `settle`): each base's declaration and directories are read once."""
+    `settle`): each base's declaration, directories and needed `released.txt` files are read once."""
 
     client: GitHubClient
     declared: dict[tuple[str, str], tuple[Series, ...]] = field(default_factory=dict)
     listed: dict[tuple[str, str, str], tuple[str, ...]] = field(default_factory=dict)
+    records: dict[tuple[str, str, str], Released] = field(default_factory=dict)
 
     async def inputs(self, repo: str, number: int, base_ref: str) -> Inputs | Literal[False] | None:
         """What the assessment of one pull request reads: False when the base declares no series, None when the pull
@@ -661,4 +863,10 @@ class Reader:
                 self.listed[where] = await read_listing(self.client, repo, base_ref, entry.dir)
             base[entry.name] = self.listed[where]
         requires = await read_requires(self.client, repo, series, changes)
-        return Inputs(series, base, changes, requires)
+        released: dict[str, Released] = {}
+        for entry in renamed_in(series, changes):
+            where = (*key, entry.dir)
+            if where not in self.records:
+                self.records[where] = await read_released(self.client, repo, base_ref, entry.dir)
+            released[entry.name] = self.records[where]
+        return Inputs(series, base, changes, requires, released)

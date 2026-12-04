@@ -715,6 +715,41 @@ def test_an_id_series_converts_and_restamps_the_branch_in_the_merge_commit(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+REPAIR_BASE = {
+    ".agent/migrations.json": DECLARATION,
+    "db/0001_a.sql": "a\n",
+    "db/0002_b.sql": "b\n",
+    "db/0002_c.sql": "c\n",
+    "db/released.txt": "# seed 1\n0001_a 1\n",
+}
+"""A base with `0002` twice (ADR-504 section 7); `released.txt` lists no release above its seed."""
+
+
+def test_a_repair_branch_is_never_renumbered_and_its_notice_names_the_repair(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch moves `0002_c` to `0003_c` with its bytes; the base then takes `0003` once more. The keeper renames
+    nothing in the repaired series (`rivals` reads `released.txt` from the base tree at the double) and its notice
+    names the repair text and the closing sentence of ADR-504 section 7, never the undo text."""
+    data = keyed_world(**{"db/0002_c.sql": None, "db/0003_c.sql": "c\n"})
+    data["repositories"][0]["branches"][0]["commits"].append({"files": REPAIR_BASE})
+    github = start_github(world=data)
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"db/0003_new.sql": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged, nothing renamed
+        [(_to, _id, text, _line)] = files.prompts
+        assert "db 0002_c.sql: repair of a duplicate: the series is not unique and gapless after it" in text
+        assert "undo the change" not in text
+        assert "This branch repairs a duplicate on main: move only unreleased migrations" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:

@@ -884,44 +884,6 @@
       "owner": "CTR-01"
     },
     {
-      "method": "POST",
-      "path": "/v1/sessions/{session}/input",
-      "name": "session-input",
-      "section": "4.6",
-      "auth": "browser",
-      "rights": [
-        "task:write"
-      ],
-      "path_params": {
-        "session": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/session-input.request.json",
-      "response": "api/session-input.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "LCL-01"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/sessions/{session}/local",
-      "name": "session-local",
-      "section": "4.6",
-      "auth": "browser",
-      "rights": [
-        "task:write"
-      ],
-      "path_params": {
-        "session": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/session-local.request.json",
-      "response": "api/session-local.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "LCL-01"
-    },
-    {
       "method": "GET",
       "path": "/v1/sessions/{session}",
       "name": "session-get",
@@ -3984,6 +3946,99 @@
       "read_resource": null,
       "streaming": false,
       "owner": "PWA-PUSH"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/personal-rules",
+      "name": "personal-rules-list",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/personal-rules-list.request.json",
+      "response": "api/personal-rules-list.response.json",
+      "read_resource": "me.personal_rules",
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/personal-rules/{id}",
+      "name": "personal-rules-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/personal-rules-get.request.json",
+      "response": "api/personal-rules-get.response.json",
+      "read_resource": "personal_rules",
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/personal-rules/{id}",
+      "name": "personal-rules-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/personal-rules-put.request.json",
+      "response": "api/personal-rules-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/personal-rules/{id}",
+      "name": "personal-rules-delete",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/personal-rules-delete.request.json",
+      "response": "api/personal-rules-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/personal-rules/{owner}",
+      "name": "device-personal-rules-get",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {
+        "owner": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/device-personal-rules-get.request.json",
+      "response": "api/device-personal-rules-get.response.json",
+      "read_resource": "device.personal_rules",
+      "streaming": false,
+      "owner": "ADR-478"
     }
   ]
 }
