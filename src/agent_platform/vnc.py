@@ -18,11 +18,12 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    with a fresh challenge of the tool); a connection that does not answer the one-time password is refused and
    closed, and the listener waits on. The tool opens the hub's tunnel at once (`GET /v1/vnc/{request}`, signed; the
    records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`), so the device is paired while the person
-   types the password; the tool reads the tunnel meanwhile, so its socket answers the hub's pings. The first
-   connection that answers the password is joined with the tunnel: the tool authenticates to the device's VNC server
-   with the same password (`authenticate`) and only then tells the viewer that it was accepted; no further local
-   connection is accepted. The command returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's time ran out; the result names the
-   device's reason.
+   types the password; the tool reads the tunnel meanwhile, so its socket answers the hub's pings, and a device stream
+   that ends or does not open meanwhile ends the bridge at once (`refused`). The first connection that answers the
+   password is joined with the tunnel: the tool authenticates to the device's VNC server with the same password
+   (`authenticate`) and only then tells the viewer that it was accepted; no further local connection is accepted. The
+   command returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's
+   time ran out; the result names the device's reason.
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
@@ -137,7 +138,6 @@ class DeviceStream:
         self.tunnel = tunnel
         self.buffer = b""
         self.receiving: asyncio.Future[bytes | str] | None = None
-        self.failure: Exception | None = None
 
     def _receiving(self) -> asyncio.Future[bytes | str]:
         """The socket's next message; a receive that `hold` began is finished, never begun twice."""
@@ -158,22 +158,18 @@ class DeviceStream:
         self, chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]]
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         """Read the stream until a connection is `chosen`. The server says only its version before the tool answers
-        it; a stream that ends, does not open or says more stops the reading, and `read` raises that reason."""
-        while self.failure is None and not chosen.done():
+        it; a stream that ends, does not open or says more raises that reason at once (`Refused`, `SocketClosed`,
+        `TunnelBroken`), so the bridge does not wait for a viewer of a device that is gone."""
+        while not chosen.done():
             await asyncio.wait((self._receiving(), chosen), return_when=asyncio.FIRST_COMPLETED)
             if self._receiving().done():
-                try:
-                    await self._next()
-                    if len(self.buffer) > len(RFB_VERSION):
-                        raise Refused("version")
-                except (Refused, SocketClosed, TunnelBroken) as failure:
-                    self.failure = failure
+                await self._next()
+                if len(self.buffer) > len(RFB_VERSION):
+                    raise Refused("version")
         return await chosen
 
     async def read(self, size: int) -> bytes:
         while len(self.buffer) < size:
-            if self.failure is not None:
-                raise self.failure
             await self._next()
         data, self.buffer = self.buffer[:size], self.buffer[size:]
         return data
@@ -289,6 +285,8 @@ async def bridge(
                     reader, writer = await asyncio.wait_for(device.hold(chosen), accept_seconds)
                 except TimeoutError:
                     return "not_opened"
+                except (Refused, SocketClosed, TunnelBroken):
+                    return "refused"  # the device's stream ended or did not open before a viewer answered
                 finally:
                     stop_listening()
                 try:

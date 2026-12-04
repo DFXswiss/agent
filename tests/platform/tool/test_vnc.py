@@ -540,16 +540,37 @@ async def _text_after_paired(url: str, headers: Mapping[str, str]) -> AsyncItera
 
 
 @pytest.mark.parametrize(
+    "connect",
+    [
+        _text_after_paired,  # a record that does not open
+        _closed_after_paired,  # the hub closed the tunnel
+        Device(version=b"").connect,  # the device closed its end
+        Device(version=vnc.RFB_VERSION + b"more").connect,  # the server says more than its version
+    ],
+)
+def test_a_device_stream_that_ends_while_the_person_types_ends_the_bridge_at_once(connect: Any) -> None:
+    ports: list[int] = []
+
+    def nobody(port: int) -> None:
+        ports.append(port)
+
+    assert _bridge(connect, nobody, accept_seconds=30) == "refused"  # not `not_opened` after the wait for a viewer
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", ports[0]), timeout=1)  # the port is closed again
+    device = getattr(connect, "__self__", None)
+    if device is not None:
+        assert device.received == []
+
+
+@pytest.mark.parametrize(
     ("connect", "sent"),
     [
-        (_text_after_paired, 0),
         (Device(password="Other123").connect, 3),  # the device does not accept the password
         (Device(version=b"RFB 003.007\n").connect, 0),
         (Device(version=b"no rfb here\n").connect, 0),
         (Device(types=bytes([1, 30])).connect, 1),  # no VNC authentication
         (Device(types=bytes([0])).connect, 1),
         (Device(close_at=1).connect, 1),  # the device closed its end
-        (_closed_after_paired, 0),
         (_silent_after_paired, 0),
     ],
 )

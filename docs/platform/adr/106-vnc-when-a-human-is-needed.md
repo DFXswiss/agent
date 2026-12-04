@@ -89,9 +89,11 @@ Status: Accepted (2026-11-26)
   connection first runs the RFB handshake with the tool (RFB 3.8, VNC authentication with a fresh challenge of the
   tool); a connection that does not answer the one-time password is refused and closed, and the tool waits on. The
   tool joins the hub's tunnel at once, so the device is paired while the person types the password, and reads it
-  meanwhile, so its socket answers the hub's pings. The first connection that answers the password is joined with the tunnel: the tool authenticates to the device's VNC server with
-  the same password and only then accepts the viewer (a device server that refuses ends it as `refused`); no further
-  local connection is accepted, and the command returns when the connection ended. No link to click. `subscriptions add|login --vnc` puts
+  meanwhile, so its socket answers the hub's pings; a device stream that ends or does not open meanwhile ends the
+  command at once as `refused`. The first connection that answers the password is joined with the tunnel: the tool
+  authenticates to the device's VNC server with the same password and only then accepts the viewer (a device server
+  that refuses ends it as `refused`); no further local connection is accepted, and the command returns when the
+  connection ended. No link to click. `subscriptions add|login --vnc` puts
   `vnc: true` into the login and, when `needs_human` arrives with `vnc_available`, opens the connection on its own and
   then follows the login again: the owner's control session opens VNC by itself when a human is needed.
 
