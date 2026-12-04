@@ -107,7 +107,7 @@
     },
     "session_use": {
       "type": "object",
-      "description": "one session's use of the subscription by one person in the span; readable: the caller reads the session's workgroup (its client may open the task's title), wg_id that workgroup (null when not readable); first_at/last_at exact to five minutes",
+      "description": "one session's use of the subscription by one person in the span; readable: the caller reads the session's workgroup (its client may open the task's title), wg_id and org_id that workgroup and its organization (null when not readable); first_at/last_at exact to five minutes",
       "properties": {
         "session_id": { "$ref": "../common.json#/$defs/uuid" },
         "task_id": {
@@ -115,6 +115,9 @@
         },
         "readable": { "type": "boolean" },
         "wg_id": {
+          "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+        },
+        "org_id": {
           "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
         },
         "first_at": { "$ref": "../common.json#/$defs/time" },
@@ -131,6 +134,7 @@
         "task_id",
         "readable",
         "wg_id",
+        "org_id",
         "first_at",
         "last_at",
         "requests",

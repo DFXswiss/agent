@@ -830,7 +830,7 @@
     },
     "session_subscriptions": {
       "type": "object",
-      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token",
+      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token",
       "properties": {
         "access": {
           "anyOf": [
