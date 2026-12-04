@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError, parse_vm_stat
 
 # VM states that occupy a slot (05 section 3.4).
@@ -212,10 +213,11 @@ HELD = HeldReading()
 
 
 def measured_used_mib(
-    run: Callable[..., Any] = subprocess.run, clock: Callable[[], float] = time.monotonic
+    run: Callable[..., Any] = spawner.run, clock: Callable[[], float] = time.monotonic
 ) -> int | None:
-    """The memory the host really uses now in MiB (`vm_stat`). When the probe fails, the last reading of at most
-    `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the promise counts)."""
+    """The memory the host really uses now in MiB (`vm_stat`, started through `agent_runner.spawner`). When the probe
+    fails, the last reading of at most `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the
+    promise counts)."""
     now = clock()
     try:
         done = run([VM_STAT], capture_output=True, text=True, check=False, timeout=VM_STAT_TIMEOUT_S)

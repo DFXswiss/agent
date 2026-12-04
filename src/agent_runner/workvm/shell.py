@@ -12,6 +12,7 @@ same wrapper, HOT-59) and `lima(slot, prefix)` the `Lima` with both. A slot whos
 elsewhere after a restart, HOT-25) has no Lima home, so no instance can exist there: `sync_runner` answers without
 running anything - `list` with no instance, `delete` like `limactl` for a missing instance (so a deletion counts as
 done and the work VM task never fails on it again and again), everything else as a failure (`slot home missing`).
+Every `limactl` and `sudo` here starts through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner).
 `VmShell` runs a command inside a work VM (`limactl shell`) with bounded output, optional stdin (bytes or a file) and
 optional output into a file; the file is read and written in the threads of `bulkio` (HOT-49), never in the event
 loop's thread.
@@ -30,7 +31,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_runner import bulkio
+from agent_runner import bulkio, spawner
 from agent_runner.vm.lima import (
     EXIT_NOT_FOUND,
     EXIT_TIMEOUT,
@@ -74,7 +75,7 @@ class SlotCommand:
             if self.accounts and not self.has_home(f"{self.home_root}/{self.accounts[slot]}"):
                 return _without_home(command, argv)
             try:
-                return subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+                return spawner.run(command, capture_output=True, text=True, timeout=timeout, check=False)
             except FileNotFoundError:
                 return subprocess.CompletedProcess(command, EXIT_NOT_FOUND, "", "limactl: not found")
             except subprocess.TimeoutExpired:
@@ -97,7 +98,7 @@ class SlotCommand:
                 return False
             command = [*prefix, PARTIAL_VERB, instance.name]
             try:
-                done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+                done = spawner.run(command, capture_output=True, text=True, timeout=timeout, check=False)
             except subprocess.TimeoutExpired:
                 raise LimaTimeout("delete", detail="partial clone: timed out") from None
             answer = done.stdout.strip()
@@ -152,8 +153,8 @@ class VmShell:
         limit: int,
         out: Path | None = None,
     ) -> ShellResult:
-        process = await asyncio.create_subprocess_exec(
-            *self.argv(argv),
+        process = await spawner.start(
+            self.argv(argv),
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

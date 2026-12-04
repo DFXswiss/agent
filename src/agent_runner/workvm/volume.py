@@ -37,6 +37,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from xml.parsers.expat import ExpatError
 
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 from agent_runner.workvm.accounts import COMMAND_TIMEOUT, DISKUTIL, HOME_ROOT, VOLUME_NAME, Run
 
@@ -71,9 +72,10 @@ def same_place(mountpoint: str, wanted: str = HOME_ROOT) -> bool:
 
 
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    """`diskutil` for the unprivileged checks (daemon, `doctor`); a failure to run is a failed command."""
+    """`diskutil` for the unprivileged checks (daemon, `doctor`) through `agent_runner.spawner` (`posix_spawn`); a
+    failure to run is a failed command."""
     try:
-        return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+        return spawner.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(list(argv), 1, "", "")
 

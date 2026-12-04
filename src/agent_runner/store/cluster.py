@@ -48,6 +48,7 @@ import psycopg
 from psycopg import sql
 
 from agent_cli import pg
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 
 DATABASE = "agent_runner"
@@ -89,9 +90,37 @@ class ClusterTools:
     docstring)."""
 
 
+PG_CTL_STOPPED = 3
+"""The exit code of `pg_ctl status` for a cluster without a running server."""
+
+
+def cluster_running(data_dir: Path) -> bool:
+    """`pg.cluster_running` with its `pg_ctl status` started through `agent_runner.spawner` (`posix_spawn`, never a
+    `fork` of the daemon): the daemon's watch asks every few seconds (`store.tasks`). Same answers: False without a
+    cluster, True for a running server, False for a stopped one, `pg.PgError` otherwise. The legacy module itself stays
+    unchanged (00-overview.md section 5)."""
+    if not pg.cluster_exists(data_dir):
+        return False
+    status = spawner.run(
+        [pg._bin("pg_ctl"), "-D", str(data_dir / "data"), "status"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=pg._pg_process_env(),
+    )
+    if status.returncode == 0:
+        return True
+    if status.returncode == PG_CTL_STOPPED:
+        return False
+    raise pg.PgError(
+        (status.stderr or status.stdout or f"pg_ctl status failed with exit code {status.returncode}").strip()
+    )
+
+
 def device_tools() -> ClusterTools:
-    """The tools of the device's own cluster: the legacy helpers with the durable `wal_sync_method`, watched."""
-    return ClusterTools(wal_sync_method=durable_wal_sync_method(), own_server=True, running=pg.cluster_running)
+    """The tools of the device's own cluster: the legacy helpers with the durable `wal_sync_method`, watched through
+    `cluster_running`."""
+    return ClusterTools(wal_sync_method=durable_wal_sync_method(), own_server=True, running=cluster_running)
 
 
 LOCK_NAME = "store.lock"

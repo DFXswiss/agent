@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent_cli import pg
 from agent_runner import hardware
 from agent_runner.mac import box, restore
 from agent_runner.metrics import probes
@@ -148,4 +149,10 @@ def test_store_watch_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_f
     assert running(data) is True
     pg_ctl.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
     assert running(data) is False
-    assert no_fork == [str(pg_ctl), str(pg_ctl)]
+    pg_ctl.write_text("#!/bin/sh\necho 'pg_ctl: not a cluster' >&2\nexit 4\n", encoding="utf-8")
+    with pytest.raises(pg.PgError, match="not a cluster"):
+        running(data)
+    pg_ctl.write_text("#!/bin/sh\nexit 4\n", encoding="utf-8")
+    with pytest.raises(pg.PgError, match="exit code 4"):
+        running(data)
+    assert no_fork == [str(pg_ctl)] * 4
