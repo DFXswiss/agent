@@ -18,7 +18,7 @@ import { loadAgents } from '../../../../core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../../core/agents/revoke';
 import { formatEventTime } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
-import { type AgentEntry, agentName, LIVE_STATES, mainOrchestrator } from '../../../../core/store/slices/agents';
+import { type AgentEntry, agentName, mainOrchestrator } from '../../../../core/store/slices/agents';
 import { useNow } from '../../../countdown/useNow';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -96,7 +96,7 @@ function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly on
           {t(`agents.state.${entry.state}`)}
         </span>
       </div>
-      {LIVE_STATES.includes(entry.state) && (
+      {entry.main && (
         <button type="button" className={BUTTON} onClick={onDisconnect} data-testid="agents.item.disconnect">
           {t('agents.disconnect')}
         </button>
@@ -142,12 +142,9 @@ export function AgentsSection() {
   const entries = agents.entries ?? [];
   const main = mainOrchestrator(entries);
   const history = entries.filter((entry) => entry !== main);
-  const anyLive = entries.some((entry) => LIVE_STATES.includes(entry.state));
+  const anyLive = main !== null;
   const name = target === null || target === 'all' ? '' : (target.label?.name ?? t('agents.unknown'));
-  const held =
-    target === 'all'
-      ? entries.some((entry) => LIVE_STATES.includes(entry.state) && entry.heldIdentity)
-      : target?.heldIdentity === true;
+  const held = target === 'all' ? main?.heldIdentity === true : target?.heldIdentity === true;
   return (
     <div className="flex flex-col gap-3" data-testid="agents.section">
       {(hint === 'connected' || hint === 'failed') && (

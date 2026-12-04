@@ -8,8 +8,6 @@ import type { Slice, Store, StoreState } from '../store';
 
 export const AGENT_STATES = ['confirmed', 'expired', 'active', 'revoked'] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
-/** The states of an agent that still has (or is about to get) access. */
-export const LIVE_STATES: readonly AgentState[] = ['confirmed', 'active'];
 
 export interface AgentEntry {
   readonly agentId: string;
