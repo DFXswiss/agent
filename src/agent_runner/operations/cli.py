@@ -42,7 +42,9 @@ def register(subparsers: Any) -> None:
     operations = subparsers.add_parser("operations", help="the operation pipeline of this device")
     actions = operations.add_subparsers(dest="operations_command", metavar="ACTION", required=True)
     start = actions.add_parser("drain", help="start no new operation and wait for the running ones (before a restart)")
-    start.add_argument("--wait", type=_seconds, default=WAIT_S, help=f"seconds to wait (0-{MAX_WAIT_S}, default {WAIT_S})")
+    start.add_argument(
+        "--wait", type=_seconds, default=WAIT_S, help=f"seconds to wait (0-{MAX_WAIT_S}, default {WAIT_S})"
+    )
     start.set_defaults(handler=cmd_drain)
     resume = actions.add_parser("resume", help="end a drain without a restart")
     resume.set_defaults(handler=cmd_resume)

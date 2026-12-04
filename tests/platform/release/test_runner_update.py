@@ -6,7 +6,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 
 | Case | Expected |
 |---|---|
-| `all` on a device that runs the previous release | prepare, drain, store clone, switch, new hub connection, images, cleanup; exit 0 |
+| `all` on a device that runs the previous release | prepare, drain, store clone, switch, hub connection, images; 0 |
 | a release before the drain command | `drain=unsupported`, the switch goes on |
 | busy operations at the end of the wait | named, the switch goes on |
 | new release never connects | way back: store clone, previous `current`, exit 2 |
@@ -42,7 +42,8 @@ OTHER = "c" * 40
 
 def load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("runner_update", SCRIPT)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["runner_update"] = module
     spec.loader.exec_module(module)
@@ -177,7 +178,7 @@ class FakeDevice:
             os.replace(argv[4], argv[5])
         return ru.Done(0)
 
-    def runner(self, argv: list[str]) -> Any:
+    def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
         python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
         release = Path(python).parents[2].name
@@ -539,7 +540,13 @@ def test_cleanup_keeps_current_and_previous_and_needs_no_release_directory(devic
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["deploy", "--commit", NEW], ["all"], ["all", "--commit", "HEAD"], ["images", "--commit", NEW, "--previous", "x"]],
+    [
+        [],
+        ["deploy", "--commit", NEW],
+        ["all"],
+        ["all", "--commit", "HEAD"],
+        ["images", "--commit", NEW, "--previous", "x"],
+    ],
 )
 def test_usage_errors_exit_64(device: FakeDevice, argv: list[str]) -> None:
     assert ru.main(argv, device.system()) == 64

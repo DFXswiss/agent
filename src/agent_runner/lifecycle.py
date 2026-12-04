@@ -3,8 +3,8 @@
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
 per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
 migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), end
-an operations drain left by the stopped daemon (`operations.drain`), run the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
-close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
+an operations drain left by the stopped daemon (`operations.drain`), run the supervisor with the discovered tasks and
+shutdown hooks, then cancel the asyncio tasks that outlived the supervisor, close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
 runs (`ExitWatchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
 `logstamp.Stamped`, HOT-42); while the event loop runs, the lines are written in a thread of their own
 (`logstamp.Background`), so a slow log never holds the loop.
