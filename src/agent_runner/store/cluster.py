@@ -185,9 +185,7 @@ def require_password(
         return False
     with psycopg.connect(dsn, autocommit=True) as conn:
         verifier = conn.pgconn.encrypt_password(password.encode(), ROLE.encode(), AUTH_METHOD.encode())
-        conn.execute(
-            sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(verifier.decode()))
-        )
+        conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(verifier.decode())))
     os.replace(_staged(hba, HBA), hba)
     before = _loaded_at(dsn)
     reload(dsn)

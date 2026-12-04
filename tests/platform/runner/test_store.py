@@ -1245,7 +1245,7 @@ def test_the_password_file(tmp_path: Path) -> None:
     target = tmp_path / "elsewhere"
     target.write_text(f"*:*:*:{ROLE}:{'0' * 64}\n", encoding="utf-8")
     path.symlink_to(target)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="symbolic links"):  # O_NOFOLLOW: ELOOP
         store_password(pg_dir)
     with pytest.raises(RunnerError) as caught:
         start_store(pg_dir)
