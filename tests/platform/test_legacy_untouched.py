@@ -8,9 +8,8 @@ unchanged against its own base. The files both origins had are united: `pyprojec
 new keys in the extras, scripts and package-data tables, new dependencies after the existing ones; agent-core side:
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
-reviewed with the unification; they may change but not disappear. The four files of the A38 guard installation
-(`GUARD_INSTALLATION_FILES`) may change as well, by the owner's order of 4 December to keep at most one waiting guard
-run per pull request.
+reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
+4 December (`ORDERED_CI_FILES`: the A38 guard installation and `test.yml`) may change as well.
 """
 
 from __future__ import annotations
@@ -47,16 +46,20 @@ PLATFORM_PREFIXES = (
     ".github/workflows/platform-",
 )
 PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
-# The installation of the A38 guard in this repository: its workflow, the example `tests/test_a38_action.py` keeps it
-# equal to, the guide that describes both and the test that pins their concurrency. The owner ordered on 4 December
-# that the guard keep at most one waiting run per pull request (the Actions queue of the organization was blocked by
-# guard runs), which cannot change without these files; they may change, the rest of the legacy side stays untouched.
-GUARD_INSTALLATION_FILES = frozenset(
+# The CI installation of the legacy side that the owner ordered changed on 4 December, when this repository's jobs
+# blocked the 20 concurrent GitHub jobs of the organization: the guard keeps at most one waiting run per pull request at
+# the level of the workflow (its workflow, the example `tests/test_a38_action.py` keeps it equal to, the guide that
+# describes both and the three tests that pin them), and the legacy suite runs only when a legacy file changed
+# (`test.yml`). These files may change; the rest of the legacy side stays untouched.
+ORDERED_CI_FILES = frozenset(
     {
+        ".github/workflows/test.yml",
         ".github/workflows/a38-guard.yml",
         "examples/a38-guard.yml",
         "docs/a38-guard.md",
+        "tests/test_a38_action.py",
         "tests/test_a38_adopter_docs.py",
+        "tests/test_a38_guard.py",
     }
 )
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
@@ -326,7 +329,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path) or path in GUARD_INSTALLATION_FILES:
+        if is_platform_path(path) or path in ORDERED_CI_FILES:
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)

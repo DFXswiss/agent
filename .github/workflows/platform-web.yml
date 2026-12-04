@@ -5,9 +5,15 @@
 # platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push.
 name: platform-web
 
+# A pull request runs it only when it touches the web client, the contracts it builds against or this workflow;
+# develop always runs it.
 on:
   pull_request:
     branches: [develop]
+    paths:
+      - "web/**"
+      - "contracts/**"
+      - ".github/workflows/platform-web.yml"
   push:
     branches: [develop]
 

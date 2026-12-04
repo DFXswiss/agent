@@ -5,9 +5,19 @@
 # platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes.
 name: platform-static
 
+# A pull request runs it only when it touches what ruff and mypy check (the platform paths of the Makefile's PY_PATHS
+# and their configuration); develop always runs it.
 on:
   pull_request:
     branches: [develop]
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "deploy/monitoring/**"
+      - "tests/platform/**"
+      - "pyproject.toml"
+      - "Makefile"
+      - ".github/workflows/platform-static.yml"
   push:
     branches: [develop]
 

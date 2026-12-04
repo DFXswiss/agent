@@ -43,7 +43,7 @@ agent pr-guard --repo OWNER/NAME --all-open --dry-run
 agent pr-guard --repo OWNER/NAME --all-open
 ```
 
-Schedule that command externally when Actions are unavailable; no daemon is installed. The example workflow also reconciles all open PRs at minutes 17 and 47 of every hour and uses job-level concurrency groups (one `pr` group per pull request, with at most one waiting run, versus one `sweep` group) so PR events cannot starve all-open reconciliation. It skips the job for the guard's own marker comments before they enter either group. Its manual dispatch accepts either a PR number or `all_open=true`. GitHub Actions does not guarantee delivery of every pending concurrency event, so scheduled reconciliation recovers missed events, base changes and permission changes. Immutable SHA-addressed contents, trees and blobs, and a commit read by SHA when the answer is that commit, are cached within the API client, up to 256 entries; comments, reviews, permissions and PR snapshots are never cached.
+Schedule that command externally when Actions are unavailable; no daemon is installed. The example workflow also reconciles all open PRs at minutes 17 and 47 of every hour and uses workflow-level concurrency groups (one `pr` group per pull request, with at most one waiting run, versus one `sweep` group) so PR events cannot starve all-open reconciliation. It sets the guard's own marker comments, cancelled or skipped CI runs and default-branch push completions aside in an `idle` group of their own and skips their job. Its manual dispatch accepts either a PR number or `all_open=true`. GitHub Actions does not guarantee delivery of every pending concurrency event, so scheduled reconciliation recovers missed events, base changes and permission changes. Immutable SHA-addressed contents, trees and blobs, and a commit read by SHA when the answer is that commit, are cached within the API client, up to 256 entries; comments, reviews, permissions and PR snapshots are never cached.
 
 ## Attribution patterns
 
@@ -463,8 +463,9 @@ The adopting workflow owns runner routing, `contents: write` for
 `pull-requests`/`issues`/`statuses` write access, and `actions: write` for initial
 workflow approval. The guard authorizes waiting initial fork runs **before**
 it mutates Ready or Draft, so a failed convert-to-draft cannot skip approval.
-Serialize event-driven single-PR runs and all-open sweeps in job-level
-concurrency groups with `cancel-in-progress: false`: one group per pull request
+Serialize event-driven single-PR runs and all-open sweeps in workflow-level
+concurrency groups with `cancel-in-progress: false`, so waiting runs collapse
+before any job exists: one group per pull request
 (`pr`, keyed by the pull request number whether the run came from its event, a
 comment, a manual run or a completed CI workflow; a fork's completed run, which
 names no number, by its head repository and branch, which stay the same across
@@ -473,13 +474,13 @@ repository-wide `sweep` group, so
 PR events cannot starve all-open reconciliation. Per pull request one run works
 and at most one waits: GitHub replaces the waiting run by the newest, which reads
 the pull request's state when it starts, so a burst of CI completions and
-comments costs two runs instead of one each. A completed CI run of a push to
-the default branch is the head of no pull request and starts no guard run; a
-push run on a pull request's head branch still reconciles that pull request.
-The example skips the job for Bot comments containing the guard marker before
-job-level concurrency is entered, so those self-triggered runs cannot occupy a
-per-PR pending slot or cancel a pending human-comment run. Human `User` comments
-are never skipped by that condition; the CLI-side own-comment check remains
+comments costs two runs instead of one each. A run with nothing to do gets an
+`idle` group of its own, so it never replaces a waiting run, and its job is
+skipped, which takes no runner: Bot comments containing the guard marker, a
+cancelled or skipped CI run, and a completed CI run of a push to the default
+branch, which is the head of no pull request (a push run on a pull request's
+head branch still reconciles that pull request). Human `User` comments are
+never set aside by that condition; the CLI-side own-comment check remains
 defense in depth.
 The `sweep` group is `schedule` or `workflow_dispatch` with `all_open`.
 Sweep jobs may use a 45-minute timeout; event-driven single-PR jobs may use 10 minutes. Run trusted

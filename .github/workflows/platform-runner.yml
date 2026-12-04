@@ -2,13 +2,22 @@
 # section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
-# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. The jobs `combine`
-# waits for have at most 7 minutes and it has 2, so the execution of every run stays under ten minutes.
+# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under
+# ten minutes (shards 9, combine 2).
+#
+# The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with app and wallet-api, and this matrix takes
+# 14 of them, so it runs only where it decides something: on a pull request that is ready for review (a draft runs
+# none of its jobs; marking it ready starts the run) and on develop, and not for a pull request that changes only
+# documentation (Markdown and docs/; develop still runs the whole suite after its merge).
 name: platform-runner
 
 on:
   pull_request:
     branches: [develop]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   push:
     branches: [develop]
 
@@ -22,11 +31,14 @@ concurrency:
 
 jobs:
   runner:
-    # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
-    # all) plus about 2.5 minutes of setup; twelve shards keep every job at about 5 to 6 minutes, within its 7.
+    # GitHub's runners are slower than the 4-CPU measurement of six shards (4.2 to 7 minutes of tests per shard, 36 in
+    # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
+    # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
+    # shard count can be lowered to what the measurements allow.
+    if: github.event_name == 'push' || !github.event.pull_request.draft
     name: platform tests ${{ matrix.shard }}/12
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 9
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +60,7 @@ jobs:
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       PYTEST_SHARD: ${{ matrix.shard }}/12
+      PYTEST_SHARD_REPORT: shard-times.json
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -77,6 +90,13 @@ jobs:
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
           -m "not linux and not live" tests/platform
+      # the measured seconds per test file, also of a shard that ran out of time, on the public run page
+      - name: Seconds per test file
+        if: always()
+        run: |
+          if [ -f shard-times.json ]; then
+            { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-runner-${{ matrix.shard }}
@@ -85,10 +105,12 @@ jobs:
           if-no-files-found: error
 
   guest-linux:
+    if: github.event_name == 'push' || !github.event.pull_request.draft
     uses: ./.github/workflows/platform-guest-linux.yml
 
   combine:
     needs: [runner, guest-linux]
+    if: github.event_name == 'push' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

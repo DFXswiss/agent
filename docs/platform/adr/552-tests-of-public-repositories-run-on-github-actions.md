@@ -95,7 +95,13 @@ enforcing `platform-static`. The guard already reconciles when any of these work
   runs at most as many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for
   standard runners, for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes longer
   than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs and
-  longer jobs. Until now only the legacy suite and the static gate ran on these pull requests. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
+  longer jobs. Until now only the legacy suite and the static gate ran on these pull requests.
+- On 4 December this repository took 18 of the organization's 20 concurrent jobs (Free plan) and blocked app and
+  wallet-api. Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
+  path filters for the static and web gates, the platform matrix only for a pull request that is ready for review and
+  not for documentation alone, the legacy suite only when a legacy file changed; `develop` runs everything. Every job
+  stays under ten minutes (shards 9, the jobs after them 2), and the guard keeps at most one waiting run per pull
+  request at the level of its workflow. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the

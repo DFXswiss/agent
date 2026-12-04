@@ -164,6 +164,11 @@
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards (ADR-552)."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "scope",
+      "reason": "Reads the file list of the pull request and decides whether the legacy suite has anything to check (a file outside the platform areas of ADR-001); measures nothing about the change, not a pull-request test."
     }
   ]
 }
