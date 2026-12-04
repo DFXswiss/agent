@@ -88,6 +88,7 @@ migration takes the next free number; the merge script refuses duplicate numbers
 own (unreleased) file.
 Amended by ADR-504 §7: a duplicate number that reached develop all the same is repaired by renaming the files no release
 shipped (`released.txt` of the series), also files that are on develop already; a released file is never renamed.
+
 Superseded for ID series by ADR-504: a series that `.agent/migration-ids.json` names takes a 14-digit ID from
 `scripts/new_migration.py` instead of the next free number (ADR-504 §2 and §6).
 
