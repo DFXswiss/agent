@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { formatTime, parseTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { EventEntry } from '../../../src/core/store/slices/events';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -93,14 +94,17 @@ describe('checkBody', () => {
   });
 });
 
+/** A settings event at `seq`, signed at `ts` (default: `seq` seconds after 12:00, later positions signed later). */
 function entry(
   t: TaskWorld,
   seq: number,
   body: unknown,
   status: EventEntry['status'] = 'verified',
   kind = 'settings.workgroup',
+  ts = `2026-11-21T12:00:${String(seq).padStart(2, '0')}.000Z`,
+  id = `s${seq}`,
 ): EventEntry {
-  const header = { kind, author: t.me.id, id: `s${seq}` };
+  const header = { kind, author: t.me.id, id, ts };
   return {
     org: t.org,
     scopeId: t.wg,
@@ -125,14 +129,31 @@ describe('selectCurrent', () => {
       entry(t, 8, { title: 'x' }, 'verified', 'task.meta'),
     ]);
     const current = selectCurrent(t.wg)(t.store.getState());
-    expect(current).toEqual({ status: 'set', seq: 5, settings: VALID, author: t.me.id });
+    const ts5 = '2026-11-21T12:00:05.000Z';
+    expect(current).toEqual({ status: 'set', seq: 5, ts: ts5, settings: VALID, author: t.me.id });
     expect(settingsOf(current)).toEqual(VALID);
     expect(seqOf(current)).toBe(5);
     putEvents(t.store, t.wg, [entry(t, 6, { junk: true })]);
     const invalid = selectCurrent(t.wg)(t.store.getState());
-    expect(invalid).toEqual({ status: 'invalid', seq: 6 });
+    expect(invalid).toEqual({ status: 'invalid', seq: 6, ts: '2026-11-21T12:00:06.000Z' });
     expect(settingsOf(invalid)).toEqual(DEFAULTS);
     expect(seqOf({ status: 'none' })).toBe(0);
+  });
+
+  it('orders by the signed time, then the event ID, never by the scope position', async () => {
+    const t = await taskWorld();
+    const later = '2026-11-21T12:40:00.000Z';
+    putEvents(t.store, t.wg, [
+      entry(t, 1, VALID, 'verified', 'settings.workgroup', later),
+      entry(t, 2, { ...VALID, repositories: [] }, 'verified', 'settings.workgroup', '2026-11-21T12:20:00.000Z'),
+    ]);
+    expect(selectCurrent(t.wg)(t.store.getState())).toMatchObject({ seq: 1, ts: later, settings: VALID });
+    const same = '2026-11-21T12:50:00.000Z';
+    putEvents(t.store, t.wg, [
+      entry(t, 3, { ...VALID, pr_draft_default: true }, 'verified', 'settings.workgroup', same, 'b'),
+      entry(t, 4, { ...VALID, repositories: [] }, 'verified', 'settings.workgroup', same, 'a'),
+    ]);
+    expect(selectCurrent(t.wg)(t.store.getState())).toMatchObject({ seq: 3, ts: same });
   });
 });
 
@@ -154,6 +175,7 @@ describe('saveSettings', () => {
       wg: t.wg,
       task: '',
       author: t.me.id,
+      ts: formatTime(t.clock.now),
     });
     const key = orgEntry(t.store.getState().orgs, t.org).keys.get(epochKey(WG, t.wg, sent.header.epoch as number))!;
     expect(JSON.parse(fromUtf8(await openEvent(key, sent, t.me.identity.sigPublic())))).toEqual(VALID);
@@ -173,6 +195,25 @@ describe('saveSettings', () => {
       code: 'settings_conflict',
     });
     expect(await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: 3, overwrite: true })).toBe(7);
+  });
+
+  it('signs now, but after the newest event when this clock is behind it', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 9 }] };
+    });
+    const signed = (index: number) =>
+      (t.client.of('POST /v1/events')[index]!.body as { events: { event: { header: { ts: string } } }[] }).events[0]!
+        .event.header.ts;
+    const before = formatTime(t.clock.now - 60_000);
+    putEvents(t.store, t.wg, [entry(t, 5, VALID, 'verified', 'settings.workgroup', before)]);
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: 5 });
+    expect(signed(0)).toBe(formatTime(t.clock.now));
+    const ahead = formatTime(t.clock.now + 3_600_000);
+    putEvents(t.store, t.wg, [entry(t, 6, { junk: true }, 'verified', 'settings.workgroup', ahead)]);
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: 6 });
+    expect(signed(1)).toBe(formatTime(parseTime(ahead) + 1));
   });
 
   it('refuses readers, invalid bodies, missing keys, blocked and unknown orgs, and anonymous users', async () => {

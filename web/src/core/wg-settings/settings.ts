@@ -2,7 +2,8 @@
 // repository allow-list (empty = every repository of the GitHub connection; `owner/name`, the regex of section 9,
 // stored lower case), the protected branch patterns (no default since ADR-079: GitHub's own branch protection
 // applies) and the PR draft default (true). They are a `settings.workgroup` event of
-// the workgroup scope, written by users with `wg:write`; the newest verified one wins (by `scope_seq`).
+// the workgroup scope, written by users with `wg:write`; the newest verified one wins by its signed header (`ts`,
+// then the event ID), never by the hub's `scope_seq`, as the runner decides (ADR-039).
 //
 // - merge criteria and separate duties (KOR-51, ADR-094 sections 5 and 6): optional, off by default; the body carries
 //   `merge_criteria` only when one criterion is set and `separate_duties` only when it is on, so a workgroup that sets
@@ -13,15 +14,16 @@
 //   line. Repositories must match the section 9 regex (`repo_invalid`), patterns the contract's character set
 //   (`pattern_invalid`); duplicates (after lower-casing repositories) are dropped; at most 500 repositories and 100
 //   patterns (`too_many`).
-// - `currentSettings`: the newest verified `settings.workgroup` of the workgroup in the store, its `scope_seq` and the
-//   body (a body that does not fit the contract is reported, the defaults are shown instead).
-// - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head) and sends it with
-//   `POST /v1/events`. `base` is the `scope_seq` the form started from: when a newer event arrived meanwhile the save
-//   is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of section 8.1). The
-//   own event is read back through the reader at the position the hub gave it.
+// - `selectCurrent`: the newest verified `settings.workgroup` of the workgroup in the store, its `scope_seq`, its
+//   signed `ts` and the body (a body that does not fit the contract is reported, the defaults are shown instead).
+// - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head), signed now but at least one
+//   millisecond after the newest event (so it wins also when this browser's clock is behind the one that wrote it),
+//   and sends it with `POST /v1/events`. `base` is the `scope_seq` the form started from: when a newer event arrived
+//   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
+//   section 8.1). The own event is read back through the reader at the position the hub gave it.
 import { bodyJson } from '../encoding/json';
 import { uuid7 } from '../encoding/ids';
-import { formatTime } from '../encoding/time';
+import { formatTime, parseTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, WG } from '../log/state';
 import { HubError } from '../net/signedFetch';
@@ -249,21 +251,32 @@ function checkCriteria(value: unknown): MergeCriteria | null {
 
 export type Current =
   | { readonly status: 'none' }
-  | { readonly status: 'set'; readonly seq: number; readonly settings: WorkgroupSettings; readonly author: string }
-  | { readonly status: 'invalid'; readonly seq: number };
+  | {
+      readonly status: 'set';
+      readonly seq: number;
+      readonly ts: string;
+      readonly settings: WorkgroupSettings;
+      readonly author: string;
+    }
+  | { readonly status: 'invalid'; readonly seq: number; readonly ts: string };
 
 const NONE: Current = { status: 'none' };
 
 const currentOf = memoize((scope: ScopeEvents): Current => {
   let newest: Current = NONE;
+  // `ts` of a verified header has one fixed length, so this text orders by (`ts`, event ID)
+  let order = '';
   for (const entry of scope.entries.values()) {
     if (entry.status !== 'verified' || entry.header!.kind !== KIND) continue;
-    if (newest.status !== 'none' && newest.seq > entry.scopeSeq) continue;
+    const ts = entry.header!.ts as string;
+    const key = `${ts} ${entry.header!.id as string}`;
+    if (key <= order) continue;
+    order = key;
     const settings = checkBody(entry.body);
     newest =
       settings === null
-        ? { status: 'invalid', seq: entry.scopeSeq }
-        : { status: 'set', seq: entry.scopeSeq, settings, author: entry.header!.author as string };
+        ? { status: 'invalid', seq: entry.scopeSeq, ts }
+        : { status: 'set', seq: entry.scopeSeq, ts, settings, author: entry.header!.author as string };
   }
   return newest;
 });
@@ -317,10 +330,11 @@ export async function saveSettings(
   const log = entry.log ?? refuse('log_empty');
   if (!log.state.canWriteWg(userId, input.wg)) refuse('forbidden');
   if (checkBody(input.settings) === null) refuse('params_invalid');
-  if (!input.overwrite && seqOf(selectCurrent(input.wg)(store.getState())) > input.base) refuse('settings_conflict');
+  const current = selectCurrent(input.wg)(store.getState());
+  if (!input.overwrite && seqOf(current) > input.base) refuse('settings_conflict');
   const epoch = log.state.epoch(WG, input.wg);
   const key = entry.keys.get(epochKey(WG, input.wg, epoch)) ?? refuse('epoch_stale');
-  const now = context.now();
+  const now = current.status === 'none' ? context.now() : Math.max(context.now(), parseTime(current.ts) + 1);
   const header = newHeader({
     id: uuid7(now),
     org: input.org,

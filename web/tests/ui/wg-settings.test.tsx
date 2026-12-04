@@ -12,8 +12,10 @@ import { mount } from './chat-world';
 
 const SAVED = { repositories: ['dfx/agent'], protected_branches: ['main'], pr_draft_default: false };
 
+/** A verified settings event at `seq`, signed `seq` seconds after 12:00 (so later positions are also signed later). */
 function settingsEvent(t: TaskWorld, seq: number, body: unknown): EventEntry {
-  const header = { kind: 'settings.workgroup', author: t.me.id, id: `s${seq}` };
+  const ts = `2026-11-21T12:00:${String(seq).padStart(2, '0')}.000Z`;
+  const header = { kind: 'settings.workgroup', author: t.me.id, id: `s${seq}`, ts };
   return {
     org: t.org,
     scopeId: t.wg,
