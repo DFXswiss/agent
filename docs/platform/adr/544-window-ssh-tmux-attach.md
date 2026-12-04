@@ -179,11 +179,13 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    inside its turn, read once its end is handled (`Turns._turn_ended`, with the row read again there) and kept as its
    `message_id` (`result_message`; only numbers and IDs, never text), also after a restart of the daemon. An
    instruction from before the columns, or one with no message at or above its floor and no ceiling yet, keeps the
-   former answer, the child's newest message. One whose own turn wrote no text at all has no answer of its own: its
-   result is empty once a later prompt bounds it, and the child's newest message before that. One limit remains: when
-   the turn number rose inside an instruction's turn and its last message is written only after a typed prompt was
-   accepted, that message is not counted in time, and the instruction's result is its message before it. A person who
-   types at once after the end
+   former answer, the child's newest message. Once a later prompt bounds an instruction with no message between floor
+   and ceiling, its result is the child's newest message when that prompt was accepted (`ceiling_message`; empty when
+   the child had none): the guest counts the turns of one agent start only, in the transcript file it reads, so after
+   a resume that followed a `/clear` in the pane it counts from 1 again and the numbers lie below the floors; and one
+   whose own turn wrote no text has no answer of its own. One limit remains: an instruction's last message that the
+   guest writes only after a typed prompt was accepted is not taken when the turn number rose inside the instruction's
+   turn or the count began again; its result is then its message before it. A person who types at once after the end
    does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
    was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
    the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211

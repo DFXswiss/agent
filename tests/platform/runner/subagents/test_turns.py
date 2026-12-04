@@ -652,6 +652,34 @@ def test_a_turn_number_that_rises_inside_the_instructions_turn_keeps_its_last_me
     run(rig, body)
 
 
+def test_a_turn_count_that_began_again_keeps_the_instructions_answer(rig: Rig) -> None:
+    """The guest counts the turns of one agent start only, in the transcript file it reads: after a resume that
+    followed a `/clear` in the pane it counts from 1 again, below the instruction's floor. A person types at once after
+    the instruction's turn: its result is still its answer - the child's newest message when the typed prompt was
+    accepted -, not the typed turn's answer and not an empty text."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "First answer.", "msg_a", turn=5)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        op = await instruct(found, parent, child)
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        await found.output(child, "Second answer.", "msg_b", turn=1)  # the count began again
+        await turn_ends(found, child)
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # typed at once
+        await found.output(child, "Typed answer.", "msg_c", turn=2)
+        await settle_turn(found)
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Second answer.", op.id)
+        assert await bounds(found, op.id) == (6, 7, "msg_b")
+        assert await bounds(found, first) == (1, 6, "msg_a")
+
+    run(rig, body)
+
+
 def test_an_instruction_whose_turn_wrote_no_text_has_no_answer_once_a_typed_turn_followed(rig: Rig) -> None:
     """An instruction's turn that wrote no text at all, then a turn typed into the pane: the typed answer is not its
     result; its result is empty and no message is kept for it."""

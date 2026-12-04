@@ -13,9 +13,11 @@ numbered item and are read first; both are read in one snapshot.
   `final` also names that message (`message_id` of its newest record). The result of an instruction is the last
   message of its own transcript turn: the newest one of a turn at or above its `turn_floor` and below its
   `turn_ceiling` (`instructions`), because a person may type into the child's pane afterwards (KONZEPT E-56, change of
-  2026-12-04) and that later turn's answer is no instruction's result; once known, its `message_id` is kept on the
+  2026-12-04) and that later turn's answer is no instruction's result - without a message there, the child's newest
+  message when the next prompt was accepted (`ceiling_message`); once known, its `message_id` is kept on the
   instruction and read again (`message`).
-- `newest_turn`: the transcript turn of the child's newest message (each `session.output` names it, `turn`).
+- `newest`: the transcript turn (each `session.output` names it, `turn`) and the `message_id` of the child's newest
+  message.
 - `turn_end`: `Stop` or `StopFailure` of the newest such `session.hook` record of the child (None without one).
 """
 
@@ -62,13 +64,13 @@ def _turn(body: Mapping[str, Any]) -> int:
     return turn if type(turn) is int and turn > 0 else 0
 
 
-async def newest_turn(conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession) -> int:
-    """The transcript turn of the child's newest message, 0 without one (turns only grow in the journal's order)."""
+async def newest(conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession) -> tuple[int, str | None]:
+    """`(turn, message_id)` of the child's newest message, `(0, None)` without one."""
     async with aclosing(drafts(conn, storage_key, session)) as items:
         async for kind, body in items:
             if kind == "session.output":
-                return _turn(body)
-    return 0
+                return _turn(body), str(body.get("message_id", ""))
+    return 0, None
 
 
 async def _outputs(
@@ -105,19 +107,23 @@ async def final(
     *,
     floor: int | None = None,
     ceiling: int | None = None,
+    ceiling_message: str | None = None,
 ) -> tuple[str, str | None]:
     """`(text, message)`: the child's last assistant message and its `message_id` (module docstring). With `floor` (an
     instruction's `turn_floor`) the newest message of a transcript turn at or above it and below `ceiling` (its
     `turn_ceiling`, the turn of the next prompt the child accepted) - the instruction's own turn, also when the turn
     number rose inside it, so a later one, such as one a person typed into the pane, is not taken. Without such a
-    message: `("", None)` once a later prompt bounds it (one that wrote no text at all has no answer of its own), else
-    the newest message as before. With `message` that message itself (kept on the instruction), `""` when its records
-    are gone."""
+    message, once a later prompt bounds it: `ceiling_message`, the child's newest message when that prompt was
+    accepted (the guest's count may have begun again, `instructions`), `("", None)` when the child had none; without a
+    bound the newest message as before. With `message` that message itself (kept on the instruction), `""` when its
+    records are gone."""
     if message is None and floor is not None:
         entries = await _outputs(conn, storage_key, session, floor, None)
         message = next((m for m, turn, _text in entries if ceiling is None or turn < ceiling), None)
         if message is None and ceiling is not None:
-            return "", None
+            message = ceiling_message
+            if message is None:
+                return "", None
     if message is None:
         entries = await _outputs(conn, storage_key, session, None, None)
         message = entries[0][0] if entries else None
@@ -135,9 +141,13 @@ async def final_text(
     *,
     floor: int | None = None,
     ceiling: int | None = None,
+    ceiling_message: str | None = None,
 ) -> str:
     """The text of `final`."""
-    return (await final(conn, storage_key, session, message, floor=floor, ceiling=ceiling))[0]
+    found = await final(
+        conn, storage_key, session, message, floor=floor, ceiling=ceiling, ceiling_message=ceiling_message
+    )
+    return found[0]
 
 
 async def turn_end(conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession) -> str | None:

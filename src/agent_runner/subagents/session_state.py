@@ -4,9 +4,10 @@ turn (`idle`) and the child's end are handled at once instead of at the next tic
 it also moves the child's instructions (`instructions.py`): `prompt_accepted {prompt_id}` -> that instruction's turn
 began, `idle` -> the turn of every accepted instruction ended. Every `prompt_accepted` of a child also counts its
 transcript turn (`runner.session.prompt_turn`: one above the higher of the turn of its newest message,
-`results.newest_turn`, and the turn of the prompt before), an instruction keeps that turn as its `turn_floor`, and the
-accepted instructions before it keep it as their `turn_ceiling`: a turn a person types into the pane later is a later
-turn and not their result (KONZEPT E-56, `results.final`)."""
+`results.newest`, and the turn of the prompt before), an instruction keeps that turn as its `turn_floor`, and the
+accepted instructions before it keep it as their `turn_ceiling`, with the child's newest message at that moment as
+their `ceiling_message`: a turn a person types into the pane later is a later turn and not their result (KONZEPT E-56,
+`results.final`)."""
 
 from __future__ import annotations
 
@@ -36,10 +37,11 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         # the prompt before (the guest may write that turn's last message only after this acceptance)
         current = await records.get(conn, session.id)
         before = 0 if current is None or current.prompt_turn is None else current.prompt_turn
-        turn = max(await results.newest_turn(conn, journal.env.storage_key, session), before) + 1
+        newest_turn, newest_message = await results.newest(conn, journal.env.storage_key, session)
+        turn = max(newest_turn, before) + 1
         await records.update(conn, session.id, prompt_turn=turn)
         # it also bounds the instructions accepted before it (`instructions.ceiling`)
-        await instructions.ceiling(conn, session.id, str(prompt_id), turn)
+        await instructions.ceiling(conn, session.id, str(prompt_id), turn, newest_message)
         known = isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id) is not None
         if known and instructions.awaits(await instructions.get(conn, str(prompt_id)), session.id):
             # its messages are those of this turn (`instructions`, KONZEPT E-56)

@@ -438,6 +438,7 @@ class Turns:
                     current.result_message,
                     floor=current.turn_floor,
                     ceiling=current.turn_ceiling,
+                    ceiling_message=current.ceiling_message,
                 )
                 await instructions.result_message(conn, newest.operation_id, found[1])
             self.texts[key] = found[0]
@@ -559,8 +560,9 @@ class Turns:
     async def _text(self, key: str, row: LocalSession, newest: Instruction) -> str:
         """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
         (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
-        `result_message`, `turn_floor` and `turn_ceiling`), so a turn typed into the pane later is not this
-        instruction's result; an instruction from before these columns has the child's newest message, as before."""
+        `result_message`, `turn_floor`, `turn_ceiling` and `ceiling_message`), so a turn typed into the pane later is
+        not this instruction's result; an instruction from before these columns has the child's newest message, as
+        before."""
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:
@@ -571,6 +573,7 @@ class Turns:
                     newest.result_message,
                     floor=newest.turn_floor,
                     ceiling=newest.turn_ceiling,
+                    ceiling_message=newest.ceiling_message,
                 )
             self.texts[key] = text
         return text
