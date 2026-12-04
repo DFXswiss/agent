@@ -132,9 +132,10 @@ request signed by an access key (`key.<hex>`). Formats and steps: `04-crypto.md`
 
 A fresh proof travels as the field `proof` of the request body it authorises (`04-crypto.md` §5.14.5).
 Changed with these packages (each reuses the existing endpoint): `GET /v1/me` gains `methods`
-(`[{method_id,kind,created_at,last_used_at,slot,material_hash,bundle_hash,method_sig,handle?,verified?,prf_seen?,passphrase?,fingerprint?}]`:
+(`[{method_id,kind,created_at,last_used_at,slot,material_hash,bundle_hash,method_sig,handle?,verified?,prf_seen?,passphrase?:{slot,material_hash,bundle_hash,method_sig},fingerprint?}]`:
 `slot`, the two hashes and `method_sig` are the fields of the method-add text, so a client verifies every signature
-without reading other methods' slots; `passkeys` stays for one release); `PUT /v1/me/bundles/{slot}` takes every slot
+without reading other methods' slots; a passkey with a passphrase carries the same four fields of its `passphrase:`
+slot in `passphrase`; `passkeys` stays for one release); `PUT /v1/me/bundles/{slot}` takes every slot
 of `04-crypto.md` §4.1 as `{bundle_ct,method_sig?,proof?}` and requires a fresh proof (AUTH-03) and `method_sig`
 (timing below); `POST /v1/passkeys/register/finish` takes `method_id` (and `recovery.method_sig` for a first
 passkey; the passkey's own `method_sig` travels with the `PUT` of its slot, or for a passkey without PRF with

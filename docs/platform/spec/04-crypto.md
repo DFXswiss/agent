@@ -898,8 +898,8 @@ self-wrap; the hub stores what §5.1 step 4 stores; the unfinished registration 
 - **Set** (registration gesture 2 without PRF, the offer after an unlock, or the settings; the identity is unlocked):
   OPAQUE registration with the passkey's client identity (§3); `POST /v1/passphrase/register/begin {credential_id,
   request}` → `{ceremony_id, response}`; `POST /v1/passphrase/register/finish {ceremony_id, record, bundle_ct,
-  method_sig}` (slot `passphrase:<credential>` under `KEK_pp`). Signed by a session of the account; at registration by
-  the session of gesture 2.
+  method_sig, proof?}` (slot `passphrase:<credential>` under `KEK_pp`). Signed by a session of the account, with the
+  fresh proof of §5.14.5; at registration by the session of gesture 2, whose login is that proof.
 - **Unlock** (a login without PRF and without a device key): `POST /v1/passphrase/unlock/begin {credential_id, ke1}`
   → `{ceremony_id, ke2}`; `POST /v1/passphrase/unlock/finish {ceremony_id, ke3}` → `{bundle_ct}`; both signed by the
   session that this passkey created (another credential → `403 forbidden`). Limits: 5 per hour per source address and
@@ -929,7 +929,8 @@ self-wrap; the hub stores what §5.1 step 4 stores; the unfinished registration 
 - **List:** `GET /v1/me` gains `methods` (it keeps `passkeys` for one release): every method with kind, ID, times,
   handle and whether it is verified (password), `prf_seen` and whether a passphrase exists (passkey), fingerprint
   (key), and the fields of its method-add text (`slot`, `material_hash`, `bundle_hash`) with `method_sig`, so a client
-  verifies every signature without reading other methods' slots.
+  verifies every signature without reading other methods' slots; a passkey with a passphrase carries the same four
+  fields of its `passphrase:` slot as `passphrase`.
 
 #### 5.14.6 Recovery
 

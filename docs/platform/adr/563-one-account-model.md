@@ -97,7 +97,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    every registration `begin` (`04-crypto.md` §3, §4.17), so `register/begin` (any of the three registration paths) is
    no guessing oracle and needs no attempt limit of its own.
 7. **Argon2id with an individual salt.** In OPAQUE the KSF salt is fixed (RFC 9807); the per-account individuality
-   comes from the OPRF output, which is keyed by the hub's secret and the account's handle. This meets the purpose of
+   comes from the OPRF output, which is keyed by the hub's secret and the record's identifier, fresh for every
+   registration. This meets the purpose of
    "Argon2id mit individuellem Salt" (no precomputation across accounts, one Argon2id run per guess and account) and is
    recorded here as the way the requirement is met.
 8. **Changing the handle or the KSF parameters** registers the password anew: a new record, a new export key, a new
