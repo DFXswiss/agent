@@ -111,6 +111,11 @@
       "reason": "The report guard itself: trusted pinned workflow that audits A38 reports; not a pull-request test."
     },
     {
+      "workflow": ".github/workflows/a38-pr-event.yml",
+      "job": "event",
+      "reason": "Pull request event signal of the report guard: runs on pull_request without permissions, checks out nothing and only starts the guard through workflow_run; not a pull-request test."
+    },
+    {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
       "reason": "Shards of the platform test gate (tests/platform) on GitHub-hosted ubuntu runners for pull requests to develop and pushes to it; this public repository's GitHub checks run them (ADR-552) and A38 does not replace GitHub checks here. Not part of the author report, whose required jobs are pytest and platform-static."

@@ -3,12 +3,13 @@
 # and set the Actions variable A38_ATTRIBUTION_PATTERNS (docs/a38-guard.md,
 # section Attribution patterns).
 # Do not check out the pull-request head for this job.
+# Install examples/a38-pr-event.yml next to it: pull request events reach the guard
+# through that workflow's completion (workflow_run), never through pull_request_target,
+# which GitHub restricts on public repositories.
 
 name: dfx pr guard
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
   schedule:
@@ -25,9 +26,10 @@ on:
         type: boolean
         default: false
   workflow_run:
-    # Adopters replace this with the name of each CI workflow whose completion
-    # can change readiness. Never include this guard workflow or the job loops.
-    workflows: ["REPLACE_WITH_CI_WORKFLOW_NAME"]
+    # "a38 pr event" (examples/a38-pr-event.yml) brings the pull request events.
+    # Adopters replace the second name with each CI workflow whose completion can
+    # change readiness. Never include this guard workflow or the job loops.
+    workflows: ["a38 pr event", "REPLACE_WITH_CI_WORKFLOW_NAME"]
     types: [completed]
 
 permissions:

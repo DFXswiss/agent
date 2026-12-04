@@ -7,12 +7,13 @@
 # The guard authenticates with the repository's GITHUB_TOKEN, as in
 # examples/a38-guard.yml. A dedicated GitHub App token would give it a separate
 # REST rate-limit pool; this repository has not needed one.
+# No pull_request_target: GitHub restricts it on public repositories. Pull request
+# events reach the guard through the completion of a38-pr-event.yml (workflow_run),
+# which runs on pull_request without any permission.
 
 name: dfx pr guard
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
   schedule:
@@ -29,9 +30,9 @@ on:
         type: boolean
         default: false
   workflow_run:
-    # Each CI workflow whose completion can change readiness. Never include this
-    # guard workflow itself or the job loops.
-    workflows: ["test", "platform-static", "platform-runner", "platform-web"]
+    # The pull request event signal and each CI workflow whose completion can change
+    # readiness. Never include this guard workflow itself or the job loops.
+    workflows: ["a38 pr event", "test", "platform-static", "platform-runner", "platform-web"]
     types: [completed]
 
 permissions:
