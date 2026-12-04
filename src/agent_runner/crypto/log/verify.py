@@ -10,7 +10,8 @@ against the state **before** it, in this order (the same in every implementation
    (`log_chain`); L2 `prev` = hash of the previous entry (`log_chain`);
 3. L3 `genesis` exactly at `seq` 0 (`log_genesis`), `subject == by`, `pub.sig` = the pinned founder key and `sig`
    valid under it (`log_genesis`);
-4. `accept`: the invitation exists (`invite_not_in_log`), is not revoked (`invite_revoked`), L7 not yet accepted
+4. `accept`: the invitation exists (`invite_not_in_log`), is not revoked (`invite_revoked`; one that ended with its
+   creator's admin right only with `now`, below), L7 not yet accepted
    (`invite_consumed`), not expired at hub receipt (`invite_expired`, only with `now`), then `by == subject`, kind as
    invited, subject not an active member (a former member of the same kind may rejoin; a user with its earlier
    identity keys), `sig` under `pub.sig` and `inv_sig` under `pk_inv` (`log_accept`);
@@ -26,7 +27,9 @@ against the state **before** it, in this order (the same in every implementation
 
 An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's user); a
 `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created that is still
-open (`revoked_seq` = the `seq` of that entry), so a later `accept` or `invite_revoke` of it is `invite_revoked`.
+open (`revoked_seq` = the `seq` of that entry, `creator_ended`). The hub refuses a later `accept` of it
+(`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts it (history stays
+valid); an `invite_revoke` of it changes nothing.
 
 Agents (ADR-082, `log_agent` for the agent rules): `genesis`/`accept` with the member `agent` are signed by the agent's
 key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agent; `agent_add` is signed by its user
@@ -58,7 +61,8 @@ client sends when the org lost platform access; an admin's `remove` keeps it out
 `platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
 and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
 
-`now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry and,
+`now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry, the
+`accept` of an invitation that ended with its creator's admin right and,
 for `device_assign` of a platform device, that the org has platform access (ADR-026, the hub answers
 `platform_access_denied` before; here `log_rights` as backstop) and that the certification named by `platform_seq`
 is still valid. A reader replaying the log checks neither (history stays valid). L9/L10 are `entries.check_extends`
@@ -181,7 +185,8 @@ def _accept(state: OrgState, body: Body, entry: Body, seq: int, now: datetime | 
     invite = state.invites.get(cast(str, body["invite_id"]))
     if invite is None:
         fail("invite_not_in_log")
-    if invite.revoked_seq is not None:
+    # an invitation that ended with its creator's admin right: refused at the hub, kept in a replayed history
+    if invite.revoked_seq is not None and (now is not None or not invite.creator_ended):
         fail("invite_revoked")
     if invite.accepted_seq is not None:
         fail("invite_consumed")
@@ -283,7 +288,7 @@ def _end_invites(state: OrgState, user: str, seq: int) -> OrgState:
     """`user` lost its admin right at `seq` (`remove`, demotion): every invitation it created that is still open is
     revoked at `seq` (module docstring)."""
     ended = {
-        invite.invite_id: replace(invite, revoked_seq=seq)
+        invite.invite_id: replace(invite, revoked_seq=seq, creator_ended=True)
         for invite in state.invites.values()
         if invite.created_by == user and invite.revoked_seq is None and invite.accepted_seq is None
     }
@@ -296,6 +301,8 @@ def _invite_revoke(state: OrgState, body: Body, seq: int) -> OrgState:
         fail("invite_not_in_log")
     if invite.accepted_seq is not None:
         fail("invite_consumed")
+    if invite.creator_ended:  # revoking an invitation that ended with its creator changes nothing (module docstring)
+        return state
     if invite.revoked_seq is not None:
         fail("invite_revoked")
     return replace(state, invites={**state.invites, invite.invite_id: replace(invite, revoked_seq=seq)})

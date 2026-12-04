@@ -126,6 +126,8 @@ class Invite:
     accepted_seq: int | None = None
     created_by: str | None = None
     """The user that created it: `acting(by)` of the `invite` (an agent's user)."""
+    creator_ended: bool = False
+    """`revoked_seq` is the `remove`/demotion of its creator, not an `invite_revoke` (`agent_hub.log.verify`)."""
 
 
 @dataclass(frozen=True)

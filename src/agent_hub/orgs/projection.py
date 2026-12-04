@@ -16,8 +16,8 @@
   `assigned_seq`/`unassigned_seq`;
 - `org_device`: the assignments of devices to the whole organization (`device_assign_org`, ADR-075);
 - `scope_epoch`: every new epoch of an `org`/`wg` scope with `created_seq` and the receipt time;
-- `invite`: an invitation the log revokes gets `revoked_at` (the receipt time; an earlier one stays) and loses its
-  package, also when the `remove` or demotion of its creator ended it (`agent_hub.log.verify`);
+- `invite`: an unused invitation the log revokes gets `revoked_at` (the receipt time; an earlier one stays) and loses
+  its package, also when the `remove` or demotion of its creator ended it (`agent_hub.log.verify`);
 - `support_release`: the active release of each workgroup to support (ADR-096, `agent_hub.support.store`).
 
 The incremental path (`agent_hub.orgs.append`) and the rebuild (`rebuild_org`) both fold `project_entry` over the
@@ -179,7 +179,7 @@ def _invites(connection: Connection, org: UUID, before: OrgState | None, after: 
     for invite_id in sorted({i.invite_id for i in after.invites.values() if i.revoked_seq is not None} - old):
         connection.execute(
             "UPDATE hub.invite SET revoked_at = COALESCE(revoked_at, %s), package_ct = NULL"
-            " WHERE id = %s AND org_id = %s",
+            " WHERE id = %s AND org_id = %s AND used_at IS NULL",
             (at, invite_id, org),
         )
 

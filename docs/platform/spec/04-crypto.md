@@ -258,8 +258,8 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 |---|---|---|
 | `genesis` | `subject` (= `by`), `pub{kem,sig}`, `default_wg`, `private` (bool) | founder; `seq==0`; `pub.sig` must equal the registered identity of `by` |
 | `invite` | `invite_id`, `pk_inv`, `kind` user\|device, `role` admin\|member (user), `wgs{wg: read\|write}` (user) or `wgs{wg:"device"}` (device), `expires` | admin; the invitation records its creator `acting(by)` (an agent's user) and ends with the creator's admin right (below) |
-| `invite_revoke` | `invite_id` | admin; the invitation is open: not accepted (`invite_consumed`), not revoked and not ended with its creator's admin right (`invite_revoked`) |
-| `accept` | `invite_id`, `subject`, `kind`, `pub{kem,sig}` | invitee; invite present, not revoked, not expired at hub receipt, not yet accepted; `inv_sig` valid under `pk_inv`; `sig` valid under `pub.sig`; subject not currently a member (former members may rejoin); for user invitations `subject` equals the invitation's `registered_user` at the hub, or – for an existing user (§5.2a) – the signed-in user, and `pub` equals that user's registered identity |
+| `invite_revoke` | `invite_id` | admin; the invitation is not accepted (`invite_consumed`) and not revoked (`invite_revoked`); one that ended with its creator's admin right stays as it is (below) |
+| `accept` | `invite_id`, `subject`, `kind`, `pub{kem,sig}` | invitee; invite present, not revoked (one that ended with its creator's admin right: at hub receipt, below), not expired at hub receipt, not yet accepted; `inv_sig` valid under `pk_inv`; `sig` valid under `pub.sig`; subject not currently a member (former members may rejoin); for user invitations `subject` equals the invitation's `registered_user` at the hub, or – for an existing user (§5.2a) – the signed-in user, and `pub` equals that user's registered identity |
 | `role` | `subject`, `role` | admin; at least one admin must remain; an admin that demotes itself owes its R like a leaver (`pending`, ADR-058); a demotion revokes every open invitation the subject created (below) |
 | `wg_create` | `wg`, `epoch` (=1) | admin; the creating admin implicitly gets `write` on the new workgroup; the batch MUST contain `wg_create`, the `grant` entries for the chosen members and the wraps of `WK_1` for all recipients (every admin among them) |
 | `wg_archive` | `wg` | admin; not the default workgroup |
@@ -280,9 +280,11 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 **Invitations end with their creator's admin right:** an invitation belongs to the user that created it (`acting(by)`
 of the `invite`, so an agent's invitation is its user's). A `remove` of that user (by an admin or by itself) and a
 `role` that takes the admin role from it revoke, at that entry's `seq`, every invitation the user created that is
-neither accepted nor revoked yet. Every verifier applies this rule (hub, runner, web), so a later `accept` or
-`invite_revoke` of such an invitation is `invite_revoked`; a later promotion does not open it again. The hub marks the
-invitation revoked and deletes its package as for `invite_revoke` (`02-data-model.md` §2.2).
+neither accepted nor revoked yet; a later promotion does not open it again. Every verifier (hub, runner, web) keeps
+this state: such an invitation is revoked for every reader, and its `accept` is refused at hub receipt
+(`invite_revoked`, append mode, like the expiry), while a log replayed from genesis keeps an `accept` written before
+this rule valid. An `invite_revoke` of such an invitation changes nothing. The hub marks the invitation revoked and
+deletes its package as for `invite_revoke` (`02-data-model.md` §2.1, table `invite`).
 
 **Consent (ADR-060):** a user that joined by its own signed entry (`genesis`, `accept`) has consented; a user that
 entered by `admit` has not, until it leaves and joins again through an invitation (its own `accept`). The devices of an org in which the owner has not

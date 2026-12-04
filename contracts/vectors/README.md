@@ -216,7 +216,9 @@ was certified again with new keys). `log.json` → `excluded` gives the expected
 - **Type rules (L5)**: `invite` – new `invite_id`, workgroups existing and not archived, a user invitation never
   names the default workgroup, and records its creator `acting(by)`; `role` – active user, role changes, one admin
   remains, a demotion revokes the open invitations the subject created (`revoked_seq` = its `seq`, as `remove` of a
-  user; `invite_of_removed_admin`, `invite_of_demoted_admin` and the other `invite_of_*` vectors); `wg_create` – new ID (not the
+  user); the `accept` of such an invitation is `invite_revoked` in append mode only (`invite_of_removed_admin`,
+  `invite_of_demoted_admin` and the other `invite_of_*` vectors), a replay keeps it, and an `invite_revoke` of it
+  changes nothing; `wg_create` – new ID (not the
   org ID); `wg_archive` – existing, not archived, not default; `grant` – active user, workgroup not archived and not
   default, access changes; `ungrant` – an explicit grant of an active user; `device_assign` – workgroup not
   archived, not yet assigned; without `platform_seq` an active org device, with `platform_seq` the platform entry at

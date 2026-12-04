@@ -222,7 +222,11 @@ def revoke(
                 return Stored(invite_id, seq, None)
 
     def store(connection: Connection, _result: AppendResult) -> None:
-        connection.execute("UPDATE hub.invite SET revoked_at = %s, package_ct = NULL WHERE id = %s", (now, invite_id))
+        # an invitation that ended with its creator's admin right keeps the time of that end (log projection)
+        connection.execute(
+            "UPDATE hub.invite SET revoked_at = COALESCE(revoked_at, %s), package_ct = NULL WHERE id = %s",
+            (now, invite_id),
+        )
         _audit(connection, "invite.revoke", user=user, org_id=org_id, invite_id=invite_id, kind=kind, now=now)
 
     result = _append(

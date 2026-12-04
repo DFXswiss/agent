@@ -6,7 +6,8 @@
 //    (`log_chain`); L2 `prev` = hash of the previous entry (`log_chain`);
 // 3. L3 `genesis` exactly at `seq` 0 (`log_genesis`), `subject == by`, `pub.sig` = the pinned founder key and `sig`
 //    valid under it (`log_genesis`);
-// 4. `accept`: the invitation exists (`invite_not_in_log`), is not revoked (`invite_revoked`), L7 not yet accepted
+// 4. `accept`: the invitation exists (`invite_not_in_log`), is not revoked (`invite_revoked`; one that ended with its
+//    creator's admin right only with `now`, below), L7 not yet accepted
 //    (`invite_consumed`), not expired at hub receipt (`invite_expired`, only with `now`), then `by == subject`, kind
 //    as invited, subject not an active member (a former member of the same kind may rejoin; a user with its earlier
 //    identity keys), `sig` under `pub.sig` and `inv_sig` under `pk_inv` (`log_accept`);
@@ -22,8 +23,9 @@
 //    recipients of its credential key.
 //    An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's
 //    user); a `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created
-//    that is still open (`revokedSeq` = the `seq` of that entry), so a later `accept` or `invite_revoke` of it is
-//    `invite_revoked`.
+//    that is still open (`revokedSeq` = the `seq` of that entry, `creatorEnded`). The hub refuses a later `accept` of
+//    it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts it
+//    (history stays valid); an `invite_revoke` of it changes nothing.
 //    `agent_add` (ADR-082 sections 1 and 9): L4 with `by == subject` checks `sig` under `body.pub.sig` (the agent is
 //    not yet a principal; L8 does not apply), with `by == user` under the user's key. L5 (`log_agent`): `user` an
 //    active user member, `by` the user or the agent, the subject never a principal (except the same agent coming
@@ -49,7 +51,7 @@
 // also platform access and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin
 // entry.
 // `now` (hub receipt time, unix ms) switches on the checks only the hub can make at append time (invitation expiry,
-// platform access and a still valid certification for `device_assign` of a platform device). A reader replaying
+// the `accept` of an invitation that ended with its creator's admin right, platform access and a still valid certification for `device_assign` of a platform device). A reader replaying
 // the log checks neither. L9 is `checkExtends` (stored heads, `refreshLog`), L10 `needsRefresh`/`requireLh`.
 import { parseTime } from '../encoding/time';
 import { fail } from '../crypto/errors';
@@ -259,7 +261,8 @@ async function genesis(body: Body, entry: Body, founder: string): Promise<OrgSta
 async function accept(state: OrgState, body: Body, entry: Body, seq: number, now: number | null): Promise<OrgState> {
   const invite = state.invites.get(body.invite_id as string);
   if (invite === undefined) fail('invite_not_in_log');
-  if (invite.revokedSeq !== null) fail('invite_revoked');
+  // an invitation that ended with its creator's admin right: refused at the hub, kept in a replayed history
+  if (invite.revokedSeq !== null && (now !== null || !invite.creatorEnded)) fail('invite_revoked');
   if (invite.acceptedSeq !== null) fail('invite_consumed');
   if (now !== null && now >= parseTime(invite.expires)) fail('invite_expired');
   const subject = body.subject as string;
@@ -326,6 +329,7 @@ function inviteEntry(state: OrgState, body: Body, seq: number): OrgState {
     revokedSeq: null,
     acceptedSeq: null,
     createdBy: state.acting(body.by as string),
+    creatorEnded: false,
   };
   return state.with({ invites: withEntry(state.invites, invite.inviteId, invite) });
 }
@@ -338,7 +342,7 @@ function endInvites(state: OrgState, user: string, seq: number): OrgState {
   let invites = state.invites;
   for (const invite of state.invites.values()) {
     if (invite.createdBy === user && invite.revokedSeq === null && invite.acceptedSeq === null) {
-      invites = withEntry(invites, invite.inviteId, { ...invite, revokedSeq: seq });
+      invites = withEntry(invites, invite.inviteId, { ...invite, revokedSeq: seq, creatorEnded: true });
     }
   }
   return invites === state.invites ? state : state.with({ invites });
@@ -348,6 +352,8 @@ function inviteRevoke(state: OrgState, body: Body, seq: number): OrgState {
   const invite = state.invites.get(body.invite_id as string);
   if (invite === undefined) fail('invite_not_in_log');
   if (invite.acceptedSeq !== null) fail('invite_consumed');
+  // revoking an invitation that ended with its creator changes nothing (module comment)
+  if (invite.creatorEnded) return state;
   if (invite.revokedSeq !== null) fail('invite_revoked');
   return state.with({ invites: withEntry(state.invites, invite.inviteId, { ...invite, revokedSeq: seq }) });
 }

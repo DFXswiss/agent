@@ -86,14 +86,32 @@ def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
     log.invite_user("alice", "tom")  # 21
     log.invite_device("carol", "carol-open")  # 22
     log.add("remove", "alice", subject=pid("carol"))  # 23
-    state = verify.verify_log(log.entries, ALICE).state
+    removed = verify.verify_log(log.entries, ALICE)
+    state = removed.state
     assert state.invites[erin].created_by == pid("carol")
     assert state.invites[tom].created_by == pid("alice")
     assert (state.invites[erin].revoked_seq, state.invites[carol].revoked_seq) == (23, 23)
+    assert state.invites[erin].creator_ended
     assert (state.invites[sam].revoked_seq, state.invites[sam].accepted_seq) == (None, 20)
-    assert state.invites[tom].revoked_seq is None
-    log.accept("tom")  # 24: the invitation of an admin that stays
-    assert verify.verify_log(log.entries, ALICE).state.member(pid("tom")) is not None
+    assert (state.invites[tom].revoked_seq, state.invites[tom].creator_ended) == (None, False)
+    now = START + timedelta(minutes=30)
+    # the hub refuses the accept of an ended invitation; the invitation of an admin that stays admits
+    late = LogBuilder(ORG_ID, log.entries)
+    late.accept("erin")  # 24
+    with pytest.raises(CryptoError, match="invite_revoked"):
+        verify.append_entries(removed, late.entries[24:], founder=ALICE, now=now)
+    log.accept("tom")  # 24
+    assert verify.append_entries(removed, log.entries[24:], founder=ALICE, now=now).state.member(pid("tom"))
+    # a log written before the rule still verifies: its accept and its invite_revoke of an ended invitation
+    history = verify.verify_log(late.entries, ALICE).state
+    assert (history.member(pid("erin")) is not None, history.invites[erin].accepted_seq) == (True, 24)
+    late.add("invite_revoke", "alice", invite_id=carol)  # 25: changes nothing
+    assert verify.verify_log(late.entries, ALICE).state.invites[carol].revoked_seq == 23
+    # an explicit revocation is no end of the creator's right
+    explicit = LogBuilder(ORG_ID, log.entries[:24])
+    explicit.add("invite_revoke", "alice", invite_id=tom)  # 24
+    revoked = verify.verify_log(explicit.entries, ALICE).state.invites[tom]
+    assert (revoked.revoked_seq, revoked.creator_ended) == (24, False)
 
     demoted = LogBuilder(ORG_ID, main_builder().entries[:11])  # bob is an admin (10 to 11)
     demoted.invite_user("bob", "erin", role="admin")  # 11

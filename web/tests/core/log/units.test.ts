@@ -66,25 +66,40 @@ describe('invitations and the admin right of their creator', () => {
     const used = [...world.state.invites.values()].find(
       (found) => found.acceptedSeq !== null && found.createdBy === carol.id,
     )!;
+    const demoted = world.state.seq + 1;
     await world.batch(alice, [{ type: 'role', subject: carol.id, role: 'member' }]);
-    const demoted = world.state.seq;
-    expect(world.state.invites.get(open.inviteId)).toMatchObject({ createdBy: carol.id, revokedSeq: demoted });
-    expect(world.state.invites.get(other.inviteId)).toMatchObject({ createdBy: alice.id, revokedSeq: null });
+    expect(world.state.invites.get(open.inviteId)).toMatchObject({
+      createdBy: carol.id,
+      revokedSeq: demoted,
+      creatorEnded: true,
+    });
+    expect(world.state.invites.get(other.inviteId)).toMatchObject({
+      createdBy: alice.id,
+      revokedSeq: null,
+      creatorEnded: false,
+    });
     expect(world.state.invites.get(used.inviteId)!.revokedSeq).toBeNull();
     // promoted again: the ended invitation stays ended; a new one ends with the removal
     await world.batch(alice, [{ type: 'role', subject: carol.id, role: 'admin' }]);
     const late = await invite(carol, 'late of carol', 'member');
+    const removed = world.state.seq + 1;
     await world.batch(alice, [{ type: 'remove', subject: carol.id }]);
-    const removed = world.state.seq;
     expect(world.state.invites.get(open.inviteId)!.revokedSeq).toBe(demoted);
     expect(world.state.invites.get(late.inviteId)!.revokedSeq).toBe(removed);
+    // an `invite_revoke` of an ended invitation changes nothing
+    await world.batch(alice, [{ type: 'invite_revoke', invite_id: late.inviteId }]);
+    expect(world.state.invites.get(late.inviteId)!.revokedSeq).toBe(removed);
+    // the hub refuses the accept (append with `now`); a replayed history that holds it still verifies
+    const before = world.log!;
     world.add(erin);
-    const accepted = world.batch(
+    const accepted = await world.batch(
       erin,
       [{ type: 'accept', invite_id: open.inviteId, subject: erin.id, kind: 'user', pub: erin.identity.public() }],
       { invite: open.signing.privateKey, keys: world.ring(alice.id) },
     );
-    expect(await code(accepted)).toBe('invite_revoked');
+    const founder = alice.identity.public().sig;
+    expect(await code(appendEntries(before, accepted.body.entries, founder, { now: T0 }))).toBe('invite_revoked');
+    expect((await verifyLog(accepted.log.entries, founder)).state.member(erin.id)).not.toBeNull();
   });
 });
 

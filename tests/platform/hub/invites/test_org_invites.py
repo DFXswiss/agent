@@ -498,9 +498,11 @@ def test_removal_of_an_admin_ends_its_open_invitations(world: World) -> None:
     ) == [(True,)]
     lookup = world.hub.anon.post("/v1/invites/lookup", json={"invite_id": kept.invite_id})
     assert (lookup.status_code, lookup.json()) == (404, {"error": "invite_unknown"})
-    # an explicit revocation of it is refused by the log rules; the founder's invitation still admits
+    # an explicit revocation of it changes nothing and keeps the time of its end; the founder's invitation still admits
+    world.hub.clock.advance(5)
     second = revoke_invitation(draft, kept)
-    assert (second.status_code, second.json()["error"]) == (400, "invite_revoked")
+    assert second.status_code == 200, second.text
+    assert invite_row(world, kept.invite_id)[8] == row[8]
     assert accept(draft, world.user(), other).status_code == 200
 
 

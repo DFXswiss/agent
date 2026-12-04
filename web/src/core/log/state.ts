@@ -302,6 +302,8 @@ export interface Invite {
   readonly acceptedSeq: number | null;
   /** The user that created it: `acting(by)` of the `invite` (an agent's user). */
   readonly createdBy: string;
+  /** `revokedSeq` is the `remove`/demotion of its creator, not an `invite_revoke` (`verify.ts`). */
+  readonly creatorEnded: boolean;
 }
 
 /** A workgroup of the org. */

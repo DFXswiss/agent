@@ -5574,7 +5574,7 @@
     },
     {
       "args": {
-        "entries": [
+        "append": [
           {
             "body": {
               "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
@@ -5632,6 +5632,7 @@
           "count": 18,
           "name": "main"
         },
+        "now": "2026-11-21T12:30:00.000Z",
         "platform": {
           "count": 11,
           "name": "platform",
@@ -5640,11 +5641,11 @@
       },
       "error": "invite_revoked",
       "name": "invite_of_removed_admin",
-      "op": "verify_log"
+      "op": "append_log"
     },
     {
       "args": {
-        "entries": [
+        "append": [
           {
             "body": {
               "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
@@ -5702,6 +5703,7 @@
           "count": 18,
           "name": "main"
         },
+        "now": "2026-11-21T12:30:00.000Z",
         "platform": {
           "count": 11,
           "name": "platform",
@@ -5710,11 +5712,81 @@
       },
       "error": "invite_revoked",
       "name": "invite_of_admin_that_left",
-      "op": "verify_log"
+      "op": "append_log"
     },
     {
       "args": {
-        "entries": [
+        "append": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "expires": "2026-11-24T12:00:00.000Z",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "device",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
+              "prev": "u1jx4zQ_R83737vx_Cc25bngCtY1yM6-fQNhDw1KuTs",
+              "seq": 18,
+              "ts": "2026-11-21T12:18:00.000Z",
+              "type": "invite",
+              "v": 1,
+              "wgs": {}
+            },
+            "sig": "ZMccgp184GH4K8tKP1ZMP8zc6ybXG-LVOuCiInZ5Gq8aXR6jvKrYtJ4xOOWsvNylWUBfuxBwgTeo4ebxr3wxDQ"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "q45sJ5e2Pu6IcDbYfsFyprcX5k5Kh1NBd1WkZxqAoVE",
+              "seq": 19,
+              "subject": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+              "ts": "2026-11-21T12:19:00.000Z",
+              "type": "remove",
+              "v": 1
+            },
+            "sig": "TkLOyqAELhGf7rQnfmUJtQGRBNzJlgBy7CGCx4sJMu-lFQt8q31IIeA8hVEH3c84MBIU5eYu43oNiW_ba9jjAQ"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
+              "kind": "device",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "fPyL8az5d8Q27sTD4peFuSn2GYdFbqVXKbpp-yo_LN8",
+              "pub": {
+                "kem": "nF7IxPXgtxeyVCef81j1lAtOjHw_NNcu4nWS_RPYkWE",
+                "sig": "vElSw3m-DIWBsFyyzwmy-3qlKQj4bjih7WnVQ4DNULI"
+              },
+              "seq": 20,
+              "subject": "01a1ee56-5e00-76ac-a04d-12639e532939",
+              "ts": "2026-11-21T12:20:00.000Z",
+              "type": "accept",
+              "v": 1
+            },
+            "inv_sig": "PJ2zXR8BWUYSfR1o5HXkEZ52Wspvsd494NQWZShgrQU3CsN9AwFZg9uNi2fsSateiKOx1SAvgjaA3K8RKarwCg",
+            "sig": "Kyl5dkzI4O8hrmVnPIFF7lKY5lNlzt2hy7HWuUHMeGjxn9TfYXlW9auCXlJZQZUugPCj9U1Nt4I2hg9PsuLKDg"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 18,
+          "name": "main"
+        },
+        "now": "2026-11-21T12:30:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "invite_revoked",
+      "name": "device_invite_of_removed_admin",
+      "op": "append_log"
+    },
+    {
+      "args": {
+        "append": [
           {
             "body": {
               "by": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
@@ -5773,6 +5845,7 @@
           "count": 11,
           "name": "main"
         },
+        "now": "2026-11-21T12:30:00.000Z",
         "platform": {
           "count": 11,
           "name": "platform",
@@ -5781,11 +5854,11 @@
       },
       "error": "invite_revoked",
       "name": "invite_of_demoted_admin",
-      "op": "verify_log"
+      "op": "append_log"
     },
     {
       "args": {
-        "entries": [
+        "append": [
           {
             "body": {
               "by": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
@@ -5858,6 +5931,7 @@
           "count": 11,
           "name": "main"
         },
+        "now": "2026-11-21T12:30:00.000Z",
         "platform": {
           "count": 11,
           "name": "platform",
@@ -5866,69 +5940,7 @@
       },
       "error": "invite_revoked",
       "name": "invite_of_admin_promoted_again",
-      "op": "verify_log"
-    },
-    {
-      "args": {
-        "entries": [
-          {
-            "body": {
-              "by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
-              "expires": "2026-11-24T12:00:00.000Z",
-              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
-              "kind": "device",
-              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
-              "pk_inv": "W2luIH1d7VeIfIlylg4RrPWEiRZ3MFuL-sfox6ZW4t0",
-              "prev": "u1jx4zQ_R83737vx_Cc25bngCtY1yM6-fQNhDw1KuTs",
-              "seq": 18,
-              "ts": "2026-11-21T12:18:00.000Z",
-              "type": "invite",
-              "v": 1,
-              "wgs": {}
-            },
-            "sig": "ZMccgp184GH4K8tKP1ZMP8zc6ybXG-LVOuCiInZ5Gq8aXR6jvKrYtJ4xOOWsvNylWUBfuxBwgTeo4ebxr3wxDQ"
-          },
-          {
-            "body": {
-              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
-              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
-              "prev": "q45sJ5e2Pu6IcDbYfsFyprcX5k5Kh1NBd1WkZxqAoVE",
-              "seq": 19,
-              "subject": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
-              "ts": "2026-11-21T12:19:00.000Z",
-              "type": "remove",
-              "v": 1
-            },
-            "sig": "TkLOyqAELhGf7rQnfmUJtQGRBNzJlgBy7CGCx4sJMu-lFQt8q31IIeA8hVEH3c84MBIU5eYu43oNiW_ba9jjAQ"
-          },
-          {
-            "body": {
-              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
-              "invite_id": "2jyMBFtygPAPPDqVW6ggjQ",
-              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
-              "prev": "fPyL8az5d8Q27sTD4peFuSn2GYdFbqVXKbpp-yo_LN8",
-              "seq": 20,
-              "ts": "2026-11-21T12:20:00.000Z",
-              "type": "invite_revoke",
-              "v": 1
-            },
-            "sig": "5UZbURH6Ux9R5BqsOxNXcapfJcoxw-0f33OETc8X6X0XtLcIVv5Hrv2OyY1kwNYdOB1n2hlQMXFNT_cFctRbDQ"
-          }
-        ],
-        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
-        "log": {
-          "count": 18,
-          "name": "main"
-        },
-        "platform": {
-          "count": 11,
-          "name": "platform",
-          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
-        }
-      },
-      "error": "invite_revoked",
-      "name": "revoke_invite_of_removed_admin",
-      "op": "verify_log"
+      "op": "append_log"
     },
     {
       "args": {
@@ -8078,7 +8090,7 @@
     },
     {
       "args": {
-        "entries": [
+        "append": [
           {
             "body": {
               "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
@@ -8150,11 +8162,12 @@
         "log": {
           "count": 21,
           "name": "agents"
-        }
+        },
+        "now": "2026-11-21T12:30:00.000Z"
       },
       "error": "invite_revoked",
       "name": "invite_of_agent_of_demoted_admin",
-      "op": "verify_log"
+      "op": "append_log"
     },
     {
       "args": {
