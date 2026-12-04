@@ -396,14 +396,17 @@ def test_a_target_is_a_keyed_digest_of_repository_head_and_check() -> None:
     key, other = b"k" * 32, b"o" * 32
     head = target_of(key, REPO, 7, SHA)
     check = target_of(key, REPO, 7, SHA, "unit")
-    assert TARGET.fullmatch(head) and len(head) == 27
-    assert TARGET.fullmatch(check) and check.startswith(head + ":")
+    assert TARGET.fullmatch(head)
+    assert len(head) == 27
+    assert TARGET.fullmatch(check)
+    assert check.startswith(head + ":")
     assert target_of(key, REPO, 7, SHA) == head
     assert len({head, target_of(other, REPO, 7, SHA), target_of(key, REPO, 8, SHA), target_of(key, REPO, 7, NEW)}) == 4
     assert target_of(key, "example-org/other", 7, SHA) != head
     assert target_of(key, REPO, 7, SHA, "lint") != check
     keys = {Controller(config(), FakeLink(), FakeGitHub(Path(".")), print).audit_key for _ in range(2)}
-    assert len(keys) == 2 and all(len(found) == 32 for found in keys)
+    assert len(keys) == 2
+    assert all(len(found) == 32 for found in keys)
 
 
 def test_descriptions_carry_state_duration_and_counts_only() -> None:
