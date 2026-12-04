@@ -142,7 +142,9 @@ def inline(value: str) -> str:
     and the backslash written as Python escapes them, so two different values never read the same. Apply it once to a
     value: a second application escapes the backslashes of the first."""
     return "".join(
-        char.encode("unicode_escape").decode("ascii") if char == "\\" or unicodedata.category(char) in _ESCAPED else char
+        char.encode("unicode_escape").decode("ascii")
+        if char == "\\" or unicodedata.category(char) in _ESCAPED
+        else char
         for char in value
     )
 
