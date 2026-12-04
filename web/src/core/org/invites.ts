@@ -12,13 +12,14 @@
 // personal message (rule E-28, KOR-64) in the package; the invitee sees it where it joins.
 //
 // Revocation appends `invite_revoke` (`POST …/invites/{id}/revoke`); an invitation that is no longer open in the
-// re-read log is done.
+// re-read log is done. Where each invitation stands (`status`) is computed by the hub (03-api.md §4.2); the browser
+// shows it and checks only that its verified log does not contradict it (`confirmed`).
 import { b64uEncode } from '../encoding/b64u';
 import { formatTime } from '../encoding/time';
 import { isMessageText } from '../crypto/agent';
 import { formatCode, generateCode, inviteSecrets, sealPackage } from '../crypto/invite';
 import { buildEntries, type LogFields } from '../log/entries';
-import { ORG, type OrgState, USER, WG } from '../log/state';
+import { type Invite, ORG, type OrgState, USER, WG } from '../log/state';
 import { extendLog } from '../log/verify';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -167,40 +168,75 @@ export async function createInvite(context: OrgContext, org: string, input: Invi
   return withLogRetry(context, org, (actor) => attemptInvite(context, org, input, code, actor));
 }
 
-/** One row of `GET /v1/orgs/{org}/invites`. */
+/**
+ * Where an invitation stands for the inviter (KOR-36, ADR-073), as the hub computes it (`status` of
+ * `GET /v1/orgs/{org}/invites`, 03-api.md §4.2): `accepted`, `settled` (the account that registered with it is a member
+ * now – admitted directly – so it is no longer needed), `registered` (an account was created with it, the join is
+ * missing), `opened` (the link was opened), `open`; `revoked` and `expired` (an accepted one too, past its expiry) are
+ * not listed.
+ */
+export type InviteStatus = 'open' | 'opened' | 'registered' | 'settled' | 'accepted';
+type HubStatus = InviteStatus | 'revoked' | 'expired';
+
+/** The statuses the inviter's list shows, and the open ones (the invitation can still be used or revoked). */
+const SHOWN: readonly string[] = ['open', 'opened', 'registered', 'settled', 'accepted'];
+const OPEN: readonly string[] = ['open', 'opened', 'registered', 'settled'];
+
+/** One row of `GET /v1/orgs/{org}/invites` (the fields the browser reads). */
 export interface InviteRow {
   readonly invite_id: string;
   readonly kind: 'user' | 'device';
   readonly state: 'open' | 'used' | 'revoked' | 'expired';
+  /** The hub's status for the inviter. */
+  readonly status: HubStatus;
+  /** The member who joined with it (`accepted`: the principal its accept admitted; `settled`: the registered account). */
+  readonly accepted_by: string | null;
   readonly created_at: string;
   readonly expires_at: string;
   readonly created_by: string;
-  /** Whether an account was registered with it, by a person or an agent alone (the join may still be missing). */
-  readonly registered?: boolean;
-  /** First lookup of the invitation (hubs since KOR-36; null: never opened, absent: older hub). */
+  /** First lookup of the invitation (null: never opened). */
   readonly opened_at?: string | null;
-  /** The account that registered with it (hubs since ADR-073; null: none, absent: older hub). */
-  readonly registered_user?: string | null;
 }
 
 const STATES = ['open', 'used', 'revoked', 'expired'];
+const STATUSES: readonly string[] = [...SHOWN, 'revoked', 'expired'];
 
 const isInviteRow = (value: unknown): value is InviteRow =>
   isRecord(value) &&
   typeof value.invite_id === 'string' &&
   (value.kind === 'user' || value.kind === 'device') &&
   STATES.includes(value.state as string) &&
+  STATUSES.includes(value.status as string) &&
+  (value.accepted_by === null || typeof value.accepted_by === 'string') &&
   typeof value.created_at === 'string' &&
   typeof value.expires_at === 'string' &&
   typeof value.created_by === 'string';
+
+/**
+ * The zero-trust check of a hub row against the verified log – the one thing the browser still checks itself (the
+ * status is the hub's): the log's invitation when it confirms the row, else null and the row is not shown (a hub
+ * ahead of the read log, or a lie). The log must know the invitation with the row's kind; `accepted` needs the log's
+ * accept and, where the log still names the principal that accept admitted, that principal as `accepted_by`; an open
+ * status needs an invitation the log has neither revoked nor accepted.
+ */
+function confirmed(state: OrgState, row: InviteRow): Invite | null {
+  const known = state.invites.get(row.invite_id);
+  if (known === undefined || known.kind !== row.kind) return null;
+  if (row.status === 'accepted') {
+    if (known.acceptedSeq === null) return null;
+    const joined = [...state.principals.values()].find((p) => p.joinedSeq === known.acceptedSeq)?.id;
+    return joined === undefined || joined === row.accepted_by ? known : null;
+  }
+  return known.revokedSeq === null && known.acceptedSeq === null ? known : null;
+}
 
 /** An open invitation as the list shows it: the hub's row with the expiry and the seq of the signed entry. */
 export type OpenInvite = InviteRow & { readonly seq: number };
 
 /**
- * One page of the open invitations of `kind` below `before` (null: the newest page; `pages.ts`), newest first. The
- * hub's list is a hint: only invitations the verified log knows as open (not revoked, not accepted) are listed, with
- * the expiry of the signed entry – a page may therefore hold fewer rows than the hub sent, or none.
+ * One page of the open invitations of `kind` below `before` (null: the newest page; `pages.ts`), newest first: the rows
+ * the hub lists with an open status that the verified log confirms (`confirmed`), with the expiry of the signed entry
+ * – a page may therefore hold fewer rows than the hub sent, or none.
  */
 export async function openInvites(
   context: OrgContext,
@@ -208,56 +244,30 @@ export async function openInvites(
   kind: 'user' | 'device',
   before: string | null = null,
 ): Promise<ListPage<OpenInvite>> {
-  const page = await readHubPage(
-    context.client,
-    `/v1/orgs/${encodeURIComponent(org)}/invites`,
-    'invites',
-    before,
-    LIMIT,
-  );
-  const listed = page.items;
-  if (!listed.every(isInviteRow)) throw new HubError('unavailable', 200);
+  const page = await inviteHints(context, org, before);
   const state = context.store.getState().orgs.byId[org]?.log?.state ?? refuse('log_empty');
-  const now = context.now();
-  const rows = listed
+  const rows = page.rows
     .flatMap((row): OpenInvite[] => {
-      const known = state.invites.get(row.invite_id);
-      const open =
-        known !== undefined &&
-        known.kind === kind &&
-        known.revokedSeq === null &&
-        known.acceptedSeq === null &&
-        Date.parse(known.expires) > now;
-      return row.state === 'open' && open ? [{ ...row, expires_at: known.expires, seq: known.seq }] : [];
+      const known = row.kind === kind && OPEN.includes(row.status) ? confirmed(state, row) : null;
+      return known === null ? [] : [{ ...row, expires_at: known.expires, seq: known.seq }];
     })
     .sort((a, b) => b.seq - a.seq);
   return { rows, nextBefore: page.nextBefore, truncated: page.truncated };
 }
-
-/**
- * Where an invitation stands for the inviter (KOR-36): `accepted` (the verified log has the accept), `settled` (the
- * account that registered with it is a member of the org now – admitted directly, ADR-073 – so it is no longer
- * needed), `registered` (a person created an account with it, the join is missing), `opened` (the link was opened),
- * `open`.
- */
-export type InviteStatus = 'open' | 'opened' | 'registered' | 'settled' | 'accepted';
 
 export interface InviteStatusRow {
   readonly inviteId: string;
   readonly status: InviteStatus;
   readonly expires: string;
   readonly seq: number;
-  /**
-   * The member who joined with it (from the verified log: the principal admitted by the accept), for `accepted`; the
-   * member the hub names as its registered account, for `settled`.
-   */
+  /** The hub's `accepted_by`: the member who joined with it (`accepted`) or was admitted directly (`settled`). */
   readonly acceptedBy: string | undefined;
   readonly openedAt: string | null;
 }
 
 /**
- * One page of the hub's invitation list below `before` (null: the newest page; `pages.ts`), newest first – the hints
- * `inviteStatuses` reads beside the verified log (`unavailable` for a malformed answer).
+ * One page of the hub's invitation list below `before` (null: the newest page; `pages.ts`), newest first, with the
+ * hub's status of every row (`unavailable` for a malformed answer).
  */
 export async function inviteHints(
   context: Pick<OrgContext, 'client'>,
@@ -276,52 +286,24 @@ export async function inviteHints(
 }
 
 /**
- * The user invitations of the org with their state at `now`, newest first: open ones (not revoked, not expired) and
- * accepted ones that have not expired yet ("did they accept?"). The verified log `state` decides which invitations
- * exist and whether they were accepted; the hub's rows read so far (`listed`, pages of `inviteHints`) only add what
- * the log cannot know (opened, registered) and are a hint. While older hub pages are not read (`complete` false) the
- * rows end with the oldest invitation the read pages name (ADR-086 section 2: no row is shown out of its place before
- * "Load more"; none while no read row is known to the log).
+ * The user invitations of the hub's rows read so far (`listed`, pages of `inviteHints`) with the hub's status, newest
+ * first by the log's seq: open ones and accepted ones until their expiry ("did they accept?"); revoked and expired ones
+ * are not listed. Only rows the verified log confirms are shown (`confirmed`); rows of hub pages not read yet wait for
+ * "Load more" (ADR-086 section 2).
  */
-export function inviteStatuses(
-  state: OrgState,
-  listed: readonly InviteRow[],
-  complete: boolean,
-  now: number,
-): InviteStatusRow[] {
-  const rows = new Map(listed.map((row) => [row.invite_id, row]));
-  const joined = new Map([...state.principals.values()].map((p) => [p.joinedSeq, p.id]));
-  const boundary = complete
-    ? 0
-    : listed.reduce((low, row) => Math.min(low, state.invites.get(row.invite_id)?.seq ?? Infinity), Infinity);
-  return [...state.invites.values()]
-    .flatMap((known): InviteStatusRow[] => {
-      if (known.kind !== 'user' || known.revokedSeq !== null || Date.parse(known.expires) <= now) return [];
-      if (known.seq < boundary) return [];
-      const row = rows.get(known.inviteId);
-      const accepted = known.acceptedSeq !== null;
-      // an open invitation the hub does not list as open (used, revoked, unknown) is not shown
-      if (!accepted && row?.state !== 'open') return [];
-      const registeredUser = row?.registered_user;
-      const member = typeof registeredUser === 'string' ? state.member(registeredUser) : null;
-      const settled = !accepted && member?.kind === USER;
-      const status: InviteStatus = accepted
-        ? 'accepted'
-        : settled
-          ? 'settled'
-          : row!.registered === true
-            ? 'registered'
-            : typeof row!.opened_at === 'string'
-              ? 'opened'
-              : 'open';
+export function inviteStatuses(state: OrgState, listed: readonly InviteRow[]): InviteStatusRow[] {
+  return listed
+    .flatMap((row): InviteStatusRow[] => {
+      const known = row.kind === USER && SHOWN.includes(row.status) ? confirmed(state, row) : null;
+      if (known === null) return [];
       return [
         {
-          inviteId: known.inviteId,
-          status,
+          inviteId: row.invite_id,
+          status: row.status as InviteStatus,
           expires: known.expires,
           seq: known.seq,
-          acceptedBy: accepted ? joined.get(known.acceptedSeq!) : settled ? member!.id : undefined,
-          openedAt: typeof row?.opened_at === 'string' ? row.opened_at : null,
+          acceptedBy: row.accepted_by ?? undefined,
+          openedAt: row.opened_at ?? null,
         },
       ];
     })

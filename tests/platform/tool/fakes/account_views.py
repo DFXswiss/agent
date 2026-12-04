@@ -16,7 +16,8 @@ section 4):
   `409 id_conflict`);
 - `GET /v1/me/agents`, `DELETE /v1/me/agents/{id}` (`404` unknown or foreign), `DELETE /v1/me/agents`;
 - `POST|GET /v1/platform/invites`, `POST /v1/platform/invites/{id}/revoke` (platform role `inviter` from the platform
-  log, else `403 forbidden`; expiry in the future and at most 30 days, `pk_inv` an Ed25519 key);
+  log, else `403 forbidden`; `hours` 1-720 or the older `expires_at` in the future and at most 30 days, exactly one;
+  the answer names the stored `expires_at`; `pk_inv` an Ed25519 key);
 - `GET /v1/orgs/{org}/catch-up` (`missing_wraps` of the copy for the caller and its own `cred` slots, with the
   support roster of the platform log), and `POST /v1/wraps` with `org`/`wg` wraps (W3 against the org's log and the
   roster) besides `cred` wraps.
@@ -29,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from agent_runner.crypto.encoding import b64u_decode, parse_time
+from agent_runner.crypto.encoding import b64u_decode, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.catchup import missing_cred_wraps, missing_wraps
@@ -40,6 +41,23 @@ from agent_runner.crypto.log.wraps import WrapSlot, check_cred_wrap, check_wrap
 from ..hubfake import HubFake, Json, Request, now_ms_text
 
 B64U_ID = re.compile(r"[A-Za-z0-9_-]{21}[AQgw]")
+INVITE_FIELDS = {"invite_id", "pk_inv", "kind"}
+
+
+def invite_expiry(body: Any, now: datetime) -> datetime | None:
+    """The expiry of a valid `POST /v1/platform/invites` body as the hub sets it (`hours` by its own clock, or the older
+    absolute `expires_at`, exactly one; at most 30 days ahead; `pk_inv` 32 bytes), None for an invalid body."""
+    if not isinstance(body, dict) or set(body) not in (INVITE_FIELDS | {"hours"}, INVITE_FIELDS | {"expires_at"}):
+        return None
+    hours = body.get("hours")
+    if hours is not None and (type(hours) is not int or not 1 <= hours <= 720):
+        return None
+    try:
+        expires = now + timedelta(hours=hours) if hours is not None else parse_time(body["expires_at"])
+        b64u_decode(body["pk_inv"], 32)
+    except CryptoError:
+        return None
+    return expires if body["kind"] == "user" and now < expires <= now + timedelta(days=30) else None
 
 
 @dataclass
@@ -287,32 +305,27 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     def create_invite(request: Request, body: Any) -> tuple[int, Any]:
         if not inviter(request):
             return 403, {"error": "forbidden"}
-        if not isinstance(body, dict) or set(body) != {"invite_id", "pk_inv", "kind", "expires_at"}:
-            return 400, {"error": "request_invalid"}
-        try:
-            expires = parse_time(body["expires_at"])
-            b64u_decode(body["pk_inv"], 32)
-        except CryptoError:
-            return 400, {"error": "request_invalid"}
         now = datetime.now(UTC)
-        if body["kind"] != "user" or not now < expires <= now + timedelta(days=30):
+        expires = invite_expiry(body, now)
+        if expires is None:
             return 400, {"error": "request_invalid"}
         known = found.platform_invites.get(body["invite_id"])
         if known is not None:
-            return (200, {}) if known["body"] == body else (409, {"error": "id_conflict"})
+            same = known["body"] == body
+            return (200, {"expires_at": known["row"]["expires_at"]}) if same else (409, {"error": "id_conflict"})
         row = {
             "invite_id": body["invite_id"],
             "kind": "user",
             "state": "open",
             "created_by": request.user,
             "created_at": now_ms_text(),
-            "expires_at": body["expires_at"],
+            "expires_at": format_time(expires),
             "registered": False,
             "used_at": None,
             "revoked_at": None,
         }
         found.platform_invites[body["invite_id"]] = {"row": row, "body": body}
-        return 200, {}
+        return 200, {"expires_at": row["expires_at"]}
 
     def list_invites(request: Request, body: Any) -> tuple[int, Any]:
         if not inviter(request):

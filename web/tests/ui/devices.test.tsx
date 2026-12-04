@@ -583,7 +583,7 @@ describe('admin controls', () => {
         wraps: [],
         events: [],
       });
-      invite!.state = 'revoked';
+      Object.assign(invite!, { state: 'revoked', status: 'revoked' });
       return { seq: result.head.seq };
     });
     fireEvent.click(screen.getByTestId('devices.invites.revoke'));

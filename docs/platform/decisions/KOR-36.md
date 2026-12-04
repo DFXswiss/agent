@@ -39,10 +39,12 @@ field, then "Join"; nothing said "not joined yet". Nothing in the cryptography o
 7. **State for the inviter.** `GET /v1/orgs/{org}/invites` adds `opened_at`, the first answered lookup of the
    invitation, read from the audit rows `invite.lookup` the hub writes anyway (no new column, no migration; the hub
    learns nothing new). The members screen shows "Not opened yet", "Link opened – not joined yet", "Account created –
-   not joined yet" and "Accepted – <name> is a member"; accepted comes from the verified log, the hub's list is a hint
-   for the rest. Accepted invitations stay listed until their expiry (the log keeps them forever). Without a browser:
-   `agent org show` lists the same states under `invites` for admins (`open_invites` unchanged); non-admins get no
-   `invites` key (the hub list needs `org:admin`).
+   not joined yet" and "Accepted – <name> is a member". Accepted invitations stay listed until their expiry (the log
+   keeps them forever). Without a browser: `agent org show` lists the same states under `invites` for admins
+   (`open_invites` unchanged); non-admins get no `invites` key (the hub list needs `org:admin`). Changed 2026-12-04
+   (`contracts/changes/INVITE-STATUS.md`): the hub computes the state (`status`, `accepted_by` of the list); the browser
+   and the agent tool show it and only check it against their verified log (an accepted state needs the log's
+   `accept`).
 8. **Test IDs.** `invite.sign-in`, `invite.back` and the separate `ready` form are gone; `invite.join` is the one main
    button of `existing_account`; new: `invite.not-joined`, `invite.one-account`, `invite.rename`, `invite.need-name`,
    `invite.other-account`, `invite.new-account`, `invite.missing`, `invite.has-account`, `invite.to-account`,

@@ -1,6 +1,6 @@
 // U-WEB-ui-members (core part): org invitations – the `invite` entry and the sealed package the invitee opens with the
-// code (keys, names, founder, head after the entry, hub key), the link, retries with the same code, the open list
-// checked against the verified log, and revocation.
+// code (keys, names, founder, head after the entry, hub key), the link, retries with the same code, the hub's status of
+// each invitation checked against the verified log (zero trust), and revocation.
 import { describe, expect, it } from 'vitest';
 import { inviteSecrets, openPackage, parseCode } from '../../../src/core/crypto/invite';
 import { b64uEncode } from '../../../src/core/encoding/b64u';
@@ -23,7 +23,7 @@ import {
 import { keyRing } from '../../../src/core/org/batch';
 import { orgEntry } from '../../../src/core/store/slices/orgs';
 import type { Actor } from '../log/world';
-import { idOf, T0 } from '../log/world';
+import { idOf } from '../log/world';
 import { orgWorld } from './world';
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 
@@ -206,17 +206,23 @@ describe('open invitations and revocation', () => {
       ...input({ kind: 'device', wgs: [w.world.defaultWg], hours: 24 }),
       code: () => new Uint8Array(16).fill(6),
     });
-    // the hub claims an unknown invitation is open and marks one as used: neither is listed
+    // the hub claims an unknown invitation is open: not listed
     w.hub.invites.set('forged', { ...w.hub.invites.get(first.inviteId)!, invite_id: 'forged' });
+    // every open status of the hub counts as open (a registered one can still be revoked)
+    w.hub.invites.get(first.inviteId)!.status = 'registered';
     const listed = await openInvites(w.context, w.org, 'user');
     expect(listed.rows.map((row) => row.invite_id)).toEqual([second.inviteId, first.inviteId]);
     expect(listed.rows[0]!.expires_at).toBe(second.expires);
     expect(listed).toMatchObject({ nextBefore: null, truncated: false });
     expect((await openInvites(w.context, w.org, 'device')).rows.map((r) => r.invite_id)).toEqual([device.inviteId]);
-    w.hub.invites.get(first.inviteId)!.state = 'used';
+    // a row whose kind is not the kind the log signed is not listed
+    w.hub.invites.get(device.inviteId)!.kind = 'user';
+    expect((await openInvites(w.context, w.org, 'user')).rows).toHaveLength(2);
+    expect((await openInvites(w.context, w.org, 'device')).rows).toEqual([]);
+    // the hub says accepted (its status, not the browser's clock or reasoning, decides) or expired: not open any more
+    w.hub.invites.get(first.inviteId)!.status = 'accepted';
     expect((await openInvites(w.context, w.org, 'user')).rows.map((r) => r.invite_id)).toEqual([second.inviteId]);
-    // expired by the clock
-    w.hub.now = T0 + 2 * HOUR_MS;
+    w.hub.invites.get(second.inviteId)!.status = 'expired';
     expect((await openInvites(w.context, w.org, 'user')).rows).toEqual([]);
   });
 
@@ -249,7 +255,7 @@ describe('open invitations and revocation', () => {
     expect(await openInvites(w.context, w.org, 'user')).toMatchObject({ nextBefore: null, truncated: true });
   });
 
-  it('gives the inviter the state of each user invitation (KOR-36)', async () => {
+  it('gives the inviter the hub’s status of each user invitation (KOR-36)', async () => {
     const { w, a, input } = await setup();
     const made = [];
     for (const fill of [3, 4, 5, 7])
@@ -264,29 +270,35 @@ describe('open invitations and revocation', () => {
       ...input({ kind: 'device', wgs: [w.world.defaultWg], hours: 24 }),
       code: () => new Uint8Array(16).fill(6),
     });
-    w.hub.invites.set(opened, { ...w.hub.invites.get(opened)!, opened_at: '2026-11-23T20:00:00.000Z' });
-    w.hub.invites.set(registered, { ...w.hub.invites.get(registered)!, registered: true, opened_at: null });
-    // the hub no longer lists one as open (used elsewhere, or a lie): not shown while the log has no accept
-    w.hub.invites.set(gone, { ...w.hub.invites.get(gone)!, state: 'used' });
+    w.hub.invites.set(opened, {
+      ...w.hub.invites.get(opened)!,
+      status: 'opened',
+      opened_at: '2026-11-23T20:00:00.000Z',
+    });
+    w.hub.invites.set(registered, { ...w.hub.invites.get(registered)!, status: 'registered', registered: true });
+    // the hub says accepted while the verified log has no accept (a hub ahead of the read log, or a lie): not shown
+    w.hub.invites.set(gone, { ...w.hub.invites.get(gone)!, state: 'used', status: 'accepted', accepted_by: a.bob!.id });
+    // the admissions of the setup (bob, cy): the hub lists them as accepted by the member who joined
+    w.hub.listAccepted(a.ada!.id);
     const log = () => w.store.getState().orgs.byId[w.org]!.log!.state;
     const hints = await inviteHints(w.context, w.org);
     expect(hints).toMatchObject({ nextBefore: null, truncated: false });
-    const rows = inviteStatuses(log(), hints.rows, true, w.context.now());
+    const rows = inviteStatuses(log(), hints.rows);
     expect(rows.map((row) => [row.inviteId, row.status, row.acceptedBy, row.openedAt])).toEqual([
       [registered, 'registered', undefined, null],
       [opened, 'opened', undefined, '2026-11-23T20:00:00.000Z'],
       [open, 'open', undefined, null],
-      // the admissions of the setup (bob, cy): accepted in the verified log, with the member who joined
       [rows[3]!.inviteId, 'accepted', a.cy!.id, null],
       [rows[4]!.inviteId, 'accepted', a.bob!.id, null],
     ]);
     expect(rows).toHaveLength(5);
-    // expired by the clock: nothing is listed any more
-    expect(inviteStatuses(log(), hints.rows, true, T0 + 100 * HOUR_MS)).toEqual([]);
+    // the hub says every one of them expired (accepted ones too): nothing is listed any more
+    for (const stored of w.hub.invites.values()) stored.status = 'expired';
+    expect(inviteStatuses(log(), (await inviteHints(w.context, w.org)).rows)).toEqual([]);
   });
 
-  it('shows no invitation below the oldest one the read hub pages name while older pages exist', async () => {
-    const { w, input } = await setup();
+  it('shows only rows of the read hub pages, and only what the verified log confirms (zero trust)', async () => {
+    const { w, a, input } = await setup();
     const made: string[] = [];
     for (const fill of [3, 4, 5])
       made.push(
@@ -303,15 +315,28 @@ describe('open invitations and revocation', () => {
       return rest as InviteRow;
     };
     const state = w.store.getState().orgs.byId[w.org]!.log!.state;
-    const now = w.context.now();
     const ids = (rows: { inviteId: string }[]) => rows.map((r) => r.inviteId);
-    // the newest page names `middle` and `newest`: the older open one and the accepted admissions wait for "Load more"
-    expect(ids(inviteStatuses(state, [row(newest), row(middle)], false, now))).toEqual([newest, middle]);
-    // a page of rows the log does not know (or none read yet) shows nothing
-    expect(inviteStatuses(state, [{ ...row(newest), invite_id: 'forged' }], false, now)).toEqual([]);
-    expect(inviteStatuses(state, [], false, now)).toEqual([]);
-    // every page read: all of them, the admissions too
-    expect(ids(inviteStatuses(state, [row(newest), row(middle), row(oldest)], true, now))).toHaveLength(5);
+    // the rows of the read pages, newest first; older pages wait for "Load more"
+    expect(ids(inviteStatuses(state, [row(middle), row(newest)]))).toEqual([newest, middle]);
+    expect(inviteStatuses(state, [])).toEqual([]);
+    // rows the log does not confirm: unknown, another kind, accepted without the log's accept
+    expect(inviteStatuses(state, [{ ...row(newest), invite_id: 'forged' }])).toEqual([]);
+    expect(inviteStatuses(state, [{ ...row(newest), kind: 'device' }])).toEqual([]);
+    expect(inviteStatuses(state, [{ ...row(newest), status: 'accepted', accepted_by: a.bob!.id }])).toEqual([]);
+    // an accepted invitation of the log: the hub must name the member its accept admitted, as long as the log names it
+    const accepted = [...state.invites.values()].find((known) => known.acceptedSeq !== null)!;
+    const joined = [...state.principals.values()].find((p) => p.joinedSeq === accepted.acceptedSeq)!;
+    const acceptedRow = { ...row(oldest), invite_id: accepted.inviteId, status: 'accepted', accepted_by: joined.id };
+    expect(inviteStatuses(state, [acceptedRow as InviteRow]).map((r) => r.acceptedBy)).toEqual([joined.id]);
+    expect(inviteStatuses(state, [{ ...acceptedRow, accepted_by: a.cy!.id } as InviteRow])).toEqual([]);
+    const rejoined = state.with({
+      principals: new Map(
+        [...state.principals].map(([id, p]) => [id, id === joined.id ? { ...p, joinedSeq: 999 } : p]),
+      ),
+    });
+    expect(inviteStatuses(rejoined, [{ ...acceptedRow, accepted_by: a.cy!.id } as InviteRow])).toHaveLength(1);
+    // an open status of an invitation the log has accepted (or revoked) is not shown either
+    expect(inviteStatuses(state, [{ ...acceptedRow, status: 'open' } as InviteRow])).toEqual([]);
     // the pages are read with `before`/`limit` and checked
     w.client.on(`GET /v1/orgs/${w.org}/invites`, (_body, target) =>
       String(target).includes('before=')

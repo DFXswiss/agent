@@ -4,6 +4,9 @@ Status: Accepted (2026-11-24; draft reviewed with fresh context before it was bu
 Changed 2026-12-03 by [ADR-484](484-cloud-task-window.md): rank 1 reads the self rule as ADR-082 defines it,
 `ref == acting(author)`, so a `member.profile` an agent with its own identity writes for its user is the user's own
 name (the newest own profile wins); both readers, web and agent tool, filed or dropped it before.
+Changed 2026-12-04 (`contracts/changes/INVITE-STATUS.md`): the hub computes whether an invitation is settled (its
+`status` `settled` with `accepted_by` in `GET /v1/orgs/{org}/invites`, point 4); web and agent tool show it and no
+longer derive it from `registered_user` and their log.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [E-18](../KONZEPT.md#e-18), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -56,7 +59,7 @@ sees them in plaintext ([§5 point 2](../KONZEPT.md#k-5-b2)).
    in the tool). The invitation list shows "Invitation for <name>" ("Invitation without a name" with "Enter name" for
    older ones). The hub's invitation list also returns `registered_user` (the account that registered with the
    invitation; the hub stores it already; admins only). An open invitation whose registered account is a member of
-   the org now is shown as settled ("<name> is a member now – this invitation is no longer needed") with "Close
+   the org now is settled – the hub's `status` says so (`03-api.md` §4.2) – and is shown as settled ("<name> is a member now – this invitation is no longer needed") with "Close
    invitation", and the admitting client closes the invitations the hub names for **exactly the admitted account**
    right after the `admit` (web and agent tool), so it settles itself.
 5. **Agent tool** ([E-04](../KONZEPT.md#e-04)): `org admit --name` (required), `org invite --name`, `org member-name
