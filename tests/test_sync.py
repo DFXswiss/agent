@@ -538,7 +538,9 @@ def test_ping_ack_pushed_by_the_recipient_device_keeps_the_sender_row(hub: TestC
         "payload": ping_payload,
         "occurred_at": "2026-08-13T12:00:00Z",
     }
-    assert hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [sent]}).status_code == 200
+    assert (
+        hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [sent]}).status_code == 200
+    )
     ack = {
         **sent,
         "origin_device_id": bob_dev,

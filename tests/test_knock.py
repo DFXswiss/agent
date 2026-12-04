@@ -477,9 +477,7 @@ def _relayed_mail(store: Store, activity_id: str) -> None:
 
 
 @pytest.mark.parametrize("activity_id", MALFORMED_IDS[1:])
-def test_drain_closes_a_relayed_wake_with_a_malformed_id_without_typing(
-    tmp_path: Path, activity_id: str
-) -> None:
+def test_drain_closes_a_relayed_wake_with_a_malformed_id_without_typing(tmp_path: Path, activity_id: str) -> None:
     store = Store(tmp_path)
     store.write(
         "session",
