@@ -16,7 +16,8 @@ elsewhere), its `/etc/fstab` entry and its mount point (`volume.repair`, HOT-25;
 the volume), the slot group and
 the slot accounts `<prefix>wvm00` ... (when present, only their `lima/_config` is given back to them; new IDs are
 the smallest free UID/GID from `dscl`), the `limactl` wrapper (0755), the sudoers rule (0440, checked by `visudo`
-before it is written) and the host filter (`firewall.install_plan` / `firewall.apply`: anchor files, the root egress
+before it is written; it also names the two commands by which the daemon mounts the volume back by its UUID,
+`volume.daemon_commands`) and the host filter (`firewall.install_plan` / `firewall.apply`: anchor files, the root egress
 watcher and its LaunchDaemon, the fail-closed anchor `com.apple/000.agent.workvm` loaded alone - the main ruleset and
 `/etc/pf.conf` are never touched).
 `install` and `install --plan` first run `firewall.preflight`: without Apple's hook in the running main ruleset the
@@ -477,6 +478,10 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
         raise RunnerError("workvm_firewall_unhooked", problems[0])
 
     action, repaired = _install_volume(machine, args.quota_gib)
+    # the daemon may mount this volume back itself (`volume.keep_in_place`): its two commands, by this volume's UUID
+    sudoers_text = accounts.sudoers(
+        args.runner_account, names, volume_commands=volume.daemon_commands(repaired.uuid)
+    )
     out.fact(
         "workvm.install",
         {

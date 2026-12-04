@@ -510,23 +510,90 @@ def default_template() -> Path:
     return Path(__file__).resolve().parents[3] / "images" / "workvm.yaml"
 
 
-class VolumeCheck:
-    """The cached check that the volume of the slot homes hangs at its mount point (`volume.in_place`, HOT-25)."""
+VOLUME_ALERT = "workvm_volume"
 
-    def __init__(self, self_mode: bool, run: Any = volume.run_command, ttl: float = VOLUME_TTL) -> None:
+
+class VolumeAlarm:
+    """The alarm of a volume of the slot homes that is not at its mount point: an audit row `runner.alert` `{alert:
+    "workvm_volume", value: 1}` with target kind `workvm_volume` and as target the problem (`missing`, `not_mounted`,
+    `unreadable`), through the outbox to the hub; an operator sees it in the audit."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, problem: str) -> None:
+        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+        service = service_for(self.context)
+        if service is None:
+            return
+        env = service.env
+        alert = {
+            "action": "runner.alert",
+            "result": "failed",
+            "target_kind": VOLUME_ALERT,
+            "target_id": problem,
+            "detail": {"alert": VOLUME_ALERT, "value": 1},
+        }
+        async with env.transaction() as conn:
+            await env.outbox.enqueue(conn, "audit", alert)
+
+
+async def _no_volume_alarm(_problem: str) -> None:
+    return None
+
+
+class VolumeCheck:
+    """The cached check that the volume of the slot homes hangs at its mount point (HOT-25), asked by every start and
+    by the daemon task every round (`WorkVms.volume_pass`). A volume that does not is mounted back (`volume.
+    keep_in_place`): log line `runner.workvm volume_remounted mountpoint=<path>` or `runner.workvm
+    volume_remount_failed mountpoint=<where it hangs|->` (a device installed before the rule: run `workvm install`).
+    While it stays away the alarm goes up once: log line `runner.alert workvm_volume problem=<missing|not_mounted|
+    unreadable> mountpoint=<where it hangs|->` and `alert` (`VolumeAlarm`: audit row); `runner.workvm volume_restored`
+    once it is back."""
+
+    def __init__(
+        self,
+        self_mode: bool,
+        run: Any = volume.run_command,
+        ttl: float = VOLUME_TTL,
+        *,
+        log: Callable[[str], None] = lambda _text: None,
+        alert: Callable[[str], Any] = _no_volume_alarm,
+    ) -> None:
         self.self_mode = self_mode
         self.run = run
         self.ttl = ttl
+        self.log = log
+        self.alert = alert
         self.checked_at = -ttl
         self.ok = False
+        self.alerted = False
 
     async def __call__(self) -> bool:
         if self.self_mode:
             return True
         if time.monotonic() - self.checked_at >= self.ttl:
-            self.ok = await asyncio.to_thread(volume.in_place, self.run)
+            placed = await asyncio.to_thread(volume.keep_in_place, self.run)
             self.checked_at = time.monotonic()
+            self.ok = placed.ok
+            await self._report(placed)
         return self.ok
+
+    async def _report(self, placed: volume.Placed) -> None:
+        where = placed.mountpoint or "-"
+        if placed.remount is not None:
+            self.log(f"runner.workvm volume_{placed.remount} mountpoint={where}")
+        if not placed.ok and not self.alerted:
+            self.alerted = True
+            self.log(f"runner.alert {VOLUME_ALERT} problem={placed.problem} mountpoint={where}")
+            try:
+                await self.alert(str(placed.problem))
+            except Exception as error:  # the alarm is best effort; the log line above keeps it
+                self.log(f"runner.workvm volume_alert_failed error={type(error).__name__}")
+        elif placed.ok and self.alerted:
+            self.alerted = False
+            self.log("runner.workvm volume_restored")
 
 
 def workvms_for(context: Any) -> WorkVms | None:
@@ -638,7 +705,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         capture=Capturer(context, shell_for),
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
-        volume_ok=VolumeCheck(config.workvm_slots_self),
+        volume_ok=VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context)),
         alert=Alarm(context),
         slow_start=SlowStartAlarm(context),
     )

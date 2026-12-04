@@ -45,7 +45,12 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
   follows); then `timeout` (`retryable:true`).
-- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
+- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
+  its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
+  session of the task has a job running in it: the answer is `{released: false, workvm_id, in_use: true}` (log
+  `runner.workvm release_refused ... cause=in_use`). A job still running when its VM is deleted or stopped ends
+  `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming the VM, the reason and, for a release, the
+  releasing session (log `runner.workvm job_lost job_id= workvm_id= action= reason= [by=]`).
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
 
@@ -305,8 +310,14 @@ state file while it waits and asks systemd once, for its answer.
   hangs elsewhere, mounts it back (`diskutil mount -mountPoint`); it never adds a second volume. Running `install`
   again is the update step of an existing installation; `uninstall` removes the entry with the volume (HOT-25). The
   daemon (unprivileged) offers no work VM while the volume `AgentWorkVM` (found by name in `diskutil list`, checked
-  at most once a minute) does not hang at `/var/agent-workvm` and logs `runner.workvm volume_missing` at the start;
-  `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
+  at most once a minute) does not hang at `/var/agent-workvm` and logs `runner.workvm volume_missing` at the start.
+  Every round of its task it looks at the volume and mounts it back itself when it was unmounted while the device
+  runs: the sudoers rule of `install` lets the runner account run as root exactly `diskutil unmount <UUID>` and
+  `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log `runner.workvm volume_remounted` /
+  `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
+  problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind `workvm_volume`) and
+  `volume_restored` ends it. The slot pass changes nothing meanwhile (`slot_pass_held cause=volume_not_in_place`):
+  without the slot homes every VM would look gone. `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM mountpoint=<where it hangs|-> ok=yes|no`.
 - A slot whose home is missing has no Lima home and therefore no instance: the runner then lists no instance there
   and counts a deletion as done, so a work VM left from before the restart is marked deleted and the daemon task never

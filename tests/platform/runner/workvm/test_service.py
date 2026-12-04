@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import io
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -31,7 +32,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Lima, LimactlRun
-from agent_runner.workvm import firewall, records, service
+from agent_runner.workvm import accounts, firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -675,6 +676,129 @@ def test_the_volume_check_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(seen) == 2
     assert asyncio.run(service.VolumeCheck(True, run)()) is True
     assert len(seen) == 2
+
+
+VOLUME_UUID = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
+
+
+class Disk:
+    """`diskutil` as the runner account sees it: `list -plist` names the volume where it hangs now; the mount through
+    `sudo -n` moves it to the slot homes unless `refuse` (a device installed before the sudoers rule)."""
+
+    def __init__(self, mountpoint: str, *, refuse: bool = False) -> None:
+        self.mountpoint, self.refuse = mountpoint, refuse
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        self.calls.append(tuple(argv))
+        if list(argv) == [accounts.DISKUTIL, "list", "-plist"]:
+            entry = {"VolumeName": accounts.VOLUME_NAME, "DeviceIdentifier": "disk3s7", "VolumeUUID": VOLUME_UUID}
+            if self.mountpoint:
+                entry["MountPoint"] = self.mountpoint
+            listing = {"AllDisksAndPartitions": [{"APFSVolumes": [entry]}]}
+            return subprocess.CompletedProcess(list(argv), 0, plistlib.dumps(listing).decode(), "")
+        if self.refuse:
+            return subprocess.CompletedProcess(list(argv), 1, "", "sudo: a password is required")
+        if argv[3] == "mount":
+            self.mountpoint = accounts.HOME_ROOT
+        else:
+            self.mountpoint = ""
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+
+def test_an_unmounted_volume_is_mounted_back_by_the_daemon() -> None:
+    """Bug of 2026-12-04: the volume was unmounted for hours while the device ran; the daemon only answered
+    `workvm_unavailable`. Now it mounts the volume back through its sudoers rule, by the volume's UUID."""
+    lines: list[str] = []
+    alarms: list[str] = []
+
+    async def alert(problem: str) -> None:
+        alarms.append(problem)
+
+    disk = Disk("")
+    check = service.VolumeCheck(False, disk, ttl=0.0, log=lines.append, alert=alert)
+    assert asyncio.run(check()) is True
+    assert disk.calls[1] == (
+        "/usr/bin/sudo", "-n", accounts.DISKUTIL, "mount", "-mountPoint", accounts.HOME_ROOT, VOLUME_UUID
+    )
+    assert lines == [f"runner.workvm volume_remounted mountpoint={accounts.HOME_ROOT}"]
+    assert alarms == []
+    elsewhere = Disk("/Volumes/AgentWorkVM")
+    assert asyncio.run(service.VolumeCheck(False, elsewhere, ttl=0.0)()) is True
+    assert elsewhere.calls[1] == ("/usr/bin/sudo", "-n", accounts.DISKUTIL, "unmount", VOLUME_UUID)
+
+
+def test_a_volume_that_stays_away_raises_the_alarm_once_and_its_return_ends_it() -> None:
+    lines: list[str] = []
+    alarms: list[str] = []
+
+    async def alert(problem: str) -> None:
+        alarms.append(problem)
+
+    disk = Disk("", refuse=True)
+    check = service.VolumeCheck(False, disk, ttl=0.0, log=lines.append, alert=alert)
+    assert asyncio.run(check()) is False
+    assert asyncio.run(check()) is False
+    assert alarms == ["not_mounted"]  # once per absence
+    assert lines == [
+        "runner.workvm volume_remount_failed mountpoint=-",
+        "runner.alert workvm_volume problem=not_mounted mountpoint=-",
+        "runner.workvm volume_remount_failed mountpoint=-",
+    ]
+    disk.mountpoint = "/private" + accounts.HOME_ROOT  # a person mounted it by hand
+    assert asyncio.run(check()) is True
+    assert lines[-1] == "runner.workvm volume_restored"
+    assert check.alerted is False
+
+
+def test_the_volume_alarm_failure_is_logged_not_raised() -> None:
+    lines: list[str] = []
+
+    async def broken(_problem: str) -> None:
+        raise RuntimeError("outbox")
+
+    def unreadable(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 1, "", "")
+
+    check = service.VolumeCheck(False, unreadable, ttl=0.0, log=lines.append, alert=broken)
+    assert asyncio.run(check()) is False
+    assert lines == [
+        "runner.alert workvm_volume problem=unreadable mountpoint=-",
+        "runner.workvm volume_alert_failed error=RuntimeError",
+    ]
+    assert asyncio.run(service._no_volume_alarm("x")) is None
+
+
+def test_the_volume_alarm_writes_the_audit_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    items: list[tuple[str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, _conn: Any, kind: str, body: dict[str, Any]) -> None:
+            items.append((kind, body))
+
+    @contextlib.asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        yield None
+
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda _context: found[0])
+    alarm = service.VolumeAlarm(SimpleNamespace())
+    asyncio.run(alarm("not_mounted"))
+    assert items == []  # no session service yet: nothing to write
+    found[0] = SimpleNamespace(env=SimpleNamespace(outbox=Outbox(), transaction=transaction))
+    asyncio.run(alarm("not_mounted"))
+    assert items == [
+        (
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm_volume",
+                "target_id": "not_mounted",
+                "detail": {"alert": "workvm_volume", "value": 1},
+            },
+        )
+    ]
 
 
 # -- emit ------------------------------------------------------------------------------------------------------
