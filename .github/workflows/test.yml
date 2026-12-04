@@ -19,13 +19,15 @@ concurrency:
 
 jobs:
   shard:
-    name: pytest ${{ matrix.shard }}/2
+    # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
+    # four keep every job well within its 7.
+    name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16
@@ -60,7 +62,7 @@ jobs:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
       AGENT_CORE_TEST_POSTGRES: host=127.0.0.1 port=5433 user=agent dbname=postgres
       A38_TEST_DOCKER: '1'
-      PYTEST_SHARD: ${{ matrix.shard }}/2
+      PYTEST_SHARD: ${{ matrix.shard }}/4
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
