@@ -572,7 +572,7 @@ def test_ready_frees_a_used_box_only_after_an_erase_confirmed_by_its_source(worl
         assert await macs.erase_pass() == []
         assert world.box_rows()["mini-01"]["state"] == "setup"
         found = await macs.ready("mini-01")  # the MDM still reports the pane
-        assert (found.state, found.problem) == ("setup", refused)
+        assert (found.state, found.problem) == ("setup", "the MDM has not confirmed the erase yet: setup")
         # after the click the MDM sees the box enroll again: `ready` asks it and records the confirmation; a check
         # that does not hold leaves the box failed, and checked again the confirmed erase still counts
         world.erasers["mdm"].script = {"mini-01": ["done"]}
@@ -628,23 +628,25 @@ def test_ready_after_a_restore_does_not_ask_again(world: MacWorld) -> None:
     assert not any("erase_status_failed" in line for line in world.logs)
 
 
-def test_ready_with_an_mdm_that_cannot_be_read_confirms_nothing(world: MacWorld) -> None:
+def test_ready_reports_what_the_mdm_answers_and_fails_when_it_cannot_ask(world: MacWorld) -> None:
     world.add("mini-01")
 
-    async def body(macs: Macs) -> tuple[str, str | None]:
+    async def body(macs: Macs) -> None:
         await ask(macs)
         world.erasers["mdm"].script = {"mini-01": ["setup"]}
         await macs.release(session(), {})
         assert await macs.erase_pass() == []
-        world.erasers["mdm"].status_crash = RuntimeError("down")
         world.boxes["mini-01"].erased()
+        world.erasers["mdm"].script = {"mini-01": ["failed"]}  # e.g. the MDM cannot be reached: its answer is shown
         found = await macs.ready("mini-01")
-        return found.state, found.problem
+        assert (found.state, found.problem) == ("setup", "the MDM has not confirmed the erase yet: MDM refused")
+        world.erasers["mdm"].status_crash = RuntimeError("down")  # a status that breaks fails the call
+        with pytest.raises(RuntimeError):
+            await macs.ready("mini-01")
+        assert world.box_rows()["mini-01"]["problem"] == "the MDM has not confirmed the erase yet: MDM refused"
 
-    state, problem = world.run(body)
-    assert state == "setup"
-    assert problem == "no erase confirmed by its source since the last task: run agent-runner mac erase mini-01"
-    assert "runner.mac erase_status_failed box=mini-01 error=RuntimeError" in world.logs
+    world.run(body)
+    assert world.box_rows()["mini-01"]["state"] == "setup"
     assert confirmed(world) == [(None, False)]
 
 

@@ -36,7 +36,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   LOCKED`); the unique partial indexes `mac_box_live`, `mac_task_live`, `mac_session_live` refuse a second live
   allocation of a box, task or session.
 - Audit: the operation records (registration and transitions at the hub), the `mac.state` events (task log), the
-  runner's log lines `runner.mac assigned|released|erase_started|erased|erase_failed|setup_needed|prepare_failed`.
+  runner's log lines `runner.mac assigned|released|erase_started|erased|erase_failed|setup_needed|prepare_failed`
+  and, for the operator's `ready`, `runner.mac ready_refused|erase_continued`.
 
 ## 3. Working on the Mac (03-api.md §8.1)
 - `workvm_exec`, `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync` take the optional `target`
@@ -142,9 +143,10 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   of the running erase, whatever its state. The MDM erase confirms once `EraseDevice` is acknowledged and the box
   enrolled again after it (also while the package is pending or when it fails); the DFU restore confirms when
   `cfgutil restore` ended with exit 0 (whatever the MDM follow-up answers). An MDM erase that waits on a Setup Assistant
-  pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click; when the
-  MDM confirms the erase but the set-up is not finished (the agent package), the box goes back to `erasing`
-  (`runner.mac erase_continued`) and the erase pass finishes and verifies it. `ready`
+  pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click. Not
+  confirmed yet: the box stays `setup` with the problem "the MDM has not confirmed the erase yet: <its answer>"; a
+  status that cannot be read fails the command. Confirmed with the set-up not finished (the agent package): the box
+  goes back to `erasing` (`runner.mac erase_continued`) and the erase pass finishes and verifies it. `ready`
   verifies a box in `setup` or `failed` only when every allocation of the box was followed by an erase with
   `confirmed_at` that started at or after its release (a box never assigned needs none); otherwise the box keeps its
   state with the problem "no erase confirmed by its source since the last task: run agent-runner mac erase <box>" and
