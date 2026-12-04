@@ -1492,6 +1492,25 @@ def test_render_without_a_reviewer_omits_the_reviewer_line() -> None:
     assert "Second review by @reviewer." in with_reviewer
 
 
+def test_render_refuses_a_record_that_does_not_render_and_a_comment_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The two refusals of `_render_review_comment` that the session naming (ADR-657) runs through as well."""
+    import agent_cli.coordinator_a38 as coordinator_a38
+    from agent_cli.a38_review import ReviewError
+
+    task = {"change_summary_en": "The change is complete.", "change_summary_de": "Die Änderung ist fertig."}
+
+    def broken(_payload: Any, *, rules_bound: bool) -> str:
+        raise ReviewError("record broken")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(coordinator_a38, "render_review_record", broken)
+        with pytest.raises(CoordinatorError, match="A38 review comment validation failed: record broken"):
+            _render_review_comment(task, _declaration(), rules_bound=True)
+    monkeypatch.setattr(coordinator_a38, "GITHUB_COMMENT_LIMIT", 100)
+    with pytest.raises(CoordinatorError, match="must be shorter than 100 characters"):
+        _render_review_comment(task, _declaration(), rules_bound=True)
+
+
 @pytest.mark.no_pg
 def test_quoted_findings() -> None:
     assert _quoted_findings("first\n\n" + FENCE + "\n<!-- x -->\nHead: y", limit=400) == (

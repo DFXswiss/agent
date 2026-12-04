@@ -40,7 +40,10 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    message): pull requests and their reviews and review comments, issues, labels and comments, commit messages (also
    the messages a rebase replays and the merge commits the platform writes), tags, releases, commit statuses, check
    runs and commit comments (`vendor_names.OUTGOING`). The platform has no operation for tags and releases today; a
-   future one is covered by the client without a change.
+   future one is covered by the client without a change. The keeper names a pull request by its number in its merge
+   message, never by its freely chosen branch name, and skips a round whose message the rule refuses (a base or
+   migration name that holds such a word) before it uploads anything; its log line names `reason=vendor_names` for
+   the operator.
 4. **Not judged**: the content of files in a commit (blobs and trees), names of branches and refs, and everything read
    from GitHub. There is no exception list and nothing is rewritten: a text that cannot leave out such a word (a path,
    a branch name) is refused, and the owner decides about the case.

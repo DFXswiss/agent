@@ -30,6 +30,7 @@ from agent_runner.github import (
     ops,
     pulls,
     snapshot,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubError
 from agent_runner.github.migration_numbers import Series
@@ -191,6 +192,17 @@ def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -
         run(keeper.merge_commit(trees, REPO, PULL, same, SIGNER))
 
 
+def test_a_merge_message_the_name_rule_refuses_uploads_nothing(tmp_path: Path) -> None:
+    """ADR-657: the merge message names the pull request by number, never its branch; a base or migration name that
+    holds a refused word skips the round before any blob, tree or commit reaches GitHub."""
+    nothing: Any = Client({})  # every request would fail the test
+    named = keeper.Pull("cla" + "ude/fix", A, "main", B, C)  # a branch name is not part of the message
+    assert vendor_names.findings(keeper.MESSAGE.format(base="main", number=7)) == []
+    note = "Migration numbers: 0051_" + "son" + "net_cache was renamed."
+    with pytest.raises(keeper.Skip, match="vendor_names"):
+        run(keeper.merge_commit(nothing, REPO, named, computed(tmp_path, {}), SIGNER, migrations=note, number=7))
+
+
 def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def guest_for(_env: Any, _session: Any) -> Guest:
         raise snapshot.NoGuest()
@@ -338,7 +350,7 @@ class Stage:
         return "local"
 
     async def merge_commit(
-        self, _client: Any, _repo: str, _pull: Any, _found: Any, _signer: Any, *, migrations: str = ""
+        self, _client: Any, _repo: str, _pull: Any, _found: Any, _signer: Any, *, migrations: str = "", number: int = 0
     ) -> str:
         self.messages.append(migrations)
         return C

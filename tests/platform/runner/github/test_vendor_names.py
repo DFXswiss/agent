@@ -151,6 +151,22 @@ def test_the_refusal_is_short() -> None:
     assert f"(and {500 - vendor_names.SHOWN} more)" in message
 
 
+def test_clean_objects_and_values_that_are_no_text_pass() -> None:
+    """Every text inside an object is read to its end; numbers, flags and nothing carry no text."""
+    fields = {
+        "draft": True,
+        "number": 7,
+        "output": {"title": "ok", "summary": "done", "annotations": None},
+        "labels": ["bug", 3],
+    }
+    assert vendor_names.first_refusal(fields) is None
+    assert list(vendor_names.strings(fields, "")) == [
+        ("output.title", "ok"),
+        ("output.summary", "done"),
+        ("labels[0]", "bug"),
+    ]
+
+
 def test_the_first_refusal_names_the_field_of_a_list() -> None:
     found = vendor_names.first_refusal({"title": "Fix", "labels": ["bug", f"{C.lower()}-made"]})
     assert found is not None
@@ -208,15 +224,12 @@ def _client(seen: list[httpx.Request]) -> GitHubClient:
             return httpx.Response(200, json=[])
         return httpx.Response(201, json={"id": 1})
 
-    async def sleep(_seconds: float) -> None:
-        return None
-
     return GitHubClient(
         api_url="https://api.mock",
         web_url="https://github.mock",
         token="ghu_test",
         wall=time.time,
-        sleep=sleep,
+        sleep=asyncio.sleep,
         gate=RateGate(),
         transport=httpx.MockTransport(handler),
     )
