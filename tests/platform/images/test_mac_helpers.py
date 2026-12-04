@@ -234,7 +234,7 @@ OFF = ["-deactivate", "-configure", "-access", "-off"]
 
 
 @pytest.mark.parametrize(
-    ("given", "error", "programs"),
+    "case",
     [
         # The setting fails: Screen Sharing is never started.
         ({"code": 1}, "/usr/bin/defaults exit 1", ["/usr/bin/defaults"]),
@@ -256,10 +256,9 @@ def test_the_screen_never_stays_on_off_the_loopback(
     mac: Any,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    given: dict[str, Any],
-    error: str,
-    programs: list[str],
+    case: tuple[dict[str, Any], str, list[str]],
 ) -> None:
+    given, error, programs = case
     Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
     runs = Runs(**given)
     monkeypatch.setattr(mac.subprocess, "run", runs)
