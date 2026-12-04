@@ -1,6 +1,6 @@
 // The user's agent tool `agent-platform` on the orchestrator's machine (orchestrator/routes/agent_tool.py): each
-// `home` is one user's computer. `pairAgent` runs `agent-platform pair`, opens the link the tool handed to its browser
-// stand-in in the user's page and confirms with the passkey; the page then hands the secret over to the tool's
+// `home` is one user's computer. `pairAgent` runs `agent-platform pair`, opens the redirect file the tool handed to its
+// browser stand-in in the user's page (it forwards to the `/connect` link) and confirms with the passkey; the page then hands the secret over to the tool's
 // loopback listener (T1: browser and tool on one machine). `agentTool` runs any other command and returns the JSON
 // object it printed; `agentToolRun` returns the whole run (exit code and output) for commands that are meant to fail.
 // `copyAgentHome` copies one computer's agent state to a new computer; `agentState` reads a computer's stored state and
@@ -93,9 +93,11 @@ export async function pairAgent(
   await expect
     .poll(async () => (await poll(orchestrator, id)).opened.length, { timeout: 30_000, intervals: [250] })
     .toBeGreaterThan(0);
-  const [link] = (await poll(orchestrator, id)).opened;
-  expect(link!.startsWith(`${hubOrigin}/connect#`), link).toBe(true);
-  await page.goto(link!);
+  // the tool hands its browser only the URI of a private redirect file that forwards to the `/connect` link (T1: the
+  // page runs on the same computer and follows it as a browser does)
+  const [redirect] = (await poll(orchestrator, id)).opened;
+  expect(redirect!.startsWith('file://'), redirect).toBe(true);
+  await page.goto(redirect!);
   await expect(page.getByTestId('connect.request')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('connect.confirm').click();
   if (replaces) {

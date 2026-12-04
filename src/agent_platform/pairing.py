@@ -1,6 +1,10 @@
 """`pair` (11-agent-access.md sections 5.1 and 8.2): fresh keys, the pairing at the hub, the link in the user's
 browser and the loopback handover.
 
+The link names the pairing and the listener's port and is never a program argument, as for `register` (below): the
+browser opens a redirect file (`0600`, in the state directory, removed when the wait ends) whose only content forwards
+to the link (`write_redirect`). `--no-browser` prints the link on stderr instead.
+
 The listener binds `127.0.0.1` on a port the OS draws. It accepts exactly one kind of request: `POST /agent-pairing`
 with `Host: 127.0.0.1:<port>` and a form body (`application/x-www-form-urlencoded`, the fields `p`, `r`, `k` once
 each, plus `u`, the user ID, see below) whose `p` is this pairing (constant-time comparison), `r` a well-formed
@@ -507,16 +511,22 @@ def pair(
     pairing.register()
     opened: list[str] = []
 
+    redirect = home.path / f"pair-{pairing.pairing_id}.html"
+
     def ready(port: int) -> None:
         url = pairing.link(port)
         opened.append(url)
         print("agent-platform: waiting for the confirmation in the browser (10 minutes)", file=sys.stderr)
         if browser:
-            open_browser(environ, url)
+            write_redirect(home, redirect, url)
+            open_browser(environ, redirect.as_uri())
         else:
             print(f"agent-platform: open {url}", file=sys.stderr)
 
-    listen(pairing, ready)
+    try:
+        listen(pairing, ready)
+    finally:
+        redirect.unlink(missing_ok=True)
     if pairing.failure is not None:
         raise pairing.failure
     assert pairing.result is not None

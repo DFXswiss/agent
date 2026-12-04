@@ -4,15 +4,11 @@ proposed display name, and never printed."""
 
 from __future__ import annotations
 
-import html
 import json
-import re
 import secrets
-import stat
 import threading
-from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -20,7 +16,7 @@ from agent_platform import pairing
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import invite as invite_format
 
-from .conftest import Tool, browser_confirms, pair_user, post_form, wait_for
+from .conftest import Tool, browser_confirms, opened_redirect, pair_user, post_form
 from .hubfake import HubFake
 
 
@@ -46,18 +42,6 @@ def start_register(
     thread = threading.Thread(target=target, daemon=True)
     thread.start()
     return thread, result
-
-
-def opened_redirect(tool: Tool, seen: int = 0) -> tuple[Path, str]:
-    """The redirect file the browser was given (never the link itself) and the link it forwards to; `seen`: how many
-    pages were opened before."""
-    opened = wait_for(lambda: tool.opened()[seen:] and tool.opened()[seen])
-    assert opened.startswith("file://")
-    path = Path(unquote(urlsplit(opened).path))
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    found = re.search(r'content="0;url=([^"]+)"', path.read_text())
-    assert found is not None
-    return path, html.unescape(found.group(1))
 
 
 def test_register_opens_the_invitation_with_the_pairing_and_name(tool: Tool, hub: HubFake) -> None:

@@ -18,7 +18,7 @@ from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.encoding import b64u_encode
 
-from .conftest import Tool, browser_confirms, pair_user, post_form, start_pair
+from .conftest import Tool, browser_confirms, fragment, opened_redirect, pair_user, post_form, start_pair, wait_for
 from .hubfake import HubFake
 
 
@@ -44,6 +44,26 @@ def test_pair_stores_state_and_keychain_item(tool: Tool, hub: HubFake) -> None:
     # the private key never appears on a command line of the security program
     key_text = (tool.keychain / f"agent-platform__{result['agent_id']}").read_text()
     assert key_text not in tool.security_log.read_text()
+
+
+def test_pair_hands_the_browser_a_private_redirect_file_never_the_link(tool: Tool, hub: HubFake) -> None:
+    """The link names the pairing and the listener's port: the browser's argument is only the redirect file's URI
+    (`0600`), which forwards to the link and is removed when the wait ends."""
+    user = hub.add_user()
+    run, link = start_pair(tool, hub)
+    redirect, url = opened_redirect(tool)
+    [argument] = tool.opened()
+    assert fragment(url) == link
+    assert argument == redirect.as_uri()
+    assert redirect.parent == tool.home
+    assert link["p"] not in argument
+    assert f"c={link['c']}" not in argument
+    assert "/connect#" not in argument
+    assert post_form(int(link["c"]), browser_confirms(hub, user, link))[0] == 303
+    result = run.join()
+    assert result["ok"] is True, result
+    assert result["link"] == url
+    assert not redirect.exists()
 
 
 def test_pair_without_keychain_keeps_the_key_file(tool: Tool, hub: HubFake) -> None:
@@ -317,6 +337,10 @@ def test_timeout(tool: Tool, hub: HubFake, monkeypatch: pytest.MonkeyPatch) -> N
     code, document = tool.run("pair", "--hub", hub.origin)
     assert (code, document["error"]) == (1, "pairing_timeout")
     assert "ssh -L" in document["next"]
+    # the redirect file the browser was given is gone when the wait ends without a pairing as well
+    [opened] = wait_for(tool.opened)
+    assert opened.startswith("file://")
+    assert list(tool.home.glob("pair-*.html")) == []
 
 
 @pytest.mark.parametrize(

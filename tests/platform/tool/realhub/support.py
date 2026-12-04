@@ -68,7 +68,7 @@ from tests.platform.hub.conftest import (
 )
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World
-from tests.platform.tool.conftest import PairRun, Tool, fragment, make_tool, post_form, wait_for
+from tests.platform.tool.conftest import PairRun, Tool, fragment, make_tool, opened_redirect, post_form
 
 ROOT_KEY = b64u_encode(raw_public(root_private_key()))
 Ring = dict[tuple[str, str, int], bytes]
@@ -311,7 +311,7 @@ def pair(real: RealHub, who: Person, *extra: str) -> dict[str, Any]:
 
     run.thread = threading.Thread(target=target, daemon=True)
     run.thread.start()
-    link = fragment(wait_for(lambda: who.tool.opened()[seen:] and who.tool.opened()[seen], 30))
+    link = fragment(opened_redirect(who.tool, seen, 30)[1])
     pairing_id = link["p"]
     kem, sig, _answer = _pairing_keys(real, pairing_id)
     assert link["f"] == agent_format.fingerprint(kem, sig)  # the page shows the fingerprint of the hub's keys
