@@ -67,9 +67,10 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      word is checked to be a plain path or name, so the rule cannot widen). This is the one new sudo right; it
      replaces "no new sudo right" above for these two commands and goes beyond E-25 by the owner's order. The daemon
      looks every round (`volume_pass`), mounts back, alerts (`runner.alert workvm_volume`, the gauge
-     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away neither
-     the slot pass nor the start reconciliation deletes anything (Lima lists no instance then) and a start waits up to
-     90 s for it (13-work-vm.md §6).
+     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away no pass
+     stops or deletes VMs - the slot pass, the start reconciliation, the idle pass, the pressure pass and the sweep
+     (Lima lists no instance, a job list fails and a deletion counts as done then) - and a start waits up to 90 s for
+     it, a tool call not (13-work-vm.md §6).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

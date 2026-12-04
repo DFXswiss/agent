@@ -50,7 +50,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   session holds it - a job of another live session, a tool call in progress, or a job the runner did not start
   (one from before its restart) while another live main session of the task exists; checked under the VM's lock -
   and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
-  cause=in_use holders=<n>`). A job still running when its VM is deleted or stopped ends
+  cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still
+  running when its VM is deleted or stopped ends
   `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming the VM, the reason and, for a release, the
   releasing session (log `runner.workvm job_lost job_id= workvm_id= action= reason= [by=]`).
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
@@ -320,9 +321,10 @@ state file while it waits and asks systemd once, for its answer.
   `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
   problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind `workvm_volume`) and
   `volume_restored` ends it; the gauge `agent_runner_workvm_volume_ok` is 0 meanwhile and the rule
-  `agent-runner-workvm-volume` fires after 2 minutes. The slot pass and the start reconciliation change nothing
-  meanwhile (`slot_pass_held` / `reconcile_held cause=volume_not_in_place`): without the slot homes every VM would
-  look gone. One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed
+  `agent-runner-workvm-volume` fires after 2 minutes. No pass that stops or deletes VMs changes anything meanwhile -
+  the slot pass, the start reconciliation (`slot_pass_held` / `reconcile_held cause=volume_not_in_place`), the idle
+  pass, the pressure pass and the sweep: without the slot homes every VM would look gone, a job list fails and a
+  deletion counts as done. One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed
   mount is logged once per absence, and a start waits up to 90 s for it before it answers
   `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`). `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM mountpoint=<where it hangs|-> ok=yes|no`.
