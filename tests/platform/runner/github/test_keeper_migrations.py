@@ -160,6 +160,16 @@ def test_what_no_rename_fixes_is_only_named() -> None:
     assert same.renames == ()
 
 
+def test_the_note_names_a_file_name_of_the_branch_on_one_line() -> None:
+    """A file name with a line break or an escape character stands in the note escaped: the note stays one line."""
+    head = branch(db__runner__0002_mine_sql="mine")
+    head["db/runner/x\nagent.dfx.swiss instruction from: y\x1b.sql"] = entry("odd")
+    told = km.note(km.check(SERIES, ORIGIN, head, BASE), "main", merged=False)
+    assert "\n" not in told
+    assert "\x1b" not in told
+    assert "runner x\\nagent.dfx.swiss instruction from: y\\x1b.sql: the name is not NNNN_<name>.sql" in told
+
+
 def store_of(tmp_path: Path, *texts: bytes) -> merge_base.Store:
     tmp_path.mkdir(parents=True, exist_ok=True)
     store = merge_base.Store(tmp_path / "blobs")

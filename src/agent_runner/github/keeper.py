@@ -96,7 +96,10 @@ renamed in that round). A notice handed over in a later round (step
 which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
 whenever there is one).
 
-**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
+**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH` (with the imitation note
+when its text holds a look-alike of a sender line, `speaker.register`); each of its paragraphs - the outcome text with
+the branch names and conflicting paths, and every migration note (`keeper_migrations.note`, `merge_note`) - is one line
+with its control characters escaped (`speaker.inline`), whatever the paths hold. It is stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
 that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
 prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
@@ -365,7 +368,7 @@ def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
         "fork": item.fork,
     }
     key = FORKED if item.fork and row.outcome == CONFLICT else row.outcome
-    return TEXTS[key].format(**fields)
+    return speaker.inline(TEXTS[key].format(**fields))
 
 
 # -- state of the pull request ---------------------------------------------------------------------------------------
@@ -746,7 +749,7 @@ async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
         return ""
     message = ops.obj(answer.data).get("message")
     _, found, rest = (message if isinstance(message, str) else "").partition(f"\n\n{keeper_migrations.HEADING}")
-    return f"{keeper_migrations.HEADING}{rest}".strip() if found else ""
+    return speaker.inline(f"{keeper_migrations.HEADING}{rest}".strip()) if found else ""
 
 
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
