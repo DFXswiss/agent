@@ -15,7 +15,9 @@
   (`verify`: new host key, new generation, no account but the controller's, no `/workspace`, the helper answers) and
   only then becomes `free`; anything else leaves it `failed` with the reason for the operator. A box that waits for a
   click in Setup Assistant goes to `setup` and its screen is offered (`Deps.offer_screen`) until `agent-runner mac
-  ready`. A failed MDM erase of a box cabled for DFU falls back to the DFU restore from the controller (`restore`,
+  ready`. `done` and `setup` are the eraser's confirmation of the erase, recorded with it
+  (`runner.mac_erase.confirmed_at`); `ready` verifies a box that a task used only after such a confirmed erase since
+  that use. A failed MDM erase of a box cabled for DFU falls back to the DFU restore from the controller (`restore`,
   also requested by `restore(name)`: the device request `mac.restore` and `agent-runner mac restore`).
 - **calls** of the work VM tools with `target: "mac"` (`journal.py` of the work VM area): resolved from the session
   that carried the call (a subagent only its own session Mac, a main session its own, else the task's), never from
@@ -395,12 +397,15 @@ class Macs:
                 if not await self._fall_back(box, way, status.detail or "erase failed"):
                     await self._fail(box, status.detail or "erase failed")
             elif status.state == "setup":
+                await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
                 problem = status.detail or "set the box up, then run agent-runner mac ready " + box.name
                 await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
                 self.deps.log(f"runner.mac setup_needed box={box.name}")
                 await self._offer_screen(box, problem)
-            elif status.state == "done" and await self.verify(box):
-                freed.append(box.name)
+            elif status.state == "done":
+                await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
+                if await self.verify(box):
+                    freed.append(box.name)
         return freed
 
     async def _offer_screen(self, box: Box, problem: str) -> None:
@@ -471,13 +476,20 @@ class Macs:
         return True
 
     async def ready(self, name: str) -> Box:
-        """The operator finished the set-up of a box (a new box, a restore, a failed one checked): verify it."""
+        """The operator finished the set-up of a box (a new box, a restore, a failed one checked): verify it. A box
+        that a task used is verified only after an erase its source confirmed since that use (ADR-325 section 7); the
+        box's own answers never stand in for it, so without one it keeps its state with the reason."""
         box = await records.box_named(self.deps.db, name)
         if box is None:
             raise RunnerError("mac_box_unknown", name)
         if box.state not in ("setup", "failed"):
             raise RunnerError("mac_box_busy", box.state)
-        await self.verify(box)
+        if await records.erased_since_use(self.deps.db, box.id):
+            await self.verify(box)
+        else:
+            problem = f"no erase confirmed by its source since the last task: run agent-runner mac erase {name}"
+            await records.set_box(self.deps.db, box.id, expect=(box.state,), problem=problem)
+            self.deps.log(f"runner.mac ready_refused box={name}")
         found = await records.box(self.deps.db, box.id)
         assert found is not None
         return found

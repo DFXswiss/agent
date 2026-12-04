@@ -137,10 +137,16 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
   answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
-  erase is a row of `runner.mac_erase` (method, start, end, outcome).
+  erase is a row of `runner.mac_erase` (method, start, end, outcome, `confirmed_at`).
+- **Confirmation by the source** (ADR-325 §7): the eraser's `done` or `setup` (MDM: `EraseDevice` acknowledged;
+  restore: `cfgutil restore` exit 0) sets `confirmed_at` of the running erase. The operator's `agent-runner mac ready`
+  verifies a box in `setup` or `failed` only when every allocation of the box was followed by an erase with
+  `confirmed_at` that started at or after its release (a box never assigned needs none); otherwise the box keeps its
+  state with the problem "no erase confirmed by its source since the last task: run agent-runner mac erase <box>" and
+  the check of the box's answers does not run.
 
-## 7. Data (runner migration 0052)
-`runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migration). Runtime of a dedicated Mac
+## 7. Data (runner migrations 0052_dedicated_mac and 0069_mac_erase_confirmed)
+`runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migrations). Runtime of a dedicated Mac
 = `released_at − created_at`.
 
 ## 8. Events
@@ -177,7 +183,8 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   account; the work VM's fake job helper) and the erase (`FakeEraser`): exclusive allocation under concurrency, waiting
   with place and reason and the time-out, extension of a held Mac, every release reason, erase → verification → free,
   a box that was not erased (same host key or generation, accounts or `/workspace` left) stays `failed`, a box is never
-  handed out again before its erase is verified, restore with the operator's `ready`, the tool calls (exec, output,
+  handed out again before its erase is verified, restore with the operator's `ready`, `ready` of a used box only after
+  an erase confirmed by its source since that use, the tool calls (exec, output,
   kill, status, sync both ways), reconcile after a restart, the billing source and the capacity counters, the CLI.
 - MDM interface (`test_mdm.py`) with the MDM double (`mdm_double.py`: commands queued and acknowledged at the next
   check-in, re-enrollment after the erase, a pane that needs a click, failures per verb and command): the connector's

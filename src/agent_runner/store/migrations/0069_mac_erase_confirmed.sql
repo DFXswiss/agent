@@ -1,0 +1,11 @@
+-- The erase of a dedicated Mac confirmed by its source (ADR-325 section 7; 17-dedicated-mac.md section 7).
+--
+-- `confirmed_at`: when the eraser first answered that the erase happened - `done` or `setup` of the MDM erase
+-- (`EraseDevice` acknowledged) or of the DFU restore (`cfgutil restore` exit 0). The operator's `mac ready` frees a
+-- box that a task used only when an erase started after that use carries it; the box's own answers alone never
+-- suffice. NULL: not confirmed (an erase that never started, failed or still runs).
+--
+-- Rows written before this column stay NULL: whether their source confirmed them was not recorded. A used box that
+-- waits in `setup` or `failed` at the upgrade is therefore erased again (`mac erase` or `mac restore`) before
+-- `mac ready` frees it; a box that was never assigned and every box the erase pass frees are not affected.
+ALTER TABLE runner.mac_erase ADD COLUMN confirmed_at timestamptz;

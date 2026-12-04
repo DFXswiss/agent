@@ -52,6 +52,10 @@ On the controller: Apple Configurator's `cfgutil` (`/usr/local/bin/cfgutil`) and
   <box>`. A box that fails the check stays `failed` with the reason (`agent-runner mac list`).
 - A box that waits on a Setup Assistant pane after an MDM erase is `setup` with the pane's name: click it (locally or
   through the KVM), then `agent-runner mac ready <box>`.
+- `agent-runner mac ready` frees a box that a task used only after an erase its source confirmed since that use (the
+  MDM acknowledged `EraseDevice`, or the restore finished). A box whose erase never started or failed stays as it is
+  with the problem "no erase confirmed by its source since the last task": run `agent-runner mac erase <box>` or
+  `agent-runner mac restore <box>` first.
 
 ## 7. Taking a box out
 `agent-runner mac retire <box>` (only while no task holds it). `agent-runner mac erase <box>` erases a free or failed

@@ -537,6 +537,73 @@ def test_ready_erase_and_retire_by_the_operator(world: MacWorld) -> None:
     world.run(body)
 
 
+def confirmed(world: MacWorld) -> list[tuple[str | None, bool]]:
+    import psycopg  # noqa: PLC0415
+
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        cursor = conn.execute("SELECT outcome, confirmed_at IS NOT NULL FROM runner.mac_erase ORDER BY id")
+        return [(outcome, bool(done)) for outcome, done in cursor.fetchall()]
+
+
+def test_ready_frees_a_used_box_only_after_an_erase_confirmed_by_its_source(world: MacWorld) -> None:
+    # ADR-325 section 7: the erase is confirmed by its source; what the box answers about itself never stands in for
+    # it. Here the erase of the released box never starts, yet the box answers like a freshly set-up one.
+    world.add("mini-01")
+    refused = "no erase confirmed by its source since the last task: run agent-runner mac erase mini-01"
+
+    async def body(macs: Macs) -> None:
+        box = await records.box_named(macs.deps.db, "mini-01")
+        assert box is not None
+        assert await records.erased_since_use(macs.deps.db, box.id)  # never assigned
+        await ask(macs)
+        assert not await records.erased_since_use(macs.deps.db, box.id)  # held by a task
+        world.erasers["mdm"].fail_start = True
+        await macs.release(session(), {})
+        world.boxes["mini-01"].erased()
+        assert world.box_rows()["mini-01"]["problem"] == "erase could not start"
+        found = await macs.ready("mini-01")
+        assert (found.state, found.problem) == ("failed", refused)
+        with pytest.raises(OperationFailed) as caught:
+            await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
+        assert caught.value.code == "timeout"
+        # the operator erases again; the eraser answers `setup` (a click in Setup Assistant): the erase is confirmed
+        world.erasers["mdm"].fail_start = False
+        world.erasers["mdm"].script = {"mini-01": ["setup"]}
+        await macs.erase("mini-01")
+        assert await macs.erase_pass() == []
+        assert world.box_rows()["mini-01"]["state"] == "setup"
+        # a check that does not hold leaves it failed; checked again, the confirmed erase still counts
+        world.boxes["mini-01"].helper = False
+        assert (await macs.ready("mini-01")).problem == "helper missing"
+        world.boxes["mini-01"].helper = True
+        assert (await macs.ready("mini-01")).state == "free"
+        assert await records.erased_since_use(macs.deps.db, box.id)
+
+    world.run(body)
+    assert confirmed(world) == [("failed", False), ("failed", True)]
+    assert "runner.mac ready_refused box=mini-01" in world.logs
+    assert sum(line.startswith("runner.mac erased box=mini-01") for line in world.logs) == 1
+
+
+def test_an_erase_confirmed_before_the_last_task_does_not_count(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> str | None:
+        await ask(macs)
+        await macs.release(session(), {})
+        assert await macs.erase_pass() == ["mini-01"]  # `done`: confirmed and verified
+        world.now += timedelta(minutes=5)
+        await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
+        world.erasers["mdm"].fail_start = True
+        await macs.release(session(task_id=TASK_B, session_id=CHILD), {})
+        world.boxes["mini-01"].erased()
+        return (await macs.ready("mini-01")).state
+
+    assert world.run(body) == "failed"
+    assert confirmed(world) == [("erased", True), ("failed", False)]
+    assert "runner.mac ready_refused box=mini-01" in world.logs
+
+
 def test_an_operator_command_never_erases_a_box_a_task_booked_meanwhile(
     world: MacWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
