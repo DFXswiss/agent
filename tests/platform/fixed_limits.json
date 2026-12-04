@@ -1091,7 +1091,8 @@
    "NAME_MAX": "size"
   },
   "src/agent_runner/prompts/deliver.py": {
-   "BACKOFF_MAX_S": "time"
+   "BACKOFF_MAX_S": "time",
+   "NOTED_MAX": "answer"
   },
   "src/agent_runner/prompts/resume.py": {
    "MAX_ATTEMPTS": "retry"
@@ -1275,7 +1276,8 @@
    "MAX_HOLDS": "answer",
    "MAX_HOLDS_SHOWN": "answer",
    "MAX_REFRESHES": "retry",
-   "MAX_SESSIONS": "answer"
+   "MAX_SESSIONS": "answer",
+   "MAX_UNREAD": "retry"
   },
   "src/agent_runner/vm/lifecycle.py": {
    "UNHEALTHY_LIMIT": "page"
