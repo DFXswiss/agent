@@ -366,6 +366,7 @@ def test_only_the_viewer_that_answers_the_one_time_password_is_joined() -> None:
 
         async def person() -> None:
             await asyncio.sleep(0.3)
+            got["tunnels_before_the_person"] = bytes([len(device.urls)])  # the device is paired while the person types
             reader, writer = await asyncio.open_connection(vnc.HOST, port)
             got["person"] = await rfb_viewer(reader, writer, PASSWORD)
             writer.close()
@@ -379,6 +380,7 @@ def test_only_the_viewer_that_answers_the_one_time_password_is_joined() -> None:
     assert got["silent"] == vnc.RFB_VERSION  # only the tool's own handshake, closed once the person was joined
     assert got["wrong"] == FAILED  # refused by the tool, nothing reached the device
     assert got["person"] == OK + b"hello"
+    assert got["tunnels_before_the_person"] == b"\x01"
     assert len(device.urls) == 1
     assert device.authenticated
 
@@ -430,7 +432,7 @@ def test_a_connection_without_the_rfb_handshake_of_the_tool_is_closed() -> None:
 
         VIEWS.extend(asyncio.ensure_future(view()) for view in (version, security_type, gone))
 
-    assert _bridge(None, bad, accept_seconds=0.5) == "not_opened"
+    assert _bridge(_silent_after_paired, bad, accept_seconds=0.5) == "not_opened"
     assert got == {"version": b"", "security_type": b""}
 
 
@@ -440,7 +442,7 @@ def test_the_bridge_listens_on_the_loopback_and_ends_without_a_viewer_or_a_partn
     def nobody(port: int) -> None:
         ports.append(port)
 
-    assert _bridge(None, nobody, accept_seconds=0.05) == "not_opened"
+    assert _bridge(_silent_after_paired, nobody, accept_seconds=0.05) == "not_opened"
     with pytest.raises(ConnectionRefusedError):
         socket.create_connection(("127.0.0.1", ports[0]), timeout=1)  # the port is closed again
 
@@ -461,10 +463,22 @@ def test_the_bridge_listens_on_the_loopback_and_ends_without_a_viewer_or_a_partn
 
         yield Socket()
 
-    for connect, options in ((silent, {"pair_seconds": 0.3}), (other, {})):
-        seen: list[bytes] = []
-        assert _bridge(connect, viewer(seen), **options) == "unpaired"
-        assert seen == [b""]  # accepted locally, then closed without a security result
+    @contextlib.asynccontextmanager
+    async def closed(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+        class Socket:
+            async def recv(self) -> str:
+                raise SocketClosed
+
+        yield Socket()
+
+    # the person's viewer answered the password while the tool waited for the device: closed without a result
+    seen: list[bytes] = []
+    assert _bridge(silent, viewer(seen), pair_seconds=0.3) == "unpaired"
+    assert seen == [b""]
+    for connect in (other, closed):
+        assert _bridge(connect, nobody) == "unpaired"
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.1", ports[-1]), timeout=1)
 
 
 def test_a_device_server_of_3_8_or_later_with_vnc_authentication_among_its_types_is_joined() -> None:
@@ -508,9 +522,24 @@ async def _silent_after_paired(url: str, headers: Mapping[str, str]) -> AsyncIte
     yield Socket()
 
 
+@contextlib.asynccontextmanager
+async def _text_after_paired(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+    class Socket:
+        said = False
+
+        async def recv(self) -> str:
+            if self.said:
+                return "not a record"  # a record that does not open
+            self.said = True
+            return vnc.PAIRED
+
+    yield Socket()
+
+
 @pytest.mark.parametrize(
     ("connect", "sent"),
     [
+        (_text_after_paired, 0),
         (Device(password="Other123").connect, 3),  # the device does not accept the password
         (Device(version=b"RFB 003.007\n").connect, 0),
         (Device(version=b"no rfb here\n").connect, 0),

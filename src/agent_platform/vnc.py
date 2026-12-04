@@ -16,10 +16,11 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    another program's arguments.
 5. Every local connection first runs the RFB handshake with the tool itself (`admit`: RFB 3.8, VNC authentication
    with a fresh challenge of the tool); a connection that does not answer the one-time password is refused and
-   closed, and the listener waits on. The first connection that answers it is joined with the hub's tunnel
-   (`GET /v1/vnc/{request}`, signed; the records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`):
-   the tool authenticates to the device's VNC server with the same password (`authenticate`) and only then tells the
-   viewer that it was accepted; no further local connection is accepted. The command returns when the connection
+   closed, and the listener waits on. The tool opens the hub's tunnel at once (`GET /v1/vnc/{request}`, signed; the
+   records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`), so the device is paired while the person
+   types the password. The first connection that answers it is joined with the tunnel: the tool authenticates to the
+   device's VNC server with the same password (`authenticate`) and only then tells the viewer that it was accepted;
+   no further local connection is accepted. The command returns when the connection
    ends: the check passed (`ended`), idle, closed by the viewer, or the request's time ran out; the result names the
    device's reason.
 
@@ -60,6 +61,7 @@ from agent_runner.vnc.tunnel import (
     Socket,
     SocketClosed,
     Tunnel,
+    TunnelBroken,
     close_writer,
     splice,
 )
@@ -202,10 +204,11 @@ async def bridge(
     accept_seconds: float = ACCEPT_SECONDS,
     pair_seconds: float = PAIR_SECONDS,
 ) -> str:
-    """Listen on the loopback, open the viewer and join the connection that answers the one-time password with the
-    tunnel (module docstring point 5); why it ended locally: `not_opened` (no connection answered the password in
-    time), `unpaired` (the device did not join), `refused` (the device's VNC server did not accept the tool's
-    handshake), or the end of `splice`."""
+    """Listen on the loopback, open the viewer, join the hub's tunnel at once (the device waits there while the person
+    types the password) and join the connection that answers the one-time password with it (module docstring point
+    5); why it ended locally: `unpaired` (the device did not join), `not_opened` (no connection answered the password
+    in time), `refused` (the device's VNC server did not accept the tool's handshake, or its stream ended or did not
+    open during it), or the end of `splice`."""
     chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = (
         asyncio.get_running_loop().create_future()
     )
@@ -226,33 +229,40 @@ async def bridge(
 
     server = await asyncio.start_server(arrive, HOST, 0)
     port = int(server.sockets[0].getsockname()[1])
-    _tell(port, password, opener(port))
-    try:
-        reader, writer = await asyncio.wait_for(chosen, accept_seconds)
-    except TimeoutError:
-        return "not_opened"
-    finally:
+
+    def stop_listening() -> None:
         server.close()
+        chosen.cancel()  # a connection that answers later is closed
         for other in list(waiting):
             other.close()  # a handshake still open ends
+
+    _tell(port, password, opener(port))
     try:
         async with connect(url, dict(headers)) as socket:
             try:
                 paired = await asyncio.wait_for(socket.recv(), pair_seconds)
-            except TimeoutError:
+            except (TimeoutError, SocketClosed):
                 return "unpaired"
             if paired != PAIRED:
                 return "unpaired"
+            try:
+                reader, writer = await asyncio.wait_for(chosen, accept_seconds)
+            except TimeoutError:
+                return "not_opened"
+            finally:
+                stop_listening()
             device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
             try:
                 await asyncio.wait_for(authenticate(device, password), pair_seconds)
-            except (Refused, SocketClosed, TimeoutError):
+            except (Refused, SocketClosed, TunnelBroken, TimeoutError):
                 refuse(writer)
                 return "refused"
             writer.write(ACCEPTED + device.buffer)
             return await splice(reader, writer, socket, device.tunnel)
     finally:
-        await close_writer(writer)
+        stop_listening()
+        if not chosen.cancelled():
+            await close_writer(chosen.result()[1])
 
 
 def request(account: Account, device: str, keys: Keys, kind: str, target: str) -> dict[str, Any]:
