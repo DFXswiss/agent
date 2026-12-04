@@ -18,11 +18,12 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
-7. `conflict`: no org appears twice (`file:duplicate_org`); every file comes from one state of the hub - all headers
-   name the same platform-log and audit heads (`conflict:state`, decision DR-01 5), since a row deleted between two
-   exports is missing only from the newer file and the merge would bring it back; the rows of all files are merged by
-   primary key - identical rows are one row; for an append-only table two different rows with one key refuse the
-   restore; for any other table the row of the newest export (`exported_at`) wins;
+7. `conflict`: no org appears twice (`file:duplicate_org`); the files show one state of the hub - every file holds
+   each row its export selects (its rule with the file's selection) that an older file or one of the same moment holds,
+   since a row deleted between two exports is missing only from the newer file and the merge would bring it back
+   (decision DR-01 5); the rows of all files are merged by primary key - identical rows are one row; for an
+   append-only table two different rows with one key refuse the restore; for any other table the row of the newest
+   export (`exported_at`) wins;
 8. `verify`: the merged rows are checked before anything is inserted - the platform log (chain, signatures, P1-P4
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
@@ -71,13 +72,14 @@ from agent_core.signing import b64url_decode
 from agent_hub.audit.chain import AuditRow, StoredAudit, verify_rows
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_signature_valid
 from agent_hub.backup import rebuild
-from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, line, signed_text
+from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, Selection, line, select, signed_text
 from agent_hub.backup.tables import (
     EXCLUDED,
     FORMAT,
     RULE_BY_TABLE,
     RULES,
     Table,
+    TableRule,
     ValueInvalid,
     decode_row,
     encode_row,
@@ -454,16 +456,56 @@ def _conflict_sql(table: Table, *, append_only: bool) -> str:
     )
 
 
+def _missing_sql(table: Table, rule: TableRule) -> str:
+    """A query that returns a row when file `%(file)s` lacks a row its export would hold: a staged row of another file,
+    not newer than this one (`%(stamp)s`), that the table's rule selects with this file's selection, but whose key this
+    file does not hold. The rule's subqueries read the staged rows of all files."""
+    staging = staging_name(table.name)
+    where = rule.where.replace("hub.", "pg_temp.restore_")
+    # `=`, so the database can hash the anti-join (as `_conflict_sql`)
+    same_key = " AND ".join(f"h.{_quoted(name)} = s.{_quoted(name)}" for name in table.key)
+    return (
+        f"SELECT 1 FROM {staging} s WHERE s.{STAGING_FILE} <> %(file)s"
+        f' AND s.{STAGING_STAMP} COLLATE "C" <= %(stamp)s AND ({where})'
+        f" AND NOT EXISTS (SELECT 1 FROM {staging} h WHERE h.{STAGING_FILE} = %(file)s AND {same_key}) LIMIT 1"
+    )
+
+
+def _file_selection(connection: Connection, parsed: ExportFile, index: int) -> Selection:
+    """The selection of the file's org as its export made it (`agent_hub.backup.export.select`), read from the rows
+    the file holds."""
+
+    def relation(name: str) -> str:
+        return f"(SELECT * FROM {staging_name(name)} WHERE {STAGING_FILE} = {index:d}) AS {name}"
+
+    return select(connection, UUID(parsed.header["org_id"]), relation)
+
+
+def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
+    """The files show one state of the hub for every row more than one of them would hold (hub-wide rows, rows of a
+    principal of several orgs): a row a file selects but lacks while an older file (or one of the same moment) holds
+    it was deleted between the exports, and the merge would bring it back - `conflict`. A row only newer files hold
+    was added after the older export and stays."""
+    if len(files) < 2:
+        return  # one file is one state
+    for index, parsed in enumerate(files):
+        params = {
+            **_file_selection(connection, parsed, index).params(),
+            "file": index,
+            "stamp": parsed.header["exported_at"],
+        }
+        for rule in RULES:
+            if connection.execute(_missing_sql(tables[rule.table], rule), params).fetchone() is not None:
+                raise RestoreFailed("conflict")
+
+
 def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
-    """Step `conflict`: no org twice, every file of one state of the hub (`conflict:state`: equal platform-log and
-    audit heads, else a row deleted between two exports would come back through the union of the files), and no two
-    staged rows of one key that the merge refuses (module docstring); the merged rows themselves are `merged_sql`."""
+    """Step `conflict`: no org twice, the files show one state of the hub (`_check_one_state`), and no two staged rows
+    of one key that the merge refuses (module docstring); the merged rows themselves are `merged_sql`."""
     orgs = [parsed.header["org_id"] for parsed in files]
     if len(set(orgs)) != len(orgs):
         raise RestoreFailed("file:duplicate_org")
-    states = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
-    if len(states) > 1:
-        raise RestoreFailed("conflict:state")
+    _check_one_state(connection, files, tables)
     for rule in RULES:
         table = tables[rule.table]
         keys = ", ".join(_key_expressions(table))

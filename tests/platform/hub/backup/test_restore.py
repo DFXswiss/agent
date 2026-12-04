@@ -409,50 +409,113 @@ def test_the_newest_export_wins_for_a_changed_row(estate: Estate, target: HubDat
         assert cursor.fetchall() == [(True,)]
 
 
-def test_exports_of_different_states_of_the_hub_are_refused(estate: Estate, target: HubDatabase) -> None:
-    """DR-01 5: a moderator role revoked and a credential record deleted between two exports are missing only from the
-    newer file; the files name different audit heads, so the restore refuses them instead of merging the older rows
-    back."""
-    scene = estate.scene
-    moderator = UUID(str(scene.reader.id))
-    owner = scene.stranger
-    scene.world.join(scene.draft, owner)  # a member of both orgs: its credential rows are in both files
-    record = UUID("01930028-0000-7000-8000-0000000007e1")
+RECORD = UUID("01930028-0000-7000-8000-0000000007e1")
+
+
+def _set_moderator(estate: Estate, user: UUID, granted: bool) -> None:
     with estate.hub.pool.connection() as connection, connection.transaction():
-        assert community.set_moderator(connection, moderator, True, estate.hub.clock())
-        now = estate.hub.clock()
+        assert community.set_moderator(connection, user, granted, estate.hub.clock())
+
+
+def _add_record(estate: Estate, owner: UUID) -> None:
+    """A `github` credential record of `owner` (dummy ciphertext)."""
+    now = estate.hub.clock()
+    with estate.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, %s, %s, false)",
-            (record, owner.id, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+            (RECORD, owner, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
         )
-    first = estate.export()
-    estate.hub.clock.advance(60)
+
+
+def _delete_record(estate: Estate, owner: UUID) -> None:
+    """Delete the record with the hub's own function (it writes its audit row and notices)."""
     with estate.hub.pool.connection() as connection, connection.transaction():
-        assert community.set_moderator(connection, moderator, False, estate.hub.clock())
-        identity = records.load_identity(connection, record)
+        identity = records.load_identity(connection, RECORD)
         assert identity is not None
         records.delete_identity(
             connection,
             identity,
-            actor=records.Author(id=UUID(str(owner.id)), kind="user", sig_public=b""),
+            actor=records.Author(id=owner, kind="user", sig_public=b""),
             now=estate.hub.clock(),
             root_key=estate.hub.config.platform_root_key,
         )
+
+
+def _holds(data: bytes, table: str, column: str, value: UUID) -> bool:
+    return any(row[column] == str(value) for row in rows_of(data, table))
+
+
+def test_a_hub_wide_row_deleted_between_two_exports_refuses_the_restore(estate: Estate, target: HubDatabase) -> None:
+    """DR-01 5: every file holds the hub-wide rows; a moderator role revoked between two exports is missing only from
+    the newer file, so the files show two states of the hub and the restore refuses them in either order."""
+    moderator = UUID(str(estate.scene.reader.id))
+    _set_moderator(estate, moderator, True)
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _set_moderator(estate, moderator, False)
     second = estate.export(estate.other_org)
-    assert any(row["id"] == str(record) for row in rows_of(first, "credential"))
-    assert all(row["id"] != str(record) for row in rows_of(second, "credential"))
-    assert any(row["user_id"] == str(moderator) for row in rows_of(first, "community_moderator"))
-    assert all(row["user_id"] != str(moderator) for row in rows_of(second, "community_moderator"))
-    assert run(target, [first, second]) == "failed conflict:state"
-    assert run(target, [second, first]) == "failed conflict:state"
+    assert _holds(first, "community_moderator", "user_id", moderator)
+    assert not _holds(second, "community_moderator", "user_id", moderator)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
     assert empty(target)
     assert table_rows(target, "community_moderator") == []
-    assert table_rows(target, "credential") == []
     assert run(target, [second, estate.export()]).startswith("restored ")  # one state: the newer one
     with target.admin() as admin:
         assert not community.is_moderator(admin, moderator)
-        assert records.load_identity(admin, record) is None
+
+
+def test_a_row_of_a_member_of_two_orgs_deleted_between_two_exports_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """The record of a user of both orgs is in both files; deleted between the exports, it is missing only from the
+    newer file, whose selection holds the user, so the restore refuses."""
+    scene = estate.scene
+    owner = UUID(str(scene.stranger.id))
+    scene.world.join(scene.draft, scene.stranger)  # the founder of the other org joins this one
+    _add_record(estate, owner)
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _delete_record(estate, owner)
+    second = estate.export(estate.other_org)
+    assert _holds(first, "credential", "id", RECORD)
+    assert not _holds(second, "credential", "id", RECORD)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert table_rows(target, "credential") == []
+    assert run(target, [second, estate.export()]).startswith("restored ")
+    with target.admin() as admin:
+        assert records.load_identity(admin, RECORD) is None
+
+
+def test_a_row_of_a_member_of_one_org_comes_from_that_org_file(estate: Estate, target: HubDatabase) -> None:
+    """The record of a user of one org is in that org's file only; the other file does not select it, so the two
+    files do not disagree on it and the restore keeps the state of the file that holds it."""
+    owner = UUID(str(estate.scene.writer.id))
+    _add_record(estate, owner)
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _delete_record(estate, owner)
+    second = estate.export(estate.other_org)
+    assert _holds(first, "credential", "id", RECORD)
+    assert run(target, [first, second]).startswith("restored ")
+    with target.admin() as admin:
+        assert records.load_identity(admin, RECORD) is not None
+
+
+def test_a_row_added_between_two_exports_restores_from_the_newer_file(estate: Estate, target: HubDatabase) -> None:
+    """A row only the newer file holds was added after the older export: the files do not show two states for it, and
+    the restore keeps it."""
+    moderator = UUID(str(estate.scene.reader.id))
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _set_moderator(estate, moderator, True)
+    second = estate.export(estate.other_org)
+    assert not _holds(first, "community_moderator", "user_id", moderator)
+    assert run(target, [second, first]).startswith("restored ")
+    with target.admin() as admin:
+        assert community.is_moderator(admin, moderator)
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:
