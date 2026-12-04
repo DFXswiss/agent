@@ -33,18 +33,24 @@ def _meta(home: Path, *keys: str) -> dict[str, str | None]:
         store.close()
 
 
-def _mock_hub(monkeypatch: pytest.MonkeyPatch, prepared: dict, waits: list[dict]) -> SimpleNamespace:
-    """The hub answers prepare with `prepared` and each wait with the next entry of `waits`."""
+def _mock_hub(
+    monkeypatch: pytest.MonkeyPatch, prepared: dict | httpx.Response, waits: list[dict | httpx.Response]
+) -> SimpleNamespace:
+    """The hub answers prepare with `prepared` (a refusal when it is an `httpx.Response`) and each wait with the next
+    entry of `waits` (likewise)."""
     seen = SimpleNamespace(prepares=[], waits=[], opened=[], slept=[])
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/pair/prepare":
             body = json.loads(request.content)
             seen.prepares.append(body)
+            if isinstance(prepared, httpx.Response):
+                return prepared
             return httpx.Response(200, json={"pair_url": PAIR_URL + body["challenge"], **prepared})
         assert request.url.path == "/pair/wait"
         seen.waits.append(dict(request.url.params))
-        return httpx.Response(200, json=waits.pop(0))
+        answer = waits.pop(0)
+        return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     monkeypatch.setattr("agent_cli.main.Hub", lambda url: Hub(url, client=client))
@@ -94,6 +100,38 @@ def test_pair_stops_when_the_paired_answer_lacks_token_or_login(agent_home, monk
     _mock_hub(monkeypatch, {"pair_code": "ABCD-EFGH"}, [paired])
     with pytest.raises(SystemExit, match="pair response missing token or login"):
         main(["pair", "--hub", "https://hub.example", "--timeout", "30"])
+    assert _meta(agent_home, "device_token")["device_token"] is None
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        (400, "device fields are too long"),
+        (409, "device is already paired"),
+        (409, "challenge is already in use"),
+        (429, "too many pending pairing challenges"),
+    ],
+)
+def test_pair_stops_when_the_hub_refuses_the_prepare(agent_home, monkeypatch, status, detail):
+    seen = _mock_hub(monkeypatch, httpx.Response(status, json={"detail": detail}), [])
+    with pytest.raises(SystemExit, match=f"hub POST /pair/prepare → HTTP {status}: {detail}"):
+        main(["pair", "--hub", "https://hub.example", "--timeout", "30"])
+    assert len(seen.prepares) == 1
+    assert seen.opened == []
+    assert seen.waits == []
+    assert _meta(agent_home, "device_token")["device_token"] is None
+
+
+@pytest.mark.parametrize(("status", "detail"), [(404, "unknown pairing challenge"), (410, "pairing challenge expired")])
+def test_pair_stops_when_the_hub_refuses_the_wait(agent_home, monkeypatch, status, detail):
+    seen = _mock_hub(
+        monkeypatch,
+        {"pair_code": "ABCD-EFGH"},
+        [{"status": "pending"}, httpx.Response(status, json={"detail": detail})],
+    )
+    with pytest.raises(SystemExit, match=f"hub GET /pair/wait → HTTP {status}: {detail}"):
+        main(["pair", "--hub", "https://hub.example", "--timeout", "30"])
+    assert len(seen.waits) == 2
     assert _meta(agent_home, "device_token")["device_token"] is None
 
 
