@@ -153,6 +153,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
+| `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
+| `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
@@ -174,9 +176,11 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
-imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text}` (the user's
-personal harness rules, at most 20 000 characters, loaded into every new session of the user; ADR-344 – no secret, but
-user content the hub must not read), `kas {login, password}` (the login of the user's KAS account at the mail
+imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
+prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
+into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
+general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
+`prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
 provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
 devices cache it like every record of the user, no device request uses it). Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
@@ -765,6 +769,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Audit and read-log rows (actor, action, target IDs, result) | KONZEPT §6, §8 |
 | Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078) | lifecycle, identity choice |
 | The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use |
+| Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text; the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's | one record per user and workgroup, the device read of a workgroup's record |
 | User settings (model access preference, model choice, locale) | session start |
 | Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
 | Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
@@ -781,7 +786,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent
-(`task.agent_name`).
+(`task.agent_name`), the text of every level of rules (`rules.org`, `rules.workgroup`, `personal_rules`; ADR-478).
 
 ## 8. Error codes
 

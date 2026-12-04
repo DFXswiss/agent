@@ -215,9 +215,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeMachine:
 
 @pytest.fixture(autouse=True)
 def two_slot_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A device whose RAM above the host's base need (4 GiB of 24000 MiB) holds two standard work VMs with their host
-    share: two slot accounts."""
-    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 24000)
+    """A device whose RAM above the host's base need (4 GiB of 16000 MiB), with the bounded overcommit of the admission
+    (twice it), holds two standard work VMs with their host share: two slot accounts."""
+    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 16000)
 
 
 @pytest.fixture
@@ -271,9 +271,9 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
 def test_install_creates_the_accounts_the_ram_can_use(
     fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-059 addendum 4, ADR-075 addendum 2: as many slot accounts as the RAM above the reserve holds standard VMs;
-    an old WORKVM_SLOTS changes nothing."""
-    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 36000)  # base 4096: 31904 hold 3 of 8400
+    """ADR-059 addendum 4, ADR-075 addendum 2: as many slot accounts as the admission admits standard VMs (the RAM
+    above the reserve with the overcommit); an old WORKVM_SLOTS changes nothing."""
+    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 20000)  # base 4096: twice 15904 hold 3 of 8400
     code, out, _ = cli(*INSTALL, AGENT_RUNNER_WORKVM_SLOTS="1")
     assert code == 0
     assert "runner.workvm.install step=accounts count=3 created=3" in out.splitlines()

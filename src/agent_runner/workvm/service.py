@@ -2,7 +2,8 @@
 
 `workvms_for(context)` builds the daemon's `WorkVms` once (None before enrollment and on a device where `agent-runner
 workvm install` did not run: its first slot account is missing). Slots are the accounts `<prefix>wvm00 …`
-(`accounts.slot_accounts`; their number `accounts.slot_count`: the RAM decides, no setting, ADR-059 addendum 4), or
+(`accounts.slot_accounts`; their number `accounts.slot_count`: what the admission admits, the RAM above the reserve
+times the overcommit, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
 (`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
 reserve that every
@@ -204,29 +205,50 @@ class Capturer:
         return await store_log(env, owner, ref=ref, total=output_bytes, pieces=spool.pieces())
 
 
+async def audit_alert(context: Any, target: str, alert: str, seconds: int) -> None:
+    """An audit row `runner.alert` `{alert, value: <seconds>}` with target the work VM `target` (its ID), through the
+    outbox to the hub; nothing before enrollment (no sessions service)."""
+    from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+    service = service_for(context)
+    if service is None:
+        return
+    env = service.env
+    row = {
+        "action": "runner.alert",
+        "result": "failed",
+        "target_kind": "workvm",
+        "target_id": target,
+        "detail": {"alert": alert, "value": seconds},
+    }
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", row)
+
+
 class Alarm:
     """The alarm of a work VM that does not answer (HOT-45): an audit row `runner.alert` `{alert:
-    "workvm_unresponsive", value: <seconds>}` with target the work VM, through the outbox to the hub."""
+    "workvm_unresponsive", value: <seconds>}` with target the work VM (`audit_alert`)."""
 
     def __init__(self, context: Any) -> None:
         self.context = context
 
     async def __call__(self, vm: WorkVm, seconds: int) -> None:
-        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+        await audit_alert(self.context, vm.id, "workvm_unresponsive", seconds)
 
-        service = service_for(self.context)
-        if service is None:
-            return
-        env = service.env
-        alert = {
-            "action": "runner.alert",
-            "result": "failed",
-            "target_kind": "workvm",
-            "target_id": vm.id,
-            "detail": {"alert": "workvm_unresponsive", "value": seconds},
-        }
-        async with env.transaction() as conn:
-            await env.outbox.enqueue(conn, "audit", alert)
+
+START_WAIT_ALERT = "workvm_start_wait"
+
+
+class SlowStartAlarm:
+    """The alarm of a start that waited longer than `manager.SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03): an
+    audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM (`audit_alert`)
+    - the release's operational check counts these rows after the restart."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, target: str, seconds: int, _held_back: str) -> None:
+        await audit_alert(self.context, target, START_WAIT_ALERT, seconds)
 
 
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
@@ -618,6 +640,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=VolumeCheck(config.workvm_slots_self),
         alert=Alarm(context),
+        slow_start=SlowStartAlarm(context),
     )
     return install(context, WorkVms(deps))
 

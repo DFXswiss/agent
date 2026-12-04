@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.github import snapshot
@@ -19,7 +20,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager, records
 from agent_runner.workvm.manager import SIZES, WorkVms
 
-from .kit import TASK, TASK_B, World, session
+from .kit import ORG, START, TASK, TASK_B, WG, World, session
 
 TASK_C = "0193000a-0000-7000-8000-0000000000c1"
 TASK_D = "0193000a-0000-7000-8000-0000000000d1"
@@ -30,6 +31,13 @@ WALL = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     assert migrate(runner_dsn).status == "applied"
     created = World(dsn=runner_dsn, tmp=tmp_path)
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:  # every VM in use: none gives its slot away
+        for task_id in (TASK, TASK_B, TASK_C, TASK_D):
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+                " VALUES (%s, %s, %s, %s, 'working', 0, %s)",
+                ("0193000b" + task_id[8:], task_id, ORG, WG, START),
+            )
 
     async def guest_for(env: Any, local: Any) -> Any:
         return created.guest()

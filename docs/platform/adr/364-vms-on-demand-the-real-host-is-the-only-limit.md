@@ -82,7 +82,10 @@ pool clones in flight (rate protection of one process).
 A new VM - workgroup VM or work, browser, test or later CI VM - of `need` = its memory plus its host share is admitted
 when all of these hold, checked in the device's one admission transaction (05 §3.8):
 
-1. **CPU**: the host's 1-minute load per core is within its bound (about 1-2 cores stay free).
+1. **CPU**: the host's 1-minute load per core is within its bound (about 1-2 cores stay free). Amended 2026-12-03
+   (DFXswiss/agent#523): a work VM waiting in its queue is held back by the CPU only while another start of that
+   queue boots (`Demand.booting`), so on a busy host the starts go one after the other at the host's pace instead of
+   all waiting until the 1-minute average has fallen; workgroup VMs, CI VMs and the pool refill keep the hard bound.
 2. **Hard floor of really free memory**: `physical RAM - memory the host really uses now - host reserve - VMs admitted
    but not yet measured >= need`. The host's use is read with `vm_stat` (active + wired + compressor pages, the same
    reading as the device sample of 08-monitoring.md). A new VM may touch all of its memory at once and the reserve is

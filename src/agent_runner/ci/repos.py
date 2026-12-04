@@ -8,7 +8,7 @@ only (it names the key file of the GitHub App, never the key itself).
   "socket": "/var/run/agent-ci/ci.sock",
   "spool": "/var/agent-ci/spool",
   "poll_seconds": 60,
-  "task_url": "https://agent.dfx.swiss/tasks/{task_id}",
+  "task_url": "https://agent.dfx.swiss/o/<org id>/t/{task_id}",
   "repositories": [
     {"repo": "example-org/example-repo", "installation_id": 1,
      "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard"}
@@ -20,7 +20,8 @@ only (it names the key file of the GitHub App, never the key itself).
   repository every `poll_seconds` (15-3600, default 60) and starts the checks of `.agent/ci.json` itself.
 - `spool` is the directory where the controller puts the head archive of a pull request for the runner (group
   readable by the runner's account, nothing else); `task_url` is the optional link of a commit status, `{task_id}` is
-  replaced by the task of the pull request.
+  replaced by the task of the pull request; the plain task link `/o/<org id>/t/{task_id}` (the organization written
+  in) opens the task's tab "Details" (ADR-105).
 - `app.client_id` and `installation_id` are written by `agent-ci setup` (`setup.update_config`); until then they
   may be absent and the controller does not start (`ready`).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
