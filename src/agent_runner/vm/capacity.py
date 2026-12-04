@@ -212,9 +212,7 @@ class HeldReading:
 HELD = HeldReading()
 
 
-def measured_used_mib(
-    run: Callable[..., Any] = spawner.run, clock: Callable[[], float] = time.monotonic
-) -> int | None:
+def measured_used_mib(run: Callable[..., Any] = spawner.run, clock: Callable[[], float] = time.monotonic) -> int | None:
     """The memory the host really uses now in MiB (`vm_stat`, started through `agent_runner.spawner`). When the probe
     fails, the last reading of at most `VM_STAT_HOLD_S` ago stands in; else None (not macOS, a lasting failure: the
     promise counts)."""

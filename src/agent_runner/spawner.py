@@ -131,7 +131,8 @@ def run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]
     """`subprocess.run(argv, **options)` through `posix_spawn` (module docstring)."""
     command = list(argv)
     program = prepare(command, options, RUN_OPTIONS)
-    return subprocess.run(command, executable=program, close_fds=False, **options)
+    check = bool(options.pop("check", False))  # the default of `subprocess.run`
+    return subprocess.run(command, executable=program, close_fds=False, check=check, **options)
 
 
 async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
