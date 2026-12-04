@@ -104,10 +104,11 @@ reconciles when any of these workflows completes (`workflow_run`).
 - On 4 December this repository took 18 of the organization's 20 concurrent jobs (Free plan) and blocked app and
   wallet-api. Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
   path filters for the static and web gates; the platform suite for every pull request, drafts included, because its
-  `combine` is required for Ready (the guard's own ready event would start no run), but for documentation alone only
-  one job with the top-level tests of `tests/platform`; the legacy suite only when a legacy file changed. `develop`
+  `combine` is required for Ready (the guard's own ready event would start no run), but for Markdown files alone only
+  one job with the top-level tests of `tests/platform` and the test files that name a changed file; the legacy suite
+  only when a legacy file changed. `develop`
   runs everything. The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's
-  pull request runs the required workflows only after the guard approved its held runs, on GitHub-hosted runners with a
-  read-only token and no secret.
+  pull request runs the required workflows on GitHub-hosted runners with a read-only token and no secret; a run GitHub
+  holds for approval is approved by the guard only after its review gate.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the
   message explains it, and `workvm_exec` stays available.
