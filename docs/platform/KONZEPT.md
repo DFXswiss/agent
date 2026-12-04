@@ -1145,10 +1145,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
-  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll. **Ausnahme durch [E-56](#e-56)
-  nur für die Übertragung:** das Fenster der Person ist ein `tmux attach` über SSH; dessen Bytes gehen live und
-  Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends gespeichert oder
-  aufgezeichnet.
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll. Das Fenster von
+  [E-56](#e-56) ist ein `tmux attach` über SSH; nach der Klarstellung vom 2026-12-04 ist das keine Ausnahme: seine
+  Bytes gehen live und Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends
+  gespeichert oder aufgezeichnet.
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
