@@ -791,9 +791,10 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             prepare(device, sha)
         previous = args.previous or recorded_previous(device)
         if args.phase in ("switch", "all"):
-            switching = True
+            switching, before = True, active(device)
             switch(device, sha)
-            switching, switched = False, True
+            # a switch only when `current` moved to the release in this run (not `unchanged`, not already current)
+            switching, switched = False, before != sha and active(device) == sha
             previous = device.facts.get("previous", previous)
         if args.phase in ("images", "cleanup", "all") and (device.conf.base / SWITCH_PENDING).exists():
             # `current` may name a release nobody checked and `previous` not yet the way back: neither build into its

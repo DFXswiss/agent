@@ -839,8 +839,14 @@ def test_a_step_after_a_green_switch_never_says_nothing_changed(
     assert current(device) == NEW
     monkeypatch.setattr(ru, "images", lambda *_args: None)
     monkeypatch.setattr(ru, "cleanup", red)
-    assert main(device, "all", "--commit", NEW) == 4
+    assert main(device, "all", "--commit", OTHER) == 4
     assert device.lines[-1] == "release.red phase=all reason=current_missing exit=4"
+    # a release that keeps the runner switched nothing: a later red is exit 1, nothing changed
+    device.changes["runner"] = False
+    monkeypatch.setattr(ru, "images", crash)
+    assert main(device, "all", "--commit", "d" * 40) == 1
+    assert device.lines[-1] == "release.red phase=all reason=unexpected_KeyError exit=1"
+    assert current(device) == OTHER
 
 
 def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDevice) -> None:
