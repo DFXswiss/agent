@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import re
 import shutil
+import socket
 import stat
 import sys
 import threading
@@ -38,6 +39,7 @@ from agent_runner.store.cluster import (
     PASSFILE,
     ROLE,
     ClusterTools,
+    admits_without_password,
     device_tools,
     durable_wal_sync_method,
     ensure_connections,
@@ -1228,6 +1230,23 @@ def test_a_rule_the_server_does_not_load_fails_the_start_and_the_next_start_load
         assert _logs_in(pg_dir) is False
     finally:
         pg.stop_cluster(pg_dir)
+
+
+def test_a_failure_that_is_not_the_password_question_decides_nothing(tmp_path: Path) -> None:
+    """Only the server's question for a password counts as refused: a server that does not answer (or has no free
+    connection, or is starting) fails the check, and with it the start, instead of passing for a refusal."""
+    pg_dir = tmp_path / "pg"
+    pg_dir.mkdir(mode=0o700)
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    nowhere = f"host=127.0.0.1 port={port} user={ROLE} dbname=postgres"
+    with pytest.raises(PgError):
+        admits_without_password(pg_dir, nowhere)
+    (pg_dir / "data").mkdir()
+    (pg_dir / "data" / HBA_FILE).write_text(HBA, encoding="utf-8")
+    with pytest.raises(PgError):
+        require_password(pg_dir, nowhere, "0" * 64)
 
 
 def test_the_password_file(tmp_path: Path) -> None:

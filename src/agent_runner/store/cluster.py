@@ -15,9 +15,9 @@ SCRAM verifier computed by the client, so the password itself never reaches the 
 decided by the running server, not only by the file: a start does nothing only when `pg_hba.conf` is `HBA` and the
 server refuses a login without the password (`admits_without_password`), and a change holds once it does. Every step
 can run again: a start that stopped half way (also after writing the rule but before the reload) finishes at the next
-start with the same password file. A new password is made only for a new cluster or one that does not need its
-password yet; a cluster that does and has lost its password file is `store_unavailable` (it is never given a password
-its role does not know). The legacy clusters of `agent_cli` keep their own lifecycle (`agent_cli.pg.ensure_cluster`,
+start with the same password file. A new password is made only for a new cluster or one whose running server still
+admits the role without a password; a cluster that needs its password and has lost its password file is
+`store_unavailable` (it is never given a password its role does not know). The legacy clusters of `agent_cli` keep their own lifecycle (`agent_cli.pg.ensure_cluster`,
 unchanged).
 
 Durability (HOT-25): a commit the runner made may already be on its way to the hub (outbox), so the store must not lose
@@ -64,7 +64,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
-from psycopg import sql
+from psycopg import pq, sql
 from psycopg.conninfo import make_conninfo
 
 from agent_cli import pg
@@ -120,7 +120,7 @@ def store_password(pg_dir: Path, *, create: bool = True) -> str:
     """The cluster's password (module docstring): read from `pg/pgpass`, or - before the first one, and only when
     `create` - a new random one written there completely first (`identity.write_new_file`: a concurrent start that
     wrote it first wins, both read the same one). Without `create` a missing file is `PgError`: the role of a cluster
-    that already needs its password holds that password's verifier, which a new one would not match."""
+    whose server already asks for the password holds that password's verifier, which a new one would not match."""
     path = pg_dir / PASSFILE
     try:
         return _read_password(path)
@@ -169,12 +169,19 @@ def _create_cluster(pg_dir: Path, password: str) -> None:
 
 def admits_without_password(pg_dir: Path, dsn: str) -> bool:
     """Whether the running server lets the role in without any password (the rules it has loaded, not the file): a
-    login over `dsn` with a password file that does not exist. A server that cannot be reached admits nothing."""
+    login over `dsn` with a password file that does not exist. True when it succeeds, False only when the server asks
+    for a password (libpq's `PQconnectionNeedsPassword`, independent of the server's language); `PgError` for every
+    other failure (not reachable, starting up, no free connection), so nothing is decided from it."""
+    conninfo = make_conninfo(dsn, passfile=str(pg_dir / f"{PASSFILE}.none"), connect_timeout=5)
+    conn = pq.PGconn.connect(conninfo.encode())
     try:
-        with psycopg.connect(make_conninfo(dsn, passfile=str(pg_dir / f"{PASSFILE}.none"))):
+        if conn.status == pq.ConnStatus.OK:
             return True
-    except psycopg.OperationalError:
-        return False
+        if conn.needs_password:
+            return False
+        raise pg.PgError(conn.error_message.decode("utf-8", "replace").strip())
+    finally:
+        conn.finish()
 
 
 def require_password(
@@ -209,12 +216,11 @@ def ensure_device_cluster(pg_dir: Path) -> str:
     of its database `postgres`, which names the password file."""
     pg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(pg_dir, 0o700)
-    exists = pg.cluster_exists(pg_dir)
-    # a new password only for a new cluster or one that does not need a password yet (`store_password`)
-    password = store_password(pg_dir, create=not exists or store_auth(pg_dir) != AUTH_METHOD)
-    if not exists:
-        _create_cluster(pg_dir, password)
+    if not pg.cluster_exists(pg_dir):
+        _create_cluster(pg_dir, store_password(pg_dir))
     dsn = make_conninfo(pg.start_cluster(pg_dir), passfile=str(pg_dir / PASSFILE))
+    # a new password only for a cluster whose server still admits the role without one (`store_password`)
+    password = store_password(pg_dir, create=admits_without_password(pg_dir, dsn))
     require_password(pg_dir, dsn, password)
     pg.wait_ready(dsn)
     return dsn
