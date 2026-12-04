@@ -25,7 +25,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, records
+from agent_runner.workvm import firewall, records, sync
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -796,6 +796,34 @@ def test_from_vm_into_a_new_directory_and_its_errors(world: World) -> None:
         "unavailable:The files ar",
         "unavailable:The workspac",
     ]
+
+
+def test_pack_into_writes_the_pack_of_a_directory_for_an_operation(world: World, tmp_path: Path) -> None:
+    """`cloudflare.pages_deploy` takes the files of a directory of the session's VM (ADR-524): the helper's pack tar
+    lands in the given file and nothing reaches the workspace; without a running VM, or when the helper fails or the
+    pack is cut off, it is a closed `WorkVmError`."""
+    out = tmp_path / "dir.tar"
+
+    async def body(vms: WorkVms) -> list[str]:
+        errors = []
+        try:
+            await vms.pack_into(session(), "deploy/build", out)
+        except WorkVmError as error:
+            errors.append(error.code)
+        await request(vms)
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+        await vms.pack_into(session(), "deploy/build", out)
+        assert list(sync.read_pack(out).files) == ["index.html"]
+        assert world.imports == []
+        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True)):
+            world.helper_fail["pack"] = failed
+            try:
+                await vms.pack_into(session(), "deploy/build", out)
+            except WorkVmError as error:
+                errors.append(error.code)
+        return errors
+
+    assert world.run(body) == ["workvm_not_running", "workvm_sync_failed", "workvm_sync_failed"]
 
 
 def test_a_failing_apply_and_a_missing_guest(world: World) -> None:

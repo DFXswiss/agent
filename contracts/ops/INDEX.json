@@ -259,6 +259,18 @@
       "params": "ops/github.list_commits.params.json",
       "result": "ops/github.list_commits.result.json",
       "dedupe": false
+    },
+    {
+      "type": "cloudflare.pages_deploy",
+      "params": "ops/cloudflare.pages_deploy.params.json",
+      "result": "ops/cloudflare.pages_deploy.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "cloudflare.pages_rollback",
+      "params": "ops/cloudflare.pages_rollback.params.json",
+      "result": "ops/cloudflare.pages_rollback.result.json",
+      "dedupe": false
     }
   ]
 }

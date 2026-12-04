@@ -29,6 +29,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
     {
         "browser.close": RUN,
         "browser.open": RUN,
+        "cloudflare.pages_deploy": MERGE,
+        "cloudflare.pages_rollback": MERGE,
         "dfx.debug": READ,
         "github.bundle": READ,
         "github.checkout": READ,
