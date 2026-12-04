@@ -239,6 +239,29 @@ def test_add_many_takes_two_hundred_and_paces_its_reads(
     assert set(slept) == {2.0}
 
 
+def test_add_many_paces_by_every_login_it_reads(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login waiting for the person (`authorize`, `verify`) is read again each round like an open one, so the pause
+    after a round counts every login read in it (review of 2026-12-04: two at `authorize` and one open login are three
+    reads a round, 0.6 s apart, not 0.2 s)."""
+    parallel_device(tool, hub, account)
+    slept: list[float] = []
+    monkeypatch.setattr(subscriptions, "time", SimpleNamespace(monotonic=time.monotonic, sleep=slept.append))
+    relay(hub).script["claude.login"] = [
+        [(AUTHORIZE, False)],
+        [(VERIFY, False)],
+        [({"step": "progress", "stage": "browser_started"}, False)],
+    ]
+    entries = json.dumps([{"name": "a"}, {"name": "b"}, {"name": "c"}])
+    code, found = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "1", stdin=entries)
+    assert code == 0, found
+    assert [row["step"] for row in found["subscriptions"]] == ["authorize", "verify", "progress"]
+    assert slept[:2] == [0.4, 0.4]
+    assert slept[2:]
+    assert set(slept[2:]) == {3 * 60 / subscriptions.REQUESTS_PER_MINUTE} == {0.6}
+
+
 def test_add_many_waits_when_the_hub_limits_its_rate(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

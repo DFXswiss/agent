@@ -732,10 +732,11 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
             results[record_id] = {"subscription_id": record_id, "error": error.code, **error.fields}
     deadline = time.monotonic() + args.wait
     while True:
-        open_ones = 0
+        open_ones = reads = 0
         for record_id, _entry, prepared in started:
             if prepared is None or (record_id in results and results[record_id]["step"] in ("done", "failed")):
                 continue
+            reads += 1
             try:
                 found = progress(read(account, prepared))
             except PlatformError as error:
@@ -750,8 +751,9 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
             open_ones += found["step"] not in STEPS
         if open_ones == 0 or time.monotonic() >= deadline:
             break
-        # one round reads every open login: rounds far enough apart to stay within `REQUESTS_PER_MINUTE`
-        time.sleep(max(devicereq.POLL_S, open_ones * 60 / REQUESTS_PER_MINUTE))
+        # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
+        # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
+        time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
     return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
 
 
