@@ -63,7 +63,7 @@ PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answere
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12)}
-"""A kind that lives longer than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-54, ADR-544;
+"""A kind that lives longer than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56, ADR-544;
 the runner keeps the same time, `agent_runner.requests.service.EXPIRY_BY_KIND`)."""
 FOLLOWS_POINTER = "/envelope/header/follows"
 REQUEST_KINDS = frozenset(

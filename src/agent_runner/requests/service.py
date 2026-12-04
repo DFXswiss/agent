@@ -90,7 +90,7 @@ from agent_runner.sync.runtime import SyncRuntime, runtime
 EXPIRY_S = 15 * 60
 EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600}
 """A kind whose request lives longer than `EXPIRY_S`, as the hub keeps it (`agent_hub.requests.store.TTL_BY_KIND`):
-the person's terminal of a window (KONZEPT E-54, ADR-544) stays open for hours, not 15 minutes."""
+the person's terminal of a window (KONZEPT E-56, ADR-544) stays open for hours, not 15 minutes."""
 FUTURE_SKEW_S = 120
 RESPOND_DELAYS = (1.0, 2.0, 4.0)
 MISSING_LIMIT = 2

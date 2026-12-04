@@ -9,7 +9,7 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
   `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
   keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a main session's turn of text
-  typed into its pane, no prompt the runner delivered (KONZEPT E-52, E-54): the hub counts only the other `working`
+  typed into its pane, no prompt the runner delivered (KONZEPT E-52, E-56): the hub counts only the other `working`
   transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an instruction;
   a repeated state with a new
   `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
@@ -198,7 +198,7 @@ the hub counts only the other `working` transitions as delivered prompts of a pe
 
 TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition of a main session that text typed straight into its pane started (KONZEPT
-E-52; the person's window of E-54): no prompt of the hub's queue was delivered with it, so the hub does not count it
+E-52; the person's window of E-56): no prompt of the hub's queue was delivered with it, so the hub does not count it
 either - else the next prompt a person sends through the platform would count as delivered and never reach the
 session."""
 

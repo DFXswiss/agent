@@ -1,4 +1,4 @@
-"""Device-request handler `terminal.attach` (`<area>/requests.py:HANDLERS`; KONZEPT E-54, ADR-544,
+"""Device-request handler `terminal.attach` (`<area>/requests.py:HANDLERS`; KONZEPT E-56, ADR-544,
 `contracts/requests/terminal.attach.*`).
 
 The window of the agent tool asks for the person's terminal on the tmux pane of a session that runs on this device:

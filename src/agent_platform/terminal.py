@@ -1,5 +1,5 @@
 """The person's terminal on the tmux pane of a cloud session: OpenSSH from this computer to the session's VM (KONZEPT
-E-54, ADR-544). The window (`agent_platform.window`) uses it; nothing of the terminal is drawn, read or sent here.
+E-56, ADR-544). The window (`agent_platform.window`) uses it; nothing of the terminal is drawn, read or sent here.
 
 `attach(...)` connects this terminal once:
 

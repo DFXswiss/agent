@@ -182,7 +182,7 @@ identity keys, `created_at`, `phase`, `first_seen`, `transient_start`,
 `worker_session_id`, `worker_login`, and `updated_at`; every other key is
 optional and validated when present. A `phase` must be one this feature
 writes, every sha field must be a
-40-hex string, and timestamps must parse. When one of these files exists but
+40- or 64-hex string, and timestamps must parse. When one of these files exists but
 cannot be read, is not valid JSON, or fails that validation, the tick reports
 `state unreadable: <masked file name> (<reason>)`, where the reason names the
 failed check without printing the value. The reason is one of `not readable`,
@@ -237,7 +237,7 @@ exists on GitHub, without Git, a lane, or a comment.
    response is transient. Repository permissions are readable only when
    `permissions.push` is a boolean. Pull-request reads require `state` to be
    the string `open` or `closed`; `head.sha` and `base.sha` to be 40 hexadecimal
-   characters; `head.ref` and `base.ref` to be non-empty strings; and
+   characters (64 in a SHA-256 repository); `head.ref` and `base.ref` to be non-empty strings; and
    `head.repo.full_name` to have the form `<owner>/<name>`; anything else is
    unreadable data, except that `head.repo: null` is the blocker
    `head repository is gone`; and `mergeable` must be true, false, or null.
@@ -253,7 +253,7 @@ exists on GitHub, without Git, a lane, or a comment.
    Reaction listings require objects with string `user.login` and string
    `content`.
    Branch protection requires a boolean `protected`, and the publication ref
-   read requires a 40-hex `object.sha`. Missing, malformed, or wrongly typed
+   read requires a 40- or 64-hex `object.sha`. Missing, malformed, or wrongly typed
    data in any of these reads is transient; discovery never advances the
    checkpoint past a comment whose response is unreadable. The
    head ref is validated directly after the pull-request read and before any
@@ -428,7 +428,8 @@ exists on GitHub, without Git, a lane, or a comment.
    `--force-with-lease=refs/heads/<head-ref>:<old-head>`. The account runner
    accepts exactly that lease form: the value is split at the last colon, the
    ref part must start with `refs/heads/` and contain no whitespace or colon,
-   and the expected value must be 40 hexadecimal characters. A branch name may
+   and the expected value must be 40 or 64 hexadecimal characters (SHA-1 or
+   SHA-256 repository). A branch name may
    contain `=`. Any other `refs/...` namespace is rejected. Before the push it
    verifies again that `HEAD` equals the verified sha, the worktree is clean by
    the index measurement and `git status`, the `.git` file is unchanged, every

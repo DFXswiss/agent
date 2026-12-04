@@ -37,11 +37,9 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import io
 import json
 import os
-import re
 import tarfile
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -70,7 +68,8 @@ PIECE = 1024 * 1024
 NONCE = 12
 TAG = 16
 BLOB_KEY_INFO = b"agent-runner\0context-blobs"
-_SHA_RE = re.compile(r"[0-9a-f]{40}")
+_SHA_RE = gitobj.OID_RE
+"""A blob or commit ID of a SHA-1 or a SHA-256 repository; a blob is hashed in the format its ID has."""
 
 
 class BlobMissing(Exception):
@@ -130,7 +129,8 @@ class Blobs:
         target = self.path(sha)
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.root, 0o700)
-        digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+        digest = gitobj.hasher(gitobj.object_format(sha))
+        digest.update(f"blob {size}\0".encode("ascii"))
         fd, temporary = tempfile.mkstemp(prefix=".blob-", dir=target.parent)
         try:
             with os.fdopen(fd, "wb") as out:
@@ -154,7 +154,8 @@ class Blobs:
 
     def pieces(self, sha: str, size: int) -> Iterator[bytes]:
         """The content of a stored blob of `size` bytes in pieces; `BlobMissing` when it is missing or broken."""
-        digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+        digest = gitobj.hasher(gitobj.object_format(sha))
+        digest.update(f"blob {size}\0".encode("ascii"))
         try:
             with self.path(sha).open("rb") as source:
                 left, index = size, 0
@@ -313,7 +314,7 @@ def _scan(
         return
     if entry.kind == "file":
         scan.seen.add(rel)
-        blob = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
+        blob = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size, fmt=gitobj.object_format(base.commit))
         if base.files.get(rel) == blob and not entry.mode & 0o111:
             plan.git[entry.path] = blob
             counts.git_files += 1

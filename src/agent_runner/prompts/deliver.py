@@ -64,12 +64,14 @@
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
-  Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-54).
+  Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-56).
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
-  the session area's stop. Nothing else reaches a pane (ADR-016).
+  the session area's stop. Nothing else reaches a pane (ADR-016). The hint may be lost (2026-12-03), so neither depends
+  on it: a stop the hub accepted lists the session `stopping`, which the session area's reconcile stops, and an
+  interrupt that has not taken effect is named in the device state (`interrupt_at`, `interrupts`) and carried out once.
 """
 
 from __future__ import annotations
@@ -104,6 +106,7 @@ from agent_runner.sessions.failover import failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import guest_features
+from agent_runner.sync.hints import MAX_SKEW_S
 from agent_runner.terminal import attached
 
 ATTRIBUTE = "prompt_deliverer"
@@ -126,6 +129,7 @@ RESUMABLE = frozenset({"suspended", "resuming"})
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,25 @@ def parse_pending(desired: Mapping[str, Any]) -> list[Routing]:
             )
         )
     return sorted(found, key=lambda item: (item.session_id, item.scope_seq))
+
+
+def parse_interrupts(desired: Mapping[str, Any]) -> dict[str, float]:
+    """`interrupt_at` of the desired sessions as Unix seconds by session ID (an older hub sends none); a malformed one
+    fails the step like any malformed field of the device state."""
+    found: dict[str, float] = {}
+    for item in wire.array(desired.get("sessions", []), "sessions"):
+        data = wire.obj(item, "sessions")
+        at = data.get("interrupt_at")
+        if at is None:
+            continue
+        if not isinstance(at, str) or not _TIME_RE.fullmatch(at):
+            raise wire.ResponseInvalid("sessions")
+        try:
+            moment = datetime.strptime(at, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+        except ValueError:  # the form of a time, but no time (month 13, hour 25)
+            raise wire.ResponseInvalid("sessions") from None
+        found[wire.uuid_text(data.get("session_id"), "sessions")] = moment.timestamp()
+    return found
 
 
 def parse_delivered(desired: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -194,6 +217,8 @@ class Deliverer:
         self.delays: dict[str, float] = {}
         self.stops: set[str] = set()
         self.refused: set[tuple[str, str]] = set()
+        self.interrupted: dict[str, float] = {}
+        """Per session the device time of the last interrupt this daemon carried out (`control`, `interrupts`)."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -310,6 +335,7 @@ class Deliverer:
         delivered = parse_delivered(desired)
         routings = parse_pending(desired)
         via_agent, withdrawn = hub_queue.parse(desired)
+        interrupts = parse_interrupts(desired)
         async with self.env.transaction() as conn:
             adopted = await queue.adopt_delivered(conn, delivered)
         if adopted:
@@ -317,7 +343,34 @@ class Deliverer:
         await self.route(routings, via_agent)
         if withdrawn:
             await self.withdraw(withdrawn)
+        await self.interrupts(interrupts)
         self.wake()
+
+    async def interrupts(self, wanted: Mapping[str, float]) -> None:
+        """The interrupts of the device state (`interrupt_at` of a desired session: one the hub accepted that has not
+        taken effect, `agent_hub.sessions.controls`), carried out also when their hint `session.control` never
+        arrived. Each is carried out once and never against a later turn: not when this daemon interrupted the session
+        at or after that time already (by the hint), not when the guest accepted a prompt since (a new turn - after a
+        restart of the daemon, too: `queue.last_accepted`; a prompt only handed over and held for the running turn
+        does not count), both within the clock skew the runner accepts (`sync.hints.MAX_SKEW_S`: a turn a person
+        interrupts within that time of its start is not interrupted again here, and `session show` names it), and only
+        while the session works here - one that is idle here already ended its turn, and its report is on its way to
+        the hub. One that failed is tried again with the next reconcile."""
+        for session_id in [known for known in self.interrupted if known not in wanted]:
+            del self.interrupted[session_id]  # nothing to carry out any more: forgotten
+        for session_id, asked in sorted(wanted.items()):
+            since = asked - MAX_SKEW_S
+            if self.interrupted.get(session_id, float("-inf")) >= since:
+                continue
+            async with self.env.transaction() as conn:
+                session = await records.get(conn, session_id)
+                accepted = await queue.last_accepted(conn, session_id)
+            if session is None or session.state != WORKING:
+                continue
+            if accepted is not None and accepted.timestamp() >= since:
+                continue
+            if await self.control(session_id, "interrupt"):
+                self.line(f"interrupt_taken session_id={session_id} at={records.time_text(asked)}")
 
     async def withdraw(self, event_ids: frozenset[str]) -> None:
         """Withdraw the prompts of `prompt_queue.withdrawn` (module docstring); each one reported once."""
@@ -642,7 +695,7 @@ class Deliverer:
             busy = set(await queue.sessions_with_open_rows(conn))
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
-        busy |= attached.sessions()  # a person's terminal is on its pane (KONZEPT E-54): nobody suspends it
+        busy |= attached.sessions()  # a person's terminal is on its pane (KONZEPT E-56): nobody suspends it
         idle = {session.id: session for session in local if session.state == "idle"}
         for session_id in list(self.idle_since):
             if session_id not in idle:
@@ -738,6 +791,7 @@ class Deliverer:
             self.line(f"control_failed session_id={session_id} action={action} code={exc.code}")
             return False
         self.line(f"control session_id={session_id} action={action}")
+        self.interrupted[session_id] = env.wall()
         # the turn ended: a waiting prompt goes over now, not with the next round
         self._settled(session_id)
         self.wake()

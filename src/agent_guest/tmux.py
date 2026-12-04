@@ -2,7 +2,7 @@
 
 One tmux server (root) on ``/run/agent-guest/tmux.sock`` (0600), one tmux session ``s-<session_id>`` of 160x48 per
 session, ``remain-on-exit off``. The platform writes to a pane with the prompt delivery and the interrupt (GST-06),
-both through ``Tmux``; a person attaches to it from the window of the agent tool over SSH (KONZEPT E-54,
+both through ``Tmux``; a person attaches to it from the window of the agent tool over SSH (KONZEPT E-56,
 ``agent_guest.attach``), with the reduced key tables of that module.
 
 The pane does not run ``systemd-run`` directly: a tmux command line travels through tmux's client/server messages

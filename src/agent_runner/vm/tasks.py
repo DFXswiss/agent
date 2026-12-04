@@ -123,7 +123,10 @@ def build_manager(context: Any) -> VmManager:
         golden_records=config.home / "golden",
     )
     env.session_room = room.checker(
-        env, load_max=config.vm_load_max_percent / 100, tasks_of=lambda row: records.session_tasks(env.db, row.id)
+        env,
+        load_max=config.vm_load_max_percent / 100,
+        tasks_of=lambda row: records.session_tasks(env.db, row.id),
+        disk_min_mib=config.vm_disk_free_min_mib,
     )
     manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
     identity = getattr(context, "identity", None)

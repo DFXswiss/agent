@@ -1,4 +1,4 @@
-"""Routes of the terminal tunnels (KONZEPT E-54, ADR-544; 03-api.md sections 4.10b and 6.3).
+"""Routes of the terminal tunnels (KONZEPT E-56, ADR-544; 03-api.md sections 4.10b and 6.3).
 
 | Route | Right |
 |---|---|

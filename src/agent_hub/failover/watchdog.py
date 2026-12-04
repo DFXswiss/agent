@@ -19,7 +19,7 @@ every hub process) ends a session that stays longer:
   with the unanswered instruction (HOT-51 point 1, within its limit); only when that does not help either does the task
   count as stuck.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
-  a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-54) and its Claude Code waits in its terminal for the person
+  a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
   of the window, however long that takes (`at_terminal`).
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device.
@@ -145,7 +145,7 @@ def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[Ta
 
 
 def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
-    """A main session that started without a first prompt and waits in its terminal for the person (KONZEPT E-54,
+    """A main session that started without a first prompt and waits in its terminal for the person (KONZEPT E-56,
     `POST /v1/tasks` with `start`): `prompt_delivering` with no prompt of the queue to deliver. Its start is done;
     nothing stalls, however long the person takes to type."""
     return state == PROMPT_DELIVERING and depth == 0 and waited is None

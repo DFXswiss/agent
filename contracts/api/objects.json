@@ -3123,6 +3123,54 @@
       ],
       "additionalProperties": false,
       "description": "a mailbox record released to a workgroup, for the device (ADR-099 section 2)"
+    },
+    "personal_rules_meta": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "owner_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "wg": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "owner_id",
+        "primary",
+        "wg",
+        "version",
+        "epoch",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
     }
   }
 }

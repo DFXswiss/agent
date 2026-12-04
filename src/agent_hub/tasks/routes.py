@@ -79,7 +79,7 @@ class CreateTaskRequest(BaseModel):
     orchestrator: StrictBool = False
     """The user's hosted orchestrator (ADR-320 section 1)."""
     start: StrictBool = False
-    """Start the main session without a first prompt (only `task.meta`; KONZEPT E-54, ADR-544)."""
+    """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
 
 
 class FieldsRequest(BaseModel):

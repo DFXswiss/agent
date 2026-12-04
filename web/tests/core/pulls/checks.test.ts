@@ -69,6 +69,7 @@ describe('github.pull_status', () => {
 
   it('accepts the states of found and missing pull requests', () => {
     expect(isPullState(found)).toBe(true);
+    expect(isPullState({ ...found, head_sha: 'a'.repeat(64) })).toBe(true); // the head of a SHA-256 repository
     expect(isPullState({ ...found, mergeable: false, head_repo: null, state: 'closed', merged: true })).toBe(true);
     expect(isPullState({ ...found, head_ref: 'zweig/ä', updated_at: '2026-11-24T12:00:00.123Z' })).toBe(true);
     // who opened it (ADR-113): a GitHub login, null, or absent from a device of before
@@ -102,6 +103,11 @@ describe('github.pull_status', () => {
       { ...found, url: 'http://127.0.0.1:8080/Org/Repo/pull/1' },
       { ...found, updated_at: '2026-11-24' },
       { ...found, head_sha: 'abc' },
+      { ...found, head_sha: 'a'.repeat(41) },
+      { ...found, head_sha: 'a'.repeat(63) },
+      { ...found, head_sha: 'a'.repeat(65) },
+      { ...found, head_sha: 'A'.repeat(40) },
+      { ...found, head_sha: 'A'.repeat(64) },
       { ...found, head_repo: 'fork' },
       { ...found, base_ref: '' },
       { ...found, url: 'http://github.com/x' },
@@ -120,6 +126,18 @@ describe('github.pull_status', () => {
     for (const code of MIGRATION_CODES) {
       expect(isMigrationCheck({ ...check, findings: [{ ...finding, code, free: null }] })).toBe(true);
     }
+    // ADR-504 section 6: an ID of 14 digits, the finding `requires` and a late new migration
+    const ids = {
+      blocked: true,
+      findings: [
+        { series: 'hub', code: 'requires', file: '20261203101530_x.sql', free: null },
+        { series: 'hub', code: 'duplicate', file: '20261203101530_y.sql', free: 20261203120001 },
+      ],
+      added: [{ series: 'hub', version: 20261203101530, late: 20261203120000 }],
+      overlaps: [{ number: 7, series: 'runner', version: 99_999_999_999_999 }],
+    };
+    expect(isPullState({ ...found, migrations: ids })).toBe(true);
+    expect(MIGRATION_CODES).toContain('requires');
     for (const bad of [
       null,
       { ...check, extra: 1 },
@@ -134,7 +152,11 @@ describe('github.pull_status', () => {
       { ...check, findings: [{ ...finding, file: 'x'.repeat(256) }] },
       { ...check, findings: [{ ...finding, free: 0 }] },
       { ...check, findings: [{ ...finding, extra: 1 }] },
-      { ...check, added: [{ ...added, version: 10000 }] },
+      { ...check, added: [{ ...added, version: 100_000_000_000_000 }] },
+      { ...check, added: [{ ...added, late: 9999 }] },
+      { ...check, added: [{ ...added, late: 100_000_000_000_000 }] },
+      { ...check, added: [{ ...added, late: null }] },
+      { ...check, added: [{ ...added, other: 1 }] },
       { ...check, added: [{ series: 'runner' }] },
       { ...check, added: [{ ...added, series: 1 }] },
       { ...check, overlaps: [{ ...overlap, number: 0 }] },

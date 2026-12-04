@@ -302,6 +302,7 @@
    "MAX_CT_CHARS": "size",
    "MAX_GITHUB_RECORDS": "open",
    "MAX_MAILBOXES": "open",
+   "MAX_PERSONAL_RULES": "open",
    "MAX_RECORDS": "open",
    "MAX_SUBSCRIPTIONS": "open"
   },
@@ -805,6 +806,11 @@
   },
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
+  },
+  "src/agent_runner/github/keeper_migrations.py": {
+   "NAMED_MAX": "size",
+   "OTHERS_MAX_PAGES": "page",
+   "TEXT_MAX": "size"
   },
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",
@@ -1763,6 +1769,9 @@
   "contracts/api/people-agents.response.json": {
    "/properties/people/maxItems": "page"
   },
+  "contracts/api/personal-rules-list.response.json": {
+   "/properties/personal_rules/maxItems": "open"
+  },
   "contracts/api/platform-enrollments.response.json": {
    "/properties/enrollments/maxItems": "answer",
    "/properties/log/maxItems": "answer"
@@ -2292,6 +2301,7 @@
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",
+   "/$defs/migration_check/properties/added/items/properties/late/maximum": "integer",
    "/$defs/migration_check/properties/added/items/properties/version/maximum": "integer",
    "/$defs/migration_check/properties/added/maxItems": "answer",
    "/$defs/migration_check/properties/findings/maxItems": "answer",

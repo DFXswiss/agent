@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505)
 
-- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
+- [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
 - Summary: `window new` starts a task whose main session waits without a first prompt, and `window open` puts this terminal into its Claude Code: the person's own `ssh` connects through a loopback bridge of the agent tool, a tunnel of the hub (the VNC relay of ADR-106) and the device to one `sshd -i` started in the session's VM for this connection, whose forced command is `tmux attach` (read-only for a reader) to the session's pane. SSH is the end-to-end encryption; the hub and the device pass on bytes they cannot read and store nothing. The key of a connection is made by the tool for it and goes with it; the hub checks the person's right on the task.
 
-Decision for [E-54](../KONZEPT.md#e-54). (Numbered after its pull request, `adr/README.md`.)
+Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 - The owner used to run Claude Code on a remote Mac with a short script: SSH, `tmux attach`, the real TUI locally,
@@ -93,8 +93,8 @@ Decision for [E-54](../KONZEPT.md#e-54). (Numbered after its pull request, `adr/
 - **What the platform sees:** the hub and the runner pass on SSH's ciphertext inside the tunnel's AES-GCM records
   (ADR-106: numbered, so a dropped, repeated or reordered record ends the tunnel). They log that a connection existed,
   for whom, how long and how many bytes (`terminal.connect {session_id, access}`, `terminal.close`), never content.
-  Nothing of the screen or the keys is stored anywhere ([E-46](../KONZEPT.md#e-46), exception of
-  [E-54](../KONZEPT.md#e-54) for the live transmission only).
+  Nothing of the screen or the keys is stored anywhere ([E-46](../KONZEPT.md#e-46): only recording and storing are
+  forbidden, clarified 2026-12-04; the live transmission of [E-56](../KONZEPT.md#e-56) stores nothing).
 - **Keys:** a connection's private key exists only on the person's computer for the time of the connection; a stolen
   one is worthless afterwards (its `sshd` is gone). The host key never leaves the VM unsealed.
 - **The Lima user's new sudo rule** allows exactly `/usr/local/sbin/agent-guest-attach.sh`, which takes only the closed
@@ -103,12 +103,11 @@ Decision for [E-54](../KONZEPT.md#e-54). (Numbered after its pull request, `adr/
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own
   terminal; `window new` asks for no text; `window log` stays. The local session's cleanup of `window install` stays.
-- **[E-46](../KONZEPT.md#e-46)**: an exception for the live transmission of the window only (E-54); storing or
-  recording stays forbidden.
+- **[E-46](../KONZEPT.md#e-46)**: unchanged; its clarification of 2026-12-04 allows the live transmission of terminal
+  text that is stored nowhere, so E-56 needs no exception. Storing or recording stays forbidden.
 - **ADR-106**: its relay and records also carry terminal tunnels.
-- **REVIEW.md "Text only (E-46)"** reads "records, transmits or stores": the transmission of E-54 is the owner's decision
-  and the one exception; `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`, no
-  `capture-pane` in the product).
+- **REVIEW.md "Text only (E-46)"** reads "records or stores" since 2026-12-04, so the window needs no exception there;
+  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`, no `capture-pane` in the product).
 
 ## Acceptance
 | Point | How | Test |
@@ -122,7 +121,7 @@ Decision for [E-54](../KONZEPT.md#e-54). (Numbered after its pull request, `adr/
 | a session without a first prompt; typed turns; no suspension while attached | `start`, watchdog, `turn_reason`, `attached` | the hub's tasks, failover and sessions suites, the runner's prompts and sessions suites |
 
 ## Rollout
-Hub first (migration `0076_terminal_attach`: the request kind; the routes; `start`; the counting of typed turns and
+Hub first (migration `0077_terminal_attach`: the request kind; the routes; `start`; the counting of typed turns and
 the watchdog), then the runners (feature `terminal`, the handler, `typed_prompt`) and the next guest golden (the helper,
 its sudo rule), then the agent tool (`agent-platform` on the person's Mac; `window install` once more is not needed,
 the desktop program keeps calling `window new`). An older runner does not announce `terminal`: the window says so and

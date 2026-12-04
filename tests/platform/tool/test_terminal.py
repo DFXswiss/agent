@@ -1,4 +1,4 @@
-"""The person's side of the terminal on a session's pane (KONZEPT E-54, ADR-544) against the hub double: the key of one
+"""The person's side of the terminal on a session's pane (KONZEPT E-56, ADR-544) against the hub double: the key of one
 connection, `terminal.attach` sealed to the device with the window as its slot, the device's answer checked like every
 response, the host key the only one `ssh` accepts, the loopback bridge with its one connection, the hub's pairing with
 the person's access, and every way a connection ends locally. `ssh` and the device's tunnel end are doubles here; the

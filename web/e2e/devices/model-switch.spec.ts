@@ -1,7 +1,7 @@
 // A switch of the model access (ADR-081 section 5, KOR-50) against the real hub and the device double: the device's
 // outbox audit row `session.model_switched` (scripts/hub_test_metrics.py) is stored by the hub, which notifies the
 // task's owner (`model.switched`); the task page shows the newest switch as a line ("Model switched: … · used up until
-// HH:MM", the operator's subscription named as such, without a model, without a release) and the notification center
+// HH:MM", the organization's subscription named as such, without a model, without a release) and the notification center
 // names both accesses and the release.
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -31,10 +31,10 @@ test('a model switch shows in the task and in the notifications', async ({ page,
   });
   await walk(main.session_id, ['idle']);
   await expect(line).toContainText(
-    'Model switched: Claude subscription (claude-sonnet-4-5) → DFX access over OpenRouter (deepseek/deepseek-v4.1-flash-1017) · used up until',
+    'Model switched: own subscription (claude-sonnet-4-5) → DFX access over OpenRouter (deepseek/deepseek-v4.1-flash-1017) · used up until',
   );
   await expect(line).toContainText(CLOCK);
-  // released again, from the operator's subscription, without models
+  // released again, from the organization's subscription, without models
   await seedAudit(user.device, main.session_id, 'session.model_switched', {
     from_access: 'operator',
     to_access: 'subscription',
@@ -45,7 +45,7 @@ test('a model switch shows in the task and in the notifications', async ({ page,
   });
   await walk(main.session_id, ['working']);
   await expect(line).toHaveText(
-    'Model switched: operator subscription → Claude subscription · subscription free again',
+    "Model switched: organization's subscription → own subscription · subscription free again",
   );
   // used up without a known release
   await seedAudit(user.device, main.session_id, 'session.model_switched', {
@@ -57,16 +57,16 @@ test('a model switch shows in the task and in the notifications', async ({ page,
     until: null,
   });
   await walk(main.session_id, ['idle']);
-  await expect(line).toHaveText('Model switched: operator subscription → DFX access over OpenRouter · used up');
+  await expect(line).toHaveText("Model switched: organization's subscription → DFX access over OpenRouter · used up");
   // the owner was told each time
   await page.getByTestId('bell.link').click();
   const texts = page
     .locator('[data-testid="notifications.item"][data-kind="model.switched"]')
     .getByTestId('notifications.text');
   await expect(texts).toHaveCount(3);
-  await expect(texts.filter({ hasText: 'because' })).toContainText(
-    'model switched: Claude subscription → DFX access over OpenRouter because Claude subscription is used up until',
+  await expect(texts.filter({ hasText: 'used up until' })).toContainText(
+    'model switched: own subscription → DFX access over OpenRouter (own subscription used up until',
   );
-  await expect(texts.filter({ hasText: 'operator subscription → Claude subscription' })).toHaveCount(1);
-  await expect(texts.filter({ hasText: 'operator subscription → DFX access over OpenRouter' })).toHaveCount(1);
+  await expect(texts.filter({ hasText: "organization's subscription → own subscription" })).toHaveCount(1);
+  await expect(texts.filter({ hasText: "organization's subscription → DFX access over OpenRouter" })).toHaveCount(1);
 });

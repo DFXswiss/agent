@@ -49,6 +49,14 @@ justification or a handling.
 | – | a workgroup without a device | an admin's client assigns a platform device before sending; otherwise every admin is asked (`device.needed`) |
 
 ## 5. Register
+
+One account model ([ADR-563](../adr/563-one-account-model.md), rule E-55; built by AUTH-03 … AUTH-07): the rows below
+describe the built state. Where a row says "E-12: a passkey without PRF is refused at registration", a passkey without
+PRF is kept with a passphrase from AUTH-06 on; `last_passkey` becomes `last_method`; "an agent enters a person's
+account only with that person's passkey gesture (A3, E-27)" becomes a fresh proof of any sign-in method of the account
+(ADR-563 §10.4); the `prf_missing` guidance gains the passphrase. The new codes of ADR-563 get their rows with the
+packages that add them.
+
 | Code | Where | Class | Why it is needed | Handling: the step the platform starts (E-05) | Started by |
 |---|---|---|---|---|---|
 | `account_code_invalid` | request | `input` | the account code is malformed | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |

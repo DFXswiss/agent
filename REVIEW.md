@@ -42,7 +42,7 @@ rendering of the same data, such as a card list and a table of the same rows. Th
 
 ## Text only (E-46)
 
-A change that records, transmits or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings. The one exception is the owner's decision [E-54](docs/platform/KONZEPT.md#e-54): the window of a cloud task is a `tmux attach` over SSH, whose bytes pass live and end to end encrypted between the person's `ssh` and the session's VM and are stored nowhere (ADR-544); storing or recording them stays a defect.
+A change that records or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. The live transmission of terminal text that is stored nowhere is not a defect ([E-46](docs/platform/KONZEPT.md#e-46), note of 2026-12-04). `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.
 
 ## Corrections develop needed again and again
 

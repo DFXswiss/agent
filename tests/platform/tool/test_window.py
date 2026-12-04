@@ -1,4 +1,4 @@
-"""The window of a cloud task (KONZEPT E-51 and E-54, ADR-484 and ADR-544): `window install|new|open|log` against the
+"""The window of a cloud task (KONZEPT E-51 and E-56, ADR-484 and ADR-544): `window install|new|open|log` against the
 hub double, with a `Local` whose programs, terminal, clock and connection (`terminal.attach`) are fakes; at the end the
 removal of the old local sessions on a real tmux. The task is created and read through the real code of `task create`
 and `task follow`; the connection itself runs for real in `tests/platform/hub/stream/test_terminal_e2e.py`."""
@@ -381,7 +381,7 @@ def test_new_looks_a_lost_task_up_before_it_sends_it_again(
 def test_new_starts_a_task_without_a_question_and_opens_its_window(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:
-    """E-54: no text is asked; the task's main session starts without a first prompt (`start`) and the window opens
+    """E-56: no text is asked; the task's main session starts without a first prompt (`start`) and the window opens
     (here outside a terminal and without the Terminal app: the command is named)."""
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
     mac = Mac(tmp_path, tty=False, present=set())
@@ -813,7 +813,7 @@ def test_task_create_takes_a_given_task_id(tool: Tool, hub: HubFake, account: Us
     assert tasks.task_create(signed_in(tool), wg, "Given", task=task)["task_id"] == task
     with pytest.raises(PlatformError):
         tasks.task_create(signed_in(tool), wg, "Given", task="x")
-    # without a text (the window's start, E-54) only with a title and never an analysis
+    # without a text (the window's start, E-56) only with a title and never an analysis
     for options in ({}, {"title": "T", "analysis": {"scope": "wg"}}):
         with pytest.raises(PlatformError) as refused:
             tasks.task_create(signed_in(tool), wg, None, **options)  # type: ignore[arg-type]

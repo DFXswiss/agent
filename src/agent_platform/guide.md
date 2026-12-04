@@ -454,11 +454,16 @@ for `github_access` the `action` and its link `url` (`install_app`, `approve_app
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
 it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`). `task show` names the state of
+the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control`
+(null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
+windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
+online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
 the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
 `closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
-Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
+Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
+VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
+it (ADR-552). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
 `log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
@@ -777,7 +782,7 @@ agent-platform notifications read --all                          # or --id <id> 
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
-agent-platform quotas [--org <org_id>]                           # with --org: own and operator subscriptions, DFX access, release
+agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
@@ -807,7 +812,7 @@ agent-platform subscriptions use --id <subscription_id> --measure      # only me
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
-agent-platform settings set --fallback-platform off              # operator subscriptions used up: wait instead
+agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
 agent-platform monitoring --org <org_id>
 agent-platform audit                                             # your user's security activity
@@ -819,7 +824,7 @@ agent-platform recovery new                                      # a new recover
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open)
-agent-platform platform settings                                 # switches, operator-subscription list, your roles
+agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
 agent-platform platform revoke --id <invite_id>
@@ -830,13 +835,13 @@ Claude subscriptions (rule E-31): each subscription has its own login on a platf
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential. A new subscription is only
-measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the operator's
-pool); nobody else's session uses it otherwise. The primary one (`own sessions`, written by `claude login` and `claude
+measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
+pool of DFX); nobody else's session uses it otherwise. The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
-When a subscription shows "Check needed", "Login needed" or "no data", the operator runbook
+When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.
 
@@ -888,12 +893,12 @@ the web.
 tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first with `consumption` per row
 (`core_time` and `memory_peak` null when never measured, listed last).
 
-Amounts of `billing` and `task charges` are micro-USD. Credit is added by the operator; there is no payment and no
+Amounts of `billing` and `task charges` are micro-USD. Credit is added by DFX; there is no payment and no
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
 
-A used-up subscription is passed over: the next operator subscription, then DFX access over OpenRouter
+A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,

@@ -1,4 +1,4 @@
-"""U-GST-attach (KONZEPT E-54, ADR-544): the guest helper of the person's terminal - the closed forms it takes, the VM's
+"""U-GST-attach (KONZEPT E-56, ADR-544): the guest helper of the person's terminal - the closed forms it takes, the VM's
 host key, the configuration of one `sshd -i` with exactly one key and the forced command, and the forced command's
 `tmux attach` with the reduced key tables, read-only for a reader. The programs are doubles here; the real `sshd`,
 `ssh` and tmux run in `tests/platform/hub/stream/test_terminal_e2e.py`."""

@@ -1,5 +1,6 @@
 """The platform tells open task branches of a conflict with their base and fixes the migration numbers the base took
-(HOT-43, ADR-497; daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
+and, in series that take IDs, the branch's numbered migrations and IDs that are not unique (HOT-43, ADR-497, ADR-504;
+daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
 the branch itself; a moved base alone now changes nothing and tells nobody (step 4a).
 
 Before this, a task found out that its pull request conflicted only when somebody looked, and every round of
@@ -41,14 +42,15 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    The base tip and the branch head are remembered (`Seen`, `quiet_heads`), so the next round costs two ref reads
    until one of them moves - the branch's own later commits may conflict with this base tip, and that conflict is
    told (log `quiet`). A merge of the keeper on an older tip whose notice was never handed over is still handed over
-   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migration numbers the base took and that the
-   keeper can renumber: that branch must change anyway;
+   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migrations the keeper renames - numbers the base
+   took, or in an ID series a numbered migration to convert or an ID to restamp: that branch must change anyway;
 4b. **clean, with findings the keeper renames nothing for** (a changed base migration, a name that is not
-   `NNNN_<name>.sql`, a rename held back): the row and notice `findings` without a merge - the session makes the
-   change itself; the same findings on a later base tip are not told again once their notice reached the session
-   (`findings_told`: the note is stored with the row by `_hand_over`, so also not after a restart of the daemon) and
-   that round is quiet; a round without findings forgets them, so findings that come back are told again. A
-   `findings` notice that could not be handed over is told late unless the branch fixed its findings meanwhile;
+   `NNNN_<name>.sql` in a numbered series, a requirement on a missing or newer migration, a rename held back): the row
+   and notice `findings` without a merge - the session makes the change itself; the same findings on a later base tip
+   are not told again once their notice reached the session (`findings_told`: the note is stored with the row by
+   `_hand_over`, so also not after a restart of the daemon) and that round is quiet; a round without findings forgets
+   them, so findings that come back are told again. A `findings` notice that could not be handed over is told late
+   unless the branch fixed its findings meanwhile;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -81,8 +83,18 @@ gap), the branch's new migrations of that series are renumbered from the free nu
 commit, and the references to their old names are updated in the branch's own lines; the merge commit message and the
 notice say what was renamed. In every other case the notice names each collision with the number to take. A change of
 a migration that is on the base, a name that is not `NNNN_<name>.sql` and a name that also names another migration are
-only named. A notice handed over in a later round (step 2) names the collisions again from the trees, or the renames
-from the merge commit message of a merge the keeper made (it carries the note whenever there is one).
+only named. In a series the base names in `.agent/migration-ids.json` (ADR-504 section 6) the keeper instead converts
+the branch's new numbered migrations to IDs and restamps a new ID that is not unique - against the base, the branch or
+an open pull request with a lower number, whose files it reads for that (`keeper_migrations.rivals`) - from the time of
+the round (`SessionEnv.wall`), in the same merge commit; a requirement on a migration that is missing or not older is
+only named. On a branch that repairs a duplicate of the base (ADR-504 section 7) it renames nothing in that series
+and the note gives the repair text, with `released.txt` of the base read for it. When the reads of
+`keeper_migrations.rivals` (its docstring lists them) fail, the round fails and is tried again - but a conflict is
+still told, with a migration note that does without them (no tie-break and no requirement findings; nothing is
+renamed in that round). A notice handed over in a later round (step
+2) names the collisions again from the trees (without those reads when they fail, except for a `findings` notice,
+which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
+whenever there is one).
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
@@ -115,7 +127,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -177,7 +189,10 @@ QUIET = "quiet"
 """The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
 notice."""
 SEEN_ATTRIBUTE = "github_keeper_seen"
-MESSAGE = "Merge {base} into {branch}\n\nKept current by the platform: the base took migration numbers of the branch."
+MESSAGE = (
+    "Merge {base} into {branch}\n\nKept current by the platform: migrations of the branch were renamed against the"
+    " base."
+)
 NEW_HEAD = (
     " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
     " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
@@ -186,15 +201,15 @@ NEW_HEAD = (
 """Every notice of a merge says exactly what the new head needs and that nothing else is to be done (ADR-497)."""
 TEXTS = {
     MERGED: (
-        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because {base} took"
-        " migration numbers of the branch (below): merge commit {sha}. Your workspace {dir} holds the merged state."
-        + NEW_HEAD
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because the"
+        " migrations of the branch had to be renamed against {base} (below): merge commit {sha}. Your workspace {dir}"
+        " holds the merged state." + NEW_HEAD
     ),
     STALE: (
-        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because {base} took"
-        " migration numbers of the branch (below): merge commit {sha}. Your workspace {dir} could not be updated: check"
-        " out the branch again (github.checkout with ref {branch}) before your next commit, or that commit would undo"
-        " the merge." + NEW_HEAD
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because the"
+        " migrations of the branch had to be renamed against {base} (below): merge commit {sha}. Your workspace {dir}"
+        " could not be updated: check out the branch again (github.checkout with ref {branch}) before your next"
+        " commit, or that commit would undo the merge." + NEW_HEAD
     ),
     CONFLICT: (
         "{base} no longer merges into the branch {branch} of pull request #{number} ({repo}) without conflicts."
@@ -216,10 +231,11 @@ TEXTS = {
         " the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     BEHIND: (
-        "{base} took migration numbers of the branch {branch} of pull request #{number} ({repo}) (below); it merges"
+        "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
+        " (below); it merges"
         " without conflicts, but your workspace holds work that is not on the branch, so the platform did not merge."
         " Push your work, then github.merge_base, github.commit with merge: true and github.push, with the migrations"
-        " renumbered as named below. Then run the checks your repository's rules require for the new head, and go on"
+        " renamed as named below. Then run the checks your repository's rules require for the new head, and go on"
         " with your work; never wait for {base} to stop moving."
     ),
 }
@@ -380,10 +396,11 @@ async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
 async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
     """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
     export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
-    o = await merge_base.tree_files(client, repo, pull.merge_base_sha)
-    b = await merge_base.tree_files(client, repo, pull.base_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, repo, pull.merge_base_sha, fmt)
+    b = await merge_base.tree_files(client, repo, pull.base_sha, fmt)
     plan = await bulkio.run(merge3.merge_entries, o, head, b)
-    store = await bulkio.run(merge_base.Store, scratch / "blobs")
+    store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), gitobj.object_format(pull.head_sha))
     wanted: set[str] = set()
     for path in plan.content:
         wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
@@ -399,9 +416,11 @@ async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, hea
 # -- the session's workspace -----------------------------------------------------------------------------------------
 
 
-async def workspace_is_head(env: SessionEnv, session: LocalSession, repo: str, head: Files, scratch: Path) -> bool:
+async def workspace_is_head(
+    env: SessionEnv, session: LocalSession, repo: str, head: Files, scratch: Path, *, fmt: str = gitobj.SHA1
+) -> bool:
     """The workspace equals the branch head and nothing is prepared (module docstring, step 5); the export's contents
-    stay in `scratch/blobs`."""
+    stay in `scratch/blobs`, by their blob SHA of the repository's object format `fmt` (`gitobj`)."""
     if session.state != "idle":
         return False
     async with env.transaction() as conn:
@@ -411,7 +430,7 @@ async def workspace_is_head(env: SessionEnv, session: LocalSession, repo: str, h
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest:
-            snap = await snapshot.take(guest, session.id, checkout.directory(repo), None, scratch)
+            snap = await snapshot.take(guest, session.id, checkout.directory(repo), None, scratch, fmt=fmt)
     except (snapshot.NoGuest, GuestError, RunnerError, snapshot.TooLarge, snapshot.SnapshotInvalid):
         return False
     if snap.skipped:
@@ -489,7 +508,7 @@ async def merge_commit(
             raise Skip("blob_mismatch")
     answer = await client.request("GET", f"/repos/{repo}/git/commits/{pull.head_sha}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    expected = gitobj.build_tree(found.result)
+    expected = gitobj.build_tree(found.result, gitobj.object_format(pull.head_sha))
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
@@ -598,7 +617,7 @@ def told_only(
     found: Computed, plan: keeper_migrations.Plan, told: str
 ) -> tuple[str, str | None, list[str], str] | None:
     """Steps 4, 4a and 4b of the module docstring: the outcome of a round that never merges, None when the keeper
-    may merge (the base took migration numbers it renumbers)."""
+    may merge (it renames migrations of the branch: numbers the base took, or IDs it converts or restamps)."""
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts), told
     if not told:
@@ -626,13 +645,22 @@ async def act(
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
     series = await keeper_migrations.declared(client, item.repo, found.b)
-    plan = keeper_migrations.check(series, found.o, head, found.b)
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if not found.conflicts:
+            raise
+        rivals = keeper_migrations.Rivals()  # a conflict is told now, without the tie-break of the other pull requests
+    now = datetime.fromtimestamp(env.wall(), UTC)
+    plan = keeper_migrations.check(series, found.o, head, found.b, found=rivals, number=item.number, now=now)
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     unmerged = told_only(found, plan, told)
     if unmerged is not None:
         return unmerged
     # the workspace is exported only for a merge the keeper may make (ADR-497: never for a quiet round)
-    clean = await workspace_is_head(env, session, item.repo, head, scratch)
+    clean = await workspace_is_head(env, session, item.repo, head, scratch, fmt=gitobj.object_format(pull.head_sha))
     if not clean or signer is None:
         return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
@@ -726,14 +754,28 @@ async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
 
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
     """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
-    note its merge commit message carries ("" without one), otherwise from the trees."""
+    note its merge commit message carries ("" without one), otherwise from the trees - without the reads of
+    `keeper_migrations.rivals` (its docstring lists them) when they fail, so a conflict or behind notice that waits is
+    still handed over (it renames nothing). A `findings`
+    notice is never named from such a partial read - an empty note would count as fixed - so the error stays and the
+    notice waits for a later round."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
-    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
-    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-    base = await merge_base.tree_files(client, item.repo, pull.base_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
+    base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
     series = await keeper_migrations.declared(client, item.repo, base)
-    return keeper_migrations.note(keeper_migrations.check(series, o, head, base), pull.base_ref, merged=False)
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if row.outcome == FINDINGS:
+            raise
+        rivals = keeper_migrations.Rivals()
+    plan = keeper_migrations.check(series, o, head, base, found=rivals, number=item.number)
+    return keeper_migrations.note(plan, pull.base_ref, merged=False)
 
 
 # -- notice ----------------------------------------------------------------------------------------------------------

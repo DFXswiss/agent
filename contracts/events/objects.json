@@ -615,6 +615,32 @@
       ],
       "additionalProperties": false
     },
+    "body_rules_org": {
+      "type": "object",
+      "description": "the rules of the organization for every new session there (ADR-478 section 2); the newest event wins, and the empty text removes them",
+      "properties": {
+        "text": {
+          "$ref": "../common.json#/$defs/rules_text"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "body_rules_workgroup": {
+      "type": "object",
+      "description": "the rules of the workgroup for every new session there (ADR-478 section 2); the newest event wins, and the empty text removes them",
+      "properties": {
+        "text": {
+          "$ref": "../common.json#/$defs/rules_text"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "body_settings_workgroup": {
       "type": "object",
       "properties": {

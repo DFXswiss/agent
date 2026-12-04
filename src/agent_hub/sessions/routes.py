@@ -34,7 +34,7 @@ def _session(context: HubContext, user: UUID, session: UUID) -> dict[str, Any]:
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return read.get_session(connection, session)
+        return read.get_session(connection, session, context.clock(), context.config.device_online_seconds)
 
 
 @router.get("/v1/sessions/{session}", auth="browser", right="task:read", read_resource="session")

@@ -52,7 +52,7 @@ def _json_extra(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_start_creates_the_main_session_without_a_first_prompt(desk: Desk, published: MemoryPublisher) -> None:
-    """KONZEPT E-54 (`window new`): only the `task.meta` and `start`: the main session is created and placed as for a
+    """KONZEPT E-56 (`window new`): only the `task.meta` and `start`: the main session is created and placed as for a
     prompt, and Claude Code starts without one; with a prompt, an analysis or for the hosted orchestrator it is
     refused at `/start`."""
     published.clear()

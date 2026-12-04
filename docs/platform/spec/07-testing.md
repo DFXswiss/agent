@@ -40,6 +40,13 @@ Location: `agent-core/e2e/platform/specs/e2e-NN-<slug>.spec.ts` (browser parts) 
 the end: no outbound connection except to the doubles (egress log of the orchestrator proxy), model double
 `state.ok`, no unconsumed GitHub/mail double expectations, hub audit chain verifies.
 
+One account model ([ADR-563](../adr/563-one-account-model.md), rule E-55): the rows below describe the built state.
+E2E-30 (a PRF-less passkey refused when added), E2E-54 (an account of an agent alone) and E2E-63 (the main
+orchestrator, confirmed by a passkey gesture) change with AUTH-06 and AUTH-07: a passkey without PRF is kept with a
+passphrase, the account an agent registers is an ordinary account with an access key, a pairing is confirmed by the
+fresh proof of any sign-in method, and the parity matrix of ADR-563 §14 (AUTH-08) runs every sign-in method through the web client
+and the agent tool.
+
 | ID | Name | Topology | Steps (summary) | Asserted outcomes |
 |---|---|---|---|---|
 | E2E-01 | Platform invitation → private org | both | Operator CLI grants `inviter`; inviter creates platform invitation; new browser opens link, registers passkey (PRF), lands in private org without a code screen (KOR-22; the spec then creates a recovery code in the settings to open the identity); a passkey without PRF is refused at registration, leaves no account and the same link registers with another passkey (browser spec `invite-platform.spec.ts`) | Private org + default workgroup exist; genesis verified; suggestion cards shown; hub holds no code/PRF/plaintext Negative: `register/begin` without an invitation and with a consumed invitation → refused; second `POST /v1/orgs {private:true}` without a fresh platform invitation → `platform_invite_required`; the private org has `platform_access`. |
@@ -406,18 +413,27 @@ heads without `log_rollback`/`log_fork`; a follow-up prompt works; `rebuild-proj
 
 ## 8. CI definitions
 
-| Workflow | Repo | Trigger | Jobs |
-|---|---|---|---|
-| `platform-static.yml` | agent | PR to `develop`, push to it | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
-| `platform-hub.yml` | agent-core | PR to `ad5f2026-agent-platform`, push to it | `hub`: ubuntu-latest, service `postgres:16` (port 55432), Python 3.12, `pip install -e ".[platform-test]"`, `coverage run -m pytest tests/platform`, `coverage report`; contract checks |
-| `platform-web.yml` | agent-core | same | `web`: Node 24, `npm ci`, `npm run lint`, `npm run test:coverage` (Vitest gate), `npx playwright install chromium`, `npm run test:e2e` (component specs with merged monocart gate), `npm run build` + SRI/CSP check |
-| `platform-runner.yml` | agent | same | `runner`: ubuntu-latest (portable parts) and macos-latest (macOS-specific code paths with injected tools), Python 3.12, ephemeral PG, `.coveragerc-platform`, uploads `.coverage.*` |
-| `platform-guest-linux.yml` | agent | same | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`; `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 % |
+All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
+[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); the execution of every run stays under
+ten minutes: a suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`,
+`PYTEST_SHARD=<index>/<count>`, the tests of every test file on one shard), the jobs another job waits for have at
+most 7 minutes and that job at most 2, and a newer head of a pull request cancels the run of the older one. One head
+starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
+not bounded by these limits (ADR-552, Consequences).
+
+| Workflow | Trigger | Jobs |
+|---|---|---|
+| `platform-static.yml` | PR to `develop`, push to it | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-runner.yml` | same | `runner`: twelve shards of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
+| `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
+| `platform-web.yml` | PR to `develop`, push to it | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
+| `test.yml` | every PR, push to `develop` and `main` | `shard`: two shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.
-- If GitHub Actions are unavailable, `make platform-ci` (+ `make platform-ci-linux`) on the work devices is the
-  binding gate and its report is attached to the PR.
+- The GitHub checks above are the test evidence of a pull request; a work VM of the platform never runs them
+  instead (ADR-552). `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
 - The attack suite (ATK-01..ATK-40) and PERF-01 are mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.
 

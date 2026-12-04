@@ -204,6 +204,21 @@ def test_a_release_that_passed_and_the_step_that_holds_now(tool: Tool, hub: HubF
     assert (week["11:30"], week["12:00"]) == (pytest.approx(75.0), pytest.approx(75.0))
 
 
+def test_a_subscription_that_does_not_verify_counts_in_no_total(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-082 section 9.14, ADR-091 section 1: whatever the hub measured of a record that does not verify - as in the
+    incident of 2026-12-02, 90 % free and usable in the hub's mirror - it counts in no total, as on the page's chart."""
+    primary, _team, _look = seed(hub, account)
+    stale = add(hub, account.id, sealed(hub, account, body(name="Old", use={"pool": True, "orgs": []}), epoch=7))
+    later = at(300)
+    state_of(hub).history = answer(
+        [
+            {"id": primary, "samples": [sample(at(1), win("five_hour", 80, later))]},
+            {"id": stale, "samples": [sample(at(1), win("five_hour", 10, later))]},
+        ]
+    )
+    assert points(tool.run("subscriptions", "history")[1])["12:00"] == pytest.approx(20.0)
+
+
 def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool, hub: HubFake, account: User) -> None:
     _primary, team, _look = seed(hub, account)
     # a record that does not open (another epoch): no name, so no token file is matched to it

@@ -1,4 +1,4 @@
-"""The person's terminal on a session's tmux pane: OpenSSH in inetd mode, forced `tmux attach` (KONZEPT E-54, ADR-544);
+"""The person's terminal on a session's tmux pane: OpenSSH in inetd mode, forced `tmux attach` (KONZEPT E-56, ADR-544);
 standard library only.
 
 The window of the agent tool on the person's computer (`agent_platform.terminal`) runs the person's own `ssh`; its bytes
@@ -24,7 +24,7 @@ Lima default user for it, `images/files/usr/local/lib/agent-guest/sudoers.in`):
 
 The connection carries the pane's screen and the person's keys end to end between the person's `ssh` and this `sshd`
 (SSH encrypts them; the hub and the runner only pass on bytes they cannot read) and nothing of it is stored: the pane
-is neither copied nor read here, and the stream is not logged (E-46 with the exception of E-54 for the live
+is neither copied nor read here, and the stream is not logged (E-46 with the exception of E-56 for the live
 transmission).
 """
 

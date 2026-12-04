@@ -12,8 +12,10 @@ JWT and the tokens are never written anywhere and never leave the controller.
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url`;
-- `series`, `listing`, `changes` (HOT-54, `migrations.MigrationGate`): the base's `.agent/migrations.json`, the file
-  names of a directory on the base and the files of a pull request (`agent_runner.github.migration_numbers`).
+- `series`, `listing`, `changes`, `blob`, `released` (HOT-54, ADR-504 sections 6 and 7, `migrations.MigrationGate`):
+  the base's `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base,
+  the files of a pull request, the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`, `merge_base.blob`) and
+  `released.txt` of a series directory on the base (`agent_runner.github.migration_numbers`).
 
 Permissions (manifest of `setup.py`): Pull requests read, Contents read, Commit statuses write. Every failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
@@ -41,10 +43,10 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import migration_numbers, quota
+from agent_runner.github import gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
-SHA = re.compile(r"[0-9a-f]{40}")
+SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 JWT_BACK_S = 60
 JWT_AHEAD_S = 540
@@ -247,5 +249,15 @@ class AppGitHub:
     async def changes(self, repository: Repository, number: int) -> tuple[migration_numbers.Change, ...]:
         found: tuple[migration_numbers.Change, ...] = await self._call(
             repository, lambda client: migration_numbers.read_changes(client, repository.repo, number)
+        )
+        return found
+
+    async def blob(self, repository: Repository, sha: str) -> bytes:
+        found: bytes = await self._call(repository, lambda client: merge_base.blob(client, repository.repo, sha))
+        return found
+
+    async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
+        found: migration_numbers.Released = await self._call(
+            repository, lambda client: migration_numbers.read_released(client, repository.repo, ref, directory)
         )
         return found

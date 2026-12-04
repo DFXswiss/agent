@@ -1,4 +1,4 @@
-"""U-RUN-prompts for the person's terminal on a session's pane (KONZEPT E-52, E-54; ADR-544): a turn of typed text is
+"""U-RUN-prompts for the person's terminal on a session's pane (KONZEPT E-52, E-56; ADR-544): a turn of typed text is
 reported `working` with the reason `typed_prompt` (the hub never counts it as a delivered instruction), a session a
 terminal is attached to is not suspended for idleness, and a suspended main session is woken for a terminal without a
 prompt."""

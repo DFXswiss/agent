@@ -1188,6 +1188,18 @@
     {
       "action": "dfx.read",
       "group": "runner"
+    },
+    {
+      "action": "read.me.personal_rules",
+      "group": "read"
+    },
+    {
+      "action": "read.personal_rules",
+      "group": "read"
+    },
+    {
+      "action": "read.device.personal_rules",
+      "group": "read"
     }
   ]
 }

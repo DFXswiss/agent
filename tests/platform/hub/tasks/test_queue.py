@@ -167,7 +167,7 @@ def test_a_turn_of_a_platform_prompt_never_takes_the_place_of_an_instruction(des
 
 
 def test_a_typed_turn_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
-    """KONZEPT E-52 and the window of E-54: text the person typed into the pane starts a turn (`working` with the reason
+    """KONZEPT E-52 and the window of E-56: text the person typed into the pane starts a turn (`working` with the reason
     `typed_prompt`); it does not consume the next instruction a person sends through the platform."""
     task, session = desk.started()
     first = first_prompt(desk, task)

@@ -273,6 +273,9 @@ SPEC_EVENT_MATRIX = [
     ("whiteboard.edit", "wg", "user", "wg_write"),
     ("whiteboard.delete", "wg", "user", "wg_write"),
     ("settings.workgroup", "wg", "user", "wg_write"),
+    # ADR-478 section 2 (contracts/changes/ADR-478.md)
+    ("rules.org", "org", "user", "org_admin"),
+    ("rules.workgroup", "wg", "user", "wg_write"),
     ("support.info", "wg", "user", "wg_release"),  # ADR-096 (contracts/changes/KOR-56.md)
     ("task.meta", "wg", "user", "wg_write"),
     ("task.meta", "wg", "device", "device_assigned_wg"),
@@ -312,6 +315,7 @@ SPEC_EVENT_KINDS = (
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
+    " rules.org rules.workgroup"  # ADR-478 section 2
 )
 
 

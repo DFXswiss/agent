@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-personal-rules-get.response.json",
+  "title": "GET /v1/device/personal-rules/{owner} response",
+  "description": "The owner's personal_rules record of the workgroup, for a device that is an eligible reader of the owner's CK; 404 not_found when there is none (03-api.md section 6.1, ADR-478 section 3).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "wg": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "record": {
+      "$ref": "../common.json#/$defs/credential_record"
+    }
+  },
+  "required": [
+    "id",
+    "owner_id",
+    "wg",
+    "record"
+  ],
+  "additionalProperties": false
+}

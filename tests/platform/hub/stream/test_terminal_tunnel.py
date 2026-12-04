@@ -1,5 +1,5 @@
 """U-HUB-terminal (routes): `GET /v1/sessions/{session}/terminal/{request}` and `GET /v1/device/terminal/{request}` on a
-real uvicorn server with `websockets` clients (KONZEPT E-54, ADR-544): the request's user and the addressed device are
+real uvicorn server with `websockets` clients (KONZEPT E-56, ADR-544): the request's user and the addressed device are
 paired, both told the session and the access the hub granted - `write` for a person who may write the task, `read`
 for a reader -, and their records relayed unchanged; another user, a person without a right on the task, a session
 that ended, is unknown or runs on another device, another kind, a follow-up and a closed request are refused before

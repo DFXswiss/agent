@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/personal-rules-list.response.json",
+  "title": "GET /v1/me/personal-rules response",
+  "description": "Every personal_rules record of the caller, newest change first, with its workgroup mirror and without text (03-api.md section 4.8, ADR-478 section 3).",
+  "type": "object",
+  "properties": {
+    "personal_rules": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/personal_rules_meta"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    }
+  },
+  "required": [
+    "personal_rules"
+  ],
+  "additionalProperties": false
+}

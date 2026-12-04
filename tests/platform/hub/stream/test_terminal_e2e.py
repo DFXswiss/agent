@@ -1,4 +1,4 @@
-"""E2E of the person's terminal on a session's pane (KONZEPT E-54, ADR-544, acceptance 1 and 2): the whole path with
+"""E2E of the person's terminal on a session's pane (KONZEPT E-56, ADR-544, acceptance 1 and 2): the whole path with
 real programs - the person's OpenSSH client in a pseudo terminal, the agent tool's loopback bridge
 (`agent_platform.terminal.bridge`, its own WebSocket client), the real hub app on uvicorn with its terminal routes and
 relay, the runner's device end (`agent_runner.terminal.requests.serve`, `websockets`), the guest helper

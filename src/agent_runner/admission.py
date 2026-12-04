@@ -20,6 +20,12 @@ RAM that the waiting requests ahead of it leave (`ahead_mib`; reason `turn`), so
 one kind its own queue keeps the order (work VMs: FIFO); requests of one kind that carry a `group` (CI: the GitHub
 organisation and class) follow the same rule between the groups (`counters` keyed by the group).
 
+A VM that has no other device to go to (a work VM of a session running here, `Demand.booting`) is refused for the CPU
+only while another start of its kind boots: on a busy host the starts go one after the other at the pace of the host,
+never all waiting until the 1-minute load average has fallen (owner, 2026-12-03: after a restart the queue stood for up
+to six minutes). `queued_mib` is the RAM of the work and CI VMs waiting here; the heartbeat leaves it out of
+`memory_free_mib`, so the hub places new sessions on another device while this one has a queue.
+
 Running work is never ended by the admission. The verdict names the first reason that refuses (`cpu`, `memory`,
 `disk`, `macos`, `turn`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session on
 another device where it fits). The waiting requests are mirrored in `runner.workvm_wait` with their kind for
@@ -99,6 +105,12 @@ class Demand:
     disk_gib: int = 0
     macos: bool = False
     group: str | None = None
+    booting: int | None = None
+    """The starts of the work VM queue booting on this device now (every kind it serves, CI and stopped VMs included:
+    on the safe side), for a VM that has no other device to go to (a work VM: its
+    session runs here); None: a busy CPU refuses it (the hub places a refused session on another device). With a number
+    a CPU over its bound refuses it only while another start boots: the starts go one after the other at the pace of
+    the real host instead of all waiting until the 1-minute load has fallen (owner, 2026-12-03)."""
 
 
 @dataclass(frozen=True)
@@ -273,6 +285,13 @@ class Admission:
         """Waiting requests per kind."""
         return Counter(ticket.kind for ticket in self.live())
 
+    def queued_mib(self) -> int:
+        """The RAM the work and CI VMs that wait in their queue on this device will take (holds of refused sessions are
+        not counted: their next attempt is placed by the hub). The heartbeat's `memory_free_mib` leaves it out, so the
+        hub places new sessions on another device while this one has a queue (owner, 2026-12-03: a full device gives
+        way to the other one)."""
+        return sum(ticket.memory_mib for ticket in self.live() if ticket.until is None and ticket.kind != SESSION)
+
     async def ahead_mib(self, demand: Demand, own: Ticket | None = None) -> int:
         """The RAM of the waiting requests that go before `demand` (fewest active first, then the older)."""
         since = own.since if own is not None else self.clock()
@@ -306,7 +325,7 @@ class Admission:
         return verdict
 
     async def _judge(self, demand: Demand, device: Device, own: Ticket | None) -> Verdict:
-        if not await self.cpu_ok():
+        if not await self.cpu_ok() and (demand.booting is None or demand.booting > 0):
             return Verdict(False, CPU)
         short = self.short(demand, device)
         if short is not None:

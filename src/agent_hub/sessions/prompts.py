@@ -32,7 +32,7 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
   the device reports it so) and is not counted: before, such a notice made the hub take the next instruction of a
   person as delivered, and the device dropped it. Neither is a transition with the reason `typed_prompt` (a turn of
-  text typed into the pane, KONZEPT E-52 and the window of E-54): it consumes no prompt of the queue.
+  text typed into the pane, KONZEPT E-52 and the window of E-56): it consumes no prompt of the queue.
 - **Withdrawal (KOR-46, ADR-083 section 3).** A prompt whose withdrawal is confirmed (`hub.prompt_withdrawal`
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
   leaves the routing by its event ID: it never counts as delivered and the rest keep their order. The device reports
@@ -81,7 +81,7 @@ PLATFORM_TURN = "platform_prompt"
 "Delivery")."""
 TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
-person's window of E-54, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
+person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
 UNCOUNTED_TURNS = (PLATFORM_TURN, TYPED_TURN)
 RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when

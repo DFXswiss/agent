@@ -122,7 +122,7 @@ def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(
 
 
 def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
-    """KONZEPT E-54: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
+    """KONZEPT E-56: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
     for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
     a stalled delivery like any other."""
     writer = desk.scene.writer

@@ -216,7 +216,7 @@ def task_create(
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
     a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
-    a first prompt (`start`, KONZEPT E-54: the window, where the person types into Claude Code); `title` names such a
+    a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
     task and it is no analysis (`invalid_argument` otherwise)."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else _prompt(text)

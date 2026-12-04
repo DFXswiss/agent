@@ -1,0 +1,64 @@
+# Playwright suite of the platform web client against the real hub (scripts/hub_test_server.py) on a throwaway
+# PostgreSQL, with the merged browser coverage gate and the volume gate of its global teardown (07-testing.md sections
+# 3 and 8). It takes far longer than the ten minutes a pull request or push run may take (ADR-552), so it runs every
+# night on develop and by hand (Actions -> platform-web-e2e -> Run workflow, on any branch), never on a pull request
+# or a push. The quick web checks of every pull request are in platform-web.yml.
+name: platform-web-e2e
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-web-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      # Throwaway test server; the password is a constant of this container only.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+      WEB_E2E_PYTHON: python
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - working-directory: .
+        run: pip install -e ".[platform]"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build:check
+      # the merged gate of the Playwright teardown reads the raw Vitest coverage of the same job
+      - run: npm run test:coverage
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

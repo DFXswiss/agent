@@ -1,4 +1,4 @@
-"""The sessions a person's terminal is attached to right now, in this daemon (KONZEPT E-54, ADR-544).
+"""The sessions a person's terminal is attached to right now, in this daemon (KONZEPT E-56, ADR-544).
 
 `agent_runner.terminal.requests` counts each connection while it is joined; the idle suspension of the prompt delivery
 (`prompts.deliver.Deliverer.suspend_idle`, `pause`) leaves such a session alone: a person who reads or thinks in front

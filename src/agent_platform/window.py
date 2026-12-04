@@ -1,4 +1,4 @@
-"""The window of a cloud task (KONZEPT E-51 and E-54, ADR-484 and ADR-544; 11-agent-access.md section 8.4): a program on
+"""The window of a cloud task (KONZEPT E-51 and E-56, ADR-484 and ADR-544; 11-agent-access.md section 8.4): a program on
 the desktop starts a normal task of agent.dfx.swiss and puts this terminal into the real Claude Code of its main
 session - a `tmux attach` over OpenSSH to the session's pane in its VM, exactly like a local `claude` in tmux.
 
@@ -233,7 +233,7 @@ def retire_local_session(local: Local) -> list[str]:
 COMMAND_FILE = "DFX Cloud Task.command"
 COMMAND_TEXT = (
     "#!/bin/sh\n# DFX Cloud Task: every double click starts a new task on agent.dfx.swiss and puts this window into its"
-    " Claude Code, which runs there (KONZEPT E-51, E-54; ADR-484, ADR-544)\n"
+    " Claude Code, which runs there (KONZEPT E-51, E-56; ADR-484, ADR-544)\n"
     "exec {program} window new --wg {wg}\n"
 )
 PURPOSE = "new tasks of the DFX Cloud Task program"
@@ -689,7 +689,7 @@ WORDS = "fenster window cloud programm program schreibtisch desktop"
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("window", "a cloud task's Claude Code in a terminal of this computer (KONZEPT E-51, E-54)")
+    group = tree.group("window", "a cloud task's Claude Code in a terminal of this computer (KONZEPT E-51, E-56)")
     sub = tree.command(
         group,
         "install",

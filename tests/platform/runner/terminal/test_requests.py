@@ -1,4 +1,4 @@
-"""U-RUN-terminal (KONZEPT E-54, ADR-544): the device end of the person's terminal - the request's form, the session's
+"""U-RUN-terminal (KONZEPT E-56, ADR-544): the device end of the person's terminal - the request's form, the session's
 pane on this device (woken when it was paused), the VM's host key, the hub's pairing with its access, one `sshd` in
 the VM joined with the tunnel, every way a connection ends, and the Lima shell that reaches the VM. The hub's relay is
 the real one (`agent_hub.vnc.relay`, joined in memory as in the VNC suites); the VM's `sshd` is stood in for by `cat`
