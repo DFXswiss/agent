@@ -181,6 +181,65 @@ def test_run_bounded_reports_the_child_pid() -> None:
     assert seen[0] > 0
 
 
+_PRINT_ENVIRONMENT = "import json, os; print(json.dumps(dict(os.environ)))"
+
+
+@pytest.mark.no_pg
+def test_run_bounded_check_starts_from_the_allow_listed_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
+    monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
+    monkeypatch.setenv("GH_TOKEN", "sample-token")
+    monkeypatch.setenv("AGENT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LC_CTYPE", "C")
+    monkeypatch.setenv("TZ", "UTC")
+    completed = run_bounded(
+        [sys.executable, "-c", _PRINT_ENVIRONMENT],
+        timeout=30,
+        cwd=str(tmp_path),
+        env={"AGENT_COORDINATOR_HEAD": "a" * 40},
+        inherit_environment=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    child = json.loads(completed.stdout)
+    # Python adds LC_CTYPE itself under a C locale; every other variable comes from the parent.
+    parent = coordinator_exec.check_environment()
+    assert set(child) - {"LC_CTYPE"} == (set(parent) | {"AGENT_COORDINATOR_HEAD", "GH_CONFIG_DIR"}) - {"LC_CTYPE"}
+    assert "AGENT_PG_DSN" not in child
+    assert "SAMPLE_PROVIDER_KEY" not in child
+    assert "GH_TOKEN" not in child
+    assert child["AGENT_COORDINATOR_HEAD"] == "a" * 40
+    assert child["AGENT_HOME"] == str(tmp_path / "home")
+    assert child["TZ"] == "UTC"
+    assert child["PATH"] == os.environ["PATH"]
+
+
+@pytest.mark.no_pg
+def test_check_environment_keeps_only_the_allow_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in list(os.environ):
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("AGENT_PG_DSN", "postgresql://dummy@127.0.0.1:1/dummy")
+    monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
+    assert coordinator_exec.check_environment() == {"PATH": "/usr/bin", "LC_ALL": "C"}
+
+
+@pytest.mark.no_pg
+def test_run_bounded_inherits_the_environment_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SAMPLE_PROVIDER_KEY", "sample-value")
+    completed = run_bounded(
+        [sys.executable, "-c", _PRINT_ENVIRONMENT], timeout=30, cwd=str(tmp_path)
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout)["SAMPLE_PROVIDER_KEY"] == "sample-value"
+
+
 @pytest.mark.no_pg
 def test_on_start_failure_does_not_break_the_run() -> None:
     def fail(_pid: int) -> None:

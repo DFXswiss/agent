@@ -83,8 +83,9 @@ The only accepted value is an object with exactly `mode` and `argv`, `mode`
 equal to `"delegate"`, and `argv` a nonempty list of nonempty single-line
 strings. Anything else, including JSON `null`, raises
 `check_execution requires exactly mode "delegate" and a nonempty argv of
-nonempty single-line strings`. Without the key every check runs locally exactly
-as before. With it, each delegated check uses the delegated-lane prefix form
+nonempty single-line strings`. Without the key every check runs locally, with
+the allow-listed check environment described under the environment context
+below. With it, each delegated check uses the delegated-lane prefix form
 and the [operator contract](ai-accounts.md#operator-contract), with the GitHub
 scrub and the coordinator environment in the argv after `--`:
 
@@ -405,6 +406,19 @@ for worker in workers.values():
   temporary `GH_CONFIG_DIR`. Script operations that need GitHub select their
   configured account through `Account.runner`; trusted check/readiness scripts
   must do the same (see [github-accounts.md](github-accounts.md)).
+- A check that runs locally in a worktree (`check_argv`, the A38 trusted
+  precheck, `readiness_argv`, the A38 suite's `policy`, `run` and `verify`
+  steps, and the conflict remedy's `check_argv`) does not inherit the
+  coordinator's environment. It starts from an allow-list of the coordinator's
+  variables, `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`,
+  `TZ`, `LANG`, `LANGUAGE`, `AGENT_HOME` and every `LC_*` variable
+  (`CHECK_ENV_KEEP` in `src/agent_cli/coordinator_exec.py`), plus the
+  context variables above and the empty `GH_CONFIG_DIR`. The store DSN, model
+  and provider keys and every other variable stay with the coordinator; a
+  check that needs a secret reads it itself. A delegated check starts the
+  trusted operator command with the coordinator's environment and passes the
+  context variables in the argv after `--`, as `check_execution` above
+  describes.
 - Models only edit/review/read. They never Git, GitHub, test, monitor, or merge.
   Reviewer approval is only `STATUS: complete` plus `RESULT: approved`.
 - Coordinator control/spec/log files live under
@@ -777,7 +791,7 @@ pair.
    stays on `readiness` and does not run the command; a different valid head
    raises `PR head does not match clean signed head` without discarding
    evidence; a moved base is reconciled or invalidated and returns to `tests`.
-   Then run `readiness_argv` (cwd = worktree, ambient GitHub tokens cleared).
+   Then run `readiness_argv` (cwd = worktree, the check environment below).
    Stdout must be the fixed JSON readiness contract below (trusted operator
    script output — not model/repo input). After the command, first re-verify
    the clean signed head (`verify_signed_clean_head`): a different head

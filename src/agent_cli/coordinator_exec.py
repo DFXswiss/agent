@@ -23,6 +23,14 @@ from .runtime import Completed
 _SIGTERM_GRACE_S = 2
 
 _CLEAR_GITHUB = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR")
+# The only variables of this process a local check command in a task worktree
+# keeps: process basics, locale and the agent home path. Store DSNs, provider
+# keys and every other value of the coordinator stay here; the caller adds the
+# check's own metadata through ``env``.
+CHECK_ENV_KEEP = frozenset(
+    {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "TZ", "LANG", "LANGUAGE", "AGENT_HOME"}
+)
+CHECK_ENV_KEEP_PREFIX = "LC_"
 _CHILD_LOCK = threading.RLock()
 _EXEC_UNMASKED = (
     'import os,signal,sys\n'
@@ -267,8 +275,12 @@ def run_bounded(
     stderr_path: str | None = None,
     status_path: str | None = None,
     pid_path: str | None = None,
+    inherit_environment: bool = True,
 ) -> Completed:
     """Run argv with a hard timeout; kill the process group on expiry.
+
+    ``inherit_environment`` False starts the child from ``check_environment()``
+    instead of this process's whole environment; ``env`` is added on top.
 
     When ``on_start`` is given, the timeout starts after it returns, so the
     child can run for the duration of that callback plus ``timeout``.
@@ -289,7 +301,7 @@ def run_bounded(
         not stdout_path or not stderr_path or not status_path or not pid_path
     ):
         return Completed(127, "", "lane capture paths are required")
-    run_env = dict(os.environ)
+    run_env = dict(os.environ) if inherit_environment else check_environment()
     if env is not None:
         run_env.update(env)
     if clear_ambient_github:
@@ -318,6 +330,15 @@ def run_bounded(
         status_path=status_path,
         pid_path=pid_path,
     )
+
+
+def check_environment() -> dict[str, str]:
+    """The allow-listed part of this process's environment for a local check."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key in CHECK_ENV_KEEP or key.startswith(CHECK_ENV_KEEP_PREFIX)
+    }
 
 
 def _run_process(
