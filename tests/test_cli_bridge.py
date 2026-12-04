@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from agent_cli import main as agent_main
 from agent_cli import cli_bridge, stub
+from agent_cli import main as agent_main
 from agent_cli.cli_bridge import allowed, handle_request, load_or_create_token, serve
 from agent_cli.runtime import Completed
 from agent_cli.store import StoreError
