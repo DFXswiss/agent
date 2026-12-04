@@ -36,6 +36,7 @@ import runpy
 import shutil
 import signal
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
@@ -121,6 +122,10 @@ class FakeDevice:
         """The timeout of every health probe."""
         self.status_release: str | None = None
         """`status_text` answers only for this release (None: every release)."""
+        self.break_status_on_bootout: str | None = None
+        """Once the daemon of this release is stopped, no release's `status` reads the store."""
+        self.probe_takes = 0.0
+        """The clock time every health probe takes."""
 
     @property
     def pid(self) -> Path:
@@ -153,6 +158,7 @@ class FakeDevice:
 
     def probe(self, argv: Sequence[str], timeout: float) -> Any:
         self.timeouts.append(timeout)
+        self.now += self.probe_takes
         return self.run(argv)
 
     def lock(self) -> None:
@@ -193,6 +199,8 @@ class FakeDevice:
             self.bootouts.append(self.now)
             if self.connect_on_bootout is not None and self.started == self.connect_on_bootout:
                 self.connect()  # the daemon reached the hub while it was being stopped
+            if self.break_status_on_bootout is not None and self.started == self.break_status_on_bootout:
+                self.status_text, self.status_release = "{\n", None
             self.loaded = self.stuck
             return ru.Done(0)
         if action == "print":
@@ -542,8 +550,8 @@ def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(devi
     assert current(device) == OLD
     assert device.started == OLD
     assert store.read_text(encoding="utf-8") == "17\n"
-    assert not (device.home / ru.STORE_CLONE).exists()  # it became the store again
-    assert device.pg_stops == 2  # the cluster stopped before the clone and before the restore
+    assert (device.home / ru.STORE_CLONE).exists()  # the new daemon ran: its store stays, the clone is kept by hand
+    assert device.pg_stops == 2  # the cluster stopped before the clone and before the old release starts again
     assert device.resumed == [OLD]  # the old daemon executes what the new one held, once
     assert f"release.switch commit={NEW[:12]} state=unhealthy way_back={OLD[:12]}" in device.lines
     assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
@@ -559,13 +567,17 @@ def test_a_failed_link_or_start_of_the_new_release_takes_the_way_back(
     assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
     assert f"release.switch commit={NEW[:12]} state={reason} way_back={OLD[:12]}" in device.lines
     assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=2"
+    # never started (the link failed): the clone went back; a refused bootstrap may still have started it: kept
+    assert (device.home / ru.STORE_CLONE).exists() == (word == "bootstrap")
+    assert not (device.home / ru.STORE_ASIDE).exists()
 
 
 @pytest.mark.parametrize(
     ("trouble", "reason"),
     [
         ("mv", "store_restore"),
-        ("rm_store", "store_restore"),
+        ("mv_clone", "store_restore"),
+        ("rm_aside", "store_restore"),
         ("unhealthy", "way_back_unhealthy"),
         ("pg", "store_running"),
     ],
@@ -574,13 +586,18 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
     device.healthy[NEW] = False
     device.pg_fail_from = 2 if trouble == "pg" else 0  # the cluster of the new daemon does not stop
     assert main(device, "prepare", "--commit", NEW) == 0
+    if trouble in ("mv", "mv_clone", "rm_aside"):
+        device.fail[str(device.base / "current")] = 1  # the link fails: the clone is to go back
     original = device.as_user
+    aside = str(device.home / ru.STORE_ASIDE)
 
     def as_user(argv: list[str]) -> Any:
-        is_store_rm = Path(argv[0]).name == "rm" and argv[-1] == str(device.home / "pg")
-        if trouble == "rm_store" and is_store_rm:
+        word = Path(argv[0]).name
+        if trouble == "rm_aside" and word == "rm" and argv[-1] == aside:
             return ru.Done(1)
-        if trouble == "mv" and Path(argv[0]).name == "mv":
+        if trouble == "mv" and word == "mv":
+            return ru.Done(1)
+        if trouble == "mv_clone" and word == "mv" and argv[-2] == str(device.home / ru.STORE_CLONE):
             return ru.Done(1)
         return original(argv)
 
@@ -589,6 +606,8 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
         device.healthy[OLD] = False
     assert main(device, "switch", "--commit", NEW) == 3
     assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=3"
+    if trouble == "mv_clone":  # the clone did not move in: the store came back from aside
+        assert (device.home / "pg" / "data" / "PG_VERSION").is_file()
     # the unfinished switch stays recorded: a run again is never green on a store with the old daemon's connection
     assert (device.base / ru.SWITCH_PENDING).exists()
     device.as_user = original  # type: ignore[method-assign]
@@ -607,36 +626,25 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
     assert sorted(path.name for path in (device.base / "releases").iterdir()) == releases
 
 
-def test_the_way_back_never_rewinds_a_store_that_reached_the_hub(device: FakeDevice) -> None:
+def test_a_started_new_runner_keeps_its_store_on_the_way_back(device: FakeDevice) -> None:
     store = device.home / "pg" / "data" / "LAST_CONNECT"
     assert main(device, "prepare", "--commit", NEW) == 0
     device.healthy[NEW] = False
-    device.connect_on_bootout = NEW  # no connection while checked, one right before the stop
+    device.connect_on_bootout = NEW  # unhealthy while checked, but it reached the hub right before the stop
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+    assert store.read_text(encoding="utf-8") == "t3"  # its store stayed (t2); the old release connected past it
+    assert (device.home / ru.STORE_CLONE).exists()  # kept for a restore by hand
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_way_back_without_a_readable_connection_is_exit_3(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.break_status_on_bootout = NEW  # neither release reads the store once the new daemon stopped
     assert main(device, "switch", "--commit", NEW) == 3
-    assert device.lines[-1] == "release.red phase=switch reason=way_back_after_connect exit=3"
-    assert store.read_text(encoding="utf-8") == "t2"  # the new store stays: the hub has what it pushed
-    assert (device.home / ru.STORE_CLONE).exists()
-    assert (device.base / ru.SWITCH_PENDING).exists()
-
-
-def test_an_unreadable_new_runner_is_rewound_only_when_it_never_ran(device: FakeDevice) -> None:
-    store = device.home / "pg" / "data" / "LAST_CONNECT"
-    assert main(device, "prepare", "--commit", NEW) == 0
-    device.healthy[NEW] = False
-    device.status_text, device.status_release = "{\n", NEW  # the new release's status gives no answer
-    assert main(device, "switch", "--commit", NEW) == 3  # it ran: it may have pushed, its store stays
     assert device.lines[-1] == "release.red phase=switch reason=way_back_unknown exit=3"
-    assert (device.home / ru.STORE_CLONE).exists()
-    (device.base / ru.SWITCH_PENDING).unlink()  # the operator looked at it and put the old release back by hand
-    shutil.rmtree(device.home / ru.STORE_CLONE)
-    (device.base / "current").unlink()
-    os.symlink(device.base / "releases" / OLD, device.base / "current")
-    device.started, device.loaded = OLD, True
-    device.fail["bootstrap"] = 5  # this time the new release does not even start
-    assert main(device, "switch", "--commit", NEW) == 2  # it never ran: the clone goes back
-    assert device.lines[-1] == "release.red phase=switch reason=bootstrap exit=2"
-    assert (current(device), device.started) == (OLD, OLD)
-    assert store.exists()
+    assert (device.base / ru.SWITCH_PENDING).exists()
 
 
 def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_one(device: FakeDevice) -> None:
@@ -649,9 +657,42 @@ def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_on
     assert all(1.0 <= timeout <= ru.PROBE_S for timeout in device.timeouts)  # every probe ends in time
 
 
-def test_a_probe_that_does_not_end_in_time_is_exit_124() -> None:
+def test_a_slow_probe_ends_the_health_check_at_its_deadline(device: FakeDevice) -> None:
+    target = ru.load_device(device.system(), ru.load_conf(device.base.parent / "release.conf"), device.base / "plist")
+    device.probe_takes = 25.0  # past the 20 s window: no status probe and no second round after the deadline
+    began = device.now
+    assert ru.healthy(target, OLD, "never") is False
+    assert device.now - began == 25.0  # one launchctl probe, then the deadline
+
+
+def test_a_switch_that_ended_green_names_a_record_it_could_not_remove(device: FakeDevice) -> None:
+    original = device.as_user
+    pending = str(device.base / ru.SWITCH_PENDING)
+
+    def as_user(argv: list[str]) -> Any:
+        if Path(argv[0]).name == "rm" and argv[-1] == pending:
+            return ru.Done(1)
+        return original(argv)
+
+    device.as_user = as_user  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW) == 0  # the switch is green; images and cleanup still run
+    assert f"release.switch record_left={pending}" in device.lines
+    assert "release.green phase=all" in stripped(device)
+
+
+def test_a_probe_that_does_not_end_in_time_is_exit_124(tmp_path: Path) -> None:
     system = ru.System()
-    assert system.probe([sys.executable, "-c", "import time; time.sleep(5)"], 0.2).returncode == 124
+    child = tmp_path / "child.pid"
+    script = (
+        "import os, subprocess, sys, time; "
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        f"open({str(child)!r}, 'w').write(str(p.pid)); time.sleep(30)"
+    )
+    assert system.probe([sys.executable, "-c", script], 1.0).returncode == 124
+    pid = int(child.read_text(encoding="utf-8"))
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):  # the whole group went: no late probe child is left
+        os.kill(pid, 0)
     assert system.probe([sys.executable, "-c", "print('ok')"], 5).stdout == "ok\n"
 
 
