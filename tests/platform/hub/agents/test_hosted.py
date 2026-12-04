@@ -279,7 +279,12 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
     refused(client.delete("/v1/me/agents"), 403, "forbidden")
     refused(client.post(f"/v1/orgs/{scene.draft.id}/log", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
-    # an ordinary task with the built-in profile is limited the same way, as the runner's relay limits its session
+    # the old task's profile stays as it is: the person gets the lock, the agent already the limit of its routes
+    for profile in ("development", None):
+        answer = scene.user.browser.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})
+        refused(answer, 403, "forbidden", "orchestrator")
+        refused(client.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile}), 403, "forbidden")
+    # an ordinary task with the built-in profile is limited and locked the same way, as the runner's relay limits it
     plain = build(world, fleet)
     other = orchestrator_of(plain)
     execute(
@@ -289,6 +294,8 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
         plain.task,
     )
     refused(other.client(plain.hub).delete("/v1/me/agents"), 403, "forbidden")
+    cleared = plain.user.browser.put(f"/v1/tasks/{plain.task}/agent-profile", json={"profile": None})
+    refused(cleared, 403, "forbidden", "orchestrator")
 
 
 def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, fleet: Fleet) -> None:

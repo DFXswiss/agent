@@ -10,7 +10,8 @@ user makes by hand; what is new here:
   founded by the user, the user its only active user member; else `409 orchestrator_unavailable` with reason
   `not_private`), never together with an analysis or as a captured task (`400 request_invalid` `/orchestrator`).
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
-  never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent).
+  never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent;
+  the lock holds for every task with that snapshot, also after a newer hosted task replaced the user's row).
 - **No extra gesture** (decision of the owner, ADR-320 section 2): the confirmation of a pairing of this task's session
   needs the browser session of the user, not the pairing-tagged login (`skip_gesture`); the hub still checks
   everything else of ADR-082 (the person's browser session, the task owner, the private organization, the platform
@@ -33,6 +34,7 @@ import psycopg
 from agent_hub.agents import orchestrator, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.profiles.model import ORCHESTRATOR
 
 Connection = psycopg.Connection[Any]
 
@@ -87,8 +89,14 @@ def is_hosted_session(connection: Connection, session_id: UUID) -> bool:
 
 
 def locked(connection: Connection, task_id: UUID) -> None:
-    """`403 forbidden` (reason `orchestrator`): the profile of a hosted orchestrator's task never changes."""
-    if is_hosted_task(connection, task_id):
+    """`403 forbidden` (reason `orchestrator`): a task whose profile snapshot is the built-in `orchestrator` never
+    changes it, so a hosted orchestrator's task keeps it also after a newer hosted task replaced the user's row (the
+    task's own snapshot decides, as for its agent's limit in `keys.resolve_agent`)."""
+    row = cast(
+        tuple[str | None],
+        connection.execute("SELECT agent_profile->>'name' FROM hub.task WHERE id = %s", (task_id,)).fetchone(),
+    )
+    if row[0] == ORCHESTRATOR:
         raise HubError("forbidden", detail={"reason": "orchestrator"})
 
 

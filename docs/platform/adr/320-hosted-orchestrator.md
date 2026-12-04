@@ -135,14 +135,17 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   task's state and messages needs its user's logs, keys and rows. The hub recognizes that agent by the profile snapshot
   of the agent's own task (the built-in `orchestrator`, which this task never loses), not by `hub.hosted_orchestrator`:
   that row names the user's newest hosted task, so after a close and a new hosted task the agent of the old session
-  keeps its limit until it is revoked (`agent_hub.agents.keys.resolve_agent`).
+  keeps its limit until it is revoked (`agent_hub.agents.keys.resolve_agent`). Any other task to which a person gives
+  the built-in profile `orchestrator` is limited at the hub the same way, as the runner's relay already limits it.
 - **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
   writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
   reaches the hub.
 - **After a resume**: the runner sends the profile with every start of the agent, also a resume on the session's own VM
   (`RequestAmender(on_resume=True)`); before, a resumed session's guest lost it.
 - The profile can never be changed or cleared on this task (`PUT /v1/tasks/{task}/agent-profile` → `403 forbidden`,
-  reason `orchestrator`, also for the user's agent).
+  reason `orchestrator`, also for the user's agent). The task's own snapshot decides (`hosted.locked`), not
+  `hub.hosted_orchestrator`, so the lock holds also after a newer hosted task replaced that row, and for every task
+  with the built-in profile `orchestrator`.
 - **Fixed instructions**: the harness of a main session with the profile `orchestrator` names it the user's hosted
   orchestrator and refers to the section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`), which
   repeats the table above.
