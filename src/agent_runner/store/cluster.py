@@ -82,7 +82,7 @@ HBA = (
     "# The runner store (agent_runner.store.cluster): only the role agent, with its password, over 127.0.0.1.\n"
     f"host all {ROLE} 127.0.0.1/32 {AUTH_METHOD}\n"
 )
-_PASSWORD_LINE = re.compile(rf"\*:\*:\*:{ROLE}:([0-9a-f]{{64}})\n?")
+_PASSWORD_LINE = re.compile(rf"\*:\*:\*:{ROLE}:([0-9a-f]{{64}})\n?".encode())
 WAL_SYNC_METHOD = "wal_sync_method"
 CONNECTIONS_SETTING = "max_connections"
 DURABLE_WAIT_S = 5.0
@@ -111,11 +111,11 @@ def _read_password(path: Path) -> str:
     """The password of the password file; `PgError` when it is not the file `store_password` writes."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     os.fchmod(descriptor, 0o600)  # libpq ignores a password file others may read
-    with os.fdopen(descriptor, encoding="utf-8") as handle:
+    with os.fdopen(descriptor, "rb") as handle:  # bytes: any other content, also one that is not text, is malformed
         found = _PASSWORD_LINE.fullmatch(handle.read())
     if found is None:
         raise pg.PgError("the store's password file is malformed")
-    return found.group(1)
+    return found.group(1).decode()
 
 
 def store_password(pg_dir: Path, *, create: bool = True) -> str:
@@ -220,7 +220,8 @@ def require_password(
     written but not loaded (a start that ended before the reload) is loaded now. The change holds once the server
     refuses such a login; `PgError` when it still admits one after `wait_s`."""
     hba = pg_dir / "data" / HBA_FILE
-    if hba.read_text(encoding="utf-8") == HBA and not admits_without_password(pg_dir, dsn):
+    # bytes: a file that is not text is not `HBA` either
+    if hba.read_bytes() == HBA.encode() and not admits_without_password(pg_dir, dsn):
         return False
     with psycopg.connect(dsn, autocommit=True) as conn:
         verifier = conn.pgconn.encrypt_password(password.encode(), ROLE.encode(), AUTH_METHOD.encode())

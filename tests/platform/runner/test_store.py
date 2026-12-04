@@ -1196,7 +1196,8 @@ def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> 
 def test_a_store_of_an_older_runner_needs_the_password_after_its_next_start(tmp_path: Path) -> None:
     """A cluster of an older runner (`agent_cli.pg` with `--auth=trust`: any login over 127.0.0.1) keeps its data and
     accepts only the role with its password after its next start - while it runs (a reload: an open connection stays),
-    again after a start that ended between the password and the rule, and after a stop."""
+    again after a start that ended between the password and the rule or found a rule file that is not text, and after
+    a stop."""
     pg_dir = tmp_path / "pg"
     try:
         admin = pg.ensure_cluster(pg_dir)
@@ -1212,6 +1213,11 @@ def test_a_store_of_an_older_runner_needs_the_password_after_its_next_start(tmp_
             assert conn.execute("SELECT value FROM kept").fetchall() == [("row",)]
         (pg_dir / "data" / HBA_FILE).write_text("host all all 127.0.0.1/32 trust\n", encoding="utf-8")
         reload_config(dsn)
+        assert start_store(pg_dir) == dsn
+        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (False, AUTH_METHOD)
+        # a rule file that is not text (here a comment) is not the rule either
+        (pg_dir / "data" / HBA_FILE).write_bytes(b"# \xff\nhost all all 127.0.0.1/32 trust\n")
+        assert store_auth(pg_dir) == "unreadable"
         assert start_store(pg_dir) == dsn
         assert (_logs_in(pg_dir), store_auth(pg_dir)) == (False, AUTH_METHOD)
         stop_store(pg_dir)
@@ -1332,6 +1338,9 @@ def test_the_password_file(tmp_path: Path) -> None:
     path.chmod(0o644)
     assert store_password(pg_dir) == password
     assert _mode(path) == 0o600
+    path.write_bytes(b"*:*:*:agent:\xff\n")  # not text
+    with pytest.raises(PgError, match="malformed"):
+        store_password(pg_dir)
     path.write_text(f"*:*:*:{ROLE}:short\n", encoding="utf-8")
     with pytest.raises(PgError, match="malformed"):
         store_password(pg_dir)
