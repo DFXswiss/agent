@@ -187,7 +187,7 @@ What existed (and is reused, not duplicated):
 
 ### Finding
 After release 49 a device's runner found the workgroup VM of three working main sessions stopped (09:13 UTC). As
-05-runner.md section 1.1 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`). They
+05-runner.md section 6.3 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`). They
 failed only afterwards: two `agent_exited` (the guest reported the agents the stop had ended), one `sandbox_failed`
 (its resume). Section 1 took the interrupted instruction again only when the failed session was `working` at the
 failure; these were `suspended` or `resuming`, nothing else was pending, so no attempt was made, and a person

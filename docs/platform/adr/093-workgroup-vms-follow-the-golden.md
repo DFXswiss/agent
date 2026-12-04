@@ -440,13 +440,13 @@ the VM (HOT-38 point 1), which the children prevented.
 ### Finding
 After release 49 a device built golden 0.36.0; a workgroup VM on 0.33.0 was closed for new sessions and is now
 `stopped`. Three main sessions that worked on it ended between 09:09 and 09:17 UTC: at 09:13 UTC the runner found the VM
-stopped while the store still showed them `working` and paused them (`device_restart`, 05-runner.md section 1.1);
+stopped while the store still showed them `working` and paused them (`device_restart`, 05-runner.md section 6.3);
 afterwards they failed `agent_exited` twice (the guest's report of the agents the stop had ended) and `sandbox_failed`
 once (a resume). With the store showing them `working`, section 1 holds the VM (`session_active`), and idle stop and
 LRU need no active session: the evidence points to a stop the runner found rather than one it made (an instance found
 not running by `reconcile`). Which step stopped the VM is open until the device's runner log of that morning is read
 (`vm.reconciled`, `vm.golden_switch*`, `vm.unhealthy_*`, `vm.idle_stopped`, `vm.lru_stop`). The restart of the
-sessions themselves is ADR-371's (its addendum of the same day). What step 3 of section 1 does not guard against today:
+sessions themselves is ADR-371's (its addendum of the same day). What step 1 of section 2 does not guard against today:
 it relies on the session store alone, which follows the guest's journal; an agent that still runs while the store shows
 its session paused would be ended by `limactl stop`.
 

@@ -1,4 +1,4 @@
-"""U-RUN-vm golden switch (`vm.golden_switch`, ADR-093 section 1 step 3, addendum of 2026-12-04): a VM that is retired
+"""U-RUN-vm golden switch (`vm.golden_switch`, ADR-093 section 2 step 1, addendum of 2026-12-04): a VM that is retired
 for a newer golden is never stopped under a running agent of a live session. Right before `limactl stop`, after the
 final checkpoints, the switch reads the agent units of the VM (`GoldenSwitch._still_free`): a unit of a session on the
 VM that has not ended - also one the store shows paused - or a VM that cannot be asked leaves the VM running, and the
