@@ -66,7 +66,8 @@ def test_run_times_out_and_kills_the_child(tmp_path: Path, no_fork: list[str]) -
     marker = tmp_path / "survived"
     with pytest.raises(subprocess.TimeoutExpired):
         spawner.run([SH, "-c", f"sleep 2 >/dev/null 2>&1; : > '{marker}'"], capture_output=True, timeout=0.3)
-    assert not marker.exists()
+    with pytest.raises(FileNotFoundError):  # only a missing marker proves the kill (CONTRIBUTING.md, Python versions)
+        marker.stat()
     assert no_fork == [SH]
 
 
