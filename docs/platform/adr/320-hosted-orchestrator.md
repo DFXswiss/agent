@@ -134,7 +134,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
   task's state and messages needs its user's logs, keys and rows. The client end of a VNC tunnel
   (`GET /v1/vnc/{request}`) is no read: its handler closes it for every agent with its own identity, which the hosted
-  orchestrator's always is (its pairing is confirmed in the new form, ADR-106 section 1, E-39).
+  orchestrator's always is (only a browser confirms its pairing, and only in the new form: ADR-082 sections 6.4 and
+  9.10); only the person takes over a screen (ADR-106 section 1, E-39).
 - **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
   writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
   reaches the hub.
