@@ -30,7 +30,7 @@ plaintext of confidential content to the hub.
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
 | Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
-| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
+| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | §5.5 (no read-only rule since KONZEPT E-52) |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
@@ -852,8 +852,8 @@ the look of Claude Code started locally.
 - **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
   chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
   turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
-  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on",
-  not for a local session) and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
+  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on")
+  and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
   everyone. The spinner's time counts from the start of the running turn (`turnSince`: a waiting or withdrawn prompt
   does not restart it). The lines between the conversation and the input (start, spinner, model access, queued
   messages) take at most 40 % of the height and scroll on their own (`claude.above-input`), a labelled region a
@@ -866,21 +866,11 @@ the look of Claude Code started locally.
   (`claude.spinner`).
 - Readers see the protocol, no input, a quiet "You have read access" and the status line with "ctrl+o to expand".
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
-second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
-protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
-the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
-writes into the session with Enter) and sees
-`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
-sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
-(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
-`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
-(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
-a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
-session ended the tabs are as for every task (a prompt starts a platform session).
+**Local sessions ([E-47](../KONZEPT.md#e-47), removed by [ADR-484](../adr/484-cloud-task-window.md)).** The web has no
+input of its own for a local session any more: an ended local session shows its text protocol like every other
+session (a stored `session.input` reads as a prompt, a stored `session.status` that was not taken over reads as its
+failure reason), and writers have the prompt input, whose prompt starts the task on the platform. The reasons
+`local_session_removed` and `local_unreachable` are said in words from the error catalog.
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
@@ -1098,9 +1088,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
 
-- Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44).
-- Terminal: `@xterm/xterm` with `disableStdin: true`, cursor hidden, no `onData`/`onKey`/`attachCustomKeyEventHandler`
-  handlers, no clipboard paste; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
+- Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44). The Terminal
+  tab of a recorded terminal is gone with [E-46](../KONZEPT.md#e-46) (the session view shows the text log); the
+  description below is kept as it was built, and its read-only rules (no input, the label) are removed by
+  [E-52](../KONZEPT.md#e-52) (changed 2026-12-02): nothing forbids typing into a session's terminal any more.
+- Terminal: `@xterm/xterm`, cursor hidden; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
   default); `addon-fit` scales the font to the container width; on narrow screens the terminal scrolls horizontally
   instead of reflowing (no resize is ever sent).
 - Data: on open the newest page of `GET /v1/scopes/{wg}/events?session=…&kinds=session.terminal&before=…` (newest
@@ -1113,7 +1105,6 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   output, at most 16 MiB: "Load earlier output" reads the previous page newest first; a time slider replays up to the
   chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
   1×/4×/16×).
-- An explicit label "Read-only view – prompts are entered in the chat" is always visible.
 - Main orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6): for the task owner of a running
   (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this session
   my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says `available` (the owner's private
@@ -1932,7 +1923,6 @@ after the configuration check (`ui/app/boot.tsx`).
   Playwright (monocart), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
-  offline), chat and controls, read-only rights, terminal follow/history and no-input assertion (keystrokes produce
-  no request), whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
+  offline), chat and controls, read-only rights, terminal follow/history, whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
   model settings, monitoring, audit, platform invites, security page, CSP-violation listener on every page, mobile
   viewports.

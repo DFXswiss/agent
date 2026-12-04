@@ -92,9 +92,7 @@ function Countdown({ item }: ChatItemProps) {
         <span style={{ color: CLAUDE.inactive }}>{model}</span>
       </Row>
       <Row testId="claude.header.directory" logo={' ▝▝   ▝▝ '}>
-        <span style={{ color: CLAUDE.inactive }}>
-          {row.local_session === true ? '' : `/srv/sessions/${row.session_id}/work`}
-        </span>
+        <span style={{ color: CLAUDE.inactive }}>{`/srv/sessions/${row.session_id}/work`}</span>
       </Row>
       {view?.phase === 'failed' && (
         <Branch color={CLAUDE.error} testId="chat.countdown.summary">

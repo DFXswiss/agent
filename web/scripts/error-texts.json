@@ -755,16 +755,28 @@
       "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
     }
   },
+  "local_session_removed": {
+    "en": {
+      "title": "Local session removed",
+      "body": "Local sessions on a person's own computer (the icon \"DFX Agent\") were removed; this one was still running and was ended. Its text log stays here.",
+      "action": "Write a prompt to go on with this task on agent.dfx.swiss. On your Mac, \"agent-platform window install\" puts the DFX Cloud Task program on the desktop and ends what is left of the old local session."
+    },
+    "de": {
+      "title": "Lokale Session entfernt",
+      "body": "Lokale Sessions auf dem eigenen Rechner (das Icon „DFX Agent“) wurden entfernt; diese lief noch und wurde beendet. Ihr Textprotokoll bleibt hier.",
+      "action": "Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen. Auf deinem Mac legt „agent-platform window install“ das Programm DFX Cloud Task auf den Schreibtisch und beendet, was von der alten lokalen Session übrig ist."
+    }
+  },
   "local_unreachable": {
     "en": {
       "title": "Local session not reachable",
       "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
-      "action": "The session has ended here. On that computer, start a new one with \"DFX Agent\"; end the old Claude Code there if it still runs."
+      "action": "The local session no longer exists (it was replaced by the DFX Cloud Task program). Write a prompt to go on with this task on agent.dfx.swiss."
     },
     "de": {
       "title": "Lokale Session nicht erreichbar",
       "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
-      "action": "Die Session ist hier beendet. Starte auf diesem Rechner mit „DFX Agent“ eine neue; beende dort das alte Claude Code, falls es noch läuft."
+      "action": "Die lokale Session gibt es nicht mehr (das Programm DFX Cloud Task ersetzt sie). Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen."
     }
   },
   "log_accept": {
@@ -1845,42 +1857,6 @@
       "title": "Repository für dieses Konto nur lesbar",
       "body": "Das GitHub-Konto darf dieses Repository lesen, aber nicht schreiben, und ein Fork davon ist nicht möglich: Die Organisation erlaubt keine Forks, oder GitHub hat einen abgelehnt.",
       "action": "Bitte die Verantwortlichen des Repositorys, dem Konto Schreibrecht zu geben oder Forks zu erlauben, und lass den Agenten es dann noch einmal versuchen."
-    }
-  },
-  "input_forbidden": {
-    "en": {
-      "title": "Only the starter writes here",
-      "body": "Only the person who started this local session can write to it.",
-      "action": "Watch the session, or start your own local agent on your Mac."
-    },
-    "de": {
-      "title": "Nur wer sie gestartet hat, schreibt hier",
-      "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
-      "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
-    }
-  },
-  "session_ended": {
-    "en": {
-      "title": "Session ended",
-      "body": "This session has ended and takes no more input.",
-      "action": "Start a new local session with the desktop icon."
-    },
-    "de": {
-      "title": "Session beendet",
-      "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
-      "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
-    }
-  },
-  "session_local": {
-    "en": {
-      "title": "Local session",
-      "body": "This task runs as a local session that takes text messages of its starter, not prompts.",
-      "action": "Write your message in the chat as the starter, or in the local terminal."
-    },
-    "de": {
-      "title": "Lokale Session",
-      "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
-      "action": "Schreib als Starter im Chat oder im lokalen Terminal."
     }
   },
   "stalled": {

@@ -833,7 +833,7 @@ describe('file changes, tool calls and hooks', () => {
 describe('prompts, sessions and the frame of the tab', () => {
   it('marks a withdrawn prompt, a cut answer, an unverifiable item, and draws the header without model or version', async () => {
     const t = await tab({
-      session: { local_session: true, triggered_by: 'someone' },
+      session: { triggered_by: 'someone' },
       sessions: [{ session_id: EARLIER, state: 'failed', state_reason: 'oom', created_at: '2026-11-21T11:00:00.000Z' }],
     });
     const prompt = verified(t, 'prompt', { text: 'Withdrawn one' });
@@ -873,24 +873,25 @@ describe('prompts, sessions and the frame of the tab', () => {
     expect(states[1]).toHaveTextContent('✻ Session state: starting');
     expect(states[2]).toHaveTextContent('timeout');
     // the cause of a failed start the runner names: a red `⎿` line below the failure, as the chat's row gives it; a
-    // local session that was not taken over and a failure without details have none
-    expect(within(states[2]!).queryByTestId('chat.status.cause')).toBeNull();
+    // stored local session that was not taken over reads as a failure with its cause (ADR-484); a failure without
+    // details has none
+    expect(within(states[2]!).getByTestId('chat.status.cause')).toHaveTextContent('timeout');
     const cause = within(states[3]!).getByTestId('chat.status.cause');
     expect(cause).toHaveTextContent(/^⎿.*HTTP 409 quota_exceeded/);
     expect(cause.style.color).toBe(rgb(CLAUDE.error));
     expect(within(states[4]!).queryByTestId('chat.status.cause')).toBeNull();
     expect(items('unverifiable')[0]).toHaveTextContent('signature_invalid');
-    // the header of a local session without model or version; an earlier start that failed says so
+    // the header of a session without model or version; an earlier start that failed says so
     const headers = screen.getAllByTestId('claude.header');
-    const local = headers.find((header) => header.dataset.session === MAIN)!;
-    expect(local).toHaveTextContent('Claude Code');
-    expect(local).not.toHaveTextContent('v2');
-    expect(within(local).getByTestId('claude.header.directory')).not.toHaveTextContent('/srv/sessions');
+    const main = headers.find((header) => header.dataset.session === MAIN)!;
+    expect(main).toHaveTextContent('Claude Code');
+    expect(main).not.toHaveTextContent('v2');
+    expect(within(main).getByTestId('claude.header.directory')).toHaveTextContent(`/srv/sessions/${MAIN}/work`);
     const earlier = headers.find((header) => header.dataset.session === EARLIER)!;
     expect(within(earlier).getByTestId('chat.countdown.summary')).toHaveTextContent('could not start');
-    // a local session runs on its starter's Mac: no permission mode in the status line, only the way to the details
-    expect(screen.queryByTestId('claude.status.mode')).toBeNull();
-    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^ctrl\+o to expand$/);
+    // a writer sees the permission mode the platform runs Claude Code in, and the way to the details
+    expect(screen.getByTestId('claude.status.mode')).toBeInTheDocument();
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/ctrl\+o to expand$/);
   });
 
   it('says so when the protocol is empty', async () => {

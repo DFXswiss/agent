@@ -244,11 +244,6 @@
     "body": "Es gibt kein Konto mit dieser Kennung oder ID, das direkt aufgenommen werden kann.",
     "action": "Prüfe die Kennung oder sende stattdessen einen Einladungslink."
   },
-  "input_forbidden": {
-    "title": "Nur wer sie gestartet hat, schreibt hier",
-    "body": "An diese lokale Session kann nur die Person schreiben, die sie gestartet hat.",
-    "action": "Beobachte die Session oder starte einen eigenen lokalen Agenten auf deinem Mac."
-  },
   "invite_code_invalid": {
     "title": "Ungültiger Einladungscode",
     "body": "Der Einladungscode ist nicht gültig.",
@@ -324,10 +319,15 @@
     "body": "Ein Plattform-Limit wurde erreicht.",
     "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
   },
+  "local_session_removed": {
+    "title": "Lokale Session entfernt",
+    "body": "Lokale Sessions auf dem eigenen Rechner (das Icon „DFX Agent“) wurden entfernt; diese lief noch und wurde beendet. Ihr Textprotokoll bleibt hier.",
+    "action": "Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen. Auf deinem Mac legt „agent-platform window install“ das Programm DFX Cloud Task auf den Schreibtisch und beendet, was von der alten lokalen Session übrig ist."
+  },
   "local_unreachable": {
     "title": "Lokale Session nicht erreichbar",
     "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
-    "action": "Die Session ist hier beendet. Starte auf diesem Rechner mit „DFX Agent“ eine neue; beende dort das alte Claude Code, falls es noch läuft."
+    "action": "Die lokale Session gibt es nicht mehr (das Programm DFX Cloud Task ersetzt sie). Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen."
   },
   "log_accept": {
     "title": "Ungültige Annahme",
@@ -664,20 +664,10 @@
     "body": "Jemand anderes hat die Mitgliedschaften inzwischen geändert.",
     "action": "Versuche es noch einmal; der neueste Stand wird geladen."
   },
-  "session_ended": {
-    "title": "Session beendet",
-    "body": "Diese Session ist beendet und nimmt keine Eingaben mehr an.",
-    "action": "Starte mit dem Desktop-Icon eine neue lokale Session."
-  },
   "session_expired": {
     "title": "Sitzung abgelaufen",
     "body": "Deine Sitzung ist abgelaufen.",
     "action": "Melde dich erneut an."
-  },
-  "session_local": {
-    "title": "Lokale Session",
-    "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
-    "action": "Schreib als Starter im Chat oder im lokalen Terminal."
   },
   "signature_invalid": {
     "title": "Ungültige Signatur",

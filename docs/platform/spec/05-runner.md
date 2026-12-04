@@ -711,8 +711,8 @@ still builds its first golden, ADR-074 amendment KOR-67) reports `vm_slots_free 
 places nothing on it until the golden is ready.
 
 **Own devices build on demand** (rule of HOT-50: a VM when one is needed; `agent_runner/vm/on_demand.py`). An own
-device (kind `org`) builds no golden and keeps no warm VM until a VM session needs one: its owner may only run local
-sessions (§18), which need neither. Its maintenance run builds and renews the golden only while the marker
+device (kind `org`) builds no golden and keeps no warm VM until a VM session needs one: it may never get one. Its
+maintenance run builds and renews the golden only while the marker
 `<runner home>/golden-wanted` exists (else the golden state `on_demand`); the runner writes the marker when a session
 needs a new VM and no golden is ready (`capacity_exhausted` `golden` as above) and starts `agent-runner image build` at
 once. Until then the device reports its real room, so the hub may place the VM session that is the demand; while the
@@ -1227,9 +1227,14 @@ audit item `hook.denied` (session, tool name, rule number – never the path), m
 ### 5.4 UserPromptSubmit (prompt origin)
 
 `normalise(text)`: if the whole prompt matches `^<pasted_content id="[^"]*">\n(.*)\n</pasted_content id="[^"]*">$`
-(DOTALL) take the inner text; strip surrounding whitespace; NFC. Accept iff a row
-(`session_id`, `sha256_hex(normalise(text))`) exists in `prompt_registry` with `used_at` NULL; mark it used.
-Otherwise block (`03-api.md` §8.2), journal `session.state prompt_refused` and audit `session.prompt_refused`.
+(DOTALL) take the inner text; strip surrounding whitespace; NFC. A row (`session_id`,
+`sha256_hex(normalise(text))`) in `prompt_registry` with `used_at` NULL is accepted and marked used. Any other
+text is text typed into the pane, which KONZEPT E-52 allows: it is accepted under a fresh `prompt_id` that names no
+prompt (`prompt_accepted`, no sender line; the runner gives the turn no acting person). Only while the guest's own
+delivery writes a registered prompt into that pane (§6, `Delivery.writing`), for the text of a prompt whose delivery
+was refused less than `WITHDRAWN_SECONDS` (600 s) ago (`Delivery.withdrawn`: a late hook must not run that failed
+prompt as a turn), and for an unreadable hook body or after `answer_by`, it is blocked (`03-api.md` §8.2), journaled `session.state prompt_refused` and audited
+`session.prompt_refused`.
 An accepted row's `speaker` (the sender line the runner registered with it, ADR-083 §1) is returned by `prompt.check`
 in the same transaction and becomes the first part of `additionalContext` of the answer (addon texts follow after a
 blank line); it is part of the decision, not an addon. A row without it gets no line.
@@ -1617,9 +1622,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   growing (ADR-086 §3, `limits.TerminalLimits`) → journal `session.terminal` → runner → encrypted events (≤ 64 KiB).
   An event holds ≤ 16 KiB data, a record's body JSON ≤ 64 KiB − 16 bytes; the runner splits a well-formed record
   of an older guest whose sealed event would still be too large into several `session.terminal` events (KOR-02).
-- Read-only by construction: no API accepts terminal input; the only writers to the pane are the prompt
-  delivery and interrupt of §6 (driven by verified prompt events and authorised control requests); nobody
-  attaches to tmux. Latency target pane → browser p95 < 1 s.
+- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events
+  and authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4), but no API
+  that carries keys is built. Latency target pane → browser p95 < 1 s.
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -2756,12 +2761,11 @@ session runs on another VM, the runner opens the state and the new guest takes i
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
 
-## 18. Local sessions (removed from the runner; ADR-308 second revision)
+## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 
-A local session runs on its starter's own computer, which is no device: no runner follows it. The agent tool does
-(`agent-platform local bridge`, `11-agent-access.md` §8.4; `agent_platform/localhost.py`, `localtranscript.py`,
-`localbridge.py`), as the person and only while local sessions run. The runner area `agent_runner/localsessions/` and
-the device-state section `local_sessions` are gone. The first version (a runner area that adopted the tmux sessions
+A local session ran on its starter's own computer, which is no device: no runner followed it; the agent tool's
+bridge did, and ADR-484 removed the local session altogether (migration `0076_local_sessions_removed`). The runner
+area `agent_runner/localsessions/` and the device-state section `local_sessions` are gone. The first version (a runner area that adopted the tmux sessions
 of the own Mac enrolled as an org device) is described in ADR-308 and in the history of this file; hub migration
 0065 ends the local sessions it left.
 

@@ -251,9 +251,10 @@ describe('chat timeline and items', () => {
     expect(within(statuses[4]!).getByTestId('chat.status.cause')).toHaveTextContent(
       'The VM refused a call (guest_protocol).',
     );
-    // a local session the bridge on the person's computer did not take over says so, not "could not start" (ADR-308)
-    expect(statuses[5]).toHaveTextContent('The local session was not taken over (options_mismatch).');
-    expect(within(statuses[5]!).queryByTestId('chat.status.cause')).toBeNull();
+    // a stored status of a local session that was not taken over (KONZEPT E-47, removed by ADR-484) reads as its reason
+    // with its English cause, like every other failed start
+    expect(statuses[5]).toHaveTextContent(`Session failed: ${createI18n('en').error('agent_start_failed').title}`);
+    expect(within(statuses[5]!).getByTestId('chat.status.cause')).toHaveTextContent('options_mismatch');
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

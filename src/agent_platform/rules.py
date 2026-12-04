@@ -13,8 +13,8 @@ sessions this computer starts itself.
   file (below).
 - `rules clear`: `DELETE /v1/me/credentials/personal_rules` (`404` counts as done), then the local file is removed.
 - `rules sync`: the local file follows the stored rules: written when there are rules, removed when there are none or
-  they do not open. `claude watch` (the background service) runs it every round, and a launcher runs it before it
-  starts Claude Code, so a new local session reads the current rules.
+  they do not open. `claude watch` (the background service) runs it every round, so a Claude Code session this
+  computer starts reads the current rules.
 
 The local file is `rules/agent-dfx-swiss.md` in the Claude Code configuration directory (`$CLAUDE_CONFIG_DIR`, else
 `~/.claude`): Claude Code reads every Markdown file of `~/.claude/rules/` as personal instructions at the start of

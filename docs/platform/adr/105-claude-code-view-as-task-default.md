@@ -1,6 +1,7 @@
 # ADR-105: A task looks like Claude Code started locally
 
 Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion); the default view changed on 2026-12-02: the task page opens on "Details", "Claude Code" is chosen (addendum below)
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): §6 Punkt 7 no longer makes the view read-only and the "no keystroke path" of this ADR is no rule any more; the keys and modes of "What stays different" (scrolling the TUI, Shift+Tab, arrow keys, slash commands, a typing terminal) are now allowed but not built. Changed the same day by [ADR-484](484-cloud-task-window.md): the local session's text message is gone with the local session. The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: no
@@ -103,9 +104,10 @@ Decision:
   Claude Code, rendered by the web client; no terminal emulator, no stored screen, no pictures.
 - One source: the tab and the chat render the same timeline (`selectTimeline`). The tab is the full view: it also
   shows every hook decision and the summaries of the routine hook calls, which the chat leaves out (only `deny`).
-- Live and usable: new events appear as they arrive; the one input at the bottom sends a signed prompt, and for the
-  starter of a live local session a text message (`session.input`, [ADR-308](308-local-agent-desktop-launcher.md)),
-  as the chat does. Whoever may write in the chat may write there.
+- Live and usable: new events appear as they arrive; the one input at the bottom sends a signed prompt, as the chat
+  does (the text message of a local session's starter, `session.input` of
+  [ADR-308](308-local-agent-desktop-launcher.md), is gone with the local session, [ADR-484](484-cloud-task-window.md)).
+  Whoever may write in the chat may write there.
 - Complete: nothing is cut silently. Long text is folded in the view and shown in full on demand ("Show more",
   "Download") as far as the event holds it. Where the event holds less than Claude Code produced, the cut is marked
   (`truncated`, `[clipped: <n> more characters]`). The places that still cut today are listed below; making them
@@ -119,7 +121,7 @@ What the event stream does not yet carry in full (2026-12-01):
 | tool input and result | `agent_guest/transcript.py` `_tool` | each cut at 64 KiB, no marker of its own |
 | non-text tool results (images) | `agent_guest/transcript.py` `_result_text` | a placeholder `[image]` |
 | thinking blocks, side chains (Claude Code's own subagents) | `agent_guest/transcript.py` `TranscriptParser.feed` | not journaled |
-| prompts typed locally into a local session | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
+| text typed straight into a session's pane ([E-52](../KONZEPT.md#e-52)) | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
 | compaction and other system entries | `agent_guest/transcript.py` `_other` | not journaled |
 | the body as a whole beyond 256 KiB sealed | `agent_runner/sessions/clip.py` `clip` | largest field clipped with a marker |
 | model, context use and cost of the session | no session event | not in the tab; the costs are in the tab Costs |
