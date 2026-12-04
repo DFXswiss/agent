@@ -30,6 +30,7 @@ from agent_runner.credentials import acting
 from agent_runner.github import identity, keeper, merge_base, merge_prep, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import Deliverer as RealDeliverer
@@ -187,6 +188,57 @@ def test_a_prompt_that_arrives_while_the_keeper_takes_the_lock_comes_first(
         with pytest.raises(keeper.Skip, match="prompt_waiting"):
             await keeper.keep(deliverer, item(sid))
         assert not deliverer.locks[sid].locked()
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_prompt_queued_while_the_keeper_looks_comes_first(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look at the session (`_interrupted`) found nothing, but a delivery asked for the lock while it ran: the
+    check right before the acquire gives way to it."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+    real = keeper._interrupted
+
+    async def queued_meanwhile(deliverer: Any, session_id: str, marker: int | None) -> bool:
+        found = await real(deliverer, session_id, marker)
+        deliverer.wanted.add(session_id)  # a person's prompt now waits for the session's lock
+        return found
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        monkeypatch.setattr(keeper, "_interrupted", queued_meanwhile)
+        with pytest.raises(keeper.Skip, match="prompt_waiting"):
+            await keeper.keep(deliverer, item(sid))
+        assert not deliverer.lock(sid).locked()
+        assert repo(github).refs["refs/heads/feature"] == head
+        assert await rows(r) == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_keeper_waits_while_an_operation_waits_for_github(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-52: while an operation a person waits for is held for GitHub, the keeper asks GitHub nothing."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        pipeline = r.ok.pipeline
+        monkeypatch.setattr(pipeline_module, "existing", lambda _context: pipeline)
+        pipeline._quota_until["01930005-0000-7000-8000-0000000000ee"] = ("github_quota", 0.0, sid)
+        before = len(github.paths())
+        with pytest.raises(keeper.Skip, match="github_waiting"):
+            await keeper.keep(deliverer, item(sid))
+        assert len(github.paths()) == before
+        pipeline._quota_until.clear()
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
