@@ -428,6 +428,7 @@ def test_a_ck_wrap_of_the_active_agent_raises_the_bound_in_user_mode() -> None:
     latest = credkey.own_keys(account)[0]
     assert (latest.epoch, latest.sealable) == (2, False)
     assert credkey._owed(account, latest, [], datetime.now(UTC)) is True
+
     # while the log of one of the user's orgs is missing, `bot` is not judged: its epoch 2 opens nothing, is not beyond
     def missing() -> Json:
         return {"orgs": [{"org_id": v.ORG}, {}]}

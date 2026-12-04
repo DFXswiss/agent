@@ -37,7 +37,6 @@ import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
-import { listOwnKeys } from '../credentials/records';
 import { AGENT, type OrgState } from '../log/state';
 import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
@@ -101,7 +100,10 @@ export async function credentialKey(
   identity: Identity,
   epoch: number,
 ): Promise<Secret | null> {
-  const { opening } = await listOwnKeys(context, userId, identity);
+  // loaded when a record is opened: the credential records stay out of the first load (06-web.md section 12.2)
+  const { opening } = await import('../credentials/records').then((records) =>
+    records.listOwnKeys(context, userId, identity),
+  );
   return opening.find((found) => found.epoch === epoch)?.key ?? null;
 }
 
