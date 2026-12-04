@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac as std_hmac
 import unicodedata
+from collections.abc import Callable
 
 import agent_opaque
 import pytest
@@ -47,7 +48,9 @@ def test_registration_and_login_agree_on_the_keys() -> None:
     started = opaque.client_login_start("correct horse battery staple")
     assert len(started.message) == opaque.WIRE_BYTES["ke1"]
     identifier = opaque.record_identifier(RECORD_ID)
-    server = opaque.server_login_start(SETUP, record, started.message, identifier, identity)
+    server = opaque.server_login_start(
+        SETUP, record, started.message, credential_identifier=identifier, client_identity=identity
+    )
     assert len(server.message) == opaque.WIRE_BYTES["ke2"]
     client = opaque.client_login_finish(started.state, "correct horse battery staple", server.message, identity)
     assert len(client.ke3) == opaque.WIRE_BYTES["ke3"]
@@ -61,7 +64,13 @@ def test_the_password_enters_as_its_nfc_form() -> None:
     decomposed = unicodedata.normalize("NFD", GREEN)
     assert decomposed != GREEN
     started = opaque.client_login_start(decomposed)
-    server = opaque.server_login_start(SETUP, record, started.message, opaque.record_identifier(RECORD_ID), identity)
+    server = opaque.server_login_start(
+        SETUP,
+        record,
+        started.message,
+        credential_identifier=opaque.record_identifier(RECORD_ID),
+        client_identity=identity,
+    )
     assert opaque.client_login_finish(started.state, decomposed, server.message, identity).export_key == export_key
     assert opaque.password_bytes(decomposed) == GREEN.encode()
 
@@ -71,7 +80,9 @@ def test_a_wrong_password_fails_both_sides() -> None:
     record, _ = register("right", identity)
     identifier = opaque.record_identifier(RECORD_ID)
     started = opaque.client_login_start("wrong")
-    server = opaque.server_login_start(SETUP, record, started.message, identifier, identity)
+    server = opaque.server_login_start(
+        SETUP, record, started.message, credential_identifier=identifier, client_identity=identity
+    )
     with refused("decrypt_failed"):
         opaque.client_login_finish(started.state, "wrong", server.message, identity)
     with refused("signature_invalid"):
@@ -81,8 +92,12 @@ def test_a_wrong_password_fails_both_sides() -> None:
 def test_an_unknown_identity_gets_a_fake_answer_of_the_same_form() -> None:
     unknown = opaque.password_identity("nobody@example.org")
     started = opaque.client_login_start("anything", bytes(32))
-    first = opaque.server_login_start(SETUP, None, started.message, unknown, unknown, bytes(32))
-    again = opaque.server_login_start(SETUP, None, started.message, unknown, unknown, bytes(32))
+    first = opaque.server_login_start(
+        SETUP, None, started.message, credential_identifier=unknown, client_identity=unknown, seed=bytes(32)
+    )
+    again = opaque.server_login_start(
+        SETUP, None, started.message, credential_identifier=unknown, client_identity=unknown, seed=bytes(32)
+    )
     assert first.message == again.message
     assert len(first.message) == opaque.WIRE_BYTES["ke2"]
     with refused("decrypt_failed"):
@@ -118,7 +133,9 @@ def test_malformed_inputs_are_header_invalid() -> None:
     with refused("header_invalid"):
         opaque.server_registration(SETUP, bytes(31), b"id")
     with refused("header_invalid"):
-        opaque.server_login_start(SETUP, bytes(191), started.message, b"id", identity)
+        opaque.server_login_start(
+            SETUP, bytes(191), started.message, credential_identifier=b"id", client_identity=identity
+        )
     with refused("header_invalid"):
         opaque.server_login_finish(b"no state", bytes(64), identity)
     with refused("header_invalid"):
@@ -240,12 +257,13 @@ def test_slot_keys_of_the_export_key() -> None:
     assert kdf.kek_passphrase(export_key, USER, b"cred") == kdf.hkdf(
         export_key, P + b"passphrase-kek\x00" + USER.encode() + b"\x00cred"
     )
-    for call in (
+    calls: list[Callable[[], object]] = [
         lambda: kdf.kek_password(export_key[:32], USER),
         lambda: kdf.kek_password(export_key, "user"),
         lambda: kdf.kek_passphrase(export_key, USER, b""),
         lambda: kdf.kek_passphrase(export_key, USER, "cred"),  # type: ignore[arg-type]
         lambda: kdf.bind_key(export_key, "ceremony"),
-    ):
+    ]
+    for call in calls:
         with refused("header_invalid"):
             call()

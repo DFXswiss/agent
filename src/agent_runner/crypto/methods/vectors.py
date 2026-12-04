@@ -2,7 +2,7 @@
 
 Test vectors of the sign-in methods (04-crypto.md sections 3, 4.1, 4.16-4.18 and 10; ADR-563).
 
-- `opaque.json`: the OPAQUE profile (`agent_hub.crypto.opaque`) with fixed randomness – a server setup, a password
+- `opaque.json`: the OPAQUE profile (`agent_hub.crypto.opaque`) with fixed randomness - a server setup, a password
   registration and login and a passphrase registration and login (requests, responses, records, the client states,
   `KE1`-`KE3`, session and export keys), the fake answer for an unknown identity, the KSF output for fixed inputs
   (computed by the binding and cross-checked here with pyca `Argon2id`), `KEK_pw`, `KEK_pp`, the password and
@@ -160,11 +160,18 @@ def _register(setup: bytes, label: str, secret: str, client_identity: bytes) -> 
     return vector, registered.record, registered.export_key
 
 
-def _login(setup: bytes, label: str, secret: str, client_identity: bytes, record: bytes, identifier: bytes) -> Json:
+def _login(setup: bytes, label: str, secret: str, *, client_identity: bytes, record: bytes, identifier: bytes) -> Json:
     """A login with fixed randomness against `record`."""
     client_seed, server_seed = fixed(f"opaque/{label}/login-client"), fixed(f"opaque/{label}/login-server")
     started = opaque.client_login_start(secret, client_seed)
-    server = opaque.server_login_start(setup, record, started.message, identifier, client_identity, server_seed)
+    server = opaque.server_login_start(
+        setup,
+        record,
+        started.message,
+        credential_identifier=identifier,
+        client_identity=client_identity,
+        seed=server_seed,
+    )
     logged_in = opaque.client_login_finish(started.state, secret, server.message, client_identity)
     session_key = opaque.server_login_finish(server.state, logged_in.ke3, client_identity)
     if session_key != logged_in.session_key:
@@ -227,14 +234,23 @@ def build_opaque() -> Json:
     password_identity = opaque.password_identity(HANDLE_TEXT)
     registration, record, export_key = _register(setup, "password", PASSWORD, password_identity)
     identifier = opaque.record_identifier(registration["record_id"])
-    login = _login(setup, "password", PASSWORD, password_identity, record, identifier)
+    login = _login(setup, "password", PASSWORD, client_identity=password_identity, record=record, identifier=identifier)
     pp_identity = opaque.passphrase_identity(CREDENTIAL_ID)
     pp_registration, pp_record, pp_export = _register(setup, "passphrase", PASSPHRASE, pp_identity)
     pp_identifier = opaque.record_identifier(pp_registration["record_id"])
-    pp_login = _login(setup, "passphrase", PASSPHRASE, pp_identity, pp_record, pp_identifier)
+    pp_login = _login(
+        setup, "passphrase", PASSPHRASE, client_identity=pp_identity, record=pp_record, identifier=pp_identifier
+    )
     unknown = opaque.password_identity("nobody@example.org")
     fake_client = opaque.client_login_start(PASSWORD, fixed("opaque/fake/login-client"))
-    fake = opaque.server_login_start(setup, None, fake_client.message, unknown, unknown, fixed("opaque/fake/server"))
+    fake = opaque.server_login_start(
+        setup,
+        None,
+        fake_client.message,
+        credential_identifier=unknown,
+        client_identity=unknown,
+        seed=fixed("opaque/fake/server"),
+    )
     kek_pw = kdf.kek_password(export_key, USER)
     kek_pp = kdf.kek_passphrase(pp_export, USER, CREDENTIAL_ID)
     ceremony = fixed_id("opaque/ceremony")

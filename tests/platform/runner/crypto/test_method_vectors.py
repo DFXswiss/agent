@@ -13,18 +13,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives import hpke as pyca_hpke
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
-from agent_runner.crypto import keys, opaque
+from agent_runner.crypto import hpke, keys, opaque
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import hkdf
 from agent_runner.crypto.methods import vectors as method_vectors
 
 VECTORS = Path(__file__).resolve().parents[4] / "contracts" / "vectors"
-SUITE = pyca_hpke.Suite(pyca_hpke.KEM.X25519, pyca_hpke.KDF.HKDF_SHA256, pyca_hpke.AEAD.AES_256_GCM)
 
 
 def load(name: str) -> Any:
@@ -131,9 +129,9 @@ def test_fake_answer_and_bind() -> None:
         setup,
         None,
         B(fake["ke1"]),
-        B(fake["credential_identifier"]),
-        B(fake["client_identity"]),
-        B(fake["server_seed"]),
+        credential_identifier=B(fake["credential_identifier"]),
+        client_identity=B(fake["client_identity"]),
+        seed=B(fake["server_seed"]),
     )
     assert b64u_encode(again.message) == fake["ke2"]
     bound = OPAQUE["bind"]
@@ -160,7 +158,11 @@ def test_access_key_vectors() -> None:
         "v": 1,
     }
     slot = data["slot"]
-    plaintext = SUITE.decrypt(B(slot["sealed"]), key.kem, info=B(slot["info"]), aad=B(slot["aad"]))
+    # pyca's HPKE takes no AAD: the key schedule (checked against pyca in the wrap vectors) and pyca's AES-GCM
+    setup = hpke.setup_values(keys.x25519_private(B(slot["ephemeral_sk"])), key.kem_public(), B(slot["info"]))
+    sealed = B(slot["sealed"])
+    assert sealed[:32] == keys.x25519_public_raw(keys.x25519_private(B(slot["ephemeral_sk"])))
+    plaintext = AESGCM(setup["key"]).decrypt(setup["base_nonce"], sealed[32:], B(slot["aad"]))
     assert plaintext.decode() == slot["plaintext"]
     reg = data["register"]
     text = B(reg["text"])

@@ -6,9 +6,9 @@ the method-add text
     P || "method-add\\0" || canonical({"bundle": b64u(SHA-256(bundle_ct_raw)), "kind", "material":
     b64u(SHA-256(material)), "method", "slot", "user"})
 
-with the material of the kind (`MATERIAL_BYTES`): `passkey` – the 65-byte P-256 public key of the credential;
-`passphrase` – that key followed by the 192-byte OPAQUE record of its passphrase; `password` – the 192-byte OPAQUE
-record; `key` – `kem_pub || sig_pub`; `recovery` – the raw 16-byte `recovery_id`. `method` is the method's UUIDv7, the
+with the material of the kind (`MATERIAL_BYTES`): `passkey` - the 65-byte P-256 public key of the credential;
+`passphrase` - that key followed by the 192-byte OPAQUE record of its passphrase; `password` - the 192-byte OPAQUE
+record; `key` - `kem_pub || sig_pub`; `recovery` - the raw 16-byte `recovery_id`. `method` is the method's UUIDv7, the
 empty string for `recovery` (no method); `slot` and `bundle_ct` are the slot the signature covers, and the slot must
 be one of the kind (`passkey:`, `passphrase:`, `password`, `key:`, `recovery`).
 

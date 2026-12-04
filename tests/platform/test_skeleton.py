@@ -51,6 +51,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "mailboxes",
         "mainagents",
         "me",
+        "methods",
         "models",
         "modes",
         "monitoring",

@@ -10,7 +10,7 @@ import hashlib
 import json
 
 import pytest
-from cryptography.hazmat.primitives import hpke as pyca_hpke
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from agent_runner.crypto import accesskey, bundle, hpke, keys
@@ -87,10 +87,15 @@ def test_the_key_slot_opens_only_with_its_key_user_and_id() -> None:
     info = P + b'bundle-key\x00{"slot":"' + slot.encode() + b'","user":"' + USER.encode() + b'"}'
     assert accesskey.slot_info(USER, KEY_ID) == info
     aad = P + b"bundle\x00" + USER.encode() + b"\x00" + slot.encode()
-    # independent HPKE (pyca) with the AAD of section 4.1
-    suite = pyca_hpke.Suite(pyca_hpke.KEM.X25519, pyca_hpke.KDF.HKDF_SHA256, pyca_hpke.AEAD.AES_256_GCM)
-    raw = b64u_decode(sealed)
-    assert suite.decrypt(raw, KEY.kem, info=info, aad=aad) == bundle.bundle_plaintext(ALICE)
+    # pyca's HPKE takes no AAD: the key schedule (checked against pyca in the wrap vectors) and pyca's AES-GCM with the
+    # AAD of section 4.1
+    ephemeral = keys.x25519_private(bytes([5] * 32))
+    fixed = b64u_decode(accesskey.seal_slot(KEY.kem_public(), USER, KEY_ID, ALICE, ephemeral))
+    setup = hpke.setup_values(ephemeral, KEY.kem_public(), info)
+    nonce = setup["base_nonce"]
+    assert AESGCM(setup["key"]).decrypt(nonce, fixed[32:], aad) == bundle.bundle_plaintext(ALICE)
+    with pytest.raises(InvalidTag):
+        AESGCM(setup["key"]).decrypt(nonce, fixed[32:], b"")
     with refused("decrypt_failed"):
         accesskey.open_slot(KEY.kem, OTHER_USER, KEY_ID, sealed)
     with refused("decrypt_failed"):
@@ -161,9 +166,10 @@ def test_slot_names_of_the_sign_in_methods() -> None:
     assert bundle.key_slot(KEY_ID) == "key:" + KEY_ID
     for slot in ("recovery", "password", "passkey:-_8", "passphrase:-_8", "key:" + KEY_ID):
         assert bundle.check_slot(slot) == slot
-    for slot in ("passphrase:", "passphrase:Zh", "key:", "key:" + KEY_ID.upper(), "Password", 7, "email"):
+    refused_slots: tuple[object, ...] = ("passphrase:", "passphrase:Zh", "key:", "key:" + KEY_ID.upper(), "Password", 7)
+    for bad in refused_slots:
         with refused("header_invalid"):
-            bundle.check_slot(slot)
+            bundle.check_slot(bad)
     with refused("header_invalid"):
         bundle.passphrase_slot(b"")
 

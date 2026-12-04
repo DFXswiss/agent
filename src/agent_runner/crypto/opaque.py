@@ -29,7 +29,6 @@ import hmac
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TypeVar
 
 import agent_opaque
 from cryptography.hazmat.primitives import hashes
@@ -76,7 +75,6 @@ HANDLE_SPACE = frozenset(
     )
 )
 _ASCII_UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-_T = TypeVar("_T")
 
 
 def normalize_handle(text: object) -> str:
@@ -148,9 +146,9 @@ def password_bytes(password: object) -> bytes:
     return raw
 
 
-def _native(call: Callable[[], _T], failed: str = "header_invalid") -> _T:
+def _native[T](call: Callable[[], T], failed: str = "header_invalid") -> T:
     """Run a step of the binding; its `ValueError` becomes the refusal (`login_failed` -> `failed`)."""
-    result: list[_T] = []
+    result: list[T] = []
     code = "header_invalid"
     try:
         result.append(call())
@@ -242,6 +240,7 @@ def server_login_start(
     setup: bytes,
     record: bytes | None,
     ke1: bytes,
+    *,
     credential_identifier: bytes,
     client_identity: bytes,
     seed: bytes | None = None,
