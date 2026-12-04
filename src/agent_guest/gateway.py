@@ -397,7 +397,7 @@ class Gateway:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
             meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
-            relay = self._relay(connection, upstream, call, credential, meter, slot)
+            relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
             return Response(status=upstream.status, body=relay, content_type=content_type, headers=headers)
         except _Refusal as refusal:
             return refusal.response
@@ -557,6 +557,7 @@ class Gateway:
         connection: http.client.HTTPConnection,
         upstream: http.client.HTTPResponse,
         call: _Call,
+        *,
         credential: Credential,
         meter: UsageMeter,
         slot: _Slot,

@@ -594,6 +594,7 @@ def test_an_answer_keeps_its_model_request_slot_while_its_rest_is_read(
 
 
 def test_a_late_answer_of_a_timed_out_handler_is_read_to_its_end(
+    *,
     raw_upstream: Callable[..., Any],
     provision: Provision,
     api: Api,
