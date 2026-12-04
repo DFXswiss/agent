@@ -365,9 +365,18 @@ def cred_wrap(wrapper: str, epoch: int, recipient: str = "bot6") -> Json:
     return {**v.make_wrap(wrapper, "cred", ALICE, epoch, recipient), "wrapped_by": v.pid(wrapper)}
 
 
+def superseded_log() -> VerifiedLog:
+    """A log of alice in which her agent `bot6` (generation 2) superseded `bot`."""
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("alice", "bot", "alice", 1)
+    log.agent_add("alice", "bot6", "alice", 2)
+    return verified(log)
+
+
 def test_a_ck_wrap_of_a_former_agent_opens_only_up_to_the_newest_own_epoch() -> None:
-    account = own_account("bot6")
-    account._former = {v.pid("bot"): v.identity("bot").sig_public()}
+    account = own_account("bot6", {v.ORG: superseded_log()})
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}]}  # type: ignore[method-assign]
     account._wraps = [
         cred_wrap("alice", 2),
         cred_wrap("bot", 1),  # the former agent's epoch below the user's newest: it opens, nothing is sealed under it
@@ -395,6 +404,34 @@ def test_a_ck_wrap_of_a_former_agent_opens_only_up_to_the_newest_own_epoch() -> 
     assert account.cred_epochs_beyond() == {1}
 
 
+def test_a_ck_wrap_of_the_active_agent_raises_the_bound_in_user_mode() -> None:
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("alice", "bot", "alice", 1)
+    account = Account(
+        home=None,  # type: ignore[arg-type]
+        state={"user_id": ALICE, "agent_id": v.pid("bot")},
+        agent=v.identity("bot"),
+        identity=v.identity("alice"),
+        client=None,  # type: ignore[arg-type]
+        user_pub=v.pub("alice"),
+    )
+    account._logs = {v.ORG: verified(log)}
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}]}  # type: ignore[method-assign]
+    # the user's active agent `bot` rotated: its epoch 2 is above the user's 1, opens and is no former agent's
+    account._wraps = [cred_wrap("alice", 1, recipient="alice"), cred_wrap("bot", 2, recipient="alice")]
+    assert account.mode == "user"
+    assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1), 2: v.scope_key("cred", ALICE, 2)}
+    assert account.cred_epochs()[2][1] is False
+    assert account.cred_epochs_beyond() == set()
+    # once a newer agent superseded it, `bot` is a former agent and its epoch 2 opens nothing
+    log.agent_add("alice", "bot6", "alice", 2)
+    account._logs = {v.ORG: verified(log)}
+    account._former = None
+    assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1)}
+    assert account.cred_epochs_beyond() == {2}
+
+
 def former_record(kind: str, body: Json, epoch: int, version: int) -> Json:
     """A record of alice's former agent `bot` under `epoch`."""
     header = new_header(
@@ -409,14 +446,15 @@ def former_record(kind: str, body: Json, epoch: int, version: int) -> Json:
     return seal_credential(v.scope_key("cred", ALICE, epoch), header, body_json(body), v.identity("bot").sig)
 
 
-def rotating_account(records: dict[str, Json], posted: list[Json], deleted: list[str]) -> Account:
-    """alice's agent `bot6`, which superseded `bot`, with a hub that serves `records` and `bot`'s wrap of epoch 7."""
-    log = v.LogBuilder()
-    log.genesis()
-    log.agent_add("alice", "bot", "alice", 1)
-    log.agent_add("alice", "bot6", "alice", 2)
+def rotating_account(
+    records: dict[str, Json], posted: list[Json], deleted: list[str], former_epoch: int | None = 7
+) -> Account:
+    """alice's agent `bot6`, which superseded `bot`, with a hub that serves `records` and `bot`'s wrap of
+    `former_epoch` (none without it)."""
     start = {"created_at": "2026-12-04T10:00:00.000Z"}
-    wraps = [{**cred_wrap("alice", 1), **start}, {**cred_wrap("bot", 7), **start}]
+    wraps = [{**cred_wrap("alice", 1), **start}]
+    if former_epoch is not None:
+        wraps.append({**cred_wrap("bot", former_epoch), **start})
     me = {"user_id": ALICE, "identity": {"kem_pub": v.pub("alice")["kem"], "sig_pub": v.pub("alice")["sig"]}}
 
     def call(method: str, path: str, body: object | None = None) -> Json:
@@ -446,9 +484,26 @@ def rotating_account(records: dict[str, Json], posted: list[Json], deleted: list
         client=None,  # type: ignore[arg-type]
         user_pub=v.pub("alice"),
     )
-    account._logs = {v.ORG: verified(log)}
+    account._logs = {v.ORG: superseded_log()}
     account.call = call  # type: ignore[method-assign]
     return account
+
+
+def test_a_rotation_without_an_epoch_of_a_former_agent_follows_the_newest_own_epoch() -> None:
+    records = {"anthropic_api_key": former_record("anthropic_api_key", {"key": "dummy-key"}, 1, 3)}
+    posted: list[Json] = []
+    deleted: list[str] = []
+    account = rotating_account(records, posted, deleted, former_epoch=None)
+    assert account.cred_epochs_beyond() == set()
+    result = credkey.rotate_credentials(account, force=True)
+    assert {key: result[key] for key in ("status", "epoch", "records", "dropped")} == {
+        "status": "rotated",
+        "epoch": 2,
+        "records": 1,
+        "dropped": [],
+    }
+    assert posted[0]["epoch"] == 2
+    assert deleted == []
 
 
 def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_never_re_signed() -> None:

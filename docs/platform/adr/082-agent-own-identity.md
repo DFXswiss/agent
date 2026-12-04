@@ -431,8 +431,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
     epoch and re-sign it as the user or the active agent. Decided, the rule the runner applies to a former agent's wrap
     as well (an epoch not above the newest one it holds from any other source):
     - **The bound.** The agent tool (`Account.cred_epochs`) and the web client (`listOwnKeys`, `credentialKey`) take a
-      former agent's wrap only for an epoch not above the newest epoch the user or the actor (the tool) or the user or
-      its active agent (the web) wrapped; an epoch above it opens nothing (`cred_epochs_beyond`, `beyond`). Such an
+      former agent's wrap only for an epoch not above the newest epoch the user, the actor or an active agent of the
+      user (the tool) or the user or its active agent (the web) wrapped; an epoch above it opens nothing (`cred_epochs_beyond`, `beyond`). Such an
       epoch is never the current one and no longer makes a rotation owed by itself (the tool's former trigger "the
       newest epoch only a former agent wrapped" is gone; the web takes its current epoch only from `keys`). Once the
       user's own rotation created a later epoch, the former agent's epoch opens again for what is still sealed under it.

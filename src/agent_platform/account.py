@@ -22,8 +22,10 @@ Everything the tool uses is verified like a browser verifies it:
 - scope keys: only wraps to the actor that pass W1/W2 against the verified log (`check_wrap`); foreign wraps are
   ignored;
 - the credential key `CK`: only wraps of the user's `CK` to the actor made by the user or by the actor itself, signed
-  by its key (W1); a wrap made by a former agent of the user (in a verified log) opens the records sealed under its
-  epoch, but new records are never sealed under such an epoch (the owed rotation replaces it);
+  by its key (W1); a wrap made by another agent of the user (in a verified log) opens the records sealed under its
+  epoch, but new records are never sealed under such an epoch, and a wrap of a former agent (one a verified log of the
+  user's orgs revokes) only for an epoch not above the newest one the user, the actor or an active agent of the user
+  wrapped (ADR-082 section 9.15);
 - the platform log: against the platform root key received over the loopback (or `--platform-root-key`);
 - profile events (names): the reader checks E1-E5 of every event against the verified log (`check_event`; admins only
   for org, workgroup and admin-given names; for own member names `ref == acting(author)`: the author or, for an agent,
@@ -458,30 +460,39 @@ class Account:
 
     def cred_keys(self) -> dict[int, bytes]:
         """Every `CK` epoch of the user the actor can open: from wraps to the actor made by the user, the actor itself
-        or a former agent of the user for an epoch not above the newest one the user or the actor wrapped (a former
-        agent never introduces an epoch, ADR-082 section 9.15); other wraps are ignored."""
+        or another agent of the user, a former one only for an epoch not above the newest one the user, the actor or an
+        active agent of the user wrapped (a former agent never introduces an epoch, ADR-082 section 9.15); other wraps
+        are ignored."""
         return {epoch: key for epoch, (key, _sealable) in self.cred_epochs().items()}
 
     def cred_epochs(self) -> dict[int, tuple[bytes, bool]]:
-        """Epoch -> (key, sealable): sealable when the user or the actor made a wrap of it (W1), not only a former
-        agent; a former agent's epoch above the newest sealable one is left out (`cred_epochs_beyond`)."""
+        """Epoch -> (key, sealable): sealable when the user or the actor made a wrap of it (W1), not only another agent;
+        an epoch only a former agent wrapped above the bound is left out (`cred_epochs_beyond`)."""
         return self._cred_split()[0]
 
     def cred_epochs_beyond(self) -> set[int]:
-        """The epochs only a former agent of the user wrapped above the newest one the user or the actor wrapped: they
-        open nothing (ADR-082 section 9.15)."""
+        """The epochs only a former agent of the user wrapped above the newest one the user, the actor or an active
+        agent of the user wrapped: they open nothing (ADR-082 section 9.15)."""
         return self._cred_split()[1]
 
     def _cred_split(self) -> tuple[dict[int, tuple[bytes, bool]], set[int]]:
-        verified = self._cred_wraps()
-        bound = max((epoch for epoch, (_key, sealable) in verified.items() if sealable), default=0)
-        kept = {epoch: found for epoch, found in verified.items() if epoch <= bound}
-        return kept, {epoch for epoch in verified if epoch > bound}
+        wraps = self._cred_wraps()
+        own = (self.user_id, self.actor)
+        bound = max((epoch for epoch, _key, wrapper in wraps if wrapper in own), default=0)
+        if any(epoch > bound for epoch, _key, _wrapper in wraps):
+            # an agent of the user no verified log revokes is active: its epoch is no former agent's
+            active = set(self.former_agents()) - revoked_agents([log.state for log in self.user_logs()])
+            bound = max([bound, *(epoch for epoch, _key, wrapper in wraps if wrapper in active)])
+        kept: dict[int, tuple[bytes, bool]] = {}
+        for epoch, key, wrapper in wraps:
+            if epoch <= bound:
+                kept[epoch] = (key, wrapper in own or kept.get(epoch, (key, False))[1])
+        return kept, {epoch for epoch, _key, _wrapper in wraps if epoch > bound}
 
-    def _cred_wraps(self) -> dict[int, tuple[bytes, bool]]:
-        """Epoch -> (key, sealable) of every wrap to the actor that verifies under the user, the actor or a former
-        agent of the user and opens."""
-        found: dict[int, tuple[bytes, bool]] = {}
+    def _cred_wraps(self) -> list[tuple[int, bytes, str]]:
+        """(epoch, key, wrapper) of every wrap to the actor that verifies under the user, the actor or another agent of
+        the user and opens."""
+        found: list[tuple[int, bytes, str]] = []
         user, actor = self.user_id, self.actor
         for item in self.wraps():
             if item.get("scope") != CRED or item.get("scope_id") != user or item.get("recipient_id") != actor:
@@ -492,7 +503,6 @@ class Account:
                     raise CryptoError("header_invalid")
                 wrap = str(item.get("wrap"))
                 wrapper = str(item.get("wrapped_by"))
-                sealable = wrapper in (user, actor)
                 wrap_format.verify_wrap(
                     self.author_key(wrapper),
                     scope=CRED,
@@ -507,7 +517,7 @@ class Account:
                 )
             except CryptoError:
                 continue
-            found[epoch] = (key, sealable or found.get(epoch, (key, False))[1])
+            found.append((epoch, key, wrapper))
         return found
 
     def cred_key(self) -> tuple[int, bytes]:

@@ -20,8 +20,9 @@ fails with the refusal), so a flaky or malicious hub cannot make the tool rotate
 delete their records.
 
 It is owed for a loss not clearly older than the start of the current epoch (`SKEW` margin; unknown or future: owed);
-an epoch a former agent of the user wrapped opens records only when it is not above the newest one the user or the
-actor wrapped (`Account.cred_epochs`, ADR-082 section 9.15), so it is never the current epoch and owes nothing itself.
+an epoch a former agent of the user wrapped opens records only when it is not above the newest one the user, the
+actor or an active agent of the user wrapped (`Account.cred_epochs`, ADR-082 section 9.15), so it is never the current
+epoch and owes nothing itself.
 The start is the hub's `created_at` of the user's own self-wrap, which nothing signs: like the web client
 (`spec-deviations.md`, 06 §11 job 5), a hub that dates the self-wrap after a loss makes the loss look handled and so
 withholds a rotation the logs owe, as it can by refusing the rotation request; it cannot make the
@@ -353,7 +354,7 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
         return {"status": "blocked", "kinds": blocked}
     for kind in dropped:
         _delete(account, kind)
-    epoch = max(latest.epoch, *beyond) + 1
+    epoch = max([latest.epoch, *beyond]) + 1
     key = secrets.token_bytes(32)
     excluded = _excluded(view.platform, view.states)
     recipients = sorted(cred_readers(view.states, user, excluded))
