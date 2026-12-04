@@ -38,9 +38,11 @@ export const window = (name: string, used: number, resets: number | null = null)
   resets_at: maybe(resets),
 });
 
-/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise. */
+/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise; a token
+ *  file is measured by its file (`by_file`). */
 export const account = (key: string, overrides: Json = {}): Json => ({
   key,
+  by_file: overrides.source === 'operator',
   source: 'record',
   category: 'workspace',
   provider: 'claude',

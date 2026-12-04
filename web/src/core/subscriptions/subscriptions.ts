@@ -374,8 +374,16 @@ export type LoadContext = RequestsContext & { readonly refreshLog: (org: string)
 const sortName = (row: SubscriptionRow): string =>
   (row.source === 'record' && (unverifiable(row) || unloaded(row)) ? null : row.name) ?? row.key;
 
-/** Code point order (never the locale's: the page and the tool, `agent_platform/subsummary.py`, sort alike). */
-const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** Unicode code point order, as Python compares strings (never the locale's, and never UTF-16 code units, which put a
+ *  character outside the BMP before U+E000-U+FFFF): the page and the tool, `agent_platform/subsummary.py`, sort alike. */
+function compare(a: string, b: string): number {
+  const left = Array.from(a, (char) => char.codePointAt(0)!);
+  const right = Array.from(b, (char) => char.codePointAt(0)!);
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    if (left[index] !== right[index]) return left[index]! - right[index]!;
+  }
+  return left.length - right.length;
+}
 
 /** The one alphabetical order of page and tool (the default of "Sorted by", 2026-12-04, and the order within one rank
  *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The

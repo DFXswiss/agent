@@ -108,6 +108,9 @@ export interface Account {
   readonly uncounted: readonly QuotaWindow[];
   /** A token file's entry of `GET /v1/orgs/{org}/quotas`, null for a record. */
   readonly entry: OperatorSubscription | null;
+  /** Measured by a token file: a token file itself, or a record named like one without a reading of its own – its
+   *  figure is the file's one fullest window, also when the file names none (the hub's `by_file`). */
+  readonly byFile: boolean;
 }
 
 /** Why a subscription is not counted in a headline. */
@@ -320,6 +323,7 @@ export function parseAccount(value: unknown): Account | null {
   const { source, category, provider, verdict } = value;
   if ((source !== 'record' && source !== 'operator') || !isCategory(category) || !isProvider(provider)) return null;
   if (typeof verdict !== 'string' || !VERDICTS.includes(verdict) || typeof value.unreadable !== 'boolean') return null;
+  if (typeof value.by_file !== 'boolean') return null;
   if (!STATES.includes(value.state as string | null)) return null;
   const [measuredOk, measuredAt] = maybe(value.measured_at);
   const [releaseOk, release] = maybe(value.release);
@@ -343,6 +347,7 @@ export function parseAccount(value: unknown): Account | null {
     factors: orderedWindows(each(value.factors, factor)),
     uncounted: orderedWindows(each(value.uncounted, quotaWindow)),
     entry,
+    byFile: value.by_file,
   };
 }
 

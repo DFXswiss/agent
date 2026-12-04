@@ -6,7 +6,7 @@
 // subscription in the mean of a total (`parts`: its figure, or why it is left out) – so the sheet shows the same
 // numbers the line shows.
 import type { ReactNode } from 'react';
-import { FULLEST, isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import {
   type Account,
   type Entry,
@@ -162,9 +162,10 @@ export function WhyAccount({
           })}
         </p>
       )}
-      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also without a
-          window – and a record measured by a token file of its name (its fullest window) name the one fullest window */}
-      {byFile(account) ? (
+      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): measured by a token file (the hub's
+          `by_file`: the file itself or a record of its name, also when the file names no window) – its one fullest
+          window; else a reading's windows */}
+      {account.byFile ? (
         <p data-testid="subscriptions.why.file">
           {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
         </p>
@@ -228,14 +229,6 @@ export function WhyWindow({
 }
 
 /**
- * Measured by a token file – the file itself or a record of its name (the hub gives it the file's fullest window): its
- * figure is the one fullest window the file names, never a product of windows.
- */
-function byFile(account: Account): boolean {
-  return account.source === 'operator' || account.factors.some((factor) => factor.window === FULLEST);
-}
-
-/**
  * The (i) of "net x% free" of a total – a category of the page or a provider: the mean of the figures of the
  * subscriptions it counts, each weighted equally, with every figure, the sum and the count, and the subscriptions left
  * out and why (`parts` of the hub's totals). `view`: the total of the subscriptions only to look at.
@@ -271,8 +264,8 @@ export function WhyTotal({
   const shown = netText(free);
   // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
   // rule named only for the figures it made (a total stands only when it counts a figure)
-  const files = counted.some((part) => byFile(part.entry.account));
-  const readings = counted.some((part) => !byFile(part.entry.account));
+  const files = counted.some((part) => part.entry.account.byFile);
+  const readings = counted.some((part) => !part.entry.account.byFile);
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
       {readings && (

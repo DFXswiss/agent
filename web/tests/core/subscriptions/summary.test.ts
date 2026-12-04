@@ -265,12 +265,14 @@ describe('the answer', () => {
       ],
       uncounted: [{ window: 'weekly:opus', usedPercent: 70, resetsAt: null }],
       entry: null,
+      byFile: false,
     });
     expect(general.accounts[1]).toMatchObject({
       key: 'operator:team-a',
       source: 'operator',
       release: NOW + 3600_000,
       entry: { label: 'team-a', state: 'exhausted', usedPercent: 100, fetchedAt: NOW },
+      byFile: true,
     });
     // a key that is no text is left out of an order
     expect(general.orders).toEqual({
@@ -410,6 +412,9 @@ describe('the answer', () => {
       { ...good_, verdict: 'maybe' },
       { ...good_, verdict: 5 },
       { ...good_, unreadable: 'no' },
+      // `by_file` is required: an answer of an older hub without it is no figure to explain
+      { ...good_, by_file: undefined },
+      { ...good_, by_file: 'yes' },
       { ...good_, state: 'later' },
       { ...good_, measured_at: 'soon' },
       { ...good_, release: 5 },
@@ -601,6 +606,10 @@ describe('what the page shows', () => {
       ).map((entry_) => entry_.row.key);
     // code point order, never the locale's: "é" comes after "f"
     expect(order([row(id(1), { name: 'éa' }), row(id(2), { name: 'fa' })])).toEqual([id(2), id(1)]);
+    // code points, never UTF-16 code units: "ｶ" (U+FF76) before "😀" (U+1F600, the code units D83D DE00 before FF76)
+    expect(order([row(id(1), { name: '😀' }), row(id(2), { name: 'ｶ' })])).toEqual([id(2), id(1)]);
+    // a name that starts like a longer one comes first
+    expect(order([row(id(1), { name: 'ab' }), row(id(2), { name: 'a' })])).toEqual([id(2), id(1)]);
     // a record that does not verify or was not loaded sorts by its key, whatever name it carries; one without a name too
     expect(
       order([

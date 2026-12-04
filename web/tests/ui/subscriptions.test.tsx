@@ -1489,10 +1489,11 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
 
   it('explains a used-up subscription with and without a known release, and one the hub counts as neither', async () => {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3)] }));
+    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3), item(4)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Bo', use: POOL });
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Cy', use: POOL });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Dee', use: POOL });
     const subs = [
       sub(id(1), {
         measured_at: iso(FRESH),
@@ -1508,7 +1509,10 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         state: 'other',
         figure: figure(0, false, null),
         factors: [factor('fullest', 30, null, 70)],
+        by_file: true,
       }),
+      // a record measured by a used-up token file of its name that names no window: no factor, still the file's rule
+      sub(id(4), { measured_at: iso(FRESH), state: 'exhausted', figure: figure(0, false, null), by_file: true }),
       sub('operator:team-c', {
         source: 'operator',
         measured_at: iso(FRESH),
@@ -1554,6 +1558,17 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(within(cy).getByTestId('subscriptions.why.file')).toHaveTextContent('fullest window');
     expect(cy).not.toHaveTextContent('null');
     fireEvent.click(within(cy).getByTestId('subscriptions.account.why.close'));
+    for (const fable of [false, true]) {
+      if (fable) fireEvent.click(screen.getByTestId('subscriptions.fable'));
+      const dee = explain(within(account(id(4))).getByTestId('subscriptions.account.why'));
+      expect(within(dee).queryAllByTestId('subscriptions.why.factor')).toHaveLength(0);
+      expect(within(dee).getByTestId('subscriptions.why.file')).toHaveTextContent(
+        fable ? 'the fullest of its 5 hours, week and week of Fable' : 'A token file names only its fullest window',
+      );
+      expect(within(dee).queryByTestId('subscriptions.why.general')).toBeNull();
+      expect(within(dee).queryByTestId('subscriptions.why.fable')).toBeNull();
+      fireEvent.click(within(dee).getByTestId('subscriptions.account.why.close'));
+    }
     const file = explain(within(account('operator:team-c')).getByTestId('subscriptions.account.why'));
     expect(within(file).getByTestId('subscriptions.why.other')).toHaveTextContent('(“blocked”)');
     expect(within(file).getByTestId('subscriptions.why.file')).toBeVisible();
