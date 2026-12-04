@@ -16,6 +16,9 @@ against a bare clone. Every rule names what the component is built or loaded fro
   transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - the data files of those
   packages, the files of its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template, the pins), and
   what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
+- `runner_migrations` (base as `runner`): `src/agent_runner/store/migrations/` - the new daemon migrates the runner
+  store when it starts, and an older daemon refuses a store that knows a version it does not (`store/migrate.py`), so
+  the device's way back cannot start the previous release on that store.
 - `golden` (base: the commit the device's ready golden was built from): the golden bundle
   (`agent_runner/vm/golden.py` `_bundle_members`) - `images/`, `src/agent_guest/`, the JSON contracts the guest
   validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
@@ -60,6 +63,7 @@ COMPONENTS = (
     "model_catalog",
     "hub_migrations",
     "runner",
+    "runner_migrations",
     "golden",
     "workvm",
     "operator_cli",
@@ -67,6 +71,8 @@ COMPONENTS = (
 )
 HUB_BASED = ("hub", "web", "model_catalog", "hub_migrations", "operator_cli", "own_device")
 """Components whose base is the hub's commit when no base of their own is named (`--base hub=<sha>`)."""
+FOLLOWS = {**{name: "hub" for name in HUB_BASED if name != "hub"}, "runner_migrations": "runner"}
+"""The component whose base a component takes when no base of its own is named."""
 
 # -- the bundles (pinned to their builders by tests/platform/release/test_components.py) ---------------------------
 GOLDEN_TOPS = ("images", "src/agent_guest")
@@ -85,6 +91,7 @@ WEB_INPUTS = ("src/agent_platform/guide.md",)
 every path the build names outside `web/` and finds it here."""
 MODEL_CATALOG = "contracts/model-catalog.example.json"
 HUB_MIGRATIONS = "src/agent_hub/db/migrations"
+RUNNER_MIGRATIONS = "src/agent_runner/store/migrations"
 RUNNER_PACKAGE = "agent_runner"
 CLOSURES = {"runner": RUNNER_PACKAGE, "operator_cli": "agent_platform"}
 """Components that are a program: what it can import decides (the runner daemon, the operator's `agent-platform`)."""
@@ -316,12 +323,13 @@ class Decision:
 
 
 def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence[str]) -> dict[str, Decision]:
-    """The decision for every component that has a base (or whose base follows the hub's, `HUB_BASED`)."""
-    wanted = {
-        name: bases[name] if name in bases else bases["hub"]
-        for name in COMPONENTS
-        if name in bases or (name in HUB_BASED and "hub" in bases)
-    }
+    """The decision for every component that has a base (or follows one that has, `FOLLOWS`)."""
+    wanted: dict[str, str | None] = {}
+    for name in COMPONENTS:
+        if name in bases:
+            wanted[name] = bases[name]
+        elif FOLLOWS.get(name, "") in bases:
+            wanted[name] = bases[FOLLOWS[name]]
     known = {sha for sha in wanted.values() if sha is not None and SHA.fullmatch(sha) and repo.has(sha)}
     changed = {sha: repo.changed(sha, to) for sha in known}
     closures: dict[str, Closure] = {}
@@ -371,6 +379,7 @@ def _belongs(name: str, path: str, closure: Closure | None) -> bool:
         "web": in_web,
         "model_catalog": lambda path: path == MODEL_CATALOG,
         "hub_migrations": lambda path: under(path, HUB_MIGRATIONS),
+        "runner_migrations": lambda path: under(path, RUNNER_MIGRATIONS),
         "golden": in_golden,
         "workvm": in_workvm,
         "own_device": in_own_device,

@@ -185,7 +185,10 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             {"src/agent_runner/cli.py": BASE_FILES["src/agent_runner/cli.py"] + "Z = 1\n"},
             expect("runner", "golden", "own_device"),
         ),
-        ({"src/agent_runner/store/migrations/0002_runner.sql": "x;\n"}, expect("runner", "golden", "own_device")),
+        (
+            {"src/agent_runner/store/migrations/0002_runner.sql": "x;\n"},
+            expect("runner", "runner_migrations", "golden", "own_device"),
+        ),
         ({"src/agent_runner/vm/golden.py": None}, expect("runner", "golden", "own_device")),
         ({"src/agent_guest/control.py": "import os\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/control_routes/notes.txt": "other\n"}, expect("golden", "own_device")),
@@ -253,6 +256,7 @@ def test_an_unknown_base_changes_the_component(repo: tuple[Path, str]) -> None:
     found = comp.classify(comp.Repo(str(path)), to, {"runner": None, "golden": "f" * 40, "workvm": base}, [])
     assert {name: (d.change, d.base) for name, d in found.items()} == {
         "runner": (True, None),
+        "runner_migrations": (True, None),  # it follows the runner's base
         "golden": (True, "f" * 40),  # a commit the repository does not have
         "workvm": (False, base),
     }
@@ -265,12 +269,14 @@ def test_the_command_line(repo: tuple[Path, str], capsys: pytest.CaptureFixture[
     assert comp.main(args) == 0
     assert capsys.readouterr().out.splitlines() == [
         f"component runner keep base={base[:12]} paths=0",
+        f"component runner_migrations keep base={base[:12]} paths=0",
         "component golden change base=unknown paths=0",
     ]
     assert comp.main([*args, "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "golden": {"base": None, "change": True, "paths": []},
         "runner": {"base": base, "change": False, "paths": []},
+        "runner_migrations": {"base": base, "change": False, "paths": []},
     }
     assert comp.main(["--repo", str(path), "--to", to, "--base", f"hub={base}"]) == 0
     hub = capsys.readouterr().out.splitlines()
