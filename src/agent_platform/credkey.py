@@ -41,7 +41,7 @@ the newest one the tool knows (also one only a former agent wrapped above that b
 that lost eligibility is deleted first (re-signing it would launder what that device wrote), and so is a record under
 an epoch only a former agent wrapped above that bound (it opens for no reader; the result names it under `dropped`,
 the person enters that credential again, ADR-082 section 9.15; while the log of one of the user's orgs is missing or
-does not verify, a record under any epoch above the bound is unjudged and blocks, `Account.cred_split`); any other
+does not verify, every epoch above the bound is unjudged and the rotation waits, `cred_epoch_unjudged`); any other
 record that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation
 and nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
 these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
@@ -360,12 +360,16 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     groups = [*from_logs, lost_holders]
     if not force and not _owed(account, latest, groups, now):
         return {"status": "not_owed", "lost_devices": _devices(groups)}
+    if split.unjudged:  # it waits for every log of the user's orgs: an unjudged epoch may open once they are at hand
+        if force:
+            raise unverified("cred_epoch_unjudged")
+        return {"status": "not_owed", "reason": "cred_epoch_unjudged", "lost_devices": _devices(groups)}
     opened, dropped, blocked = _open_records(account, view, keys, lost_holders, split)
     if blocked:
         return {"status": "blocked", "kinds": blocked}
     for kind in dropped:
         _delete(account, kind)
-    epoch = max([latest.epoch, *split.beyond, *split.unjudged]) + 1
+    epoch = max([latest.epoch, *split.beyond]) + 1
     key = secrets.token_bytes(32)
     excluded = _excluded(view.platform, view.states)
     recipients = sorted(cred_readers(view.states, user, excluded))
@@ -408,7 +412,7 @@ def _open_records(
 ) -> tuple[list[tuple[dict[str, Any], object]], list[str], list[str]]:
     """Every primary record of the user: opened (header and body), dropped (written by a device that lost eligibility,
     or under an epoch only former agents wrapped above the bound, `split.beyond`: it opens for no reader) or blocking
-    (module docstring; a record under an `unjudged` epoch does not open, so it blocks)."""
+    (module docstring)."""
     opened: list[tuple[dict[str, Any], object]] = []
     dropped: list[str] = []
     blocked: list[str] = []

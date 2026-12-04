@@ -433,7 +433,8 @@ names what was done under `upkeep` (only when something was done or failed). In 
 not verify entitles nobody; an org whose log the hub refuses makes the check wait (`reason: org_log_unavailable`); a
 loss a rotation handled is kept in `state.json` (`handled_losses`) and not rotated for again, like the browser's
 per-sign-in set; an epoch a rotation found above the bound of ADR-082 §9.15 is kept there too (`beyond_epochs`) and
-stays above the bound after the rotation's own new epoch, so no further step re-signs a record under it. A
+stays above the bound after the rotation's own new epoch, so no further step re-signs a record under it; while a log
+of the user's orgs does not verify, an epoch above that bound makes the rotation wait (`reason: cred_epoch_unjudged`). A
 retry of `pair --wait` that finds the pairing gone after a claim was sent is `pairing_failed` with
 `reason: claim_lost` (the user disconnects that agent in the settings).
 

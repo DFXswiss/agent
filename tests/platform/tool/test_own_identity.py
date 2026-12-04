@@ -579,7 +579,7 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
     assert account.beyond_epochs() == set()
 
 
-def test_a_record_under_an_unjudged_epoch_blocks_the_rotation() -> None:
+def test_the_rotation_waits_while_an_epoch_is_unjudged(monkeypatch: pytest.MonkeyPatch) -> None:
     records = {"personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 7, 900)}
     posted: list[Json] = []
     deleted: list[str] = []
@@ -598,8 +598,16 @@ def test_a_record_under_an_unjudged_epoch_blocks_the_rotation() -> None:
     account.org_log = org_log  # type: ignore[method-assign]
     split = account.cred_split()
     assert (set(split.kept), split.beyond, split.unjudged) == ({1}, set(), {7})
-    # the record under epoch 7 does not open: it blocks, nothing is deleted or re-signed
-    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
+    # the rotation waits for every log: nothing is deleted, re-signed or sealed under a new epoch above 7
+    with pytest.raises(PlatformError) as waiting:
+        credkey.rotate_credentials(account, force=True)
+    assert waiting.value.fields.get("reason") == "cred_epoch_unjudged"
+    monkeypatch.setattr(credkey, "_owed", lambda *_args: True)
+    waits = credkey.rotate_if_owed(account)
+    assert (waits["status"], waits["reason"]) == ("not_owed", "cred_epoch_unjudged")
+    # also without a record under it
+    del records["personal_rules"]
+    assert credkey.rotate_if_owed(account)["reason"] == "cred_epoch_unjudged"
     assert (posted, deleted) == ([], [])
 
 
@@ -630,8 +638,10 @@ def test_an_epoch_below_an_unjudged_one_is_unjudged_too() -> None:
     account.refresh_wraps()
     split = account.cred_split()
     assert (set(split.kept), split.beyond, split.unjudged) == ({1}, set(), {5, 7})
-    # the record under epoch 5 blocks the rotation: nothing is deleted or re-signed
-    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
+    # the rotation waits: nothing is deleted or re-signed
+    with pytest.raises(PlatformError) as waiting:
+        credkey.rotate_credentials(account, force=True)
+    assert waiting.value.fields.get("reason") == "cred_epoch_unjudged"
     assert (posted, deleted) == ([], [])
 
 

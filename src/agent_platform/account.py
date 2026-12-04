@@ -87,7 +87,7 @@ class CredEpochs:
     they open nothing, a record under one is deleted by the rotation."""
     unjudged: set[int]
     """Epochs above the bound while a log of the user's orgs is missing (an active agent only that log lists could
-    raise the bound): they open nothing, a record under one blocks the rotation."""
+    raise the bound): they open nothing, and the rotation waits while there is one."""
 
 
 def _entries(page: Mapping[str, Any]) -> list[object]:

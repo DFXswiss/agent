@@ -437,7 +437,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       `beyond`). The tool takes the split once per rotation (`cred_split`). An agent revoked in a verified log it holds
       is a former agent; it judges the bound only while it holds the verified log of every org of the user, else every
       epoch above the bound is `unjudged` (a missing log may name an active agent whose newer epoch raises the bound):
-      it opens nothing and a record under it blocks the tool's rotation instead of being deleted. The key of an epoch
+      it opens nothing, and the tool's rotation waits while there is one (`cred_epoch_unjudged`; nothing is deleted,
+      re-signed or sealed under a new epoch that would raise the bound above it). The key of an epoch
       within the bound comes from its most trusted wrap: the user's or the actor's (the web: the user's or its active
       agent's), else an active agent's, else a former agent's. An epoch only a former agent wrapped is never the
       current one and makes no rotation owed by itself (the tool's trigger "the newest epoch only another agent
