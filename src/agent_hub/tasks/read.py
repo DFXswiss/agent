@@ -21,8 +21,9 @@
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
   backfill has not derived one; the state of its agent on the web client's tab "Details").
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
-  children (oldest first) and `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
-  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one).
+  children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
+  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), and `subscriptions`, the Claude
+  subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5).
 
 Rows hold metadata only; the title and every content stay in events.
 """
@@ -46,6 +47,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.sessions import controls, rows
+from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -344,11 +346,14 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
         (session_id, CHILDREN_MAX),
     ).fetchall()
+    usage = rows.usage_json(connection, session_id)
+    tokens = 0 if usage is None else sum(usage[name] for name in served.TOKENS)
     return {
         "session": session,
         "transitions": rows.session_transitions(connection, session_id, SESSION_TRANSITIONS),
-        "usage": rows.usage_json(connection, session_id),
+        "usage": usage,
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
         "undelivered_control": controls.undelivered(connection, session, now, window),
+        "subscriptions": served.served_one(connection, session_id, session.get("model_access"), tokens),
     }

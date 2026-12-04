@@ -1,0 +1,254 @@
+"""U-HUB-usage (ADR-103 section 5, the owner's bug of 2026-12-04): which Claude subscription served each session, with
+every detail - `GET /v1/sessions/{session}` and every session row of `GET /v1/tasks/{task}/consumption` carry
+`subscriptions` (the records that served the session with their figures, the one in use now or none with the access,
+the tokens no subscription holds), and `GET /v1/me/subscriptions/usage` lists per person every session (`by_session`)
+with the filters `session` and `task`. Through the real routes and a real PostgreSQL."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.subscriptions import sessions, usage
+from agent_hub.subscriptions.outbox import SLOT, slot_of
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.usage.support import Meter
+from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _record, _use
+
+TOKENS = sum(COUNTS.values())
+"""The tokens of one pushed request (input + output + cache read + cache write)."""
+
+
+def _get(actor: Actor, path: str) -> Any:
+    response = actor.browser.get(path)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _slot(at: str) -> datetime:
+    return slot_of(datetime.fromisoformat(at.replace("Z", "+00:00")))
+
+
+def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None:
+    writer, reader, stranger = meter.scene.writer, meter.scene.reader, meter.scene.stranger
+    primary = _record(meter, writer, primary=True)
+    shared = _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    task, session = meter.session("subscription")
+    _prompts(meter, task, writer, reader)
+    earlier = meter.time(-900)
+    for _ in range(2):
+        assert _push(meter, session, primary, at=earlier) == ("ok", None)
+    assert _push(meter, session, shared) == ("ok", None)
+    assert _push(meter, session, None) == ("ok", None)  # a request no subscription served
+    answer = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    now = format_time(slot_of(meter.hub.clock()) + timedelta(minutes=5))
+    assert answer["access"] == "subscription"
+    assert answer["current"] == {"subscription_id": shared, "owner_id": reader.id, "primary": False}
+    assert answer["served"] == [
+        {
+            "subscription_id": shared,
+            "owner_id": reader.id,
+            "primary": False,
+            "first_at": format_time(slot_of(meter.hub.clock())),
+            "last_at": now,
+            "requests": 1,
+            **COUNTS,
+            "tokens": TOKENS,
+            "token_share": 0.25,
+        },
+        {
+            "subscription_id": primary,
+            "owner_id": writer.id,
+            "primary": True,
+            "first_at": format_time(_slot(earlier)),
+            "last_at": format_time(_slot(earlier) + timedelta(minutes=5)),
+            "requests": 2,
+            **{name: value * 2 for name, value in COUNTS.items()},
+            "tokens": TOKENS * 2,
+            "token_share": 0.5,
+        },
+    ]
+    assert answer["unattributed_tokens"] == TOKENS
+    # every reader of the task sees the same, the record IDs and figures only; nobody else reads the session
+    assert _get(reader, f"/v1/sessions/{session}")["subscriptions"] == answer
+    assert stranger.browser.get(f"/v1/sessions/{session}").status_code == 404
+    # the task's consumption names the same per session, next to the per-model figures
+    [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
+    assert (row["session_id"], row["subscriptions"]) == (session, answer)
+
+
+def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -> None:
+    writer = meter.scene.writer
+    primary = _record(meter, writer, primary=True)
+    task, session = meter.session("subscription")
+    assert _push(meter, session, primary) == ("ok", None)
+    meter.execute("UPDATE hub.session SET model_access = 'api_key' WHERE id = %s", session)
+    found = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    assert (found["access"], found["current"], [item["subscription_id"] for item in found["served"]]) == (
+        "api_key",
+        None,
+        [primary],
+    )
+    # a session that never reported usage: nothing served, nothing unattributed
+    _task, idle = meter.session(None)
+    assert _get(writer, f"/v1/sessions/{idle}")["subscriptions"] == {
+        "access": None,
+        "current": None,
+        "served": [],
+        "unattributed_tokens": 0,
+    }
+    # a removed record takes its rows along: its tokens count as unattributed
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    gone = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    assert (gone["served"], gone["unattributed_tokens"]) == ([], TOKENS)
+    assert _get(writer, f"/v1/tasks/{task}/consumption")["sessions"][0]["subscriptions"] == gone
+
+
+def test_equal_uses_are_ordered_by_tokens_then_id(meter: Meter) -> None:
+    """The latest use first, then most tokens, then the ID; a session without counted tokens has shares of 0."""
+    writer = meter.scene.writer
+    records = sorted(_record(meter, writer, primary=False) for _ in range(4))
+    _task, session = meter.session("subscription")
+    slot = slot_of(meter.hub.clock())
+    uses = {records[0]: (slot, 10), records[1]: (slot, 10), records[2]: (slot, 20), records[3]: (slot - SLOT, 99)}
+    for record, (at, tokens) in uses.items():
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1,"
+            " %s, 0, 0, 0)",
+            record,
+            writer.id,
+            writer.id,
+            meter.desk.org,
+            session,
+            at,
+            tokens,
+        )
+    with meter.hub.pool.connection() as connection:
+        found = sessions.served_one(connection, UUID(session), "subscription", 0)
+    assert [item["subscription_id"] for item in found["served"]] == [records[2], records[0], records[1], records[3]]
+    assert {item["token_share"] for item in found["served"]} == {0.0}
+    assert (found["current"]["subscription_id"], found["unattributed_tokens"]) == (records[2], 0)
+
+
+KEY = "01930050-0000-7000-8000-000000000060"
+OWNER = "01930050-0000-7000-8000-000000000061"
+
+
+def test_the_usage_lists_every_session_per_person(meter: Meter) -> None:
+    writer, reader = meter.scene.writer, meter.scene.reader
+    primary = _record(meter, writer, primary=True)
+    first_task, first = meter.session("subscription")
+    second_task, second = meter.session("subscription")
+    _prompts(meter, first_task, writer, reader)
+    assert _push(meter, first, primary, triggered_by=writer.id, at=meter.time(-900)) == ("ok", None)
+    assert _push(meter, first, primary, triggered_by=reader.id) == ("ok", None)
+    assert _push(meter, second, primary, triggered_by=writer.id) == ("ok", None)
+    assert _push(meter, second, primary, triggered_by=writer.id) == ("ok", None)
+    [entry] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
+    mine, theirs = entry["people"]
+    assert (mine["user_id"], theirs["user_id"]) == (writer.id, reader.id)
+    newest = format_time(slot_of(meter.hub.clock()) + timedelta(minutes=5))
+    assert mine["by_session"] == [
+        {
+            "session_id": second,
+            "task_id": second_task,
+            "readable": True,
+            "wg_id": meter.desk.wg,
+            "first_at": format_time(slot_of(meter.hub.clock())),
+            "last_at": newest,
+            "requests": 2,
+            **{name: value * 2 for name, value in COUNTS.items()},
+            "tokens": TOKENS * 2,
+        },
+        {
+            "session_id": first,
+            "task_id": first_task,
+            "readable": True,
+            "wg_id": meter.desk.wg,
+            "first_at": format_time(_slot(meter.time(-900))),
+            "last_at": format_time(_slot(meter.time(-900)) + timedelta(minutes=5)),
+            "requests": 1,
+            **COUNTS,
+            "tokens": TOKENS,
+        },
+    ]
+    assert [row["session_id"] for row in theirs["by_session"]] == [first]
+    assert "by_session_truncated" not in mine
+    # only one session: the people and figures of the whole span stay, the breakdown keeps that session
+    only = _get(writer, f"/v1/me/subscriptions/usage?period=week&session={first}")["subscriptions"]
+    assert [[row["session_id"] for row in person["by_session"]] for person in only[0]["people"]] == [[first], [first]]
+    assert only[0]["total"] == entry["total"]
+    assert [person["token_share"] for person in only[0]["people"]] == [0.75, 0.25]
+    # only one task: the person without use in it is left out
+    task_only = _get(writer, f"/v1/me/subscriptions/usage?period=week&task={second_task}")["subscriptions"]
+    assert [(person["user_id"], len(person["by_session"])) for person in task_only[0]["people"]] == [(writer.id, 1)]
+    # a filter without any use: even the own subscription is left out
+    assert _get(writer, f"/v1/me/subscriptions/usage?period=week&task={new_id()}")["subscriptions"] == []
+    # without a filter an own subscription is listed also without any use in the span
+    span = f"since={meter.time(-3 * 86400)}&until={meter.time(-2 * 86400)}"
+    [unused] = _get(writer, f"/v1/me/subscriptions/usage?period=range&{span}")["subscriptions"]
+    assert unused["people"] == []
+
+
+def test_a_session_the_owner_does_not_read(meter: Meter) -> None:
+    """The owner of a subscription sees the sessions of other organizations that used it, without their workgroup and
+    title; a session row the hub no longer has keeps its figures."""
+    writer, stranger = meter.scene.writer, meter.scene.stranger
+    theirs = _record(meter, stranger, primary=False)
+    _use(meter, theirs, stranger, orgs=[meter.desk.org])
+    task, session = meter.session("subscription")
+    assert _push(meter, session, theirs) == ("ok", None)
+    unknown = new_id()
+    meter.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1, 1,"
+        " 0, 0, 0)",
+        theirs,
+        stranger.id,
+        writer.id,
+        meter.desk.org,
+        unknown,
+        slot_of(meter.hub.clock()),
+    )
+    [entry] = _get(stranger, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
+    [person] = entry["people"]
+    found = {row["session_id"]: row for row in person["by_session"]}
+    assert (found[session]["task_id"], found[session]["readable"], found[session]["wg_id"]) == (task, False, None)
+    assert (found[unknown]["task_id"], found[unknown]["readable"], found[unknown]["wg_id"]) == (None, False, None)
+    # the person who used it sees their own row with its sessions on the other person's subscription
+    [foreign] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
+    rows = {row["session_id"]: row for row in foreign["people"][0]["by_session"]}
+    seen = (rows[session]["readable"], rows[session]["wg_id"], rows[unknown]["readable"])
+    assert seen == (True, meter.desk.wg, False)
+    assert _get(writer, f"/v1/me/subscriptions/usage?period=week&session={new_id()}")["subscriptions"] == []
+
+
+def test_a_long_breakdown_is_cut(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(usage, "BY_SESSION_MAX", 1)
+    writer = meter.scene.writer
+    primary = _record(meter, writer, primary=True)
+    for _ in range(2):
+        _task, session = meter.session("subscription")
+        assert _push(meter, session, primary) == ("ok", None)
+    [person] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"][0]["people"]
+    assert (len(person["by_session"]), person["by_session_truncated"], person["sessions"]) == (1, True, 2)
+
+
+@pytest.mark.parametrize(("name", "value"), [("session", "x"), ("task", "not-a-uuid")])
+def test_a_malformed_filter_is_refused(name: str, value: str) -> None:
+    with pytest.raises(HubError) as refused:
+        usage.narrowed(value if name == "session" else None, value if name == "task" else None)
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": [f"/{name}"]})
+
+
+def test_the_filter_reads_both() -> None:
+    assert not usage.narrowed(None, None).on
+    found = usage.narrowed(KEY, OWNER)
+    assert (str(found.session), str(found.task), found.on) == (KEY, OWNER, True)

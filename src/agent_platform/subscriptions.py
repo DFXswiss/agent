@@ -56,7 +56,13 @@ measure only). The token is created on the device and never printed here.
   per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
   `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
   `email` as `list` shows them; another owner's subscription is named by `owner_id` and lists only the caller's row.
-  `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083).
+  `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
+  `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
+  task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
+  `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
+- `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
+  each named as the user may read it (`OwnNames`: an own record as `list` names it, another person's by `owner_id`),
+  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
 `subscriptions.parallel` (else `no_device`, `reason: device_outdated`); every `claude.login` to such a device names its
@@ -116,7 +122,9 @@ from agent_platform.devicereq import (
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.orgs import find_org
 from agent_platform.resign import Resigner, left
+from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -944,6 +952,62 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 # --- who used how much (ADR-103) ---
 
 
+class OwnNames:
+    """The user's own records as `list` names them, opened once and only when an own record is named."""
+
+    def __init__(self, account: Account) -> None:
+        self.account = account
+        self.found: dict[str, dict[str, Any]] | None = None
+
+    def get(self, record_id: str) -> dict[str, Any]:
+        if self.found is None:
+            self.found = {item["id"]: item for item in overview(self.account)["subscriptions"]}
+        return self.found.get(record_id, {})
+
+    def named(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """`entry` (a record's `subscription_id` and `owner_id`) with `own` and the `name` the user may read: an own
+        record's name as `list` shows it (one that does not verify with its `status` and `code`), another person's
+        record none (its owner names it)."""
+        own = entry["owner_id"] == self.account.user_id
+        found = self.get(entry["subscription_id"]) if own else {}
+        shown = {**entry, "own": own, "name": found.get("name")}
+        if found.get("status") == "unverifiable":
+            shown.update({key: found[key] for key in ("status", "code") if key in found})
+        return shown
+
+
+SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
+
+
+def _served_valid(block: dict[str, Any]) -> bool:
+    current, entries = block.get("current"), block.get("served")
+    return (
+        isinstance(entries, list)
+        and all(isinstance(item, dict) and all(isinstance(item.get(k), str) for k in SERVED_TEXTS) for item in entries)
+        and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
+        and (current is None or isinstance(current.get("owner_id"), str))
+        and (block.get("access") is None or isinstance(block.get("access"), str))
+    )
+
+
+def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
+    """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
+    it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
+    platform), and the tokens no subscription holds. None from an older hub that sends none; a malformed one is
+    `response_invalid`."""
+    if block is None:
+        return None
+    if not isinstance(block, dict) or not _served_valid(block):
+        raise unverified("response_invalid")
+    current = block.get("current")
+    return {
+        "access": block.get("access"),
+        "now": "none" if current is None else names.named(current),
+        "served": [names.named(item) for item in block["served"]],
+        "unattributed_tokens": block.get("unattributed_tokens"),
+    }
+
+
 def _usage_entry(item: object) -> dict[str, Any]:
     texts = ("subscription_id", "owner_id", "since", "until")
     if (
@@ -953,6 +1017,7 @@ def _usage_entry(item: object) -> dict[str, Any]:
         or not isinstance(item.get("primary"), bool)
         or not isinstance(item.get("people"), list)
         or not all(isinstance(person, dict) and isinstance(person.get("user_id"), str) for person in item["people"])
+        or not all(_by_session_valid(person.get("by_session", [])) for person in item["people"])
         or not (item.get("measured") is None or isinstance(item.get("measured"), dict))
         or not (item.get("total") is None or isinstance(item.get("total"), dict))
     ):
@@ -960,9 +1025,45 @@ def _usage_entry(item: object) -> dict[str, Any]:
     return item
 
 
-def usage_overview(account: Account, period: str, since: str | None, until: str | None) -> dict[str, Any]:
+def _by_session_valid(rows: object) -> bool:
+    return isinstance(rows, list) and all(
+        isinstance(row, dict)
+        and isinstance(row.get("session_id"), str)
+        and (row.get("task_id") is None or isinstance(row.get("task_id"), str))
+        and (row.get("wg_id") is None or isinstance(row.get("wg_id"), str))
+        and isinstance(row.get("readable"), bool)
+        for row in rows
+    )
+
+
+def _titles(account: Account, entries: list[dict[str, Any]]) -> dict[str, str | None]:
+    """The titles of the tasks of `by_session` rows the user reads (`readable` with its `wg_id`), opened and verified
+    like `task list` (`sessions.metas`), one read per workgroup."""
+    wgs = {
+        row["wg_id"]
+        for entry in entries
+        for person in entry["people"]
+        for row in person.get("by_session", [])
+        if row["readable"] and row["wg_id"] is not None
+    }
+    found: dict[str, str | None] = {}
+    for wg in sorted(wgs):
+        found.update({task: title for task, (title, _owner) in metas(account, find_org(account, wg), wg).items()})
+    return found
+
+
+def usage_overview(
+    account: Account,
+    period: str,
+    since: str | None,
+    until: str | None,
+    *,
+    session: str | None = None,
+    task: str | None = None,
+) -> dict[str, Any]:
     """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list` (one
-    that does not verify with its `status`, `code` and `next` from `list`)."""
+    that does not verify with its `status`, `code` and `next` from `list`), and per person the sessions with the
+    title of every task the user reads."""
     if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
         raise PlatformError("invalid_argument", reason="period")
     query = {"period": period}
@@ -971,15 +1072,27 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
             if not TIME_RE.fullmatch(value):
                 raise PlatformError("invalid_argument", reason=name)
             query[name] = value
+    for name, value in (("session", session), ("task", task)):
+        if value is not None:
+            query[name] = uuid_argument(value)
     answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
-    names: dict[str, dict[str, Any]] = {}
-    if any(entry["own"] for entry in entries):
-        names = {item["id"]: item for item in overview(account)["subscriptions"]}
+    names = OwnNames(account)
+    titles = _titles(account, entries)
     found = []
     for entry in entries:
-        named = names.get(entry["subscription_id"], {})
-        people = [{**person, "you": person["user_id"] == account.user_id} for person in entry["people"]]
+        named = names.get(entry["subscription_id"]) if entry["own"] else {}
+        people = [
+            {
+                **person,
+                "you": person["user_id"] == account.user_id,
+                "by_session": [
+                    {**row, "title": titles.get(row["task_id"]) if row["readable"] else None}
+                    for row in person.get("by_session", [])
+                ],
+            }
+            for person in entry["people"]
+        ]
         row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
@@ -998,7 +1111,7 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
 
 
 def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return usage_overview(account, args.period, args.since, args.until)
+    return usage_overview(account, args.period, args.since, args.until, session=args.session, task=args.task)
 
 
 def _login_options(sub: Any) -> None:
@@ -1027,14 +1140,18 @@ def _register_usage(tree: Tree, group: Any) -> None:
         group,
         "usage",
         _usage,
-        "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person",
+        "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person,"
+        " and per person each session",
         example="agent-platform subscriptions usage --period week",
-        words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person"
-        " usage colleagues who how much tokens share estimated window week period person",
+        words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person sitzung"
+        " usage colleagues who how much tokens share estimated window week period person session",
+        then="agent-platform session show --session <session_id>",
     )
     sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
     sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
     sub.add_argument("--until", help="with --period range: end (default now)")
+    sub.add_argument("--session", help="only the use of this session")
+    sub.add_argument("--task", help="only the use of this task's sessions")
 
 
 def _register_mailbox(tree: Tree, group: Any) -> None:

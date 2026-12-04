@@ -542,6 +542,9 @@
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_hub/subscriptions/usage.py": {
+   "BY_SESSION_MAX": "page"
+  },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page"
   },
@@ -1702,6 +1705,7 @@
    "/$defs/price_list_body/properties/tokens/properties/factors/properties/platform/anyOf/0/maximum": "integer",
    "/$defs/price_list_token_amount/anyOf/0/maximum": "integer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
+   "/$defs/session_subscriptions/properties/served/maxItems": "answer",
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer"
   },
@@ -1827,6 +1831,7 @@
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
    "/$defs/percent/maximum": "integer",
+   "/$defs/person/properties/by_session/maxItems": "page",
    "/$defs/person/properties/token_share/maximum": "integer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
    "/properties/subscriptions/maxItems": "answer"

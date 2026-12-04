@@ -18,6 +18,15 @@ without `measured`). The provider measures the quota per subscription only, so t
 **estimate**: it splits the measured use - also any use outside the platform - in proportion to the tokens the
 platform saw.
 
+Per person also `by_session` (ADR-103 section 5): the sessions that used the subscription in the span, the latest use
+first (then the session ID), at most `BY_SESSION_MAX` (`by_session_truncated: true` when more were cut): the session
+and task IDs, `readable` (the caller reads the session's workgroup, so its client may open the task's title) with
+that workgroup's `wg_id` (null when not readable), the
+first and the last use (the start of the first and the end of the last five-minute slot) and the person's requests and
+four token counts in that session with their sum. The optional filter `session` and/or `task` keeps only the use of
+that session or of that task's sessions in `by_session`, leaves out every person and subscription without such use (an
+own subscription too) and changes no figure of a person or of the total: the shares stay those of the whole span.
+
 Who sees what (ADR-103 section 3): every subscription the caller **owns** is listed (also without any use), with every
 person and the `total`; a subscription of another owner is listed when the caller used it in the span, with the
 caller's own row only and `total` null. Numbers only: no content, no name, no address (the owner's client opens its
@@ -40,7 +49,9 @@ import psycopg
 from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.subscriptions.outbox import slot_of
+from agent_hub.orgs import rights
+from agent_hub.subscriptions.outbox import SLOT, slot_of
+from agent_hub.subscriptions.sessions import figures
 from agent_hub.subscriptions.store import owner_records, reading_of
 
 Connection = psycopg.Connection[Any]
@@ -59,6 +70,17 @@ SESSIONS = (
     "SELECT count(DISTINCT session_id) FROM hub.subscription_usage"
     " WHERE credential_id = %s AND slot >= %s AND slot < %s"
 )
+BY_SESSION = (
+    "SELECT u.user_id, u.session_id, s.task_id, s.wg_id, min(u.slot), max(u.slot), "
+    + ", ".join(f"sum(u.{name})" for name in COUNTS)
+    + " FROM hub.subscription_usage u LEFT JOIN hub.session s ON s.id = u.session_id"
+    " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s"
+    " AND (%(session)s::uuid IS NULL OR u.session_id = %(session)s::uuid)"
+    " AND (%(task)s::uuid IS NULL OR s.task_id = %(task)s::uuid)"
+    " GROUP BY u.user_id, u.session_id, s.task_id, s.wg_id"
+)
+BY_SESSION_MAX = 500
+"""The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
     "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
@@ -85,6 +107,59 @@ def checked(name: str | None, since: str | None, until: str | None, now: datetim
         return name, None
     found = period({"since": since, "until": until}, now, since_required=True)
     return name, Span(found.since, found.until, None)
+
+
+@dataclass(frozen=True)
+class Narrow:
+    """The optional filter of a request: only the use of this session and/or of this task's sessions."""
+
+    session: UUID | None = None
+    task: UUID | None = None
+
+    @property
+    def on(self) -> bool:
+        return self.session is not None or self.task is not None
+
+
+def narrowed(session: str | None, task: str | None) -> Narrow:
+    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID)."""
+    found: dict[str, UUID | None] = {}
+    for name, value in (("session", session), ("task", task)):
+        try:
+            found[name] = None if value is None else UUID(value)
+        except ValueError:
+            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
+    return Narrow(**found)
+
+
+def _by_session(
+    connection: Connection, record: UUID, bounds: tuple[datetime, datetime], narrow: Narrow, caller: UUID
+) -> dict[str, list[dict[str, Any]]]:
+    """Per person the sessions that used the record in the span, the latest use first (then the session ID); `readable`
+    tells whether the caller reads the session's workgroup (`wg_access`: a pure read, no support release is noted)."""
+    params = {"record": record, "since": bounds[0], "until": bounds[1], "session": narrow.session, "task": narrow.task}
+    readable: dict[UUID, bool] = {}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for row in connection.execute(BY_SESSION, params).fetchall():
+        user, session, task, wg, first, last = row[:6]
+        if wg is not None and wg not in readable:
+            readable[wg] = rights.wg_access(connection, wg, caller) is not None
+        read = wg is not None and readable[wg]
+        found.setdefault(str(user), []).append(
+            {
+                "session_id": str(session),
+                "task_id": None if task is None else str(task),
+                "readable": read,
+                "wg_id": str(wg) if read else None,
+                "first_at": format_time(first),
+                "last_at": format_time(last + SLOT),
+                **figures(tuple(row[6:])),
+            }
+        )
+    for rows in found.values():
+        rows.sort(key=lambda item: item["session_id"])
+        rows.sort(key=lambda item: item["last_at"], reverse=True)  # stable: equal times keep the order of the IDs
+    return found
 
 
 def window_span(name: str, reading: Mapping[str, Any] | None, now: datetime) -> Span:
@@ -117,6 +192,7 @@ def subscription_usage(
     primary: bool,
     span: Span,
     caller: UUID,
+    narrow: Narrow = Narrow(),
 ) -> dict[str, Any]:
     """One entry of the answer (module docstring)."""
     bounds = (record, slot_of(span.since), span.until)
@@ -138,6 +214,14 @@ def subscription_usage(
         total = _figures(tuple(sums[name] for name in COUNTS), int(sessions[0]))
     else:
         people = [person for person in people if person["user_id"] == str(caller)]
+    detail = _by_session(connection, record, bounds[1:], narrow, caller) if people else {}
+    for person in people:
+        rows = detail.get(person["user_id"], [])
+        person["by_session"] = rows[:BY_SESSION_MAX]
+        if len(rows) > BY_SESSION_MAX:
+            person["by_session_truncated"] = True
+    if narrow.on:
+        people = [person for person in people if person["by_session"]]
     return {
         "subscription_id": str(record),
         "owner_id": str(owner),
@@ -151,7 +235,9 @@ def subscription_usage(
     }
 
 
-def answer(connection: Connection, caller: UUID, name: str, fixed: Span | None, now: datetime) -> dict[str, Any]:
+def answer(
+    connection: Connection, caller: UUID, name: str, fixed: Span | None, now: datetime, *, narrow: Narrow = Narrow()
+) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/usage` (module docstring)."""
 
     def span_of(record: UUID, owner: UUID, primary: bool) -> Span:
@@ -160,16 +246,23 @@ def answer(connection: Connection, caller: UUID, name: str, fixed: Span | None, 
     found = []
     for identity in owner_records(connection, caller):
         span = span_of(identity.id, caller, identity.primary)
-        found.append(
-            subscription_usage(
-                connection, record=identity.id, owner=caller, primary=identity.primary, span=span, caller=caller
-            )
+        entry = subscription_usage(
+            connection,
+            record=identity.id,
+            owner=caller,
+            primary=identity.primary,
+            span=span,
+            caller=caller,
+            narrow=narrow,
         )
+        if entry["people"] or not narrow.on:
+            found.append(entry)
     earliest = fixed.since if fixed is not None else now - WINDOWS[name][1]
     latest = fixed.until if fixed is not None else now
     for record, owner, primary in connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall():
+        span = span_of(record, owner, primary)
         entry = subscription_usage(
-            connection, record=record, owner=owner, primary=primary, span=span_of(record, owner, primary), caller=caller
+            connection, record=record, owner=owner, primary=primary, span=span, caller=caller, narrow=narrow
         )
         if entry["people"]:
             found.append(entry)

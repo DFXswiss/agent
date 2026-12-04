@@ -77,6 +77,18 @@
         },
         "estimated_percent": {
           "oneOf": [{ "$ref": "#/$defs/percent" }, { "type": "null" }]
+        },
+        "by_session": {
+          "type": "array",
+          "description": "the sessions that used the subscription in the span, the latest use first (ADR-103 section 5)",
+          "items": { "$ref": "#/$defs/session_use" },
+          "minItems": 0,
+          "maxItems": 500
+        },
+        "by_session_truncated": {
+          "type": "boolean",
+          "const": true,
+          "description": "more than 500 sessions: the oldest uses were cut"
         }
       },
       "required": [
@@ -90,6 +102,43 @@
         "sessions",
         "token_share",
         "estimated_percent"
+      ],
+      "additionalProperties": false
+    },
+    "session_use": {
+      "type": "object",
+      "description": "one session's use of the subscription by one person in the span; readable: the caller reads the session's workgroup (its client may open the task's title), wg_id that workgroup (null when not readable); first_at/last_at exact to five minutes",
+      "properties": {
+        "session_id": { "$ref": "../common.json#/$defs/uuid" },
+        "task_id": {
+          "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+        },
+        "readable": { "type": "boolean" },
+        "wg_id": {
+          "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+        },
+        "first_at": { "$ref": "../common.json#/$defs/time" },
+        "last_at": { "$ref": "../common.json#/$defs/time" },
+        "requests": { "$ref": "#/$defs/count" },
+        "input_tokens": { "$ref": "#/$defs/count" },
+        "output_tokens": { "$ref": "#/$defs/count" },
+        "cache_read_tokens": { "$ref": "#/$defs/count" },
+        "cache_write_tokens": { "$ref": "#/$defs/count" },
+        "tokens": { "$ref": "#/$defs/count" }
+      },
+      "required": [
+        "session_id",
+        "task_id",
+        "readable",
+        "wg_id",
+        "first_at",
+        "last_at",
+        "requests",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "tokens"
       ],
       "additionalProperties": false
     },
