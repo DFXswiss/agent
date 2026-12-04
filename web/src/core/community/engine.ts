@@ -17,6 +17,9 @@
 //   An author that is an own-identity agent (ADR-082) also needs a certificate that verifies under its user's signing
 //   key, pinned like a user's key; its messages are marked `agent` ("Agent of <name>"), else they are unverifiable.
 // - Post (a `429` notes `retryAt` from `Retry-After`), delete, read position and moderation are the screen's actions.
+// - Figures: the unread count, the read position, `posted` and the actions of each message are the hub's (section
+//   4.2): every page, the read position and a deletion answer with the reader's figures (`applyFigures` keeps the
+//   newest), and a `message` or `delete` frame pulls; the client counts nothing.
 import type { Prefs } from '../account/prefs';
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { uuid7 } from '../encoding/ids';
@@ -30,11 +33,14 @@ import { HubError, type SignedClient } from '../net/signedFetch';
 import { SYSTEM_TIMERS, type Timers } from '../net/sse';
 import { isRecord } from '../registry';
 import {
+  applyFigures,
   type CommunityMessage,
   type CommunityState,
+  type MessageAction,
   onCommunityFrame,
   patchCommunity,
   putMessages,
+  type ReaderFigures,
   removeMessage,
 } from '../store/slices/community';
 import type { Store } from '../store/store';
@@ -68,6 +74,7 @@ interface Row {
   readonly created_at: string;
   readonly deleted: string | null;
   readonly message: unknown;
+  readonly actions: readonly MessageAction[];
 }
 
 interface Author {
@@ -81,6 +88,7 @@ interface Page {
   readonly rows: Row[];
   readonly authors: ReadonlyMap<string, Author>;
   readonly nextBefore: string | null;
+  readonly figures: ReaderFigures;
 }
 
 interface Wrapped {
@@ -96,6 +104,7 @@ interface Overview {
   readonly wrap: { readonly wrap: string; readonly sig: unknown } | null;
   readonly request: { readonly id: string; readonly wrapped: Wrapped | null } | null;
   readonly patch: Partial<CommunityState>;
+  readonly figures: ReaderFigures;
 }
 
 interface Kept {
@@ -112,6 +121,11 @@ function invalid(): never {
   throw new HubError('request_invalid', 200);
 }
 
+const ACTIONS: readonly unknown[] = ['delete', 'remove', 'mute'] satisfies MessageAction[];
+const isActions = (value: unknown): value is MessageAction[] =>
+  Array.isArray(value) && value.every((action) => ACTIONS.includes(action));
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
 function parseRow(value: unknown): Row {
   if (
     !isRecord(value) ||
@@ -119,11 +133,26 @@ function parseRow(value: unknown): Row {
     !isText(value.id) ||
     !isText(value.author) ||
     !isText(value.created_at) ||
-    !(value.deleted === null || isText(value.deleted))
+    !(value.deleted === null || isText(value.deleted)) ||
+    !isActions(value.actions)
   ) {
     invalid();
   }
   return value as unknown as Row;
+}
+
+/** The reader's figures of a hub answer (`unread`, `head_seq`, `last_read_seq`, `posted`), `request_invalid` else. */
+function parseFigures(body: unknown): ReaderFigures {
+  if (
+    !isRecord(body) ||
+    !isCount(body.unread) ||
+    !isCount(body.head_seq) ||
+    !isCount(body.last_read_seq) ||
+    typeof body.posted !== 'boolean'
+  ) {
+    invalid();
+  }
+  return { unread: body.unread, head: body.head_seq, lastRead: body.last_read_seq, posted: body.posted };
 }
 
 function parsePage(body: unknown): Page {
@@ -136,12 +165,15 @@ function parsePage(body: unknown): Page {
     }
   }
   const nextBefore = isText(body.next_before) ? body.next_before : null;
-  return { rows: body.messages.map(parseRow), authors, nextBefore };
+  return { rows: body.messages.map(parseRow), authors, nextBefore, figures: parseFigures(body) };
 }
 
 function parseOverview(body: unknown): Overview {
   if (!isRecord(body) || !isRecord(body.member) || !isRecord(body.limits)) invalid();
   const { epoch, wrap, request, member, limits } = body;
+  // `GET /v1/community` carries the read position and `posted` in `member`
+  const { unread, head_seq } = body;
+  const figures = parseFigures({ unread, head_seq, last_read_seq: member.last_read_seq, posted: member.posted });
   if (epoch !== null && !(isRecord(epoch) && Number.isSafeInteger(epoch.epoch) && isText(epoch.key_check))) invalid();
   if (wrap !== null && !(isRecord(wrap) && isText(wrap.wrap))) invalid();
   if (request !== null && !(isRecord(request) && isText(request.id))) invalid();
@@ -157,15 +189,11 @@ function parseOverview(body: unknown): Overview {
           },
     patch: {
       muted: member.muted === true,
-      posted: member.posted === true,
       moderator: body.moderator === true,
-      lastRead: count(member.last_read_seq, 0),
-      baseRead: count(member.last_read_seq, 0),
-      unreadBase: count(body.unread, 0),
-      baseHead: count(body.head_seq, 0),
       textChars: count(limits.text_chars, C.MAX_TEXT_CHARS),
       nameChars: count(limits.name_chars, C.MAX_NAME_CHARS),
     },
+    figures,
   };
 }
 
@@ -262,6 +290,11 @@ export class Community {
     if (this.#current) putMessages(this.#store, messages, patch);
   }
 
+  /** The hub's reader figures into the slice (the unread badge, the read position, the first-post notice). */
+  #figures(figures: ReaderFigures): void {
+    if (this.#current) applyFigures(this.#store, figures);
+  }
+
   #call(method: string, target: string, body?: unknown): Promise<unknown> {
     return this.#deps.client.request(method, target, body === undefined ? {} : { body });
   }
@@ -314,6 +347,7 @@ export class Community {
     const overview = parseOverview(await this.#call('GET', '/v1/community'));
     if (!this.#current) return;
     this.#patch({ ...overview.patch, phase: 'ready', code: null, me: this.#me });
+    this.#figures(overview.figures);
     const identity = this.#store.getState().me.identity;
     if (identity !== null) await this.#ensureKey(identity, overview);
   }
@@ -460,7 +494,8 @@ export class Community {
 
   #frame(change: string): void {
     if (!this.#alive || this.#started === null) return;
-    if (change === 'message') void this.pullNew().catch(() => undefined);
+    // a new or a removed message changes the reader's figures: the pull brings the hub's new ones
+    if (change === 'message' || change === 'delete') void this.pullNew().catch(() => undefined);
     else if (change === 'key' || change === 'mute') void this.refresh().catch(() => undefined);
     else if (change === 'request' && this.#key !== null) {
       this.#timers.setTimeout(() => void this.serve(), Math.floor(this.#random() * SERVE_DELAY_MS));
@@ -501,6 +536,7 @@ export class Community {
       moderator: author?.moderator === true,
       name: null,
       text: null,
+      actions: row.actions,
     };
     if (row.deleted !== null || row.message === null) return { ...base, removed: true, status: 'verified' };
     const failed = { ...base, removed: false, status: 'unverifiable' } as const;
@@ -546,22 +582,24 @@ export class Community {
     this.#put(opened);
   }
 
-  async #page(query: string): Promise<{ messages: CommunityMessage[]; nextBefore: string | null }> {
+  /** One page of messages into the slice, with the hub's reader figures; its `next_before`. */
+  async #page(query: string, patch: (nextBefore: string | null) => Partial<CommunityState>) {
     const page = parsePage(await this.#call('GET', `/v1/community/messages?${query}`));
-    return { messages: await this.#ingest(page), nextBefore: page.nextBefore };
+    const messages = await this.#ingest(page);
+    this.#put(messages, patch(page.nextBefore));
+    this.#figures(page.figures);
+    return messages.length;
   }
 
   async #loadLatest(): Promise<void> {
-    const { messages, nextBefore } = await this.#page(`limit=${PAGE}`);
-    this.#put(messages, { loaded: true, older: nextBefore !== null });
+    await this.#page(`limit=${PAGE}`, (nextBefore) => ({ loaded: true, older: nextBefore !== null }));
   }
 
   /** The next older page (before the oldest loaded message). */
   async loadOlder(): Promise<void> {
     const oldest = this.#state.messages[0]?.seq;
     if (oldest === undefined) return;
-    const { messages, nextBefore } = await this.#page(`before=${oldest}&limit=${PAGE}`);
-    this.#put(messages, { older: nextBefore !== null });
+    await this.#page(`before=${oldest}&limit=${PAGE}`, (nextBefore) => ({ older: nextBefore !== null }));
   }
 
   /** Pulls every message after the newest one known (one pull at a time). */
@@ -573,10 +611,8 @@ export class Community {
   async #pullNew(): Promise<void> {
     while (this.#current) {
       const state = this.#state;
-      const after = Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.baseHead);
-      const { messages } = await this.#page(`after=${after}&limit=${PULL}`);
-      this.#put(messages);
-      if (messages.length < PULL) return;
+      const after = Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
+      if ((await this.#page(`after=${after}&limit=${PULL}`, () => ({}))) < PULL) return;
     }
   }
 
@@ -638,22 +674,21 @@ export class Community {
     }
     this.#kept = null;
     this.rememberName(cleanName);
-    this.#patch({ posted: true, retryAt: null });
+    this.#patch({ retryAt: null });
     await this.pullNew().catch(() => undefined);
   }
 
-  /** Moves the read position to `seq` (never back). */
+  /** Moves the read position to `seq` (never back); the hub answers with the reader's figures after the move. */
   async markRead(seq: number): Promise<void> {
     if (seq <= this.#state.lastRead) return;
-    const body = await this.#call('PUT', '/v1/community/read', { seq });
-    const read = isRecord(body) && Number.isSafeInteger(body.last_read_seq) ? (body.last_read_seq as number) : seq;
-    this.#patch({ lastRead: Math.max(read, this.#state.lastRead) });
+    this.#figures(parseFigures(await this.#call('PUT', '/v1/community/read', { seq })));
   }
 
-  /** Deletes a message: the author's own, or any as a moderator. */
+  /** Deletes a message (an action the hub named for it); the hub answers with the reader's figures after it. */
   async remove(id: string): Promise<void> {
-    await this.#call('DELETE', `/v1/community/messages/${encodeURIComponent(id)}`);
+    const body = await this.#call('DELETE', `/v1/community/messages/${encodeURIComponent(id)}`);
     if (this.#current) removeMessage(this.#store, { id });
+    this.#figures(parseFigures(body));
   }
 
   /** The muted users, newest mute first (moderators). */

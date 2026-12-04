@@ -2080,6 +2080,19 @@
               "type": "null"
             }
           ]
+        },
+        "actions": {
+          "type": "array",
+          "description": "what the reader may do on this message, computed by the hub: delete (own), remove (moderator), mute (moderator, author no moderator); empty for a removed one; at most two",
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "enum": [
+              "delete",
+              "remove",
+              "mute"
+            ]
+          }
         }
       },
       "required": [
@@ -2088,7 +2101,8 @@
         "author",
         "created_at",
         "deleted",
-        "message"
+        "message",
+        "actions"
       ],
       "additionalProperties": false
     },

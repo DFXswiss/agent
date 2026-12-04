@@ -212,6 +212,9 @@ def test_the_agent_is_a_community_author_of_its_own(community: Community, publis
     founder_post = founder.post()
     assert founder_post.status_code == 200
     message_id = founder.sent[-1]["header"]["id"]
+    # the hub names the agent's actions: its own message, and moderation by its user's right
+    seen = agent.get("/v1/community/messages").json()["messages"]
+    assert [row["actions"] for row in seen] == [["remove", "mute"], ["delete"]]
     deleted = agent.client.delete(f"/v1/community/messages/{message_id}")
     assert deleted.status_code == 200, deleted.text
     assert community.world.rows("SELECT deleted_as FROM hub.community_message WHERE id = %s", message_id) == [
