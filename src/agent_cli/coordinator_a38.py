@@ -376,9 +376,10 @@ def _pull_a38_context(
         before = metadata()
         last_before = before
         last_after = None
+        observed_base = before[1]
         if (
             before[0] != expected_head
-            or before[1] is None
+            or observed_base is None
             or before[2] != expected_base
         ):
             continue
@@ -404,11 +405,7 @@ def _pull_a38_context(
         after = metadata()
         last_after = after
         if after == before:
-            observed_base = before[1]
-            if observed_base is None:
-                raise _PullRequestBaseUnavailable(
-                    "A38 pull request base revision is not a 40- or 64-hex SHA"
-                )
+            # The same snapshot twice, with a base: `observed_base` was checked above.
             return observed_base, paths, markdown_only, guard_docs_only
     final_reads = tuple(
         snapshot for snapshot in (last_before, last_after) if snapshot is not None
