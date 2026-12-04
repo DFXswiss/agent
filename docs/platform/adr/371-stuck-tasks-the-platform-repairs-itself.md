@@ -83,7 +83,8 @@ What existed (and is reused, not duplicated):
   stopped it and it was not `stopping`. Decided in the transaction that stores the failure, before it is stored, like
   the capacity attempt; the task never shows `failed` in between.
 - **What it takes**: the undelivered prompts in order, and when the turn was running (`working`, not interrupted by a
-  user) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
+  user; since the addendum of 2026-12-04 also a turn the platform cut off when no prompt reached the hub after the
+  cut) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
   is then `failover_of` that session with the newest checkpoint pinned, so the runner hands that prompt over once more
   (ADR-087 §3.4) and does not wait for a final checkpoint of a session whose VM may be gone (ADR-087 §3.5; the restore
   note then speaks of a device failure or restart, which is what a lost VM is to the session). Nothing to take (no
