@@ -106,6 +106,37 @@ def test_start_goes_through_posix_spawn(no_fork: list[str]) -> None:
     assert no_fork == [CAT]
 
 
+def test_start_prepares_off_the_event_loop(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
+    """The descriptor discovery of `start` runs in a worker thread: while it is held up the event loop goes on."""
+    real = spawner.seal
+
+    def slow(fd_dir: str) -> int:
+        time.sleep(0.3)
+        return real(fd_dir)
+
+    monkeypatch.setattr(spawner, "seal", slow)
+
+    async def scenario() -> int:
+        ticks = 0
+        ended = asyncio.Event()
+
+        async def ticker() -> None:
+            nonlocal ticks
+            while not ended.is_set():
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        task = asyncio.ensure_future(ticker())
+        process = await spawner.start([CAT], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+        await process.wait()
+        ended.set()
+        await task
+        return ticks
+
+    assert asyncio.run(scenario()) >= 10
+    assert no_fork == [CAT]
+
+
 def test_start_can_kill_a_child(no_fork: list[str]) -> None:
     async def scenario() -> int:
         process = await spawner.start(

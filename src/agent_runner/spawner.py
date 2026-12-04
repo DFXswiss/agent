@@ -147,7 +147,9 @@ def run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]
 
 
 async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
-    """`asyncio.create_subprocess_exec(*argv, **options)` through `posix_spawn` (module docstring)."""
+    """`asyncio.create_subprocess_exec(*argv, **options)` through `posix_spawn` (module docstring). The preparation
+    (the `PATH` search and the `/dev/fd` listing of `seal`) is file and descriptor work and runs in a worker thread,
+    never on the event loop."""
     command = list(argv)
-    program = prepare(command, options, START_OPTIONS)
+    program = await asyncio.to_thread(prepare, command, options, START_OPTIONS)
     return await asyncio.create_subprocess_exec(*command, executable=program, close_fds=False, **options)
