@@ -51,9 +51,15 @@ def _same_message(newest: str, message_id: str) -> bool:
 
 
 async def final_text(conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession) -> str:
+    return await text_of(drafts(conn, storage_key, session))
+
+
+async def text_of(found: AsyncGenerator[tuple[str, dict[str, Any]]]) -> str:
+    """The final text of `(kind, body)` records, newest first (module docstring): of a local child its drafts, of a
+    child on another device its kept events (`remote.final_text`)."""
     parts: list[str] = []
     newest: str | None = None
-    async with aclosing(drafts(conn, storage_key, session)) as items:
+    async with aclosing(found) as items:
         async for kind, body in items:
             if kind != "session.output":
                 continue

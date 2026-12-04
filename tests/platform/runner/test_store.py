@@ -451,6 +451,29 @@ TABLES = {
         "accepted_at",
         "ended_at",
     ],
+    # 0071_remote_children (ADR-631 section 7): children on another device than their parent
+    "remote_child": [
+        "session_id",
+        "parent_id",
+        "task_id",
+        "org_id",
+        "wg_id",
+        "operation_id",
+        "created_at",
+        "state",
+        "ended_at",
+    ],
+    "remote_child_event": [
+        "event_id",
+        "session_id",
+        "kind",
+        "turn_end",
+        "scope_seq",
+        "author_sig",
+        "sealed",
+        "received_at",
+    ],
+    "child_params": ["operation_id", "event_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)

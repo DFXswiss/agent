@@ -16,7 +16,9 @@ answers of `get_subagent_result`.
   prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before). The
   result is `{session_id, instruction_id}` once registered. A child that ended (or is stopping) while the instruction
   waited fails it `not_found`; a guest that cannot be reached, or a resume to try again, fails it retryable
-  (`upstream_error`: the pipeline retries); a resume that ended the child fails it `not_found`.
+  (`upstream_error`: the pipeline retries); a resume that ended the child fails it `not_found`. An instruction to a
+  child the hub placed on another device goes through the hub (`remote.Remote.instruct`); one the hub routed here from
+  a parent on another device is handed over the same way (`hand_over_waiting`, from `remote.Remote`).
 - **Turn end** (`work`, from `controller.Subagents.tick`): `GRACE_S` after the child became `idle` with its newest
   instruction's turn ended, the turn is handled once per daemon: a turn that ended with `StopFailure` fails the child
   `agent_exited` (as before); otherwise, once settled (`SETTLE_S` after the end was first seen and the VM's journal
@@ -55,7 +57,7 @@ from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
-from agent_runner.subagents import instructions, results, store
+from agent_runner.subagents import instructions, remote, results, store
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
 
@@ -171,19 +173,31 @@ class Turns:
         op, parent = ctx.operation, ctx.session
         child_id, prompt = str(ctx.params["session_id"]), str(ctx.params["prompt"])
         async with store_session(self.env.db) as conn:
-            own_child(await records.get(conn, child_id), parent)
-            await instructions.add(
-                conn,
-                operation_id=op.id,
-                child_id=child_id,
-                parent_id=parent.id,
-                actor_id=op.actor_id,
-                created_at=op.created_at,
-            )
+            placed = await remote.get(conn, child_id)
+            if placed is None:
+                own_child(await records.get(conn, child_id), parent)
+                await instructions.add(
+                    conn,
+                    operation_id=op.id,
+                    child_id=child_id,
+                    parent_id=parent.id,
+                    actor_id=op.actor_id,
+                    created_at=op.created_at,
+                )
+        if placed is not None:
+            # ADR-631 section 7: a child on another device gets the instruction through the hub
+            routed: dict[str, Any] = await self.c.remote.instruct(ctx, placed, prompt)
+            return routed
+        return await self.hand_over_waiting(op, parent.id, child_id, prompt)
+
+    async def hand_over_waiting(self, op: Any, parent_id: str, child_id: str, prompt: str) -> dict[str, Any]:
+        """Hand the recorded instruction `op` (its `id` and `actor_id`) over when it is its turn, waiting for it
+        (module docstring): of a local parent's `subagent.instruct`, and of a parent on another device whose
+        instruction the hub routed here (`remote.Remote`)."""
         while True:
             changed = self.changed
             async with self.lock(child_id):
-                handed = await self._hand_over(op, parent, child_id, prompt)
+                handed = await self._hand_over(op, parent_id, child_id, prompt)
             if handed is not None:
                 return handed
             await self._wait(changed)
@@ -197,7 +211,7 @@ class Turns:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
 
-    async def _hand_over(self, op: Any, parent: LocalSession, child_id: str, prompt: str) -> dict[str, Any] | None:
+    async def _hand_over(self, op: Any, parent_id: str, child_id: str, prompt: str) -> dict[str, Any] | None:
         """Hand the instruction over when it is its turn (module docstring); None: not yet."""
         result = {"session_id": child_id, "instruction_id": op.id}
         async with store_session(self.env.db) as conn:
@@ -226,7 +240,7 @@ class Turns:
             raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
         async with store_session(self.env.db) as conn:
             line = await speaker.for_child(
-                conn, self.env.storage_key, org_id=child.org_id, parent_id=parent.id, actor_id=op.actor_id, text=prompt
+                conn, self.env.storage_key, org_id=child.org_id, parent_id=parent_id, actor_id=op.actor_id, text=prompt
             )
         # write-ahead: the child may accept the prompt (journal) before this coroutine sees the guest's answer
         at = datetime.fromtimestamp(self.env.wall(), UTC)
@@ -260,6 +274,10 @@ class Turns:
         child_id = str(ctx.params["session_id"])
         async with store_session(self.env.db) as conn:
             child = await records.get(conn, child_id)
+            placed = None if child is not None else await remote.get(conn, child_id)
+        if placed is not None:
+            stopped: dict[str, Any] = await self.c.remote.stop(ctx, placed)  # ADR-631 section 7: by the hub
+            return stopped
         if child is not None and child.state in FINAL and child.parent_id == ctx.session.id:
             return {"session_id": child_id, "state": child.state}
         own_child(child, ctx.session)
