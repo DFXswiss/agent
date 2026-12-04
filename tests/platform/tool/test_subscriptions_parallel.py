@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -210,13 +211,38 @@ def test_add_many_starts_every_login_then_follows_them(tool: Tool, hub: HubFake,
     ]
 
 
+def test_add_many_takes_two_hundred_and_paces_its_reads(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-04: one batch holds every subscription a user may hold (200; 201 entries are refused before anything is
+    sent, below); the rounds that follow the open logins are spaced so that the reads stay within `READS_PER_MINUTE`
+    (200 open logins: one round every 40 s instead of every `POLL_S`)."""
+    parallel_device(tool, hub, account)
+    slept: list[float] = []
+    monkeypatch.setattr(subscriptions, "time", SimpleNamespace(monotonic=time.monotonic, sleep=slept.append))
+    content = json.dumps([{"name": f"sub-{index}"} for index in range(200)])
+    code, found = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=content)
+    assert code == 0, found
+    rows = found["subscriptions"]
+    assert [row["name"] for row in rows] == [f"sub-{index}" for index in range(200)]
+    assert {row["step"] for row in rows} == {"waiting"}
+    assert len(relay(hub).requests) == 200
+    assert slept and set(slept) == {200 * 60 / subscriptions.READS_PER_MINUTE} == {40.0}
+    # few open logins: the poll interval of before (2 s)
+    monkeypatch.setattr(devicereq, "POLL_S", 2.0)
+    slept.clear()
+    tool.run("subscriptions", "add-many", "--file", "-", "--wait", "1", stdin=json.dumps([{"name": "one"}]))
+    assert slept and set(slept) == {2.0}
+
+
 @pytest.mark.parametrize(
     ("content", "entry"),
     [
         ("[]", None),
         ("{}", None),
         ("not json", None),
-        ("[" + ",".join(['{"name": "x"}'] * 41) + "]", None),
+        # at most 200 entries (2026-12-04, the subscriptions a user may hold)
+        ("[" + ",".join(['{"name": "x"}'] * 201) + "]", None),
         ('[{"name": "x"}, {"name": "x", "other": 1}]', 1),
         ('[{"name": ""}]', 0),
         ('[{"name": "x", "automatic": "yes"}]', 0),

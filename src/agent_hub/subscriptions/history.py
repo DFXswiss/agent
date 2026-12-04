@@ -37,10 +37,20 @@ browser computes the figure for every point of the chart with the code of the pa
   (`operator_entry`) at its time and, as that entry is computed at the time of the request (its fullest window and the
   release for Fable change when a window resets), `later`: the entry from each later reset of its windows on. The
   browser decides gaps (a step in which no subscription of a line - category and provider - was measured recently).
+- Pages (`cursor`, 2026-12-04): a user holds up to `MAX_SUBSCRIPTIONS` (200) records, each with up to `MAX_POINTS` + 1
+  samples, so the whole answer can be far larger than the 8 MiB the signed clients accept
+  (`agent_runner.sync.http.MAX_RESPONSE_BYTES`). With `cursor` (`start` or the `next_cursor` of the page before) the
+  answer is one page: the own records by ID after the cursor, as many as fit into `PAGE_BYTES` of JSON (but always
+  one, whose samples stay below 2 MiB), `operator` on the first page only (counted against the same bound), and
+  `next_cursor` the ID of the page's last record while records follow it, else null. The records are read
+  `PAGE_RECORDS` at a time, so a page loads at most that many records beyond the ones it returns. Without `cursor` the
+  whole answer as before (clients from before; such a client gets an answer too large for it once a user holds many
+  subscriptions, never a silently shortened one).
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -66,6 +76,15 @@ RETENTION = ROLLUP_RETENTION
 MAX_POINTS = 400
 """The most steps of one read: the longest range of the web (90 days in steps of 6 hours) asks for 360."""
 STEP_RE = re.compile(r"^[1-9][0-9]{0,7}$")
+FIRST = "start"
+"""The `cursor` of the first page (module docstring)."""
+CURSOR_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+PAGE_BYTES = 4 * 1024 * 1024
+"""The JSON of one page at most (beyond its first record): well below the 8 MiB of the signed clients."""
+PAGE_RECORDS = 20
+"""Own records read from the store at a time while a page is filled."""
+_IDS = "(%(ids)s::uuid[] IS NULL OR {column} = ANY(%(ids)s::uuid[]))"
+"""Only the records of `ids` (a page's), or every record of the owner (`ids` None)."""
 
 UPSERT_SAMPLE = (
     "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
@@ -87,6 +106,7 @@ IN_SPAN = (
 OWN_SAMPLES = (
     "SELECT s.credential_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s JOIN ("
     f"SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE p.owner_id = %(user)s"
+    f" AND {_IDS.format(column='p.credential_id')}"
     f" AND{IN_SPAN.format(table='p')} GROUP BY p.credential_id, {STEP_OF.format(table='p')}) n"
     " ON s.credential_id = n.credential_id AND s.bucket = n.bucket ORDER BY s.credential_id, s.at"
 )
@@ -128,8 +148,13 @@ OWN_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    " WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' ORDER BY c.id"
+    f" WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' AND {_IDS.format(column='c.id')} ORDER BY c.id"
 )
+OWN_IDS = (
+    "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription'"
+    " AND (%s::uuid IS NULL OR id > %s::uuid) ORDER BY id"
+)
+"""The IDs of the own records after a cursor (None: all), by ID: the order of the answer and of its pages."""
 """Per own record its newest sample before the span (through the primary key, one row each)."""
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
@@ -224,9 +249,13 @@ class Query:
     since: datetime
     until: datetime
     step: int
+    cursor: str | None = None
+    """`FIRST`, the ID a page continues after, or None for the whole answer (module docstring)."""
 
 
-def checked(since: str | None, until: str | None, step: str | None, now: datetime) -> Query:
+def checked(
+    since: str | None, until: str | None, step: str | None, now: datetime, cursor: str | None = None
+) -> Query:
     """The read of a request (module docstring; `400 request_invalid` with the pointer)."""
     span = period({"since": since, "until": until}, now, since_required=True)
     if step is None or STEP_RE.fullmatch(step) is None:
@@ -234,21 +263,46 @@ def checked(since: str | None, until: str | None, step: str | None, now: datetim
     seconds = int(step)
     if seconds < SAMPLE_SECONDS or (span.until - span.since) / timedelta(seconds=seconds) > MAX_POINTS:
         raise HubError("request_invalid", detail={"pointers": ["/step"]})
-    return Query(span.since, span.until, seconds)
+    if cursor is not None and cursor != FIRST and CURSOR_RE.fullmatch(cursor) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
+    return Query(span.since, span.until, seconds, cursor)
 
 
 def _params(query: Query, **more: Any) -> dict[str, Any]:
     return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
 
 
-def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
+def _own(connection: Connection, user: UUID, query: Query, ids: list[UUID] | None = None) -> list[dict[str, Any]]:
+    """The entries of the own records (only those of `ids` when given) with a sample, by ID."""
     found: dict[str, list[dict[str, Any]]] = {}
-    params = _params(query, user=user)
+    params = _params(query, user=user, ids=ids)
     for statement in (OWN_BEFORE, OWN_SAMPLES):
         for record, at, reading, state, fable in connection.execute(statement, params):
             sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
             found.setdefault(str(record), []).append(sample)
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
+
+
+def _size(value: Any) -> int:
+    """The bytes of `value` as JSON (the bound of a page)."""
+    return len(json.dumps(value, separators=(",", ":")))
+
+
+def _own_page(connection: Connection, user: UUID, query: Query, room: int) -> tuple[list[dict[str, Any]], str | None]:
+    """One page of the own records after the cursor: as many as fit into `room` bytes, at least one, and the cursor of
+    the next page (None on the last one; module docstring)."""
+    after = None if query.cursor in (None, FIRST) else query.cursor
+    ids = [UUID(str(row[0])) for row in connection.execute(OWN_IDS, (user, after, after))]
+    page: list[dict[str, Any]] = []
+    used = 0
+    for start in range(0, len(ids), PAGE_RECORDS):
+        for entry in _own(connection, user, query, ids[start : start + PAGE_RECORDS]):
+            size = _size(entry)
+            if page and used + size > room:
+                return page, page[-1]["id"]
+            page.append(entry)
+            used += size
+    return page, None
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
@@ -290,10 +344,12 @@ def answer(connection: Connection, user: UUID, query: Query, platform: PlatformS
     """`GET /v1/me/subscriptions/history` (module docstring)."""
     orgs = [org.id for org in member_orgs(connection, user)]
     granted = [org for org in orgs if platform is not None and platform.operator_subscribed(str(org))]
-    return {
-        "since": format_time(query.since),
-        "until": format_time(query.until),
-        "step": query.step,
-        "subscriptions": _own(connection, user, query),
-        "operator": [{"org_id": str(org), "subscriptions": _operator(connection, org, query)} for org in granted],
-    }
+    first = query.cursor in (None, FIRST)
+    operator = (
+        [{"org_id": str(org), "subscriptions": _operator(connection, org, query)} for org in granted] if first else []
+    )
+    found: dict[str, Any] = {"since": format_time(query.since), "until": format_time(query.until), "step": query.step}
+    if query.cursor is None:
+        return {**found, "subscriptions": _own(connection, user, query), "operator": operator}
+    page, following = _own_page(connection, user, query, PAGE_BYTES - _size(operator))
+    return {**found, "subscriptions": page, "next_cursor": following, "operator": operator}

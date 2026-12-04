@@ -67,9 +67,10 @@ subscription as the plaintext `slot`, so logins of different subscriptions do no
   (`PUT /v1/subscriptions/{id}`, version 0: `email` the address to sign in with or null, `kind` `oauth_login`, name,
   note, `mailbox`, `use` and its mirror), then sends `claude.login {mode: "automatic", subscription_id, email?,
   account?}`; a mailbox or a registration means the automatic login.
-- `subscriptions add-many --file F` (`-` = stdin): a JSON list of entries with the same fields (`name`, `note`,
-  `email`, `automatic`, `mailbox`, `orgs`, `account`), all checked before anything is sent; then every login starts at
-  once and the tool follows them up to `--wait` seconds: one result per subscription with its step and `next`.
+- `subscriptions add-many --file F` (`-` = stdin): a JSON list of at most `MAX_MANY` (200) entries with the same
+  fields (`name`, `note`, `email`, `automatic`, `mailbox`, `orgs`, `account`), all checked before anything is sent;
+  then every login starts at once and the tool follows them up to `--wait` seconds, its rounds of reads paced to
+  `READS_PER_MINUTE`: one result per subscription with its step and `next`.
 - `subscriptions mailbox --id (... | --clear | --check)`: set or remove the own mailbox of a further subscription, or
   let a device check it (`mailbox.check {subscription_id}`); `list` shows its address (`mailbox`), never the
   password. The new login of a record with its own mailbox goes only to such a device as well.
@@ -151,8 +152,11 @@ CONSENTS = ("terms", "age", "marketing")
 DATE_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
 ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account"})
 ACCOUNT_FIELDS = frozenset({"name", "birth_date", "consents"})
-MAX_MANY = 40
-"""At most this many entries of `add-many` (the subscriptions a user may hold)."""
+MAX_MANY = 200
+"""At most this many entries of `add-many` (the subscriptions a user may hold, `agent_hub.credentials.records`)."""
+READS_PER_MINUTE = 300
+"""The reads of the open logins of `add-many` per minute at most: half of what the hub allows an agent or a browser
+session (`agent_hub.http.limits.SESSION_PER_MINUTE`), so 200 logins followed at once leave room for the rest."""
 MAX_FILE = 1024 * 1024
 STEPS = frozenset({"authorize", "verify", "done", "failed"})
 Target = tuple[str, Keys, bool]
@@ -719,7 +723,8 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
             open_ones += found["step"] not in STEPS
         if open_ones == 0 or time.monotonic() >= deadline:
             break
-        time.sleep(devicereq.POLL_S)
+        # one round reads every open login: rounds far enough apart to stay within `READS_PER_MINUTE`
+        time.sleep(max(devicereq.POLL_S, open_ones * 60 / READS_PER_MINUTE))
     return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
 
 

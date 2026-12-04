@@ -151,9 +151,10 @@ async def get_subscriptions_history(
     since: str | None = None,
     until: str | None = None,
     step: str | None = None,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
-    query = history.checked(since, until, step, now)
+    query = history.checked(since, until, step, now, cursor)
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)

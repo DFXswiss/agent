@@ -23,12 +23,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
     count: 1,
-    reason: 'subscriptions of the user (at most 40, ADR-090)',
+    reason: 'subscriptions of the user (at most 200, ADR-090)',
   },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
-    reason: 'the rows and the progress of one batch of subscriptions (at most 40, ADR-090, ADR-100)',
+    reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
     count: 2,
@@ -101,7 +101,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
-    reason: 'mailboxes of the user (at most 100, ADR-099 section 2)',
+    reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
@@ -399,7 +399,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/ProviderList.tsx': {
     count: 5,
     reason:
-      "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set) on the " +
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json) by provider (a closed set) on the " +
       'card and within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
       'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
   },
@@ -407,12 +407,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
-      "out (the user's own, at most 40, subscriptions-list.response.json)",
+      "out (the user's own, at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
     reason:
-      "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
+      "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 2,
@@ -423,7 +423,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/UsageOverview.tsx': {
     count: 4,
     reason:
-      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 40, and those ' +
+      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 200, and those ' +
       'of others the user used) and the people who used one subscription in the span (ADR-103)',
   },
 };

@@ -10,7 +10,8 @@ section 4.8):
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/history`: the answer in `history` as it is (SUB-HISTORY), the queries in
-  `history_queries`;
+  `history_queries`; with `cursor` (2026-12-04) cut into pages of `history_page` own records like the hub (`next_cursor`,
+  the token files on the first page), `400 request_invalid` for a hub from before (`history_legacy`);
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """
@@ -57,6 +58,14 @@ class Subscriptions:
     history: Json | None = None
     """The answer of `GET /v1/me/subscriptions/history` (SUB-HISTORY), sent as it is; None answers no sample."""
     history_queries: list[dict[str, str]] = field(default_factory=list)
+    history_page: int | None = None
+    """Own records per page of a read with `cursor` (None: all on one page)."""
+    history_legacy: bool = False
+    """A hub from before: a read with `cursor` is `400 request_invalid`."""
+    history_next: Any = None
+    """A `next_cursor` every page names regardless (a hub that breaks the contract)."""
+    history_refused: str | None = None
+    """Every read of the history is refused with this code (`403`)."""
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -179,9 +188,28 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         return 200, found.usage if found.usage is not None else {"period": "five_hour", "subscriptions": []}
 
     def history(request: Request, body: Any) -> tuple[int, Any]:
-        found.history_queries.append(dict(request.query))
-        empty = {**request.query, "step": int(request.query["step"]), "subscriptions": [], "operator": []}
-        return 200, found.history if found.history is not None else empty
+        query = dict(request.query)
+        found.history_queries.append(query)
+        cursor = query.pop("cursor", None)
+        if found.history_refused is not None:
+            return 403, {"error": found.history_refused}
+        if cursor is not None and found.history_legacy:
+            return 400, {"error": "request_invalid"}  # a hub from before: an unknown query parameter
+        empty = {**query, "step": int(query["step"]), "subscriptions": [], "operator": []}
+        answer = found.history if found.history is not None else empty
+        listed = answer.get("subscriptions")
+        if cursor is None or not isinstance(listed, list) or not all(isinstance(item, dict) for item in listed):
+            return 200, answer  # the whole answer, or a malformed one as it is
+        # pages as the hub cuts them (`agent_hub.subscriptions.history`): by ID after the cursor, the token files on
+        # the first page only, `next_cursor` the last ID while records follow
+        rows = sorted(listed, key=lambda item: str(item.get("id")))
+        rest = [item for item in rows if cursor == "start" or str(item.get("id")) > cursor]
+        size = found.history_page or max(len(rest), 1)
+        page = rest[:size]
+        following = page[-1]["id"] if len(rest) > size else None
+        operator = answer.get("operator") if cursor == "start" else []
+        paged = {**answer, "subscriptions": page, "operator": operator}
+        return 200, {**paged, "next_cursor": found.history_next or following}
 
     hub.override("r_devices", devices)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"

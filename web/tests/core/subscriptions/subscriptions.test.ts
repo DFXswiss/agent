@@ -373,6 +373,47 @@ describe('loadSubscriptions', () => {
     expect(byKey[id(6)]).toBeUndefined();
   });
 
+  it('asks the hub again only for the records whose listed version changed (up to 200 per user)', async () => {
+    const t = await credWorld();
+    let list: unknown[] = [item(1), item(2)];
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: list }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two' });
+    const reads = (n: number) => t.client.of(`GET /v1/subscriptions/${id(n)}`).length;
+    const names = async () => (await loadSubscriptions(t.context)).map((row) => row.name);
+    expect(await names()).toEqual(['One', 'Two']);
+    expect([reads(1), reads(2)]).toEqual([1, 1]);
+    // nothing changed: nothing is read again, the kept answers are verified and opened again
+    expect(await names()).toEqual(['One', 'Two']);
+    expect([reads(1), reads(2)]).toEqual([1, 1]);
+    // the second in a new version: only it is read
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Zwei' }, { version: 2 });
+    list = [item(1), item(2, { version: 2 })];
+    expect(await names()).toEqual(['One', 'Zwei']);
+    expect([reads(1), reads(2)]).toEqual([1, 2]);
+    // a record no longer listed is forgotten: listed again, it is read again
+    list = [item(2, { version: 2 })];
+    expect(await names()).toEqual(['Zwei']);
+    list = [item(1), item(2, { version: 2 })];
+    expect(await names()).toEqual(['One', 'Zwei']);
+    expect([reads(1), reads(2)]).toEqual([2, 2]);
+    // a refused read keeps nothing (the next load reads it again), and a list without a version reads every time
+    serve(t, 1, () => {
+      throw new HubError('forbidden', 403);
+    });
+    list = [item(1, { version: 2 }), item(2, { version: undefined })];
+    expect((await loadSubscriptions(t.context)).map((row) => row.code)).toEqual(['forbidden', null]);
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' }, { version: 2 });
+    expect(await names()).toEqual(['One', 'Zwei']);
+    expect([reads(1), reads(2)]).toEqual([4, 4]);
+    // a kept answer that is not a record is read again
+    serve(t, 2, () => 'x');
+    list = [item(2, { version: 3 })];
+    await loadSubscriptions(t.context);
+    await loadSubscriptions(t.context);
+    expect(reads(2)).toBe(6);
+  });
+
   it('opens nothing without a session or an unlocked identity', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));

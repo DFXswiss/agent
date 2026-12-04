@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.conftest import SignedClient
@@ -127,6 +129,65 @@ def test_the_number_of_subscriptions_is_bounded(desk: Desk) -> None:
             )
     response = _put(writer, _record(desk, writer), 0)
     assert (response.status_code, response.json()) == (400, {"error": "size_exceeded"})
+
+
+LIMIT = 200
+"""The number of subscriptions a user may hold since 2026-12-04 (written out, so the test fails against the 40 of
+before)."""
+WINDOWS = [
+    {"window": "five_hour", "used_percent": 12.5, "resets_at": "2026-12-04T15:00:00.000Z", "severity": None},
+    {"window": "seven_day", "used_percent": 40.0, "resets_at": "2026-12-08T09:00:00.000Z", "severity": None},
+    {"window": "weekly:opus", "used_percent": 3.0, "resets_at": "2026-12-08T09:00:00.000Z", "severity": None},
+    {"window": "weekly:claude-fable-5-2", "used_percent": 61.0, "resets_at": "2026-12-08T09:00:00.000Z", "severity": None},
+]
+
+
+def _bulk(desk: Desk, owner: Actor, count: int) -> None:
+    """`count` further records of `owner` stored directly (the write path is the one of the record after them)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(count):
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, now(), now(), false)",
+                (uuid7(), owner.id, KIND, bytes(28), bytes(64)),
+            )
+
+
+def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk: Desk) -> None:
+    """2026-12-04: up to 200 subscriptions per user, end to end - added (the 200th through the write path), listed to
+    the owner and to an eligible device, measured (each with its reading and state) and in the usage overview; the
+    201st is `size_exceeded`. The answers are checked against their contracts (`maxItems`)."""
+    writer, device = desk.scene.writer, desk.scene.device
+    _bulk(desk, writer, LIMIT - 1)
+    last = _record(desk, writer)
+    response = _put(writer, last, 0)
+    assert response.status_code == 200, response.text
+    listed = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
+    assert len(listed) == LIMIT
+    assert listed[0]["id"] == last["header"]["id"]  # newest change first
+    devices = desk.client(device).get("/v1/device/subscriptions", params={"owner_id": writer.id})
+    assert devices.status_code == 200, devices.text
+    assert len(devices.json()["subscriptions"]) == LIMIT
+    # every one measured: its reading and the hub's state in the list, each one in the usage overview
+    at = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " SELECT id, owner_id, %s, false, %s, %s FROM hub.credential WHERE owner_id = %s AND kind = %s",
+            (Jsonb(WINDOWS), at, device.id, writer.id, KIND),
+        )
+    measured = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
+    assert [item["reading"]["windows"] for item in measured] == [WINDOWS] * LIMIT
+    assert all(item["state"]["usable"] is True for item in measured)
+    usage = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"})
+    assert usage.status_code == 200, usage.text
+    assert {item["subscription_id"] for item in usage.json()["subscriptions"]} == {item["id"] for item in listed}
+    # the 201st is refused, and nothing of it is stored
+    refused = _put(writer, _record(desk, writer), 0)
+    assert (refused.status_code, refused.json()) == (400, {"error": "size_exceeded"})
+    assert desk.world.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", writer.id) == [(LIMIT,)]
+    # another user's limit is their own
+    assert _put(desk.scene.reader, _record(desk, desk.scene.reader), 0).status_code == 200
 
 
 def test_delete_removes_a_further_or_the_primary_record_and_notices_the_devices(desk: Desk) -> None:

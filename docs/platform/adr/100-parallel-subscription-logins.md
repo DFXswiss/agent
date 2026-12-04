@@ -61,7 +61,8 @@ Status: Accepted (2026-11-26)
 - **Shared mailboxes** (aliases of one IMAP account): the sign-in mail is matched by sender and time only, so logins
   that share a mailbox take turns from entering the address to reading the mail (one lock per mailbox on the device);
   logins with different mailboxes are not held up.
-- **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (40, `MAX_SUBSCRIPTIONS`)
+- **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (`MAX_SUBSCRIPTIONS`: 200
+  since 2026-12-04, 40 before)
   slots per owner and kind (a further root is answered `busy`, so one user cannot queue unbounded logins on a
   device); the slot of `claude.login` is the
   `subscription_id` of the **decrypted** body, never the hub's plaintext (a hub that lies about the slot can only make

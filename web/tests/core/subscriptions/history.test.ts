@@ -17,6 +17,7 @@ import {
   lineOf,
   lineParts,
   loadHistory,
+  MAX_PAGES,
   measuredLines,
   parseHistory,
   rowsAt,
@@ -114,9 +115,51 @@ describe('ranges and the read', () => {
     });
     expect(historyRange('7d').step).toBe(1800);
     expect(historyRange('1y').id).toBe(DEFAULT_HISTORY_RANGE);
-    expect(historyTarget(WINDOW)).toBe(
-      '/v1/me/subscriptions/history?since=2026-12-02T11%3A30%3A00.000Z&until=2026-12-02T12%3A00%3A00.000Z&step=300',
-    );
+    const target =
+      '/v1/me/subscriptions/history?since=2026-12-02T11%3A30%3A00.000Z&until=2026-12-02T12%3A00%3A00.000Z&step=300';
+    expect(historyTarget(WINDOW)).toBe(`${target}&cursor=start`);
+    expect(historyTarget(WINDOW, 'abc')).toBe(`${target}&cursor=abc`);
+  });
+
+  it('reads the pages of up to 200 subscriptions: every page its records, the token files of the first', async () => {
+    const ids = ['0190f000-0000-7000-8000-000000000501', '0190f000-0000-7000-8000-000000000502'];
+    const asked: string[] = [];
+    const answers: Record<string, unknown> = {
+      start: { subscriptions: [{ id: ids[0], samples: [] }], operator: [], next_cursor: ids[0] },
+      [ids[0]!]: { subscriptions: [{ id: ids[1], samples: [] }], operator: [], next_cursor: null },
+    };
+    const contextOf = (answer: (cursor: string) => unknown) =>
+      ({
+        store: { getState: () => ({ me: { userId: null, profile: null }, orgs: { platform: null } }) },
+        client: {
+          request: async (_method: string, target: string) => {
+            asked.push(target);
+            return answer(new URL(target, 'https://hub.invalid').searchParams.get('cursor')!);
+          },
+        },
+      }) as never;
+    const found = await loadHistory(contextOf((cursor) => answers[cursor]), historyRange('24h'), T + 1000);
+    expect(asked).toEqual([historyTarget(found.window), historyTarget(found.window, ids[0])]);
+    expect([...found.records.keys()]).toEqual(ids);
+    // a page without `next_cursor` (as a hub from before answers) is the last one
+    asked.length = 0;
+    const whole = await loadHistory(contextOf(() => ({ subscriptions: [], operator: [] })), historyRange('1h'), T);
+    expect(whole.records.size).toBe(0);
+    expect(asked).toHaveLength(1);
+    // cursors that do not grow, a cursor that is no text, too many pages and a malformed page are no answer
+    const code = (answer: (cursor: string) => unknown) =>
+      loadHistory(contextOf(answer), historyRange('1h'), T).then(
+        () => 'none',
+        (error: { code: string }) => error.code,
+      );
+    const again = { subscriptions: [], operator: [], next_cursor: ids[0] };
+    expect(await code(() => again)).toBe('unavailable');
+    expect(await code(() => ({ subscriptions: [], operator: [], next_cursor: 5 }))).toBe('unavailable');
+    expect(await code((cursor) => (cursor === 'start' ? answers.start : null))).toBe('unavailable');
+    let count = 0;
+    const endless = () => ({ subscriptions: [], operator: [], next_cursor: `c${String(++count).padStart(4, '0')}` });
+    expect(await code(endless)).toBe('unavailable');
+    expect(count).toBe(MAX_PAGES);
   });
 
   it('reads the range up to now with the granted organizations', async () => {

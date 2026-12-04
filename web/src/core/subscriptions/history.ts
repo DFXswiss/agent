@@ -190,20 +190,46 @@ export function parseHistory(body: unknown, window: SeriesWindow, granted: reado
   return { window, records, files };
 }
 
-/** The target of the read of `window`. */
-export function historyTarget(window: SeriesWindow): string {
+/** The `cursor` of the first page of a read (`agent_hub.subscriptions.history.FIRST`). */
+export const FIRST_PAGE = 'start';
+
+/** Pages of one read at most: a page holds at least one of the user's at most 200 subscriptions. */
+export const MAX_PAGES = 256;
+
+/** The target of the read of `window`, the page after `cursor` (the first page by default). */
+export function historyTarget(window: SeriesWindow, cursor: string = FIRST_PAGE): string {
   const query = new URLSearchParams({
     since: formatTime(window.from),
     until: formatTime(window.to),
     step: String(window.step),
+    cursor,
   });
   return `/v1/me/subscriptions/history?${query.toString()}`;
 }
 
-/** The course of `range` up to `now` (module comment). */
+/** The `next_cursor` of a page, null on the last one (or when the page names none). */
+const nextCursor = (page: unknown): unknown => (isRecord(page) ? (page.next_cursor ?? null) : null);
+
+/**
+ * The course of `range` up to `now` (module comment), read page by page (2026-12-04: with up to 200 subscriptions per
+ * user one answer would be tens of MiB): the own records of every page, the token files of the first. Cursors that do
+ * not grow, more than `MAX_PAGES` pages or a malformed page make the read `unavailable`.
+ */
 export async function loadHistory(context: RequestsContext, range: Range, now: number): Promise<History> {
   const window = seriesWindow(range, now);
-  return parseHistory(await context.client.request('GET', historyTarget(window)), window, operatorOrgs(context));
+  const first = await context.client.request('GET', historyTarget(window));
+  const pages = [first];
+  let previous = '';
+  for (let cursor = nextCursor(first); cursor !== null; cursor = nextCursor(pages.at(-1))) {
+    if (typeof cursor !== 'string' || cursor <= previous || pages.length >= MAX_PAGES) {
+      throw new HubError('unavailable', 200);
+    }
+    pages.push(await context.client.request('GET', historyTarget(window, cursor)));
+    previous = cursor;
+  }
+  if (!pages.every((page) => isRecord(page) && Array.isArray(page.subscriptions))) throw new HubError('unavailable', 200);
+  const subscriptions = pages.flatMap((page) => (page as { readonly subscriptions: unknown[] }).subscriptions);
+  return parseHistory({ ...(first as object), subscriptions }, window, operatorOrgs(context));
 }
 
 /** The newest sample before `end`, whatever its age (the page counts the newest reading of every subscription); null

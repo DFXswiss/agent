@@ -2,7 +2,8 @@
 // `agent_platform/subscriptions.py` `subscriptions list`), measured centrally – nothing runs on the user's computer:
 //
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
-//   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`) and opened here like every own
+//   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`; again only when its listed
+//   version changed, `keptAnswers`) and opened here like every own
 //   record (owner, ID and kind of the header, author the user, the user's active agent or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
@@ -494,9 +495,51 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
 
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
+/**
+ * The answers of `GET /v1/subscriptions/{id}` kept per store, by record ID (2026-12-04: up to 200 subscriptions per
+ * user). The list is read again every minute; a record whose listed `version` is the version of its kept answer is
+ * opened from that answer - verified and opened again like a fetched one - so a reload asks the hub only for the
+ * records that changed, not once per subscription (the hub allows a browser session 600 requests a minute). A record
+ * no longer listed is forgotten.
+ */
+const keptAnswers = new WeakMap<object, Map<string, unknown>>();
+
+/** The version in the header of a kept answer, undefined for a malformed one. */
+const answerVersion = (answer: unknown): unknown =>
+  isRecord(answer) && isRecord(answer.record) && isRecord(answer.record.header)
+    ? answer.record.header.version
+    : undefined;
+
+/** The listed `version` of every record of a checked list (`listedItems`), by ID. */
+function listedVersions(body: unknown): Map<string, unknown> {
+  const items = (body as { readonly subscriptions: readonly unknown[] }).subscriptions;
+  return new Map(items.flatMap((item) => (isRecord(item) && typeof item.id === 'string' ? [[item.id, item.version]] : [])));
+}
+
+/** The record `item` as the hub answers it: the kept answer while its version is the listed one, else fetched (and
+ *  kept); `not_found` and every refusal are thrown. */
+async function recordAnswer(
+  context: RequestsContext,
+  kept: Map<string, unknown>,
+  item: Listed,
+  version: unknown,
+): Promise<unknown> {
+  const known = kept.get(item.id);
+  if (known !== undefined && typeof version === 'number' && answerVersion(known) === version) return known;
+  kept.delete(item.id);
+  const answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
+  kept.set(item.id, answer);
+  return answer;
+}
+
 /** Every subscription of the user (module comment): the records first (primary, then by name), then the operator's. */
 export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
-  const listed = listedItems(await context.client.request('GET', '/v1/me/subscriptions'));
+  const body = await context.client.request('GET', '/v1/me/subscriptions');
+  const listed = listedItems(body);
+  const versions = listedVersions(body);
+  const kept = keptAnswers.get(context.store) ?? new Map<string, unknown>();
+  keptAnswers.set(context.store, kept);
+  for (const id of [...kept.keys()]) if (!versions.has(id)) kept.delete(id);
   const { userId, identity, profile } = context.store.getState().me;
   const rows: SubscriptionRow[] = [];
   if (listed.length > 0) {
@@ -525,7 +568,7 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
     for (const item of listed) {
       let answer: unknown;
       try {
-        answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
+        answer = await recordAnswer(context, kept, item, versions.get(item.id));
       } catch (error) {
         if (error instanceof HubError && error.code === 'not_found') continue;
         rows.push(unloadedRow(item, requestErrorCode(error)));

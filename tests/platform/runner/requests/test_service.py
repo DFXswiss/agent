@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.credentials import records
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
 from agent_runner.reconcile.wire import ResponseInvalid
@@ -321,6 +322,37 @@ def test_logins_of_different_subscriptions_run_side_by_side_up_to_the_slot_limit
         hold.set()
         await settle(service)
         assert [env.hub.bodies(root)[-1] for root in (roots[0], roots[2], again)] == [{"step": "done"}] * 3
+
+    run(store_dsn, body)
+
+
+def test_every_subscription_a_user_may_hold_logs_in_at_once(store_dsn: str) -> None:
+    """ADR-100 section 2: `MAX_SLOTS` is the number of subscriptions a user may hold (200 since 2026-12-04, the hub's
+    `MAX_SUBSCRIPTIONS`): the logins of all 200 run side by side, the root of a 201st slot is `busy`."""
+    assert service_module.MAX_SLOTS == records.MAX_SUBSCRIPTIONS == 200
+    hold = asyncio.Event()
+
+    async def handler(flow: Flow) -> None:
+        await flow.respond({"step": "progress", "stage": "browser_started"})
+        await hold.wait()
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        roots = [
+            env.hub.add_request(seal_request("claude.login", {"mode": "manual", "subscription_id": uuid7()}, ts=WALL - 9))
+            for _ in range(200)
+        ]
+        for root in roots:
+            await service.process(root)
+        await until(lambda: all(env.hub.bodies(root) for root in roots), "200 flows started")
+        assert len([flow for flow in service.flows.values() if not flow.finished]) == 200
+        extra = env.hub.add_request(seal_request("claude.login", {"mode": "manual", "subscription_id": uuid7()}))
+        await service.process(extra)
+        assert env.hub.bodies(extra) == [{"step": "failed", "code": "busy"}]
+        hold.set()
+        await settle(service)
+        assert all(env.hub.bodies(root)[-1] == {"step": "done"} for root in roots)
 
     run(store_dsn, body)
 
