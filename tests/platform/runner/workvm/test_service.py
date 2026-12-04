@@ -719,7 +719,13 @@ def test_an_unmounted_volume_is_mounted_back_by_the_daemon() -> None:
     check = service.VolumeCheck(False, disk, ttl=0.0, log=lines.append, alert=alert)
     assert asyncio.run(check()) is True
     assert disk.calls[1] == (
-        "/usr/bin/sudo", "-n", accounts.DISKUTIL, "mount", "-mountPoint", accounts.HOME_ROOT, VOLUME_UUID
+        "/usr/bin/sudo",
+        "-n",
+        accounts.DISKUTIL,
+        "mount",
+        "-mountPoint",
+        accounts.HOME_ROOT,
+        VOLUME_UUID,
     )
     assert lines == [f"runner.workvm volume_remounted mountpoint={accounts.HOME_ROOT}"]
     assert alarms == []
@@ -740,15 +746,39 @@ def test_a_volume_that_stays_away_raises_the_alarm_once_and_its_return_ends_it()
     assert asyncio.run(check()) is False
     assert asyncio.run(check()) is False
     assert alarms == ["not_mounted"]  # once per absence
-    assert lines == [
+    assert lines == [  # the failed remount once per absence too, though it is tried every round
         "runner.workvm volume_remount_failed mountpoint=-",
         "runner.alert workvm_volume problem=not_mounted mountpoint=-",
-        "runner.workvm volume_remount_failed mountpoint=-",
     ]
+    assert (
+        disk.calls.count(
+            ("/usr/bin/sudo", "-n", accounts.DISKUTIL, "mount", "-mountPoint", accounts.HOME_ROOT, VOLUME_UUID)
+        )
+        == 2
+    )
     disk.mountpoint = "/private" + accounts.HOME_ROOT  # a person mounted it by hand
     assert asyncio.run(check()) is True
     assert lines[-1] == "runner.workvm volume_restored"
     assert check.alerted is False
+
+
+def test_a_volume_that_is_away_is_looked_at_again_sooner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the volume is away the check (and the remount) comes every `retry` seconds, not every `ttl`."""
+    clock = [1000.0]
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock[0])
+    disk = Disk("", refuse=True)
+    check = service.VolumeCheck(False, disk, ttl=60.0, retry=10.0)
+    assert asyncio.run(check()) is False
+    clock[0] += 5.0
+    assert asyncio.run(check()) is False
+    assert len(disk.calls) == 2  # cached: listing and the refused mount
+    clock[0] += 5.0
+    disk.refuse = False
+    assert asyncio.run(check()) is True  # mounted back after `retry`
+    clock[0] += 30.0
+    calls = len(disk.calls)
+    assert asyncio.run(check()) is True
+    assert len(disk.calls) == calls  # in place: `ttl` again
 
 
 def test_the_volume_alarm_failure_is_logged_not_raised() -> None:

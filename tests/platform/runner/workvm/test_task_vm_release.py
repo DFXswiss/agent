@@ -14,8 +14,10 @@ import psycopg
 import pytest
 
 from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, Ended, WorkVms
 
@@ -146,9 +148,13 @@ def test_a_job_of_a_session_that_ended_does_not_hold_the_task_vm_and_names_why_i
     vm_id = task_vm["workvm_id"]
     assert released == {"released": True, "workvm_id": vm_id}
     assert {error.error for error in errors} == {"not_found"}
-    assert errors[0].message == errors[1].message == (
-        f"The job {running} was still running when its work VM {vm_id} was deleted by the runner (reason: released,"
-        f" released by session {SESSION}). It did not finish. Start it again; workvm_exec obtains a work VM."
+    assert (
+        errors[0].message
+        == errors[1].message
+        == (
+            f"The job {running} was still running when its work VM {vm_id} was deleted by the runner (reason: released,"
+            f" released by session {SESSION}). It did not finish. Start it again; workvm_exec obtains a work VM."
+        )
     )
     assert (foreign.error, foreign.message) == ("not_found", manager_module.NO_VM)
     assert f"runner.workvm job_lost job_id={running} workvm_id={vm_id} action=deleted reason=released by={SESSION}" in (
@@ -176,7 +182,8 @@ def test_the_job_of_a_new_vm_answers_as_before_and_other_errors_pass(world: Worl
         return gone.value, unknown.value, busy.value
 
     gone, unknown, busy = world.run(body)
-    assert gone.error == "not_found" and "was still running" in gone.message
+    assert gone.error == "not_found"
+    assert "was still running" in gone.message
     assert (unknown.error, unknown.message) == ("not_found", "There is no job with this job_id in the work VM.")
     assert (busy.error, busy.message) == ("unavailable", manager_module.NOT_RUNNING)
 
@@ -185,7 +192,7 @@ def test_a_stop_and_an_instance_that_stopped_name_why_the_job_ended(world: World
     async def body(vms: WorkVms) -> tuple[str, str, str]:
         task_vm = await vms.request(session(), {})
         paused = await job(vms, session(), "one")
-        vm = await manager_module.records.get(vms.deps.db, task_vm["workvm_id"])
+        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
         assert vm is not None
         assert await vms.stop(vm, reason="paused")
         again = await vms.request(session(), {})  # started again with its disk
@@ -214,14 +221,14 @@ def test_a_vm_deleted_without_settling_still_names_its_jobs(world: World, monkey
         second = await job(vms, session(), "two")
         with psycopg.connect(world.dsn, autocommit=True) as conn:
             conn.execute("UPDATE runner.workvm SET state = 'stopping' WHERE id = %s", (task_vm["workvm_id"],))
-        vm = await manager_module.records.get(vms.deps.db, task_vm["workvm_id"])
+        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
         assert vm is not None
         assert await vms.delete(vm, reason="failed")
         return vms, task_vm["workvm_id"], first, second
 
     vms, vm_id, first, second = world.run(body)
-    assert list(vms.ended) == [second]
-    assert vms.ended[second] == Ended(vm_id, TASK, "deleted", "failed")
+    assert list(vms.lost_jobs) == [second]
+    assert vms.lost_jobs[second] == Ended(vm_id, TASK, "deleted", "failed")
     assert f"runner.workvm job_lost job_id={first} workvm_id={vm_id} action=deleted reason=failed" in world.logs
 
 
@@ -229,13 +236,13 @@ def test_a_teardown_without_a_known_reason_counts_as_failed(world: World) -> Non
     async def body(vms: WorkVms) -> tuple[WorkVms, str, str]:
         task_vm = await vms.request(session(), {})
         running = await job(vms, session())
-        vm = await manager_module.records.get(vms.deps.db, task_vm["workvm_id"])
+        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
         assert vm is not None
         await vms._settle_runs(vm, at_teardown=True)
         return vms, task_vm["workvm_id"], running
 
     vms, vm_id, running = world.run(body)
-    assert vms.ended[running] == Ended(vm_id, TASK, "deleted", "failed")
+    assert vms.lost_jobs[running] == Ended(vm_id, TASK, "deleted", "failed")
 
 
 def test_the_slot_pass_changes_nothing_while_the_volume_is_away(world: World) -> None:
@@ -258,6 +265,39 @@ def test_the_slot_pass_changes_nothing_while_the_volume_is_away(world: World) ->
     assert "runner.workvm slot_pass_resumed" in world.logs
     assert len(resumed) == 1  # with the volume back the pass sees the real state again
     assert (away, back) == (False, True)
+
+
+def test_a_start_waits_for_the_volume_to_be_mounted_back(world: World) -> None:
+    """Bug of 2026-12-04 on dfx256: while the volume was away every start failed at once (1410 `workvm_unavailable`).
+    Now a start waits while the daemon mounts it back (`VolumeCheck`) and then gets its VM."""
+    world.volume = False
+
+    def mounted_back(world: World) -> None:
+        if len(world.sleeps) == 2:
+            world.volume = True
+
+    world.on_sleep = mounted_back
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await vms.request(session(), {})
+
+    assert world.run(body)["workvm_id"]
+    assert world.sleeps[:2] == [manager_module.VOLUME_POLL, manager_module.VOLUME_POLL]
+    assert not any("unavailable cause=" in line for line in world.logs)
+
+
+def test_a_volume_that_stays_away_names_itself_to_the_session(world: World) -> None:
+    world.volume = False
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {})
+
+    with pytest.raises(OperationFailed) as caught:
+        world.run(body)
+    assert (caught.value.code, caught.value.message) == ("workvm_unavailable", manager_module.NO_VOLUME)
+    assert "disk volume of the work VMs is not mounted" in manager_module.NO_VOLUME
+    assert world.sleeps == [manager_module.VOLUME_POLL] * int(manager_module.VOLUME_WAIT / manager_module.VOLUME_POLL)
+    assert "runner.workvm unavailable cause=volume" in world.logs
 
 
 def test_without_slots_the_volume_is_not_asked(world: World) -> None:

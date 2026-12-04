@@ -40,6 +40,10 @@ class FakeWorkVms:
         self.calls.append("reconcile")
         self.reconciled = True
 
+    async def volume_pass(self) -> bool:
+        self.calls.append("volume_pass")
+        return True
+
     async def guard_pass(self) -> list[str]:
         self.calls.append("guard_pass")
         if "guard_pass" in self.fail:
@@ -149,7 +153,7 @@ def test_reconcile_then_idle_passes_until_stopping(monkeypatch: pytest.MonkeyPat
         "left_over",
         "runs",
         "reconcile",
-        *["guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 3,
+        *["volume_pass", "guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 3,
     ]
 
 
@@ -210,7 +214,7 @@ def test_a_reconciliation_left_unfinished_is_tried_again_each_round(monkeypatch:
     calls = asyncio.run(run())
     assert calls.count("reconcile") == 3
     tries = [index for index, call in enumerate(calls) if call == "reconcile"]
-    assert calls.index("guard_pass") == tries[1] + 1  # the retry comes first in its round
+    assert calls.index("volume_pass") == tries[1] + 1  # the retry comes first in its round
     assert calls.count("guard_pass") == 2
 
 
@@ -233,6 +237,7 @@ def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: 
         "left_over",
         "runs",
         "reconcile",
+        "volume_pass",
         "guard_pass",
         "browser_idle_pass",
         "idle_pass",
@@ -274,5 +279,5 @@ def test_an_assigned_pool_entry_refills_at_once(monkeypatch: pytest.MonkeyPatch)
         "left_over",
         "runs",
         "reconcile",
-        *["guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 2,
+        *["volume_pass", "guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 2,
     ]

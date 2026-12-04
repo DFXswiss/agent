@@ -74,6 +74,9 @@ WATCHER_GRACE = 180.0
 not holding (HOT-57): the reload of every `workvm install` leaves a gap of seconds without a fresh state, and the pf
 anchor stays loaded without the watcher. New work VMs wait for it; running ones go only after this time."""
 VOLUME_TTL = 60.0
+VOLUME_RETRY = 10.0
+"""While the volume of the slot homes is away the check (and with it the remount) is repeated this soon: a start that
+waits for the volume (`manager.VOLUME_WAIT`) sees it back within seconds of its return."""
 IMAGES_DIR = Path("/var/agent-workvm/images")
 BANDWIDTH_MBIT = 500
 
@@ -550,7 +553,8 @@ class VolumeCheck:
     volume_remount_failed mountpoint=<where it hangs|->` (a device installed before the rule: run `workvm install`).
     While it stays away the alarm goes up once: log line `runner.alert workvm_volume problem=<missing|not_mounted|
     unreadable> mountpoint=<where it hangs|->` and `alert` (`VolumeAlarm`: audit row); `runner.workvm volume_restored`
-    once it is back."""
+    once it is back. Meanwhile the check and the remount are repeated every `retry` seconds instead of `ttl`, and a
+    failed remount is logged once per absence."""
 
     def __init__(
         self,
@@ -558,12 +562,14 @@ class VolumeCheck:
         run: Any = volume.run_command,
         ttl: float = VOLUME_TTL,
         *,
+        retry: float = VOLUME_RETRY,
         log: Callable[[str], None] = lambda _text: None,
         alert: Callable[[str], Any] = _no_volume_alarm,
     ) -> None:
         self.self_mode = self_mode
         self.run = run
         self.ttl = ttl
+        self.retry = retry
         self.log = log
         self.alert = alert
         self.checked_at = -ttl
@@ -573,7 +579,8 @@ class VolumeCheck:
     async def __call__(self) -> bool:
         if self.self_mode:
             return True
-        if time.monotonic() - self.checked_at >= self.ttl:
+        ttl = self.ttl if self.ok else min(self.ttl, self.retry)
+        if time.monotonic() - self.checked_at >= ttl:
             placed = await asyncio.to_thread(volume.keep_in_place, self.run)
             self.checked_at = time.monotonic()
             self.ok = placed.ok
@@ -582,7 +589,7 @@ class VolumeCheck:
 
     async def _report(self, placed: volume.Placed) -> None:
         where = placed.mountpoint or "-"
-        if placed.remount is not None:
+        if placed.remount == "remounted" or (placed.remount is not None and not self.alerted):
             self.log(f"runner.workvm volume_{placed.remount} mountpoint={where}")
         if not placed.ok and not self.alerted:
             self.alerted = True

@@ -317,7 +317,9 @@ state file while it waits and asks systemd once, for its answer.
   `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
   problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind `workvm_volume`) and
   `volume_restored` ends it. The slot pass changes nothing meanwhile (`slot_pass_held cause=volume_not_in_place`):
-  without the slot homes every VM would look gone. `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
+  without the slot homes every VM would look gone. While the volume is away the daemon looks at it and tries the
+  mount every 10 s (a failed mount is logged once per absence), and a start waits up to 90 s for it before it answers
+  `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`). `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM mountpoint=<where it hangs|-> ok=yes|no`.
 - A slot whose home is missing has no Lima home and therefore no instance: the runner then lists no instance there
   and counts a deletion as done, so a work VM left from before the restart is marked deleted and the daemon task never

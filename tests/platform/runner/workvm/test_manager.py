@@ -177,7 +177,8 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
 
 def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> None:
     """HOT-57 point 3: without the boundary the sentence names it, says that an update brings it back within minutes
-    and that the operator is alerted otherwise; a missing image or volume keeps the general sentence."""
+    and that the operator is alerted otherwise; a missing image keeps the general sentence (the volume has its own,
+    `test_task_vm_release`)."""
     world.image = None
     with pytest.raises(OperationFailed) as caught:
         world.run(request)
