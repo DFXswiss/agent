@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -36,7 +37,9 @@ Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext:
     return OperationContext(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
+        operation=SimpleNamespace(  # type: ignore[arg-type]
+            id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE), created_at=kw.get("created_at")
+        ),
         session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
         params=params,
         data=kw.get("data", {}),
@@ -423,6 +426,87 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
             assert (await fails(env, "github.create_pull_request", params)).code == "upstream_error"
             server = await fails(env, "github.create_pull_request", params)
             assert (server.code, server.retryable) == ("upstream_error", True)
+
+    asyncio.run(main())
+
+
+def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_earlier_attempt_opened(store_dsn: str) -> None:
+    url = "https://github.com/o/r/pull/9"
+    pull = {"number": 9, "html_url": url, "id": 90, "draft": True, "title": "T", "body": "B"}
+    listed: list[dict[str, Any]] = [
+        # the identity's own account opened it with the operation's title, body and draft flag, GitHub's clock 4.5 s
+        # behind the device's (within the accepted skew): its earlier attempt
+        {**pull, "created_at": "2026-12-04T09:59:56Z", "user": {"id": 42}},
+        # opened before the operation reached the runner (beyond the skew), by the same account: not this operation's
+        {**pull, "created_at": "2026-12-04T09:59:55Z", "user": {"id": 42}},
+        # another title, body or draft flag than the operation sent: not this operation's
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}, "title": "Other"},
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}, "body": None},
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}, "draft": False},
+        # opened by another account, or GitHub names no author or no time: not this operation's
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 43}},
+        {**pull, "created_at": "2026-12-04T10:00:01Z"},
+        {**pull, "user": {"id": 42}},
+    ]
+    paths: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        paths.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/user":
+            return httpx.Response(200, json={"login": "octo", "id": 42})
+        return httpx.Response(200, json=[listed.pop(0)])
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "body": "B", "draft": True}
+            retry = {"attempt": 2, "created_at": datetime(2026, 12, 4, 10, 0, 0, 500000, tzinfo=UTC)}
+            mine = {"number": 9, "url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
+            assert await execute(env, "github.create_pull_request", params, **retry) == mine
+            for _ in range(7):
+                found = await execute(env, "github.create_pull_request", params, **retry)
+                assert {**found, "draft": True} == {**mine, "existing": True}
+            listing, account = "GET /repos/o/r/pulls", "GET /user"
+            assert paths == [listing, account, *[listing] * 4, listing, account, listing, account, listing]
+
+    asyncio.run(main())
+
+
+def test_create_pull_request_on_a_retry_without_a_readable_account_answer(store_dsn: str) -> None:
+    pull = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True, "title": "T"}
+    listed = {**pull, "body": "B", "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}}
+    accounts = [
+        # GitHub fails or answers what cannot be read: the operation fails with GitHub's error, it keeps nothing
+        httpx.Response(502, json={"message": "Bad Gateway"}),
+        httpx.Response(200, json=[{"id": 42}]),
+        # an account answer without the account's number, or with another type: not this operation's
+        httpx.Response(200, json={"login": "octo"}),
+        httpx.Response(200, json={"login": "octo", "id": "42"}),
+        httpx.Response(200, json={"login": "octo", "id": True}),
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/user":
+            return accounts.pop(0)
+        return httpx.Response(200, json=[listed])
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "body": "B", "draft": True}
+            retry = {"attempt": 2, "created_at": datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)}
+            server = await fails(env, "github.create_pull_request", params, **retry)
+            assert (server.code, server.retryable) == ("upstream_error", True)
+            unreadable = await fails(env, "github.create_pull_request", params, **retry)
+            assert (unreadable.code, unreadable.retryable) == ("upstream_error", False)
+            for _ in range(3):
+                found = await execute(env, "github.create_pull_request", params, **retry)
+                assert found == {"number": 9, "url": pull["html_url"], "id": 90, "draft": True, "existing": True}
+            assert accounts == []
 
     asyncio.run(main())
 

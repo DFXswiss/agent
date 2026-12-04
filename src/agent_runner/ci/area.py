@@ -15,8 +15,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 
 - **pull**: a pull request counts only when a session of this device created it: a succeeded
-  `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
-  is that operation's task, workgroup and organization, and its session bears the runtime.
+  `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number whose result
+  is not `existing` (a request that only found the pull request already open), the newest one. The owner is that
+  operation's task, workgroup and organization, and its session bears the runtime.
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again), else the new check runs in its own task of the area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
@@ -242,6 +243,10 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The owner of the `github.create_pull_request` operation of this device that opened the pull request; a
+        request that only found it already open (`existing`, `github/pulls.py`) is not its creator and never takes it
+        over (D-12). Of several that opened one, the newest counts: a repository name reused after a deletion or a
+        rename numbers its pull requests anew."""
         repo, number = repo_name(body.get("repo")), body.get("number")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
@@ -250,6 +255,7 @@ class Area:
             await cursor.execute(
                 "SELECT org_id::text, wg_id::text, task_id::text, session_id::text FROM runner.operation"
                 " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND org_id IS NOT NULL"
+                " AND NOT coalesce(result @> '{\"existing\": true}', false)"
                 " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
                 " AND jsonb_typeof(result->'number') = 'number' AND (result->>'number')::bigint = %s"
                 " ORDER BY updated_at DESC, id LIMIT 1",
