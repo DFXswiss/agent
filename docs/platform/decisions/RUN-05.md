@@ -27,11 +27,10 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
 6. "Stale" (`veraltet`): a head prompt first waits up to 60 s (`HOLD_S`) for an earlier stored prompt of its task that
    has no delivery row yet (its hint was lost; the next reconcile routes it). A prompt routed after a later prompt of the same task was handed to a guest or accepted is
    refused (`prompt_stale`) instead of breaking the event order; a prompt with a final row (accepted, refused,
-   failed) is never delivered again, whoever routes it. Addendum 2026-12-04: except a `failed` row of a session that
-   ended, which moves to the session the hub routes it to (the guest never got it into the TUI, the hub's next attempt
-   after `delivery_failed` takes it over; `agent_runner.prompts.queue.MOVABLE`), and the accepted row of a lost
-   session for its successor (ADR-087 section 3.4). A routing that cannot take effect yet is logged once
-   (`route_elsewhere`, `route_waiting`).
+   failed) is never delivered again, whoever routes it. Addendum 2026-12-04: a routing that cannot take effect yet is
+   logged once per prompt, session and daemon (`route_elsewhere`: the row stays with another session; `route_waiting`:
+   the event is not pulled yet), and every write of the delivery names the session it acts for, so a row the hub
+   routed to another session meanwhile is not changed by the old one.
 
 ## Delivery
 7. States: `pending` → `registered` (write-ahead, before the guest call) → `typed` (guest answered `registered`, or

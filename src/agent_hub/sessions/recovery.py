@@ -30,7 +30,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   session's marks (`failover_of`, `restore_object`), like the hub's attempt after a capacity refusal
   (`agent_hub.sessions.retry`); before, the instruction stayed with the earlier session and the attempt waited in
   `prompt_delivering` until the watchdog ended it (2026-12-04). The restore of the attempt is unchanged by it: it skips
-  the wait for a final checkpoint only when `from_session` is the session it continues (`agent_runner.contexts.restore`).
+  the wait for a final checkpoint only when `from_session` is the session it continues
+  (`agent_runner.contexts.restore`).
 - **Limit against loops** (count and spacing). The attempts in a row since the last session a person caused (a
   session whose first transition `requested` has no reason) are counted; the hub's other attempts in between
   (capacity, model access, device failure) do not count but do not break the row either. Attempt `n` (1-based) waits
@@ -101,8 +102,6 @@ BACKOFF_SECONDS = (30, 120, 600)
 RECOVERED = "session.recovered"
 EXHAUSTED = "session.recovery_exhausted"
 MODEL_KINDS = ("claude_subscription", "anthropic_api_key")
-Marks = tuple[UUID | None, UUID | None]
-"""`(failover_of, restore_object)` of a session."""
 
 
 @dataclass(frozen=True)
@@ -115,24 +114,19 @@ class Plan:
     """The interrupted instruction delivered once more (at most one)."""
     pending: tuple[prompts.Prompt, ...]
     """The undelivered prompts; with `again` never both empty."""
-    carried: Marks = (None, None)
+    carried: failover.Marks = (None, None)
     """`(failover_of, restore_object)` of the failed session when it continued an earlier one and delivered nothing
     (module docstring, "A chain of attempts"); taken over when `again` is empty."""
 
 
-def carried_marks(connection: Connection, session_id: UUID, routed: prompts.Routed) -> Marks:
+def carried_marks(connection: Connection, session_id: UUID, routed: prompts.Routed) -> failover.Marks:
     """`(failover_of, restore_object)` of the session when it continued an earlier one (`failover_of` set) and
     delivered no prompt (`routed.delivered` empty): the earlier session still holds the instruction on the device.
     `(None, None)` otherwise."""
     if routed.delivered:
         return None, None
-    marks = cast(
-        Marks,
-        connection.execute(
-            "SELECT failover_of, restore_object FROM hub.session WHERE id = %s", (session_id,)
-        ).fetchone(),
-    )
-    return (marks[0], marks[1]) if marks[0] is not None else (None, None)
+    found = failover.marks(connection, session_id)
+    return found if found[0] is not None else (None, None)
 
 
 def _eligible(connection: Connection, session_id: UUID) -> bool:
@@ -254,7 +248,7 @@ def start(
     )
     if plan.again:
         pinned = contexts.newest(connection, str(task.id))
-        marks: Marks = (failed, None if pinned is None else pinned["object_id"])
+        marks: failover.Marks = (failed, None if pinned is None else pinned["object_id"])
     else:
         marks = plan.carried  # a chain of attempts: the instruction is still the earlier session's (module docstring)
     connection.execute(

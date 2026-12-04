@@ -67,7 +67,7 @@ def test_an_attempt_after_an_attempt_that_delivered_nothing_repeats_the_instruct
 def test_an_attempt_after_an_attempt_that_delivered_takes_no_marks(desk: Desk) -> None:
     """The attempt delivered the instruction, ended its turn and failed later with a new prompt waiting: that row is
     its own, nothing to continue (`failover_of` stays empty, the newest checkpoint is offered)."""
-    task, first, _checkpoint = interrupted(desk)
+    task, _first, _checkpoint = interrupted(desk)
     one = mains(desk, task)[-1]["id"]
     desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
     online(desk)
@@ -86,7 +86,7 @@ def test_an_attempt_after_an_attempt_that_delivered_takes_no_marks(desk: Desk) -
 
 def test_a_first_session_that_delivered_nothing_takes_no_marks(desk: Desk) -> None:
     task, first = desk.started()
-    desk.transition(first, "failed", "delivery_failed")
+    desk.transition(first, "failed", "agent_start_failed")
     attempt = mains(desk, task)[-1]
     assert attempt["recovery_of"] == first
     assert (attempt["failover_of"], restore_object(desk, attempt["id"])) == (None, None)

@@ -10,6 +10,7 @@ Lima is the fake of `guests.py` with real guest control processes, the store a r
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -548,14 +549,16 @@ def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harnes
 
     async def body(manager: VmManager) -> Any:
         real = manager.env.clock
-        asked: list[None] = []
-
-        def clock() -> float:
-            asked.append(None)  # the first read is the placement's ask; from the next one on 2.5 s later
-            return real() + (0.0 if len(asked) == 1 else 2.5)
-
-        manager.env.clock = clock
-        return await manager.ensure_vm(ORG, WG_A, session_id=first)
+        later = [0.0]
+        manager.env.clock = lambda: real() + later[0]
+        lock = manager.lock(WG_A)
+        await lock.acquire()  # another start of the workgroup holds it (its clone runs)
+        placing = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A, session_id=first))
+        while not getattr(lock, "_waiters", None):
+            await asyncio.sleep(0.01)  # the placement asked and waits for the lock
+        later[0] = 2.5  # the other start took 2.5 s
+        lock.release()
+        return await placing
 
     harness.run(body)
     waited = placements(harness)[-1]["wg_wait_ms"]

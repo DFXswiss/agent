@@ -18,8 +18,7 @@
   earlier stored prompt of its task that is not routed yet (a lost hint), so it is not overtaken. A routed prompt
   older than one the task already handed to a guest is stale and refused (`prompt_stale`); a prompt of a final row
   is never delivered again - except the interrupted instruction of a lost session, routed to its successor named in
-  the device state's `failovers` (ADR-087 section 3.4, `queue.route`), and a prompt whose delivery `failed` in a
-  session that ended, routed to the hub's next attempt (`queue.MOVABLE`) -; a write never reopens a final row (the
+  the device state's `failovers` (ADR-087 section 3.4, `queue.route`) -; a write never reopens a final row (the
   journal may end a row at any time).
 - **Queue of the hub** (ADR-083 section 3, `prompt_queue` of the device state, `hub_queue.py`): `via_agent` (also
   from the `prompt` hint) is kept with the routed rows in the routing's transaction (`queue.mark_via_agent`); every
@@ -126,6 +125,8 @@ reconcile, every 30 s, routes it) before it is delivered anyway."""
 BACKOFF_MIN_S = 1.0
 BACKOFF_MAX_S = 30.0
 REFRESH_TIMEOUT_S = 2.0
+NOTED_MAX = 10_000
+"""Routings the daemon remembers having said (`Deliverer._note`), like the inbox's memory of handled events."""
 UNVERIFIED = "prompt_unverified"
 GUEST_REFUSED = "prompt_guest_refused"
 SENDABLE = frozenset({"idle", "prompt_delivering"})
@@ -316,10 +317,13 @@ class Deliverer:
         return found
 
     def _note(self, kind: str, routing: Routing) -> bool:
-        """True the first time this daemon notes `kind` for the routing's prompt and session (one log line each)."""
+        """True the first time this daemon notes `kind` for the routing's prompt and session (one log line each). The
+        memory is bounded (`NOTED_MAX`, then it starts over: a routing still waiting is said once more)."""
         key = (kind, routing.event_id, routing.session_id)
         if key in self.noted:
             return False
+        if len(self.noted) >= NOTED_MAX:
+            self.noted.clear()
         self.noted.add(key)
         return True
 
@@ -490,7 +494,13 @@ class Deliverer:
                         return None
                     text = opened.text
                     if not await queue.set_state(
-                        conn, head.event_id, "registered", expected=("pending",), channel="start", attempt=True
+                        conn,
+                        head.event_id,
+                        "registered",
+                        expected=("pending",),
+                        channel="start",
+                        attempt=True,
+                        session_id=session.id,
                     ):
                         # withdrawn meanwhile (a concurrent reconcile): never handed over
                         continue
@@ -511,7 +521,7 @@ class Deliverer:
             assert prompt is not None
             return await open_prompt(conn, self.env.storage_key, prompt)
         except PromptRefused as refused:
-            await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN)
+            await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN, session_id=session.id)
             await self.reject(conn, refused.code, head.event_id, session.id)
             self.line(f"refused session_id={session.id} event_id={head.event_id} code={refused.code}")
             raise
@@ -564,7 +574,9 @@ class Deliverer:
                     # pause, a device restart): to be handed over again, whoever resumes the session and whatever
                     # state it is in then - also `working` on the pause's own continuation
                     async with self.env.transaction() as conn:
-                        await queue.set_state(conn, head.event_id, "registered", expected=("typed",))
+                        await queue.set_state(
+                            conn, head.event_id, "registered", expected=("typed",), session_id=session.id
+                        )
                 await self._resume_then_send(session, head)
             return False
         if state in SENDABLE or state in RESUMABLE or (state == WORKING and await self._holds_while_working(session)):
@@ -635,7 +647,7 @@ class Deliverer:
                         raise PromptRefused(UNVERIFIED)
                     opened = await open_prompt(conn, env.storage_key, prompt)
                 except PromptRefused as refused:
-                    await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN)
+                    await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN, session_id=session.id)
                     await self.reject(conn, refused.code, head.event_id, session.id)
                     return
             # the journal may have ended the row (accepted, failed) since it was read: never reopen a final row; and a
@@ -662,7 +674,7 @@ class Deliverer:
         if not await self._hand_over(session, head, row, opened, line):
             return
         async with env.transaction() as conn:
-            await queue.set_state(conn, head.event_id, "typed", expected=("registered",))
+            await queue.set_state(conn, head.event_id, "typed", expected=("registered",), session_id=session.id)
             await records.update(conn, session.id, last_prompt_at=datetime.fromtimestamp(env.wall(), UTC))
         self._settled(session.id)
         self.line(f"sent session_id={session.id} event_id={head.event_id}")
@@ -686,7 +698,7 @@ class Deliverer:
         except PromptRefused as refused:
             # an attachment the hub does not hold complete or that does not verify or open (ADR-109 section 5)
             async with env.transaction() as conn:
-                await queue.set_state(conn, head.event_id, "refused", expected=("registered",))
+                await queue.set_state(conn, head.event_id, "refused", expected=("registered",), session_id=session.id)
                 await self.reject(conn, refused.code, head.event_id, session.id)
             self.line(f"refused session_id={session.id} event_id={head.event_id} code={refused.code}")
             return False
@@ -725,17 +737,18 @@ class Deliverer:
 
     async def _guest_refused(self, session: LocalSession, head: queue.Delivery, error: str | None) -> None:
         """The guest refused the registration: `state_conflict` (accepted before, or its session ended - the journal
-        tells) leaves the prompt with the guest; `not_found` makes it routable again; anything else refuses it."""
+        tells) leaves the prompt with the guest; `not_found` makes it routable again; anything else refuses it. Only
+        while the row is still this session's (`queue.set_state`, `session_id`)."""
         env = self.env
+        sid, event_id = session.id, head.event_id
         async with env.transaction() as conn:
             if error == "state_conflict":
-                await queue.set_state(conn, head.event_id, "typed", expected=("registered",))
+                await queue.set_state(conn, event_id, "typed", expected=("registered",), session_id=sid)
             elif error == "not_found":
-                await queue.set_state(conn, head.event_id, "pending", expected=("registered",))
-                self._backoff(session.id)
-            else:
-                await queue.set_state(conn, head.event_id, "refused", expected=("registered",))
-                await self.reject(conn, GUEST_REFUSED, head.event_id, session.id)
+                await queue.set_state(conn, event_id, "pending", expected=("registered",), session_id=sid)
+                self._backoff(sid)
+            elif await queue.set_state(conn, event_id, "refused", expected=("registered",), session_id=sid):
+                await self.reject(conn, GUEST_REFUSED, event_id, sid)
         self.line(f"guest_refused session_id={session.id} event_id={head.event_id} error={error}")
 
     # -- idle -> suspend -----------------------------------------------------------------------------------------
