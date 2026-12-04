@@ -253,9 +253,10 @@ describe('adding several subscriptions', () => {
     fireEvent.click(screen.getByTestId('subbatch.entry.0.account.on'));
     type('subbatch.entry.0.account.name', 'Ada');
     fireEvent.click(screen.getByTestId('subbatch.entry.1.remove'));
-    d.refuse(new HubError('rate_limited', 429));
+    // a refusal that is not for the rate fails the row at once (one for the rate is tried again, core test)
+    d.refuse(new HubError('forbidden', 403));
     fireEvent.click(screen.getByTestId('subbatch.start'));
-    expect(await screen.findByTestId('subbatch.start-failed')).toHaveAttribute('data-code', 'rate_limited');
+    expect(await screen.findByTestId('subbatch.start-failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(screen.getByTestId('subbatch.again'));
     expect(await screen.findByTestId('subbatch.start-failed')).toBeVisible();
     d.refuse(null);

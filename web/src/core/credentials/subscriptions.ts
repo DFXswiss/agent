@@ -520,10 +520,14 @@ async function startOne(
 ): Promise<BatchStarted> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return { subscriptionId: input.subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) };
+      return {
+        subscriptionId: input.subscriptionId,
+        prepared: await startSubscriptionLogin(context, device, input, true),
+      };
     } catch (error) {
       const limited = error instanceof HubError && error.code === 'rate_limited';
-      if (!limited || attempt >= START_ATTEMPTS) return { subscriptionId: input.subscriptionId, error: errorCode(error) };
+      if (!limited || attempt >= START_ATTEMPTS)
+        return { subscriptionId: input.subscriptionId, error: errorCode(error) };
       await wait((error.retryAfter ?? RATE_RETRY_FALLBACK_S) * 1000);
     }
   }
