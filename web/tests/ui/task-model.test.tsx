@@ -5,6 +5,7 @@
 // the task's model, the model its main session runs on and "Change" (choose, clear, cancel, a refusal, a list that
 // cannot be read); readers and closed tasks without "Change"; German.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -159,6 +160,36 @@ describe('the field "Model" of a new task', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('model_id');
+  });
+
+  it('drops the chosen model when the next organization lists it without an access', async () => {
+    const t = await taskWorld();
+    const OTHER = '0190f000-0000-7000-8000-0000000000f2';
+    const [opus, ...rest] = MODELS.models;
+    // the other organization lists Opus 5.5, but no access of the person serves it there
+    const blocked = {
+      ...opus!,
+      available: false,
+      access: opus!.access.map((item) => ({ ...item, available: false, reason: 'no_access' })),
+    };
+    t.client.on('GET /v1/modes', () => MODES);
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
+    t.client.on(`GET /v1/orgs/${OTHER}/models`, () => ({ ...MODELS, models: [blocked, ...rest] }));
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    const Page = () => <Composer org={useParams().org!} wg={t.wg} />;
+    const { router } = mount(t, [{ path: '/o/:org', element: <Page /> }], `/o/${t.org}`);
+    fireEvent.change(await screen.findByTestId('composer.model'), { target: { value: 'claude-opus-5-5' } });
+    expect(screen.getByTestId('composer.model')).toHaveValue('claude-opus-5-5');
+    await act(() => router.navigate(`/o/${OTHER}`));
+    await waitFor(() =>
+      expect(screen.getByTestId('composer.model').querySelector('option[value="claude-opus-5-5"]')).toBeDisabled(),
+    );
+    // not kept: the default is chosen, and the picker shows it
+    expect(screen.getByTestId('composer.model')).toHaveValue('');
+    // a model the next organization offers stays chosen
+    fireEvent.change(screen.getByTestId('composer.model'), { target: { value: 'claude-fable-5-2' } });
+    await act(() => router.navigate(`/o/${t.org}`));
+    await waitFor(() => expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2'));
   });
 
   it('shows no group of withheld models when the provider withholds none, and speaks German', async () => {

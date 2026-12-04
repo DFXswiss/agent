@@ -26,6 +26,7 @@ import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
 import { applyAutomatic, samePlacement } from '../../core/tasks/placement';
+import { selectable } from '../../core/tasks/models';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
@@ -80,9 +81,12 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [modes, setModes] = useState<readonly string[]>([]);
   const [model, setModel] = useState(DEFAULT_MODEL);
   const models = useOrgModels(org);
-  // only a model of the list read for this organization goes with the task; else the default
+  // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
+  // in another organization that this one lists without an access is not kept)
   const chosenModel =
-    models.status === 'ready' && models.list.models.some((item) => item.modelId === model) ? model : DEFAULT_MODEL;
+    models.status === 'ready' && models.list.models.some((item) => item.modelId === model && selectable(item))
+      ? model
+      : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
