@@ -29,7 +29,8 @@ An invitation ends with its creator's admin right: `invite` records its creator 
 `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created that is still
 open (`revoked_seq` = the `seq` of that entry, `creator_ended`). The hub refuses a later `accept` or `invite_revoke` of
 it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts both (history
-stays valid; such an `invite_revoke` changes nothing).
+stays valid): such an `invite_revoke` keeps the `seq` of the end and makes it final as any revocation, so every reader
+refuses a later `accept` (`creator_ended` false).
 
 Agents (ADR-082, `log_agent` for the agent rules): `genesis`/`accept` with the member `agent` are signed by the agent's
 key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agent; `agent_add` is signed by its user
@@ -302,9 +303,10 @@ def _invite_revoke(state: OrgState, body: Body, seq: int, now: datetime | None) 
     if invite.accepted_seq is not None:
         fail("invite_consumed")
     if invite.revoked_seq is not None:
-        # an invitation that ended with its creator's admin right: refused at the hub, a no-op in a replayed history
+        # an invitation that ended with its creator's admin right: refused at the hub; replayed, the revocation makes
+        # the end final, so a later accept is refused by every reader (module docstring)
         if now is None and invite.creator_ended:
-            return state
+            return replace(state, invites={**state.invites, invite.invite_id: replace(invite, creator_ended=False)})
         fail("invite_revoked")
     return replace(state, invites={**state.invites, invite.invite_id: replace(invite, revoked_seq=seq)})
 

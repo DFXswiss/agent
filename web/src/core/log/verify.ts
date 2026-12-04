@@ -25,7 +25,8 @@
 //    user); a `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created
 //    that is still open (`revokedSeq` = the `seq` of that entry, `creatorEnded`). The hub refuses a later `accept` or
 //    `invite_revoke` of it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule
-//    accepts both (history stays valid; such an `invite_revoke` changes nothing).
+//    accepts both (history stays valid): such an `invite_revoke` keeps the `seq` of the end and makes it final as any
+//    revocation, so every reader refuses a later `accept` (`creatorEnded` false).
 //    `agent_add` (ADR-082 sections 1 and 9): L4 with `by == subject` checks `sig` under `body.pub.sig` (the agent is
 //    not yet a principal; L8 does not apply), with `by == user` under the user's key. L5 (`log_agent`): `user` an
 //    active user member, `by` the user or the agent, the subject never a principal (except the same agent coming
@@ -354,8 +355,11 @@ function inviteRevoke(state: OrgState, body: Body, seq: number, now: number | nu
   if (invite === undefined) fail('invite_not_in_log');
   if (invite.acceptedSeq !== null) fail('invite_consumed');
   if (invite.revokedSeq !== null) {
-    // an invitation that ended with its creator's admin right: refused at the hub, a no-op in a replayed history
-    if (now === null && invite.creatorEnded) return state;
+    // an invitation that ended with its creator's admin right: refused at the hub; replayed, the revocation makes the
+    // end final, so a later accept is refused by every reader (module comment)
+    if (now === null && invite.creatorEnded) {
+      return state.with({ invites: withEntry(state.invites, invite.inviteId, { ...invite, creatorEnded: false }) });
+    }
     fail('invite_revoked');
   }
   return state.with({ invites: withEntry(state.invites, invite.inviteId, { ...invite, revokedSeq: seq }) });

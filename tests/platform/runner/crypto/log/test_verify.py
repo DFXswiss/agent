@@ -107,8 +107,15 @@ def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
     # a log written before the rule still verifies: its accept and its invite_revoke of an ended invitation
     history = verify.verify_log(late.entries, ALICE).state
     assert (history.member(pid("erin")) is not None, history.invites[erin].accepted_seq) == (True, 24)
-    late.add("invite_revoke", "alice", invite_id=carol)  # 25: changes nothing
-    assert verify.verify_log(late.entries, ALICE).state.invites[carol].revoked_seq == 23
+    late.add("invite_revoke", "alice", invite_id=carol)  # 25: keeps the end and makes it final
+    final = verify.verify_log(late.entries, ALICE).state.invites[carol]
+    assert (final.revoked_seq, final.creator_ended) == (23, False)
+    # after such a revocation every reader refuses the accept, as after any revocation
+    revoked_late = LogBuilder(ORG_ID, log.entries[:24])
+    revoked_late.add("invite_revoke", "alice", invite_id=erin)  # 24
+    revoked_late.accept("erin")  # 25
+    with pytest.raises(CryptoError, match="invite_revoked"):
+        verify.verify_log(revoked_late.entries, ALICE)
     # the hub refuses a new invite_revoke of an ended invitation: nothing is appended
     again = LogBuilder(ORG_ID, log.entries[:24])
     again.add("invite_revoke", "alice", invite_id=carol)  # 24
