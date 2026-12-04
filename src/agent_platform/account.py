@@ -83,11 +83,11 @@ class CredEpochs:
     kept: dict[int, tuple[bytes, bool]]
     """Epoch -> (key, sealable) of every epoch that opens."""
     beyond: set[int]
-    """Epochs above the bound only former agents of the user wrapped: they open nothing, a record under one is
-    deleted by the rotation."""
+    """Epochs above the bound only former agents of the user wrapped, also with every log at hand: they open nothing,
+    a record under one is deleted by the rotation."""
     unjudged: set[int]
-    """Epochs above the bound of an agent of the user that a missing log might revoke: they open nothing, a record
-    under one blocks the rotation."""
+    """Epochs above the bound up to the newest epoch of an agent of the user that a missing log might revoke (with
+    every log at hand the bound could reach them): they open nothing, a record under one blocks the rotation."""
 
 
 def _entries(page: Mapping[str, Any]) -> list[object]:
@@ -488,25 +488,36 @@ class Account:
         """The user's `CK` epochs from the wraps to the actor, split at the bound in one read (ADR-082 section 9.15):
         the newest epoch the user, the actor or an active agent of the user wrapped. An agent is active when no
         verified log of the user's orgs revokes it; an agent no log at hand revokes is judged only while every log of
-        the user's orgs is at hand, else its epoch above the bound is `unjudged`."""
+        the user's orgs is at hand, else every epoch above the bound up to its newest one is `unjudged` (with every log
+        at hand the bound could reach it). The key of an epoch comes from its most trusted wrap: the user's or the
+        actor's, else an active agent's, else a former agent's."""
         wraps = self._cred_wraps()
         own = (self.user_id, self.actor)
         bound = max((epoch for epoch, _key, wrapper in wraps if wrapper in own), default=0)
-        unjudged: set[int] = set()
-        if any(epoch > bound for epoch, _key, _wrapper in wraps):
+        foreign: dict[int, set[bytes]] = {}
+        for epoch, key, wrapper in wraps:
+            if wrapper not in own:
+                foreign.setdefault(epoch, set()).add(key)
+        active: set[str] = set()
+        complete = True
+        # the logs are read when an epoch is above the bound or other agents wrapped different keys of one epoch
+        if any(epoch > bound for epoch in foreign) or any(len(keys) > 1 for keys in foreign.values()):
             logs, complete = self._user_logs()
             # more logs can only add revocations: an agent revoked in a log at hand stays revoked
-            agents = set(self.former_agents()) - revoked_agents([log.state for log in logs])
-            above = [epoch for epoch, _key, wrapper in wraps if wrapper in agents and epoch > bound]
-            if complete:
-                bound = max([bound, *above])
-            else:
-                unjudged = set(above)
+            active = set(self.former_agents()) - revoked_agents([log.state for log in logs])
+        above = [epoch for epoch, _key, wrapper in wraps if wrapper in active and epoch > bound]
+        unjudged: set[int] = set()
+        if complete:
+            bound = max([bound, *above])
+        elif above:
+            unjudged = {epoch for epoch in foreign if bound < epoch <= max(above)}
         kept: dict[int, tuple[bytes, bool]] = {}
+        trust: dict[int, int] = {}
         for epoch, key, wrapper in wraps:
-            if epoch <= bound:
-                kept[epoch] = (key, wrapper in own or kept.get(epoch, (key, False))[1])
-        above_bound = {epoch for epoch, _key, _wrapper in wraps if epoch > bound}
+            rank = 2 if wrapper in own else 1 if wrapper in active else 0
+            if epoch <= bound and rank > trust.get(epoch, -1):
+                kept[epoch], trust[epoch] = (key, rank == 2), rank
+        above_bound = {epoch for epoch in foreign if epoch > bound}
         return CredEpochs(kept, above_bound - unjudged, unjudged)
 
     def _cred_wraps(self) -> list[tuple[int, bytes, str]]:

@@ -436,11 +436,14 @@ ADR-071 §3; the recovering agent then holds the identity again.
       active agent (the web: the user's self-wraps) wrapped; an epoch above it opens nothing (`CredEpochs.beyond`,
       `beyond`). The tool takes the split once per rotation (`cred_split`). An agent revoked in a verified log it holds
       is a former agent; whether any other agent of the user is active it judges only while it holds the verified log
-      of every org of the user, else that agent's epoch above the bound is `unjudged`: it opens nothing and a record
-      under it blocks the tool's rotation instead of being deleted. Such an epoch is never the current one and makes no rotation
-      owed by itself (the tool's trigger "the newest epoch only another agent wrapped" now covers only an active
-      agent's epoch within the bound; the web takes its current epoch only from `keys`). Once the user's own rotation
-      created a later epoch, the former agent's epoch opens again for what is still sealed under it.
+      of every org of the user, else every epoch above the bound up to that agent's newest one is `unjudged` (the
+      bound could reach it): it opens nothing and a record under it blocks the tool's rotation instead of being
+      deleted. The key of an epoch within the bound comes from its most trusted wrap: the user's or the actor's (the
+      web: the user's or its active agent's), else an active agent's, else a former agent's. An epoch only a former
+      agent wrapped is never the current one and makes no rotation owed by itself (the tool's trigger "the newest
+      epoch only another agent wrapped" now covers only an active agent's epoch within the bound; the web takes its
+      current epoch only from `keys`). Once the user's own rotation created a later epoch, the former agent's epoch
+      opens again for what is still sealed under it.
     - **The rotation.** It re-signs, as §9.5 decided, the records of a former agent under an epoch within the bound. A
       record under an epoch above the bound opens for no reader: the rotation deletes it, like the record of a device
       that lost eligibility (the hub takes a rotation only with every primary record), and names it under `dropped`

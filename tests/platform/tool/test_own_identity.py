@@ -26,7 +26,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
-from agent_runner.crypto.wrap import unwrap_key
+from agent_runner.crypto.wrap import sign_wrap, unwrap_key, wrap_key
 
 ALICE = v.pid("alice")
 Json = dict[str, Any]
@@ -587,6 +587,86 @@ def test_a_record_under_an_unjudged_epoch_blocks_the_rotation() -> None:
     # the record under epoch 7 does not open: it blocks, nothing is deleted or re-signed
     assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
     assert (posted, deleted) == ([], [])
+
+
+def test_an_epoch_below_an_unjudged_one_is_unjudged_too() -> None:
+    records = {"personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 5, 900)}
+    posted: list[Json] = []
+    deleted: list[str] = []
+    account = rotating_account(records, posted, deleted, former_epoch=5)
+    # `bot5` superseded `bot` (which wrapped epoch 5); no log at hand revokes `bot5`, which wrapped epoch 7
+    held = v.LogBuilder()
+    held.genesis()
+    held.agent_add("alice", "bot", "alice", 1)
+    held.agent_add("alice", "bot5", "alice", 2)
+    account.call("GET", "/v1/wraps")["wraps"].append({**cred_wrap("bot5", 7), "created_at": "2026-12-04T10:00:00.000Z"})
+
+    def org_log(org: str) -> VerifiedLog:
+        if org != v.ORG:
+            raise LogUnverifiable("hub_refused", reason="log_chain")
+        return verified(held)
+
+    account.org_log = org_log  # type: ignore[method-assign]
+    # with every log at hand `bot5` is active: the bound is 7 and epoch 5 opens
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}]}  # type: ignore[method-assign]
+    split = account.cred_split()
+    assert (set(split.kept), split.beyond, split.unjudged) == ({1, 5, 7}, set(), set())
+    # while the second org's log is missing, epoch 5 below the unjudged 7 is unjudged as well, never beyond
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}, {"org_id": v.ORG_B}]}  # type: ignore[method-assign]
+    account.refresh_wraps()
+    split = account.cred_split()
+    assert (set(split.kept), split.beyond, split.unjudged) == ({1}, set(), {5, 7})
+    # the record under epoch 5 blocks the rotation: nothing is deleted or re-signed
+    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
+    assert (posted, deleted) == ([], [])
+
+
+def other_key_wrap(wrapper: str, epoch: int, key: bytes, recipient: str) -> Json:
+    """A wrap of alice's `CK` epoch made by `wrapper` with `key` instead of the epoch's fixed key."""
+    to = v.pid(recipient)
+    sealed = wrap_key(
+        v.identity(recipient).kem_public(), scope="cred", scope_id=ALICE, epoch=epoch, recipient=to, key=key
+    )
+    signature = sign_wrap(v.identity(wrapper).sig, scope="cred", scope_id=ALICE, epoch=epoch, recipient=to, wrap=sealed)
+    return {
+        "scope": "cred",
+        "scope_id": ALICE,
+        "epoch": epoch,
+        "recipient_id": v.pid(recipient),
+        "wrap": sealed,
+        "sig": signature,
+        "wrapped_by": v.pid(wrapper),
+    }
+
+
+def test_the_key_of_an_epoch_comes_from_its_most_trusted_wrap() -> None:
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("alice", "bot", "alice", 1)
+    log.agent_add("alice", "bot5", "alice", 2)  # `bot5` superseded `bot`
+    account = Account(
+        home=None,  # type: ignore[arg-type]
+        state={"user_id": ALICE, "agent_id": v.pid("bot5")},
+        agent=v.identity("bot5"),
+        identity=v.identity("alice"),
+        client=None,  # type: ignore[arg-type]
+        user_pub=v.pub("alice"),
+    )
+    account._logs = {v.ORG: verified(log)}
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}]}  # type: ignore[method-assign]
+    other = bytes(range(32))
+    account._wraps = [
+        cred_wrap("alice", 2, recipient="alice"),
+        other_key_wrap("bot", 2, other, "alice"),  # listed after the user's wrap of the same epoch
+        other_key_wrap("bot", 1, other, "alice"),  # listed before the active agent's wrap of the same epoch
+        cred_wrap("bot5", 1, recipient="alice"),
+    ]
+    assert account.mode == "user"
+    assert account.cred_epochs() == {
+        1: (v.scope_key("cred", ALICE, 1), False),
+        2: (v.scope_key("cred", ALICE, 2), True),
+    }
+    assert account.cred_key() == (2, v.scope_key("cred", ALICE, 2))
 
 
 def test_former_agents_are_read_once_from_the_verified_logs() -> None:
