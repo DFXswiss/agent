@@ -248,26 +248,25 @@ def test_add_many_waits_when_the_hub_limits_its_rate(
     parallel_device(tool, hub, account)
     slept: list[float] = []
     monkeypatch.setattr(subscriptions, "time", SimpleNamespace(monotonic=time.monotonic, sleep=slept.append))
-    index = next(
-        place
-        for place, (method, pattern, _handler) in enumerate(hub.routes)
-        if method == "GET" and pattern.startswith("/v1/device-requests/")
-    )
-    method, pattern, view = hub.routes[index]
-    refusals: list[tuple[int, Json]] = []
+    refusals: list[tuple[Any, ...]] = []
+    handle = hub.handle
 
-    def limited(request: Any, body: Any, **groups: str) -> tuple[int, Any]:
-        return refusals.pop(0) if refusals else view(request, body, **groups)
+    def limited(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        found = handle(method, target, headers, raw)
+        if method == "GET" and target.startswith("/v1/device-requests/") and refusals:
+            status, answer, *extra = refusals.pop(0)
+            return (status, answer, found[2], *extra)
+        return found
 
-    hub.routes[index] = (method, pattern, limited)
+    monkeypatch.setattr(hub, "handle", limited)
     done = ({"step": "done", "email": "x@example.com"}, True)
     relay(hub).script["claude.login"] = [[done], [done]]
-    refusals[:] = [(429, {"error": "rate_limited"})] * 2
+    refusals[:] = [(429, {"error": "rate_limited"}), (429, {"error": "rate_limited"}, {"Retry-After": "3"})]
     entries = json.dumps([{"name": "one"}, {"name": "two"}])
     code, found = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=entries)
     assert code == 0, found
     assert [row["step"] for row in found["subscriptions"]] == ["done", "done"]
-    assert slept.count(1.0) == 2
+    assert (slept.count(1.0), slept.count(3.0)) == (1, 1)
     # the deadline passes while the hub still refuses: the login is shown waiting, with the command that follows it
     refusals[:] = [(429, {"error": "rate_limited"})] * 1000
     found = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "0", stdin=json.dumps([{"name": "x"}]))[1]

@@ -737,7 +737,8 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
             except PlatformError as error:
                 if error.fields.get("hub_error") != "rate_limited":
                     raise
-                time.sleep(float(error.fields.get("retry_after", 1)))
+                wait = error.fields.get("retry_after")
+                time.sleep(float(wait) if isinstance(wait, int) else 1.0)
                 results.setdefault(record_id, _followed(record_id, prepared, {"step": "waiting"}))
                 open_ones += 1
                 continue
