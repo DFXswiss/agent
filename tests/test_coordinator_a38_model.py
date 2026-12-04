@@ -1506,6 +1506,10 @@ def test_render_refuses_a_record_that_does_not_render_and_a_comment_too_long(mon
         patched.setattr(coordinator_a38, "render_review_record", broken)
         with pytest.raises(CoordinatorError, match="A38 review comment validation failed: record broken"):
             _render_review_comment(task, _declaration(), rules_bound=True)
+    with monkeypatch.context() as patched:
+        patched.setattr(coordinator_a38, "validate_visible", lambda _body, _passes: ["visible broken"])
+        with pytest.raises(CoordinatorError, match="A38 review comment validation failed: visible broken"):
+            _render_review_comment(task, _declaration(), rules_bound=True)
     monkeypatch.setattr(coordinator_a38, "GITHUB_COMMENT_LIMIT", 100)
     with pytest.raises(CoordinatorError, match="must be shorter than 100 characters"):
         _render_review_comment(task, _declaration(), rules_bound=True)
