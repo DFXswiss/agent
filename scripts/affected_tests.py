@@ -362,11 +362,18 @@ def _registries(paths: list[str], root: Path) -> list[str]:
 
 
 def _neighbours(paths: list[str], root: Path) -> list[str]:
-    """For a changed test file that is not a module (fixtures, data): the modules of the nearest directory above it
-    that has any, whose importers read it through them (a harness of another directory)."""
+    """For a changed file that is not a module: the modules that can load it, whose importers read it through them. A
+    data file of a package is loaded by a resource name (`resources.files("agent_doubles.model")`), so every module of
+    the package; test data (fixtures) through a harness, so the modules of the nearest directory above it with any."""
     found: list[str] = []
     for path in paths:
-        if not path.startswith(TESTS + "/") or path.endswith(".py"):
+        parts = path.split("/")
+        if path.endswith(".py"):
+            continue
+        if parts[0] == "src" and len(parts) > 2 and (root / "src" / parts[1]).is_dir():
+            found += sorted(str(file.relative_to(root)) for file in (root / "src" / parts[1]).rglob("*.py"))
+            continue
+        if not path.startswith(TESTS + "/"):
             continue
         directory = path.rpartition("/")[0]
         while directory.startswith(TESTS + "/"):

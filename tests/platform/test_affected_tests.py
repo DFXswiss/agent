@@ -149,6 +149,9 @@ def _graph(root: Path) -> None:
         "src/agent_guest/sandbox/selftest.py": "",
         "src/agent_hub/registry.py": "",  # loads the areas by their names: whatever uses it uses every area
         "src/agent_runner/github/signing.py": "",
+        "src/agent_doubles/model/scenario.py": "",  # loads scenarios/*.json by a resource name, never by a path
+        "src/agent_doubles/model/scenarios/hello.json": "{}",
+        "tests/platform/atk/test_catalog.py": "from agent_doubles.model import scenario\n",
         "scripts/probes/probelib/__init__.py": "",
         "scripts/probes/probelib/github_identity.py": "from agent_runner.github import signing\n",
         "tests/platform/probes/test_github_identity.py": "from probelib import github_identity\n",
@@ -326,3 +329,12 @@ def test_code_outside_src_on_its_own_root_links_a_change_to_its_tests(tmp_path: 
         "scripts/probes/probelib/__init__.py",
         "scripts/probes/probelib/github_identity.py",
     ]
+
+
+def test_a_data_file_of_a_package_reaches_the_tests_of_the_modules_that_load_it(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    assert "tests/platform/atk" in SCRIPT.affected(["src/agent_doubles/model/scenarios/hello.json"], root)
+    assert SCRIPT.affected(["src/agent_gone/x.json"], root) == ["tests/platform"]  # an unknown package: everything
