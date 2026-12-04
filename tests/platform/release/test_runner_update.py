@@ -654,8 +654,11 @@ def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_mar
     from agent_runner.operations import cli as operations_cli  # noqa: PLC0415 - the runner package, for the check
     from agent_runner.operations import drain  # noqa: PLC0415
 
+    from agent_runner.install import update  # noqa: PLC0415 - the own-device updater whose window this reuses
+
     assert (ru.MAX_DRAIN_S, ru.MAX_DRAIN_WAIT_S) == (drain.MAX_DRAIN_S, operations_cli.MAX_WAIT_S)
     assert int(ru.DEFAULTS["DRAIN_WAIT_S"]) == operations_cli.WAIT_S
+    assert float(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) == update.HEALTH_TIMEOUT_S
     windows = ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
     defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + windows
     assert defaults < ru.MAX_DRAIN_S
