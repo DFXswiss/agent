@@ -280,7 +280,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'mac.restore':
     case 'process.profile':
     case 'terminal.attach':
-      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325), a profile (ADR-439) and a
+      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325), a profile (ADR-465) and a
       // terminal (ADR-544); the browser sends none of them
       return false;
   }

@@ -128,7 +128,12 @@ def check_key(key: str) -> str:
 
 def host_key(run: Run = subprocess.run, path: str = HOST_KEY) -> str:
     """The public line of the VM's host key for these connections, made on first use (root 0600)."""
-    if not os.path.exists(path):
+    try:
+        os.stat(path)
+        missing = False
+    except FileNotFoundError:  # only a missing key is made; an unreadable one is an error, never replaced
+        missing = True
+    if missing:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         made = run(
             [SSH_KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path], capture_output=True, check=False

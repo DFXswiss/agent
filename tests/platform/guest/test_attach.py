@@ -68,6 +68,22 @@ def test_a_host_key_that_cannot_be_made_or_read_is_refused(tmp_path: Path, made:
         attach.host_key(run, str(tmp_path / "key"))
 
 
+def test_an_unreadable_host_key_is_an_error_and_never_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def stat(_path: str) -> os.stat_result:
+        raise PermissionError("unreadable")
+
+    def run(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return done(argv)
+
+    monkeypatch.setattr(attach.os, "stat", stat)
+    with pytest.raises(PermissionError):
+        attach.host_key(run, str(tmp_path / "key"))
+    assert calls == []  # no ssh-keygen over a key that exists but cannot be read
+
+
 def test_the_configuration_allows_one_key_one_user_and_the_forced_command_only() -> None:
     text = attach.sshd_config("/run/x/c-1", SESSION, "read", host="/h/key", wrapper="/w.sh")
     lines = text.splitlines()

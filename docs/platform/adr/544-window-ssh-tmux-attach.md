@@ -123,7 +123,8 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
   text that is stored nowhere, so E-56 needs no exception. Storing or recording stays forbidden.
 - **ADR-106**: its relay and records also carry terminal tunnels.
 - **REVIEW.md "Text only (E-46)"** reads "records or stores" since 2026-12-04, so the window needs no exception there;
-  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`, no `capture-pane` in the product).
+  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`; nothing of the person's connection is captured, piped or stored - the existing
+  `capture-pane` of the prompt delivery reads the input box to check a delivery and stores nothing).
 
 ## Acceptance
 | Point | How | Test |

@@ -53,7 +53,10 @@ def test_a_session_with_an_attached_terminal_is_not_suspended(rig: Rig) -> None:
             assert await pk.deliverer.pause([sid]) == {sid: False}
         assert ("control", (sid, "suspend")) not in pk.guest.calls
         assert (await pk.session(sid)).state == "idle"
-        await pk.deliverer.suspend_idle()  # the person left: idle as before
+        await pk.deliverer.suspend_idle()  # the person just left: the idle time counts from now
+        assert (await pk.session(sid)).state == "idle"
+        env.clock.now += 3600
+        await pk.deliverer.suspend_idle()
         assert (await pk.session(sid)).state == "suspended"
 
     run(rig, body)
@@ -72,6 +75,7 @@ def test_a_session_waiting_in_its_terminal_is_suspended_like_an_idle_one(rig: Ri
         with attached.held(sid):
             await pk.deliverer.suspend_idle()
         assert (await pk.session(sid)).state == "prompt_delivering"
+        env.clock.now += 3600
         await pk.deliverer.suspend_idle()
         assert ("control", (sid, "suspend")) in pk.guest.calls
         assert (await pk.session(sid)).state == "suspended"

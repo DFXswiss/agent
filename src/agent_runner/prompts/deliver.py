@@ -706,6 +706,9 @@ class Deliverer:
             if session_id not in idle:
                 del self.idle_since[session_id]
         for session_id, session in idle.items():
+            if session_id in attached.sessions():
+                self.idle_since[session_id] = now  # the idle time counts from when the last terminal left
+                continue
             since = self.idle_since.setdefault(session_id, now)
             if now - since < self.idle_seconds or session_id in busy:
                 continue

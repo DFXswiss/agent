@@ -7,6 +7,7 @@ anything is relayed; the audit rows carry no content. A request the person's age
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -19,6 +20,7 @@ from websockets.sync.client import connect as ws_connect
 from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import store
 from agent_hub.terminal import routes
+from agent_hub.vnc import relay
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, World
@@ -201,6 +203,49 @@ def test_an_open_tunnel_ends_when_the_person_loses_the_right(
         client_end.recv(timeout=10)
     with pytest.raises(ConnectionClosed):
         device_end.recv(timeout=10)
+
+
+def test_a_subagents_pane_is_never_the_window(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """KONZEPT E-56: the window attaches to the main session's pane; a subagent's session is refused like an unknown
+    one."""
+    writer = desk.scene.writer
+    task, main = desk.scene.start_session(desk.scene.device)
+    child = str(uuid7())
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
+            " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'working', created_at"
+            " FROM hub.session WHERE id = %s",
+            (child, main),
+        )
+    assert task
+    request_id = _request(desk, writer, child)
+    _refused(live, _user(writer), f"/v1/sessions/{child}/terminal/{request_id}")
+
+
+def test_a_recheck_that_fails_closes_the_tunnel() -> None:
+    """A right check that raises (the database away) closes the client end: the check fails closed."""
+
+    closed: list[int] = []
+
+    class End:
+        async def close(self, code: int) -> None:
+            closed.append(code)
+
+    def broken() -> str | None:
+        raise OSError("the pool is away")
+
+    async def main() -> None:
+        original = routes.RECHECK_SECONDS
+        routes.RECHECK_SECONDS = 0.0
+        try:
+            await routes.rechecked(End(), broken, "write")  # type: ignore[arg-type]
+            await routes.rechecked(End(), lambda: "read", "write")  # type: ignore[arg-type]
+        finally:
+            routes.RECHECK_SECONDS = original
+
+    asyncio.run(main())
+    assert closed == [relay.POLICY_VIOLATION, relay.POLICY_VIOLATION]
 
 
 def test_a_request_of_the_persons_agent_is_the_persons(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
