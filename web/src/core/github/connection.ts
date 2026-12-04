@@ -37,9 +37,8 @@ import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
-import { unwrapKey, verifyWrap } from '../crypto/wrap';
 import { AGENT, type OrgState } from '../log/state';
-import { CRED, revokedAgents } from '../log/wraps';
+import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { setGithub } from '../store/slices/github';
@@ -91,8 +90,9 @@ function refuse(code: string): never {
 }
 
 /**
- * The user's `CK` of `epoch` to open a record: from a self-wrap by the user, its active agent (`selfWrapperKey`) or a
- * former agent of the user (`formerAgentKey`), or null.
+ * The user's `CK` of `epoch` to open a record: an epoch `listOwnKeys` takes for opening (a self-wrap by the user, its
+ * active agent or a former agent of the user, the last only up to the newest own epoch: a former agent never
+ * introduces an epoch, ADR-082 section 9.15), or null.
  */
 export async function credentialKey(
   context: RequestsContext,
@@ -100,31 +100,11 @@ export async function credentialKey(
   identity: Identity,
   epoch: number,
 ): Promise<Secret | null> {
-  const query = `/v1/wraps?scope=cred&scope_id=${encodeURIComponent(userId)}&epoch=${epoch}`;
-  const body = await context.client.request('GET', query);
-  const wraps = isRecord(body) && Array.isArray(body.wraps) ? body.wraps.filter(isRecord) : [];
-  const slot = { scope: CRED, scope_id: userId, epoch, recipient: userId };
-  for (const found of wraps) {
-    const own =
-      found.scope === CRED &&
-      found.scope_id === userId &&
-      found.epoch === epoch &&
-      found.recipient_id === userId &&
-      typeof found.wrap === 'string';
-    if (!own) continue;
-    try {
-      // opening a record: also an epoch a former agent of the user created
-      const wrapper =
-        selfWrapperKey(context.store, userId, identity, found.wrapped_by) ??
-        formerAgentKey(context.store, userId, found.wrapped_by) ??
-        refuse('author_not_writer');
-      await verifyWrap(wrapper, slot, found.wrap as string, found.sig);
-      return await unwrapKey(identity.kem, slot, found.wrap as string);
-    } catch {
-      // the next one may open
-    }
-  }
-  return null;
+  // loaded when a record is opened: the credential records stay out of the first load (06-web.md section 12.2)
+  const { opening } = await import('../credentials/records').then((records) =>
+    records.listOwnKeys(context, userId, identity),
+  );
+  return opening.find((found) => found.epoch === epoch)?.key ?? null;
 }
 
 /** The states of the verified, unblocked logs of the user's organizations. */
