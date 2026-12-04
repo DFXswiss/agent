@@ -891,6 +891,7 @@ def test_a_unit_killed_by_the_oom_killer_is_reported() -> None:
         capture_output=True, check=False, timeout=120,
     )  # fmt: skip
     wait_for(lambda: system.oom_killed(name), 20)
+    assert not system.vm_out_of_memory(name)  # its own MemoryMax: the kernel's message names it as oom_memcg
     calm = f"{unit.UNIT_PREFIX}calm-{uuid.uuid4().hex[:12]}"
     subprocess.run(["systemd-run", "--wait", "--collect", "--quiet", f"--unit={calm}", "/bin/true"], check=True)
     assert not system.oom_killed(calm)

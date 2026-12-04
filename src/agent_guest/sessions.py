@@ -227,6 +227,8 @@ class System(Protocol):
 
     def oom_killed(self, name: str, since: float | None = None) -> bool: ...
 
+    def vm_out_of_memory(self, name: str, since: float | None = None) -> bool: ...
+
 
 class LinuxSystem:
     """``groupadd``/``useradd``/``userdel``, ``chown`` and ``systemctl`` as root."""
@@ -290,6 +292,36 @@ class LinuxSystem:
         except (OSError, subprocess.SubprocessError):
             return False
         return result.returncode == 0 and OOM_RESULT in result.stdout
+
+    def vm_out_of_memory(self, name: str, since: float | None = None) -> bool:
+        """The OOM kill of unit ``name`` came from a shortage of the whole VM, not from the unit's own ``MemoryMax``:
+        while the cgroup exists its ``memory.events`` show kills (``oom_kill``) without the unit ever reaching its
+        limit (``oom`` 0); once it is collected, the kernel's own message of the kill (``_TRANSPORT=kernel``, which no
+        session can write) names the unit as ``task_memcg`` and the kill as ``global_oom``."""
+        try:
+            events = Path(f"{CGROUP_ROOT}/{UNIT_SLICE}/{name}.service/memory.events").read_text(encoding="ascii")
+        except (OSError, UnicodeDecodeError):
+            events = ""
+        counts: dict[str, int] = {}
+        for line in events.splitlines():
+            key, _, value = line.partition(" ")
+            if value.strip().isdigit():
+                counts[key] = int(value)
+        if counts.get("oom_kill", 0) > 0:
+            return counts.get("oom", 0) == 0
+        argv = ["journalctl", "_TRANSPORT=kernel", "--grep", "oom-kill:", "--output", "cat", "--no-pager", "--quiet"]
+        if since is not None:
+            argv.append(f"--since=@{int(since)}")
+        try:
+            result = self._run(argv, capture_output=True, text=True, check=False, env=SYSTEM_ENV, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if result.returncode != 0:
+            return False
+        memcg = f"task_memcg=/{UNIT_SLICE}/{name}.service,"
+        return any(
+            memcg in line and ",global_oom," in line for line in result.stdout.splitlines() if "oom-kill:" in line
+        )
 
 
 # useradd gives every new user a range of subordinate UIDs and GIDs (/etc/subuid, /etc/subgid; login.defs
@@ -970,6 +1002,11 @@ class SessionManager:
             and not (running.stopped or session_id in self._stopping)
             and self.system.oom_killed(unit.UNIT_PREFIX + session_id, running.started_at)
         )
+        # a kill for a shortage of the whole VM is the platform's, not the session's own work: `agent_exited`, which
+        # the hub answers with a new attempt of the interrupted instruction (`agent_hub.sessions.recovery.CAUSES`)
+        vm_short = oom and self.system.vm_out_of_memory(unit.UNIT_PREFIX + session_id, running.started_at)
+        if vm_short:
+            sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
         with self._lock:
             if running.status_file:
                 Path(running.status_file).unlink(missing_ok=True)
@@ -981,7 +1018,7 @@ class SessionManager:
             if session is not None and not stopped and session.state not in ENDED_STATES:
                 if code == SANDBOX_EXIT:
                     reason = "sandbox_failed"
-                elif oom:
+                elif oom and not vm_short:
                     reason = "oom"
                 elif elapsed < START_WINDOW_SECONDS:
                     reason = "agent_start_failed"

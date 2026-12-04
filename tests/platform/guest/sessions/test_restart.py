@@ -102,6 +102,27 @@ def test_an_agent_killed_by_the_oom_killer_fails_with_oom(
     wait_for(lambda: UNIT in fake_system.stopped)
 
 
+def test_an_agent_killed_for_a_shortage_of_the_whole_vm_fails_as_exited(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The session stayed below its own limit: the kill is the platform's, so the hub starts it again (`agent_exited`
+    is one of its recovery causes, `oom` is not)."""
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request())
+    manager.start(SESSION)
+    fake_system.oom.add(UNIT)
+    fake_system.vm_short.add(UNIT)
+    clock[0] += 60
+    Path(manager._running[SESSION].status_file).write_text("137\n")
+    wait_for(lambda: "failed" in states(context))
+    assert failure(context) == "agent_exited"
+    assert f"session {SESSION} ended by the VM's out-of-memory killer" in capsys.readouterr().err
+
+
 def test_a_launcher_failure_stays_sandbox_failed_even_after_an_oom_kill(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
@@ -158,6 +179,52 @@ def test_linux_system_reads_oom_kills_from_the_cgroup_or_the_journal(
     assert not sessions.LinuxSystem(run=Journalctl(error=timeout)).oom_killed(UNIT)
     events.parent.joinpath("memory.events").write_bytes(b"\xff")
     assert not sessions.LinuxSystem(run=Journalctl()).oom_killed(UNIT)
+
+
+def test_linux_system_tells_a_shortage_of_the_vm_from_the_units_own_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessions, "CGROUP_ROOT", str(tmp_path))
+    events = tmp_path / "system.slice" / f"{UNIT}.service" / "memory.events"
+    events.parent.mkdir(parents=True)
+    quiet = Journalctl()
+    events.write_text("low 0\nhigh 0\nmax 0\noom 0\noom_kill 1\noom_group_kill 0\n")
+    assert sessions.LinuxSystem(run=quiet).vm_out_of_memory(UNIT)  # killed without reaching its own limit
+    events.write_text("max 3\noom 1\noom_kill 1\nbroken\n")
+    assert not sessions.LinuxSystem(run=quiet).vm_out_of_memory(UNIT)  # its own MemoryMax
+    assert quiet.calls == []
+    events.unlink()  # the unit was collected: the kernel's message of the kill decides
+    assert not sessions.LinuxSystem(run=quiet).vm_out_of_memory(UNIT, 1700000000.5)
+    assert quiet.calls[-1] == [
+        "journalctl",
+        "_TRANSPORT=kernel",
+        "--grep",
+        "oom-kill:",
+        "--output",
+        "cat",
+        "--no-pager",
+        "--quiet",
+        "--since=@1700000000",
+    ]
+    vm = (
+        "oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,"
+        f"task_memcg=/system.slice/{UNIT}.service,task=claude,pid=4242,uid=20001\n"
+    )
+    own = (
+        "oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=/,mems_allowed=0,"
+        f"oom_memcg=/system.slice/{UNIT}.service,task_memcg=/system.slice/{UNIT}.service,task=claude,pid=4242,uid=20001\n"
+    )
+    other = vm.replace(UNIT, f"{UNIT}0")
+    assert sessions.LinuxSystem(run=Journalctl(vm)).vm_out_of_memory(UNIT)
+    assert not sessions.LinuxSystem(run=Journalctl(own)).vm_out_of_memory(UNIT)
+    assert not sessions.LinuxSystem(run=Journalctl(other)).vm_out_of_memory(UNIT)  # another session's kill
+    assert not sessions.LinuxSystem(run=Journalctl(vm.replace("oom-kill:", "note:"))).vm_out_of_memory(UNIT)
+    assert not sessions.LinuxSystem(run=Journalctl(vm, code=1)).vm_out_of_memory(UNIT)
+    assert not sessions.LinuxSystem(run=Journalctl(error=OSError("no journalctl"))).vm_out_of_memory(UNIT)
+    timeout = subprocess.TimeoutExpired(["journalctl"], 10)
+    assert not sessions.LinuxSystem(run=Journalctl(error=timeout)).vm_out_of_memory(UNIT)
+    events.write_bytes(b"\xff")
+    assert sessions.LinuxSystem(run=Journalctl(vm)).vm_out_of_memory(UNIT)
 
 
 # -- re-attachment (A-05) -------------------------------------------------------------------------------------------

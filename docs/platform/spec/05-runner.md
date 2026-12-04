@@ -1194,9 +1194,16 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 | `agent-guest-api` | `platform` (system user, no login) | `127.0.0.1:7700` | `/mcp`, `/hooks/<Event>`, `/model/…`; forwards journal records and pending calls to control over `api.sock` (JSON lines request/response); the API process may journal only `session.hook`, `usage`, `ping.delivered`, `guest.error` and `platform.refused`, every other kind is written by control (KOR-07) |
 
 Group `agent-ctl` contains the Lima default user (so Lima's socket forwarder can connect) and nobody else.
-Both services: `Restart=always`, `NoNewPrivileges=yes`; api additionally `ProtectSystem=strict`, `ProtectHome=yes`,
-`PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s internally (below the 15 s hook
-timeout).
+Both services: `Restart=always`, `NoNewPrivileges=yes`, `OOMScoreAdjust=-900` (when the whole VM runs out of memory
+the kernel ends a session's process, not the path every session's hooks and tools take); api additionally
+`ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s
+internally (below the 15 s hook timeout). A request over `api.sock` that finds the control process away (its socket
+missing or refusing, or a new connection broken before the request left: it is starting again) waits for it, every
+0.25 s, at most 10 s and never longer than its own time limit (`apisock.RECONNECT_SECONDS`); nothing was sent, so this
+holds for every op. A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
+(it only reads; the pending call is in the journal). So a restart of the control process ends no session through a
+failed hook (`hook_unavailable`) and fails no platform tool with "The platform is not reachable right now"
+(2026-12-04).
 
 ### 5.2 Hook events
 
@@ -1493,6 +1500,15 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `model_access_unavailable`, `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
   `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`.
+- An agent the kernel's OOM killer ended is `oom` unless the kill was for a shortage of the whole VM
+  (`LinuxSystem.vm_out_of_memory`): while the unit exists its `memory.events` show the kill (`oom_kill`) without the
+  unit ever reaching its own `MemoryMax` (`oom` 0); once it is collected, the kernel's message of the kill
+  (`_TRANSPORT=kernel`, which no session can write) says `global_oom` with the unit as `task_memcg`. Such a kill is
+  the platform's, not the session's own work: the session
+  fails `agent_exited` (`agent_start_failed` within the start window), which the hub answers with a new attempt of the
+  interrupted instruction (`agent_hub.sessions.recovery`), and the control process logs
+  `agent-guest-control: session <id> ended by the VM's out-of-memory killer`. On 2026-12-04 two sessions of about
+  0.4 GiB each, far below their 4 GiB, ended `oom` this way and waited for a person to start them again.
 
 ### 6.4 Capture
 

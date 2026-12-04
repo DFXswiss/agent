@@ -18,10 +18,15 @@ Interface:
 * ``ApiClient(path, timeout=15.0)`` - thread-safe client with a small connection pool; a pooled connection whose
   other end went away while idle (the control process started again: end of file, broken pipe, reset) empties the
   pool and the request goes once more on a new connection, so a restart of the other end fails no hook (HOT-42);
+  while the control process is away (its socket missing or refusing, or a new connection broken before the request
+  was sent: it is starting again, ``Restart=always``) the request waits for it, every ``RECONNECT_STEP`` seconds, at
+  most ``RECONNECT_SECONDS`` and never longer than the call's own time limit - nothing was sent, so every op may wait;
   ``call(op, args, timeout=None) -> dict`` raises ``ApiSockError(code, detail)``; helpers ``hello()``,
   ``resolve_session(token, peer_uid=None) -> dict | None`` (raises ``AuthLimited`` while the failure limit of the
   connecting UID holds, ``authguard.py``), ``append(kind, body, session_id=None) -> int``,
   ``pending_create(session_id, kind, body) -> str``, ``pending_wait(pending_id, session_id, timeout) -> dict | None``
+  (a wait whose connection broke after it was sent is asked again for the rest of its time: it only reads the
+  pending call, which the control process keeps in its journal across a restart)
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -41,6 +47,10 @@ from agent_guest.routing import parse_json
 MAX_LINE = 4 * 1024 * 1024
 POOL_SIZE = 8
 WAIT_MARGIN = 5.0
+RECONNECT_SECONDS = 10.0
+"""How long a request waits for a control process that is away: it starts again one second after it ended
+(``RestartSec=1s``) and needs a few seconds to open its journal and bind ``api.sock``."""
+RECONNECT_STEP = 0.25
 SENT = "sent"
 """``ApiSockError.detail`` of an ``unavailable`` after the request was sent: the op may have run, so it must not be
 repeated blindly (HOT-51 stage 2, ``hooks._again``)."""
@@ -160,12 +170,28 @@ class _Connection:
 
 
 class ApiClient:
-    def __init__(self, path: str, timeout: float = 15.0) -> None:
+    def __init__(
+        self,
+        path: str,
+        timeout: float = 15.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.path = path
         self.timeout = timeout
+        self.clock = clock
+        self.sleep = sleep
         self._idle: list[_Connection] = []
         self._lock = threading.Lock()
         self._next = 0
+
+    def _wait_for_control(self, deadline: float) -> bool:
+        """Wait one step for a control process that is away; False once the call's time for it is used up."""
+        left = deadline - self.clock()
+        if left <= 0:
+            return False
+        self.sleep(min(RECONNECT_STEP, left))
+        return True
 
     def _acquire(self, timeout: float, *, fresh: bool = False) -> tuple[_Connection, bool]:
         """A connection and whether it was reused from the pool (`fresh`: always a new one)."""
@@ -199,10 +225,16 @@ class ApiClient:
         limit = self.timeout if timeout is None else timeout
         request = encode({"id": ident, "op": op, "args": dict(args or {})})
         fresh = False
+        started = self.clock()
+        deadline = started + min(limit, RECONNECT_SECONDS)
         while True:
             try:
-                connection, reused = self._acquire(limit, fresh=fresh)
+                # the time a wait for the control process used is taken from the call's own limit
+                connection, reused = self._acquire(max(limit - (self.clock() - started), RECONNECT_STEP), fresh=fresh)
             except OSError:
+                # no connection, nothing sent: the control process is away (starting again) - wait for it
+                if self._wait_for_control(deadline):
+                    continue
                 raise ApiSockError("unavailable") from None
             if reused and _gone(connection):
                 # a pooled connection whose other end went away while it was idle (the control process started
@@ -219,6 +251,8 @@ class ApiClient:
                 if reused:
                     self.close()
                     fresh = True
+                    continue
+                if self._wait_for_control(deadline):
                     continue
                 raise ApiSockError("unavailable") from None
             except OSError:
@@ -262,10 +296,19 @@ class ApiClient:
         return str(result["pending_id"])
 
     def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
-        """The runner's answer to a pending call, None after `timeout`."""
-        result = self.call(
-            "pending.wait",
-            {"pending_id": pending_id, "session_id": session_id, "timeout": timeout},
-            timeout=timeout + WAIT_MARGIN,
-        )
-        return None if result["state"] == "waiting" else dict(result["answer"])
+        """The runner's answer to a pending call, None after `timeout`. A wait whose connection broke after it was sent
+        (the control process ended under it) is asked again for the rest of `timeout`: it only reads."""
+        end = self.clock() + timeout
+        while True:
+            left = max(end - self.clock(), 0.0)
+            try:
+                result = self.call(
+                    "pending.wait",
+                    {"pending_id": pending_id, "session_id": session_id, "timeout": left},
+                    timeout=left + WAIT_MARGIN,
+                )
+            except ApiSockError as error:
+                if error.code == "unavailable" and SENT in error.detail and self._wait_for_control(end):
+                    continue
+                raise
+            return None if result["state"] == "waiting" else dict(result["answer"])
