@@ -222,7 +222,8 @@ class RawUpstream:
 
     ``hold``: SSE headers and ``message_start``, then (after ``release``) 40 ping chunks over one second and the final
     ``message_delta`` with ``output_tokens`` 7 and cost ``HOLD_COST`` (``completed`` is set), unless the gateway hangs
-    up first (``closed`` is set). ``hold_cut``: as ``hold``, but instead of the final events a chunk shorter than
+    up first (``closed`` is set); a test that clears ``finish`` holds the final events after the pings until it sets
+    ``finish`` again. ``hold_cut``: as ``hold``, but instead of the final events a chunk shorter than
     announced, then the connection drops. ``hold_late``: as ``hold``, but the headers only after ``answer``.
     ``cut``: a chunk shorter than announced, then the connection drops.
     ``silent``: reads the request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and
@@ -236,6 +237,8 @@ class RawUpstream:
         self.closed = threading.Event()
         self.completed = threading.Event()
         self.answering = threading.Event()
+        self.finish = threading.Event()
+        self.finish.set()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
@@ -253,6 +256,7 @@ class RawUpstream:
     def close(self) -> None:
         self.answering.set()
         self.released.set()
+        self.finish.set()
         self.listener.close()
         self.thread.join(10)
 
@@ -301,6 +305,7 @@ class RawUpstream:
             for _ in range(40):
                 connection.sendall(b"%x\r\n%s\r\n" % (len(ping), ping))
                 time.sleep(0.025)
+            self.finish.wait(10)
             if final:
                 connection.sendall(b"%x\r\n%s\r\n0\r\n\r\n" % (len(end_bytes), end_bytes))
             else:

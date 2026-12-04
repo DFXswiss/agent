@@ -503,6 +503,19 @@ def stop_reading_after_message_start(api: Api) -> None:
     connection.close()
 
 
+def reading_on(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """An event set once the gateway starts to read on the rest of an answer (``gateway._drain``)."""
+    started = threading.Event()
+    drain = gateway_module._drain
+
+    def noted(stream: Any) -> None:
+        started.set()
+        drain(stream)
+
+    monkeypatch.setattr(gateway_module, "_drain", noted)
+    return started
+
+
 def test_an_answer_the_client_stops_reading_is_metered_and_charged_to_its_end(
     raw_upstream: Callable[..., Any],
     provision: Provision,
@@ -554,16 +567,25 @@ def test_an_answer_keeps_its_model_request_slot_while_its_rest_is_read(
     api_server: Any,
 ) -> None:
     """A model request holds its model-request slot until its answer ended, also while the gateway reads on the rest
-    the client stopped reading: a further request meanwhile gets ``529``, and the slot is free again afterwards."""
+    the client stopped reading: a further request before and while the rest is read gets ``529``, and the slot is
+    free again afterwards."""
     upstream = raw_upstream(hold=True)
+    upstream.finish.clear()
     provision("platform", upstream.url)
     gateway = gateway_for(api_server.context.control)
     monkeypatch.setattr(gateway, "_slots", threading.BoundedSemaphore(1))
+    reading = reading_on(monkeypatch)
     stop_reading_after_message_start(api)
     assert not gateway._slots.acquire(blocking=False)
     refused = api.request("POST", MESSAGES, messages(DEEPSEEK))
     assert (refused.status, refused.json()["error"]["type"]) == (529, "overloaded_error")
     upstream.release()
+    assert reading.wait(10)
+    assert not upstream.completed.is_set()
+    assert not gateway._slots.acquire(blocking=False)
+    meanwhile = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (meanwhile.status, meanwhile.json()["error"]["type"]) == (529, "overloaded_error")
+    upstream.finish.set()
     [usage] = wait_for_usage(context, 1)
     assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
     assert upstream.completed.wait(10)
@@ -582,7 +604,11 @@ def test_a_late_answer_of_a_timed_out_handler_is_read_to_its_end(
     """The handler times out before the upstream answers; its late platform answer is closed in the handler's thread
     and read to its end there under the request's own model-request slot, so its cost is journaled."""
     upstream = raw_upstream(hold_late=True)
+    upstream.finish.clear()
     provision("platform", upstream.url)
+    gateway = gateway_for(api_server.context.control)
+    monkeypatch.setattr(gateway, "_slots", threading.BoundedSemaphore(1))
+    reading = reading_on(monkeypatch)
     routes = api_server.router.routes
     shortened = [replace(route, timeout=0.3) if route.path == "/model/v1/messages" else route for route in routes]
     monkeypatch.setattr(api_server, "router", routing.Router(shortened))
@@ -590,9 +616,15 @@ def test_a_late_answer_of_a_timed_out_handler_is_read_to_its_end(
     assert (refused.status, refused.json()) == (503, {"error": "unavailable"})
     upstream.answer()
     upstream.release()
+    assert reading.wait(10)
+    assert not upstream.completed.is_set()
+    assert not gateway._slots.acquire(blocking=False)
+    upstream.finish.set()
     [usage] = wait_for_usage(context, 1)
     assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
     assert upstream.completed.wait(10)
+    assert gateway._slots.acquire(blocking=False)
+    gateway._slots.release()
 
 
 def test_an_answer_read_on_after_its_session_stopped_is_still_recorded(
