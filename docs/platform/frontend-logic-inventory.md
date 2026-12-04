@@ -174,8 +174,17 @@ after M1.
 | Area | Pull request | State |
 |---|---|---|
 | Abos figures | #637 (task `01a24219-07a5`) | in progress elsewhere |
-| M1 Agent state, situation and next step | #644 | in progress |
-| M3 Usage, consumption, billing and prices | #645 | in progress |
-| M6 Device capacity, monitoring and fleet | #646 | in progress |
-| M7 Invitations | #648 | in progress |
-| M2, M4, M5, M8 - M13 | one pull request each | planned |
+| M1 Agent state, situation and next step | #644 | reviewed |
+| M2 Task and session facts | #661 | reviewed; `hosted.ts` `ENDED` follows #649 |
+| M3 Usage, consumption, billing and prices | #645 | reviewed |
+| M4 Subscription status and model access | - | planned after #637 (Abos) and #641 (model choice) |
+| M5 Overview counters across organizations | #662 | reviewed; the subscriptions on "Needs a decision" follow #637 |
+| M6 Device capacity, monitoring and fleet | #646 | reviewed |
+| M7 Invitations | #648 | reviewed |
+| M8 GitHub accounts and device choice per purpose | #656 | reviewed |
+| M9 Notifications | #658 | in review |
+| M9 Community | #664 | in review |
+| M10 Pull-request links | - | planned after #650 (links of a pull request) |
+| M11 Audit filters | #653 | reviewed |
+| M12 Placement, VM switch and main agent | #659 | reviewed; the hosted orchestrator's next step (M12b) follows #649 |
+| M13 Working modes | #654 | reviewed |
