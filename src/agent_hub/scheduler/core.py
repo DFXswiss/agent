@@ -16,6 +16,16 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   after the device **refused** a session of the workgroup (`Candidate.refused`, KOR-14, ADR-049): the runner measured
   its VMs full (HOT-32), so the session goes to a device with a free slot. Such a device with a running VM is level 4
   (`LAST_RESORT`): asked again only when no other device can take the session. Otherwise the device is skipped.
+- A **full** device (`Fit.full`: the capacity warning `Capacity.low` and no free slot after the pending sessions' new
+  VMs and no ready pool VM) cannot serve one more session it would have to start a VM for, and a VM there runs on a
+  host that is out of room: every VM of the workgroup there with room counts only as `LAST_RESORT` (after a refusal
+  only a running one, as above; the estimate stays that of its own level, `Fit.base`), so any device with room goes
+  first (DFX queue of 2026-12-04: a device with 0 of 28 slots free and 101 sessions kept getting the workgroup's
+  sessions while a device with 36 free slots was there). A full device whose newest session of the workgroup
+  failed during its start for a cause of the platform within `load.START_FAILED_SECONDS` (`Candidate.start_failed`: a
+  start the hub's watchdog ended `stalled`, a guest that answered 503 `sandbox_failed`, ...) takes no session of the
+  workgroup at all: the session goes to another device or waits with `capacity_exhausted` until that window ended or
+  the device reports room again.
 - A device assigned only through the organization whose wrap of the workgroup's current key is missing
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
@@ -215,6 +225,10 @@ class Fit:
     new_vm: bool
     slots_free: int
     pending_new_vms: int
+    full: bool = False
+    """The device is full (module docstring): the capacity warning, no free slot and no ready pool VM."""
+    base: int = 0
+    """For `LAST_RESORT` on a full device: the level its VM would have had (1-3), which decides the estimate."""
 
 
 _ORDER = {RUNNING: 0, OTHER: 1, STOPPED: 2}
@@ -244,6 +258,10 @@ class Candidate:
     catching_up: bool = False
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
     device with room goes first."""
+    start_failed: bool = False
+    """The newest session of the workgroup on this device failed during its start for a cause of the platform within
+    `START_FAILED_SECONDS` of `agent_hub.scheduler.load`: while the device is full it takes no session of the
+    workgroup."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -266,6 +284,17 @@ class Candidate:
             pending_new = 1 if per_vm == 0 else -(-remaining // per_vm)
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
+        full = capacity.low and slots + capacity.pool_ready <= 0
+        if full:
+            if self.start_failed:
+                # the full device just failed a start of the workgroup: it cannot serve one more (module docstring)
+                return Fit(0, False, slots, pending_new, full)
+            # its host is out of room: its VMs are asked only when no device can do better (module docstring)
+            levels = ((1, RUNNING),) if self.refused else ((1, RUNNING), (2, STOPPED), (3, OTHER))
+            for base, state in levels:
+                if left[state] > 0:
+                    return Fit(LAST_RESORT, False, slots, pending_new, full, base)
+            return Fit(0, False, slots, pending_new, full)
         exempt = not self.refused
         if left[RUNNING] > 0 and (exempt or slots > 0):
             return Fit(1, False, slots, pending_new)
@@ -284,9 +313,10 @@ class Candidate:
 
     def estimate_ms(self, fit: Fit) -> int:
         """The countdown estimate when this device is chosen with `fit`."""
-        if fit.level in (1, LAST_RESORT):
+        level = fit.base or fit.level
+        if level in (1, LAST_RESORT):
             return ESTIMATE_RUNNING_MS
-        if fit.level == 2:
+        if level == 2:
             return ESTIMATE_STOPPED_MS
         return ESTIMATE_POOL_MS if self.capacity.pool_ready > 0 else ESTIMATE_CLONE_MS
 
