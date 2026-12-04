@@ -199,6 +199,41 @@ def test_handler_slots_are_bounded(
         server.server_close()
 
 
+def test_a_handler_thread_that_cannot_start_frees_its_slot(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process can start no further thread (a thread limit of the VM): the request is answered at once - `503`, or
+    the closed answer of a decision route - its connection closes and its slot is free for the next request."""
+    monkeypatch.setattr(server_module, "MAX_HANDLERS", 1)
+    context = ApiContext(config=guest_config, schemas=schemas, control=ApiClient("/nonexistent"))
+    server = ApiHttpServer(replace(guest_config, api_port=0), Router(TEST_ROUTES), context)
+    server.handler_timeout = 5.0
+    real_start = threading.Thread.start
+    refusing = threading.Event()
+    refusing.set()
+
+    def start(self: threading.Thread) -> None:
+        if refusing.is_set() and self.name == "agent-guest-handler":
+            raise RuntimeError("can't start new thread")
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        status, headers, body = get(port, "GET", "/chunked")
+        assert (status, json.loads(body), headers["Connection"]) == (503, {"error": "unavailable"}, "close")
+        status, headers, body = get(port, "GET", "/crash-closed")
+        assert (status, json.loads(body), headers["Connection"]) == (200, {"decision": "deny"}, "close")
+        refusing.clear()
+        status, _, body = get(port, "GET", "/chunked")  # the one slot was given back both times
+        assert (status, body) == (200, b"abcd")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def stalled_control(path: str) -> tuple[socket.socket, threading.Event, list[threading.Thread]]:
     """A control process that takes every request and answers none (a runner that does not answer its reads); its
     threads are returned for the test to join."""
