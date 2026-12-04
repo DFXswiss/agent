@@ -60,8 +60,9 @@ release commit):
    when the daemon does
    not stop, the old daemon cannot be started again, a way back fails or is not possible; also for `plan`,
    `prepare`, `switch`, `images` and `cleanup` while an earlier switch is unfinished (`switch_unfinished`), a switch to the commit
-   `current` names whose daemon does not run connected, a switch the plan keeps (`unchanged`) while the daemon of
-   `current` does not run, and an unexpected fault during a switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S`
+   `current` names whose daemon does not run connected, a `plan` that keeps the runner and a switch the plan keeps
+   (`unchanged`) while the daemon of `current` does not run (`current_not_running`), and an unexpected fault during a
+   switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S`
    stay below the 20 minutes of the marker (the script refuses other settings), and the health check ends early enough for the way back to stop the new
    daemon before the marker expires, so a held operation never runs on the new runner and again after the way back.
 3. **images**: golden and work image of the new release, each only when its bundle changed since it was built (§4);

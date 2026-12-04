@@ -1096,6 +1096,15 @@ def test_prepare_clones_once_redoes_an_unfinished_release_and_installs_without_e
     assert any(call[5:8] == ["git", "-C", str(device.base / "repo.git")] and "remove" in call for call in device.calls)
 
 
+def test_a_changed_repo_url_applies_to_a_device_cloned_before(device: FakeDevice) -> None:
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8") + "REPO_URL=https://git.invalid/agent.git\n", encoding="utf-8")
+    assert main(device, "prepare", "--commit", NEW) == 0
+    fetches = [call for call in device.calls if "fetch" in call and "git" in call]
+    assert fetches
+    assert all(call[-2:] == ["https://git.invalid/agent.git", NEW] for call in fetches)  # not the clone's `origin`
+
+
 @pytest.mark.parametrize("word", ["fetch", "cat-file", "pip", "rm"])
 def test_a_failing_prepare_step_is_red_and_leaves_no_marker(device: FakeDevice, word: str) -> None:
     if word == "rm":

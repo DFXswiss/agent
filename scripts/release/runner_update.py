@@ -504,13 +504,14 @@ def preflight(device: Device) -> None:
 
 
 def fetch(device: Device, sha: str) -> None:
-    """The release commit in the device's bare clone (cloned once)."""
+    """The release commit in the device's bare clone (cloned once), fetched from `REPO_URL` of this run (not the URL
+    the clone was made from, so a changed setting applies to every device at once)."""
     git = ["git", "-C", str(device.repo)]
     if not device.repo.is_dir():
         clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
         device.must(device.as_user(clone), "clone")
     if device.system.run(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"])).returncode != 0:
-        device.must(device.as_user([*git, "fetch", "--quiet", "origin", sha]), "fetch")
+        device.must(device.as_user([*git, "fetch", "--quiet", device.conf.repo_url, sha]), "fetch")
         device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
 
 
