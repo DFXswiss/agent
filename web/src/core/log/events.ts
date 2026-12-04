@@ -5,7 +5,8 @@
 // 1. E1/E2 object and header format (`header_invalid`, `non_ascii`), header `org` equals the log's org
 //    (`header_invalid`);
 // 2. L10 `lh` within the verified log (`log_fork`; readers call `resolveLh` and refresh first);
-// 3. author: an active principal of the org at `lh`, not excluded (`author_not_writer`);
+// 3. author: an active principal of the org at `lh`, not excluded, and a platform device's keys at `lh` come from the
+//    certification it has in the current state (`author_not_writer`);
 // 4. E3 `(kind, scope, author kind)` allowed (`kind_not_allowed`), then the kind's header rules (`header_invalid`);
 // 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 // 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
@@ -239,7 +240,16 @@ export function hasRight(kind: KindRule, state: OrgState, header: F.Fields, supp
   }
 }
 
-function eventAuthor(state: OrgState, header: F.Fields, excluded: ReadonlySet<string>, support: Roster): Principal {
+/** The author at `lh` (step 3). `current`: the log's current state; a platform device whose certification there is
+ *  not the one its keys at `lh` come from is no author (a device is certified again only after its earlier
+ *  certification ended, 04-crypto.md section 6.2). */
+function eventAuthor(
+  state: OrgState,
+  current: OrgState,
+  header: F.Fields,
+  excluded: ReadonlySet<string>,
+  support: Roster,
+): Principal {
   const author = header.author as string;
   let found = state.member(author);
   const person = support.get(author);
@@ -259,6 +269,9 @@ function eventAuthor(state: OrgState, header: F.Fields, excluded: ReadonlySet<st
     };
   }
   if (found === null || excluded.has(found.id)) fail('author_not_writer');
+  if (found.platformSeq !== null && current.principals.get(found.id)!.platformSeq !== found.platformSeq) {
+    fail('author_not_writer');
+  }
   return found;
 }
 
@@ -297,7 +310,7 @@ export async function checkEvent(event: unknown, log: VerifiedLog, options: Read
   if (header.org !== log.state.org) fail('header_invalid');
   const state = log.stateAt(header.lh as number);
   const support = options.support ?? NO_ROSTER;
-  const author = eventAuthor(state, header, skip, support);
+  const author = eventAuthor(state, log.state, header, skip, support);
   const found = eventRule(header, author);
   checkHeaderRules(found, header, state);
   await eventFormat.verifyEvent(event, b64uDecode(author.sig));
