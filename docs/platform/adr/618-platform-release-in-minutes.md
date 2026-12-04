@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: A routine release of the hub and every runner device is one command of the operator. The hub's way back is a restore point taken only when the release has a pending migration, as a physical copy instead of a dump and exports; the runner devices are prepared in parallel while they serve, switch one after the other's canary in parallel, drain their operations before the restart instead of ending them with `timeout`, and build their images only when the inputs changed. The device tooling lives in this repository (`scripts/release/runner_update.py`) and works for any number of devices.
+- Summary: A routine release of the hub and every runner device is one command of the operator. The hub's way back is a restore point taken only when the release has a pending migration, as a physical copy instead of a dump and exports; the runner devices are prepared in parallel while they serve, switch with the first device alone and then the others in parallel, drain their operations before the restart instead of ending them with `timeout`, and build their images only when the inputs changed. The device tooling lives in this repository (`scripts/release/runner_update.py`) and works for any number of devices.
 
 The owner, 2026-12-04: "das geht so nicht, updates müssen schnell und unkompliziert sein, diese arbeitsweise ist
 absolut untragbar" (on a release whose 24 minutes on the hub were 23 minutes of backup, followed by every runner device
@@ -55,9 +55,11 @@ release commit):
    release that changes the runner store's migrations (`runner_migrations`, §4) has no automatic way back once its
    daemon started: that daemon migrated the store and the old one refuses it, so the switch ends with exit 3 and the
    new release stays, drained, for a fix forward or a restore of the clone by hand. Exit 3 only when the daemon does
-   not stop, the old daemon cannot be started again, a way back fails or is not possible; also for a switch while an earlier one is unfinished, a switch to the commit `current`
-   names whose daemon does not run connected, and an unexpected fault during a switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S` stay below the 20 minutes of the marker
-   (the script refuses other settings), and the health check ends early enough for the way back to stop the new
+   not stop, the old daemon cannot be started again, a way back fails or is not possible; also for `plan`,
+   `prepare`, `switch`, `images` and `cleanup` while an earlier switch is unfinished (`switch_unfinished`), a switch to the commit
+   `current` names whose daemon does not run connected, a switch the plan keeps (`unchanged`) while the daemon of
+   `current` does not run, and an unexpected fault during a switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S`
+   stay below the 20 minutes of the marker (the script refuses other settings), and the health check ends early enough for the way back to stop the new
    daemon before the marker expires, so a held operation never runs on the new runner and again after the way back.
 3. **images**: golden and work image of the new release, each only when its bundle changed since it was built (§4);
    the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it and the next

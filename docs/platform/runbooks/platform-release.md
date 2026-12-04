@@ -122,8 +122,11 @@ with `timeout`, and an operation the new runner executes before a way back can r
 
 The link `previous` names the release before `current`. Switch back: `ln -sfn <base>/releases/<previous> <base>/current`
 as the runner account, then `sudo launchctl kickstart -k system/swiss.dfx.agent-runner`. Its store stays the new one: the
-runner store is forward-only ([ADR-504 §8](../adr/504-migration-ids-instead-of-numbers.md)); a release whose runner
-migration the previous release does not know needs a fix-forward release instead.
+runner store is forward-only ([ADR-504 §8](../adr/504-migration-ids-instead-of-numbers.md)). A release whose runner
+migration the previous release does not know needs a fix-forward release instead, or - only while `pg.before-release`
+of that switch is there (the next switch replaces it) - a restore of the store before the switch: stop the daemon and
+its PostgreSQL (`pg_ctl -D <runner home>/pg/data -m fast stop`), move `pg` aside and `pg.before-release` to `pg` as the
+runner account, switch `current` back and start; what the new runner recorded since the switch is lost.
 
 ## 3. The hub's side
 
