@@ -1994,7 +1994,7 @@ def test_a_deletion_cut_off_after_it_began_keeps_its_reason(world: World) -> Non
     """Confirmation review of HOT-59: the reason was written only after Lima answered, so a deletion the stop cut off
     became `restart`."""
 
-    async def cut_off(_vm: Any, *, reason: str) -> bool:
+    async def cut_off(_vm: Any, *, reason: str, by: str | None = None) -> bool:
         raise RuntimeError("the stop cancelled it")
 
     async def body(vms: WorkVms) -> None:
