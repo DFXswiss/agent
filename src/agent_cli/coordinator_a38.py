@@ -176,7 +176,7 @@ def validate_second_review_payload(raw: Any) -> dict[str, Any]:
         raise CoordinatorError("second review task_id must be a canonical UUID")
     head = raw.get("head")
     if not isinstance(head, str) or not is_sha(head):
-        raise CoordinatorError("second review head must be a lowercase 40-hex SHA")
+        raise CoordinatorError("second review head must be a lowercase 40- or 64-hex SHA")
     defects = raw.get("defects")
     if isinstance(defects, bool) or not isinstance(defects, int) or defects < 0:
         raise CoordinatorError("second review defects must be an integer >= 0")
@@ -407,7 +407,7 @@ def _pull_a38_context(
             observed_base = before[1]
             if observed_base is None:
                 raise _PullRequestBaseUnavailable(
-                    "A38 pull request base revision is not a 40-hex SHA"
+                    "A38 pull request base revision is not a 40- or 64-hex SHA"
                 )
             return observed_base, paths, markdown_only, guard_docs_only
     final_reads = tuple(
@@ -415,7 +415,7 @@ def _pull_a38_context(
     )
     if any(snapshot[0] is None for snapshot in final_reads):
         raise _PullRequestHeadUnavailable(
-            "A38 pull request head revision is not a 40-hex SHA"
+            "A38 pull request head revision is not a 40- or 64-hex SHA"
         )
     if any(snapshot[0] != expected_head for snapshot in final_reads):
         raise CoordinatorError(
@@ -423,7 +423,7 @@ def _pull_a38_context(
         )
     if any(snapshot[1] is None for snapshot in final_reads):
         raise _PullRequestBaseUnavailable(
-            "A38 pull request base revision is not a 40-hex SHA"
+            "A38 pull request base revision is not a 40- or 64-hex SHA"
         )
     if any(snapshot[2] != expected_base for snapshot in final_reads):
         raise CoordinatorError(
@@ -3687,7 +3687,7 @@ def invalidate_base_evidence(
 ) -> None:
     """Drop report/test evidence whose intent was bound to the previous PR base."""
     if not is_sha(base_sha):
-        raise CoordinatorError("current pull request base revision is not a 40-hex SHA")
+        raise CoordinatorError("current pull request base revision is not a 40- or 64-hex SHA")
     candidate_state = _report_checkpoint_state(task)
     with store.exclusive(_report_task_lock(task["id"])):
         fresh = store.row("task", str(task["id"]))
@@ -3721,7 +3721,7 @@ def _reconcile_pending_base(
 ) -> bool:
     """Replace a stale pending base after a stable live-context read."""
     if not is_sha(observed_base):
-        raise CoordinatorError("current pull request base revision is not a 40-hex SHA")
+        raise CoordinatorError("current pull request base revision is not a 40- or 64-hex SHA")
     pending = str(_a38_state(coord(task)).get("pending_base_sha") or "").lower()
     if pending and pending != observed_base:
         invalidate_base_evidence(store, task, observed_base)

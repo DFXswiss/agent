@@ -250,7 +250,7 @@ def repo_root_from_cwd(cwd: Path | None = None) -> Path:
 
 def require_full_commit(value: str, label: str) -> str:
     if COMMIT_RE.fullmatch(value) is None:
-        raise JobError(f"{label} must be a full 40-character lowercase commit SHA")
+        raise JobError(f"{label} must be a full 40- or 64-character lowercase commit SHA")
     return value
 
 

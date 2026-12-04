@@ -657,7 +657,7 @@ def validate_declaration(
             _add(reasons, "review set aside missing")
     declared = payload.get("head")
     if not isinstance(declared, str) or _SHA.fullmatch(declared) is None:
-        _add(reasons, "review head is not a 40-hex SHA")
+        _add(reasons, "review head is not a 40- or 64-hex SHA")
     elif declared != head and (covered_heads is None or declared not in covered_heads):
         # ``head`` stays the pull request head. ``covered_heads`` lists that
         # head and ancestors the caller has already proved. A caller that
@@ -1383,7 +1383,7 @@ def _comment_stamp(comment: Mapping[str, Any]) -> datetime | None:
 
 
 def _declared_sha(body: str) -> str | None:
-    """40-hex head inside a parseable review block, if it has one."""
+    """40- or 64-hex head inside a parseable review block, if it has one."""
     try:
         payload = parse_review_block(body)
     except ReviewError:

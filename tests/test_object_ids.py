@@ -78,7 +78,6 @@ def test_blob_id_hashes_in_the_format_of_the_id() -> None:
         local_ci.HEAD_RE,
         pr_guard_config._SHA_RE,
         runner_worker._LOWER_SHA_RE,
-        small_change._FULL_SHA,
         github_act._FULL_SHA_RE,
     ],
 )

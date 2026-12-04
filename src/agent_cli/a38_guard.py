@@ -330,14 +330,14 @@ def _validate_repo(repo: str) -> str:
 
 def _validate_sha(value: str, label: str) -> str:
     if not isinstance(value, str) or HEAD_SHA_RE.match(value.lower()) is None:
-        raise GuardError(f"{label} must be a 40-character lowercase hex SHA")
+        raise GuardError(f"{label} must be a 40- or 64-character lowercase hex SHA")
     return value.lower()
 
 
 def _validate_runtime_revision(value: str) -> str:
     if not isinstance(value, str) or HEAD_SHA_RE.fullmatch(value) is None:
         raise GuardError(
-            "A38_RUNTIME_REVISION must be a 40-character lowercase hexadecimal "
+            "A38_RUNTIME_REVISION must be a 40- or 64-character lowercase hexadecimal "
             "commit SHA; moving tags and branch refs are unsupported"
         )
     return value
@@ -366,14 +366,14 @@ def resolve_runtime_revision(
     except IndexError as exc:
         raise GuardError(
             "A38 runtime revision is unavailable; set A38_RUNTIME_REVISION to "
-            "the trusted 40-character runtime commit SHA"
+            "the trusted 40- or 64-character runtime commit SHA"
         ) from exc
     expected_file = (root / "src" / "agent_cli" / "a38_guard.py").resolve()
     git_dir = root / ".git"
     if loaded_file != expected_file or not git_dir.is_dir():
         raise GuardError(
             "A38 runtime revision is unavailable for this installed runtime; "
-            "set A38_RUNTIME_REVISION to the trusted 40-character runtime commit SHA"
+            "set A38_RUNTIME_REVISION to the trusted 40- or 64-character runtime commit SHA"
         )
 
     git_env = {
@@ -1887,7 +1887,7 @@ def _file_blob_sha(entry: Mapping[str, Any], path: str) -> str | None:
 def _required_tree_sha(entry: Mapping[str, Any], path: str) -> str:
     sha = entry.get("sha")
     if not isinstance(sha, str) or HEAD_SHA_RE.fullmatch(sha) is None:
-        raise GuardError(f"git tree entry {path!r} missing a valid 40-character sha")
+        raise GuardError(f"git tree entry {path!r} missing a valid 40- or 64-character sha")
     return sha
 
 
@@ -4336,7 +4336,7 @@ def _reconcile_workflow_run(
         }
     head_sha = run.get("head_sha")
     if not isinstance(head_sha, str) or HEAD_SHA_RE.fullmatch(head_sha) is None:
-        raise GuardError("workflow_run head_sha is not a lowercase 40-hex SHA")
+        raise GuardError("workflow_run head_sha is not a lowercase 40- or 64-hex SHA")
     repository = payload.get("repository")
     if not isinstance(repository, dict):
         raise GuardError("repo must be owner/name")
