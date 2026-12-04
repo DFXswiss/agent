@@ -381,8 +381,24 @@ def test_the_orders_of_sorted_by() -> None:
         row("usable-high", win("seven_day", 10)),
     ]
     found = summary.orders(rows, NOW)
-    assert found["least_free"] == ["later", "never", "sooner", "usable-low", "usable-high", "unknown"]
-    assert found["usable_again"] == ["usable-low", "usable-high", "sooner", "later", "never", "unknown"]
+    # the three used up have one figure (0 %): one rank, the client orders them by name
+    assert [(item["key"], item["rank"]) for item in found["least_free"]] == [
+        ("later", 0),
+        ("never", 0),
+        ("sooner", 0),
+        ("usable-low", 1),
+        ("usable-high", 2),
+        ("unknown", 3),
+    ]
+    # usable now: one rank; then by the time usable again, an unknown time after them, none last
+    assert [(item["key"], item["rank"]) for item in found["usable_again"]] == [
+        ("usable-low", 0),
+        ("usable-high", 0),
+        ("sooner", 1),
+        ("later", 2),
+        ("never", 3),
+        ("unknown", 4),
+    ]
 
 
 # --- preview ---

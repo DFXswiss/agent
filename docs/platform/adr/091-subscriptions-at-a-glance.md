@@ -64,8 +64,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      ("10 subscriptions", with one "1 subscription"), so it is not taken for a subscription of the same name, how many
      the hub counts as usable now ("usable now: 3 of 9") and, when one waits for a known one, the next release ("next
      release 14:05 (in 1 h 30 min)", the time written as the section "Model access and quotas" writes it), counted
-     over the hub's states of the listed rows – only the browser knows which rows are listed (names are sealed; a
-     token file named like a record is that record). It is the one count of the subscriptions (§3b). There are no
+     over the hub's states of the listed rows – put together and counted by the hub (`GET
+     /v1/me/subscriptions/summary`, §3e; a token file named like a record is that record, which the hub recognises by
+     the key of the sealed name the browser sends). It is the one count of the subscriptions (§3b). There are no
      totals per window.
      The rows only to look at are left out of all of these and named apart ("2 view only").
    - **Every subscription has ONE figure** (2026-11-30, binding: "Wenn die Woche 0% ist, dann muss du das Abo mit 0%
@@ -288,16 +289,21 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    - **What only the owner can see comes with the query** (§1: the hub never sees names or bodies): the IDs of the
      records that do not verify (`skip`: in no figure) and that the client could not load now (`unloaded`: the hub's
      state of them counts nowhere), and per record with a name the first 16 hex digits of the SHA-256 of its name in
-     lower case (`names`), by which the hub recognises a token file of the same name (§3b). The names stay sealed: the
-     hub learns a name only by guessing it. The category comes from the plaintext mirror of the use the hub already
-     keeps (ADR-090 §3).
+     lower case (`names`), by which the hub recognises a token file of the same name (§3b) – sent only by the holder
+     of the platform role `operator` with an organization the platform log grants the operator's subscriptions, the
+     only one who has token files; nobody else sends a key, so the hub learns no guessable name for nothing. The names
+     stay sealed: the hub learns a name only by guessing it. The category comes from the plaintext mirror of the use
+     the hub already keeps (ADR-090 §3).
    - **Sorted by** (2026-12-04: "Wir brauchen einen Filter, also sortiert nach und dann kann man auswählen zwischen am
      wenigsten frei, wieder nutzbar … und natürlich noch eine Version alphabetisch"): the switch "least free first"
      becomes one control "Sorted by" – "alphabetical" (the default, the page's former order: the own subscription
-     first, then by name; the client's, the names are sealed), "least free" (the hub's `orders.least_free`: by the
-     figure ascending, none last) and "usable again" (`orders.usable_again`: usable now first, then the soonest usable
-     again, an unknown time after them). Sorting only, nothing is left out; the tool takes `--sort name|least-free|
-     usable-again`.
+     first, then by the name in lower case in code point order – a token file by its label, a record without a name or
+     one that does not open by its key –, then by key; the client's, the names are sealed; the page and the tool keep
+     the same rule), "least free" (the hub's rank `orders.least_free`: by the figure ascending, none last) and "usable
+     again" (`orders.usable_again`: usable now first, then the soonest usable again, an unknown time after them). The
+     subscriptions of one rank – every used-up one is 0 %, every usable one is "usable now" – are ordered by name, as
+     the client computation did before. Sorting only, nothing is left out; the tool takes `--sort
+     name|least-free|usable-again`.
    - **Old data**: nothing is stored under the old rule – the samples of §3c keep readings and states, no figure – so
      every stored sample is counted by the hub's rule at the next read.
    - The figures are those of the hub's time of the answer; the page reads it again every minute (as before) and when

@@ -7,7 +7,8 @@ The answer of the fixed scene is the shared fixture
 `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`, and what the page and the agent tool
 must show of it is `subscriptions-summary.shown.json` beside this test (`shown`): the web test renders the page from
 the one and checks the other, the tool's test prints the summary from the one and checks the other, so page and tool
-show the same figures for the same readings. `AGENT_WRITE_FIXTURES=1` writes both files again (after a change of the rule).
+show the same figures for the same readings. `AGENT_WRITE_FIXTURES=1` writes both files again (after a change of the
+rule).
 """
 
 from __future__ import annotations
@@ -220,7 +221,8 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert workspace["headline"]["accounts"] == 4
     assert view["headline"]["free_percent"] == 67 * 50 / 100
     assert general["providers"][0]["view_only"] == 1
-    assert general["orders"]["least_free"][0] in (POOL, "operator:seat-b")
+    # both used up (0 %): one rank, first
+    assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
     assert general["history"]["step"] == 1800
     assert len(general["history"]["x"]) == 3
     # with Fable the week of Fable binds the primary record

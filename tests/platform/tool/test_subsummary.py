@@ -20,6 +20,7 @@ import pytest
 from agent_platform import subsummary
 
 from .conftest import Tool
+from .fakes.account_views import grant_inviter, platform_entry
 from .fakes.subscriptions import KIND, add, state_of
 from .hubfake import HubFake, Json, User
 from .test_subscriptions import body, sealed
@@ -37,6 +38,15 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
     monkeypatch.setattr(subsummary, "now_ms", lambda: int(NOW.timestamp() * 1000))
     state_of(hub).announce = True
+
+
+ORG = "01930001-0000-7000-8000-0000000000aa"
+
+
+def operator(hub: HubFake, account: User) -> None:
+    """The platform log grants the user the role `operator` and an organization the operator's subscriptions."""
+    grant_inviter(hub, account.id, "operator")
+    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
 
 
 def seed(hub: HubFake, account: User) -> None:
@@ -81,6 +91,7 @@ def test_the_query_names_the_records_that_do_not_verify_and_the_keys_of_the_name
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     seed(hub, account)
+    operator(hub, account)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     [query] = state_of(hub).summary_queries
@@ -91,6 +102,16 @@ def test_the_query_names_the_records_that_do_not_verify_and_the_keys_of_the_name
     assert names[NAMED] == subsummary.name_key("SEAT-A")
     assert SKIPPED not in names
     assert "unloaded" not in query
+
+
+def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account: User) -> None:
+    """Only the holder of the role `operator` with a granted organization has token files the hub could match: nobody
+    else sends the key of a name (it would tell the hub a guessable name for nothing)."""
+    seed(hub, account)
+    grant_inviter(hub, account.id, "operator")  # the role, but no organization granted
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
 
 
 def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
@@ -124,19 +145,27 @@ def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, acc
     seed(hub, account)
     code, found = tool.run("subscriptions", "summary", "--sort", "name")
     assert code == 0, found
-    # own sessions, then by name: alpha, not verifiable, seat-a, seat-b (token file), Zeta
-    assert _order(found) == [PRIMARY, UNLOADED, SKIPPED, NAMED, "operator:seat-b", POOL]
+    # own sessions first, then by the name in lower case, as the page: the one that does not verify (a5) and the one
+    # the hub names not loaded (a6) by their keys, seat-a, the token file seat-b by its label, Zeta
+    assert _order(found) == [PRIMARY, SKIPPED, UNLOADED, NAMED, "operator:seat-b", POOL]
 
 
-@pytest.mark.parametrize(("sort", "order"), [("least-free", "least_free"), ("usable-again", "usable_again")])
-def test_sorted_by_a_figure_in_the_order_of_the_hub(
-    tool: Tool, hub: HubFake, account: User, sort: str, order: str
+@pytest.mark.parametrize(
+    ("sort", "order"),
+    [
+        # 0 % (Zeta and seat-b, one rank: by name), 40 % (seat-a), 42 % (own sessions), no figure (by key)
+        ("least-free", ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, UNLOADED]),
+        # usable now (one rank: own sessions first), usable again in 1 h (Zeta), in 2 h (seat-b), no figure
+        ("usable-again", [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, UNLOADED]),
+    ],
+)
+def test_sorted_by_a_figure_by_the_rank_of_the_hub_and_on_a_tie_by_name(
+    tool: Tool, hub: HubFake, account: User, sort: str, order: list[str]
 ) -> None:
     seed(hub, account)
     code, found = tool.run("subscriptions", "summary", "--sort", sort)
     assert code == 0, found
-    workspace = {part["key"] for part in ANSWER["general"]["sections"][0]["subscriptions"]}
-    assert _order(found) == [key for key in ANSWER["general"]["orders"][order] if key in workspace]
+    assert _order(found) == order
     assert found["sort"] == sort
 
 

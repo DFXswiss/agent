@@ -471,19 +471,49 @@
         },
         "orders": {
           "type": "object",
-          "description": "the keys of every subscription in the orders of \"Sorted by\" that follow a figure, stable on a tie: `least_free` by the figure ascending (none last), `usable_again` usable now first, then by the time it is usable again (unknown after, none last); \"alphabetical\" is the client's (the names are sealed)",
+          "description": "the ranks of every subscription in the orders of \"Sorted by\" that follow a figure, in the order of the ranks: `least_free` by the figure ascending (none last), `usable_again` usable now first, then by the time it is usable again (unknown after, none last); subscriptions of one rank are equal for the order and the client orders them by name, as \"alphabetical\", which is the client's (the names are sealed)",
           "properties": {
             "least_free": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "rank": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1040
+                  }
+                },
+                "required": [
+                  "key",
+                  "rank"
+                ],
+                "additionalProperties": false
               },
               "maxItems": 1040
             },
             "usable_again": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "rank": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1040
+                  }
+                },
+                "required": [
+                  "key",
+                  "rank"
+                ],
+                "additionalProperties": false
               },
               "maxItems": 1040
             }

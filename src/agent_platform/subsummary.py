@@ -5,8 +5,10 @@ Nothing here computes a figure: every number comes from `GET /v1/me/subscription
 erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."). The tool only brings
 what the hub cannot know, as the page does (`query`): the records of `subscriptions list` that do not verify (`skip`)
 and per record with a name the key of its name (`names`: the first 16 hex digits of the SHA-256 of the name in lower
-case; the primary record by its own sealed name), so the hub recognises a token file named like a record. Names, the
-order by name and the texts are the tool's.
+case; the primary record by its own sealed name), so the hub recognises a token file named like a record - only for
+the holder of the platform role `operator` with an organization the platform log grants (`token_files`): nobody else
+has token files, and the hub would learn a guessable name for nothing. Names, the order by name and the texts are the
+tool's.
 
 - `subscriptions summary [--fable] [--sort name|least-free|usable-again]`: per category of the page ("DFX Workspace":
   what sessions may use, "View only": measure only) its line as the page shows it (`lines`: the number of
@@ -14,8 +16,10 @@ order by name and the texts are the tool's.
   further use) and its figures (`categories`), with every subscription: its net free figure, usable or not and when
   (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
   switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
-  `name` (the default, as on the page: the own subscription first, then by name), `least-free` (the hub's order by the
-  figure, none last) or `usable-again` (the hub's order: usable now first, then the soonest usable again).
+  `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
+  label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
+  the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
+  subscriptions of one rank by name.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
@@ -41,6 +45,7 @@ from agent_platform.inbox import now_ms
 from agent_runner.crypto.encoding import format_time
 
 ROUTE = "/v1/me/subscriptions/summary"
+OPERATOR = "operator"
 SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
@@ -73,21 +78,31 @@ def _record_name(entry: dict[str, Any]) -> str | None:
     return name if isinstance(name, str) else None
 
 
-def query(entries: list[dict[str, Any]]) -> dict[str, str]:
-    """What only the owner knows, from the entries of `subscriptions list` (module docstring)."""
+def query(entries: list[dict[str, Any]], *, names: bool) -> dict[str, str]:
+    """What only the owner knows, from the entries of `subscriptions list` (module docstring); the keys of the names
+    only with `names` (`token_files`)."""
     skip = [entry["id"] for entry in entries if entry.get("status") == "unverifiable"]
-    names = [
+    keys = [
         f"{entry['id']}:{name_key(name)}"
         for entry in entries
-        if entry.get("status") != "unverifiable" and (name := _record_name(entry)) is not None
+        if names and entry.get("status") != "unverifiable" and (name := _record_name(entry)) is not None
     ]
-    found = {"skip": ",".join(skip), "names": ",".join(names)}
+    found = {"skip": ",".join(skip), "names": ",".join(keys)}
     return {key: value for key, value in found.items() if value}
+
+
+def token_files(account: Account) -> bool:
+    """Whether the hub lists token files for the caller and so needs the keys of the names: the holder of the platform
+    role `operator`, with an organization the verified platform log grants the operator's subscriptions (as the page,
+    `operatorOrgs`). Nobody else sends a key: the hub would learn a guessable name for nothing."""
+    platform = account.platform()
+    return platform.has_role(account.user_id, OPERATOR) and any(platform.operator_subscriptions.values())
 
 
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
-    answer: dict[str, Any] = account.call("GET", f"{ROUTE}?{urlencode({**query(entries), **(span or {})})}")
+    found = query(entries, names=bool(entries) and token_files(account))
+    answer: dict[str, Any] = account.call("GET", f"{ROUTE}?{urlencode({**found, **(span or {})})}")
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
@@ -122,17 +137,30 @@ def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
     return str(name) if name else "unnamed"
 
 
+def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
+    """What "alphabetical" sorts a subscription by, as the page (`byName` of `web/src/core/subscriptions`): a token file
+    by its label, a record by its own sealed name, one the hub names not verified or not loaded, or one without a name,
+    by its key."""
+    if item["source"] == "operator":
+        return str(item["key"]).removeprefix("operator:")
+    entry = entries.get(item["key"], {})
+    name = _record_name(entry) if item["verdict"] == "verified" and entry.get("status") != "unverifiable" else None
+    return name or str(item["key"])
+
+
 def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[str, dict[str, Any]]) -> list[str]:
-    """The keys in the order of "Sorted by": the hub's order of a figure, or by name (the own subscription first)."""
-    if sort in HUB_ORDER:
-        position = {key: index for index, key in enumerate(variant["orders"][HUB_ORDER[sort]])}
-        return sorted(keys, key=lambda key: position.get(key, len(position)))
-    names: dict[str, str] = {item["key"]: _name(item, entries) for item in variant["subscriptions"]}
+    """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
+    in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
+    one rank alphabetical."""
+    names = {item["key"]: _sort_name(item, entries) for item in variant["subscriptions"]}
 
     def by_name(key: str) -> tuple[bool, str, str]:
-        return (not entries.get(key, {}).get("primary", False), names.get(key, key).casefold(), key)
+        return (not entries.get(key, {}).get("primary", False), names.get(key, key).lower(), key)
 
-    return sorted(keys, key=by_name)
+    if sort not in HUB_ORDER:
+        return sorted(keys, key=by_name)
+    ranks = {item["key"]: item["rank"] for item in variant["orders"][HUB_ORDER[sort]]}
+    return sorted(keys, key=lambda key: (ranks.get(key, len(ranks)), *by_name(key)))
 
 
 def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:

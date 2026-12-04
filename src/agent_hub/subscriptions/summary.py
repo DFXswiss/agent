@@ -17,8 +17,9 @@ owner can open a record, so the query brings what only the owner knows, as the c
   keep their reading and count in "x of y";
 - `names`: `<id>:<key>` per record with a name, `key` the first 16 hex digits of the SHA-256 of the name in lower case
   (`name_key`). A token file whose label has the same key is that subscription: the record keeps its row, with the
-  file's reading when it has none of its own, and the file is not listed again. The names stay sealed: the hub learns a
-  name only by guessing it.
+  file's reading when it has none of its own, and the file is not listed again. The clients send keys only for the
+  holder of the role `operator` with a granted organization, the only one with token files; the names stay sealed: the
+  hub learns a name only by guessing it.
 
 A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
 `subscription_use`, ADR-090 section 3 - names the pool or an organization, a skipped or unloaded record; `view`: measure
@@ -35,8 +36,8 @@ figures of the subscriptions of the category (unreadable ones, ones without a re
 out, `subscriptions` says why), `usable` of `counted` ("usable now: x of y", never one only to look at or one that does
 not verify), `unreadable`, `view_only`, `unverifiable` and the next release.
 
-**Orders** (`orders`, "Sorted by", 2026-12-04): the keys by the figure ascending and by when a subscription is usable
-again; the order by name is the client's (the names are sealed).
+**Orders** (`orders`, "Sorted by", 2026-12-04): the rank of every subscription by the figure ascending and by when it
+is usable again; subscriptions of one rank and the order by name are the client's (the names are sealed).
 
 **Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
 nothing more is used (`released_at`; a value changes only at the resets of the counted windows and the releases,
@@ -883,20 +884,31 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
     return found
 
 
-def orders(rows: Sequence[Row], now: int) -> dict[str, list[str]]:
-    """The keys of the subscriptions in the orders of "Sorted by" that follow a figure (2026-12-04; "alphabetical" is
-    the client's: the names are sealed), each stable on a tie (the order of the rows):
+def _ranks(keys: Sequence[tuple[str, tuple[int, float]]]) -> list[dict[str, Any]]:
+    """Every key with its rank (0, 1, ...; equal sort values share one rank), in the order of the ranks and, on a tie,
+    of the rows."""
+    found: list[dict[str, Any]] = []
+    values = sorted({value for _key, value in keys})
+    rank = {value: index for index, value in enumerate(values)}
+    for key, value in sorted(keys, key=lambda item: item[1]):
+        found.append({"key": key, "rank": rank[value]})
+    return found
+
+
+def orders(rows: Sequence[Row], now: int) -> dict[str, list[dict[str, Any]]]:
+    """The ranks of the subscriptions in the orders of "Sorted by" that follow a figure (2026-12-04). Subscriptions of
+    one rank are equal for the order: the client orders them by name, as in "alphabetical", which is the client's alone
+    (the names are sealed):
 
     - `least_free`: by the one figure ascending, one without a figure last;
     - `usable_again`: the ones usable now first, then the not usable ones by the time they are usable again (soonest
       first, an unknown time after them), one without a figure last."""
     figures = [(row.key, account_free(row, now)) for row in rows]
 
-    def free(item: tuple[str, Figure | None]) -> tuple[int, float]:
-        return (1, 0.0) if item[1] is None else (0, item[1].free)
+    def free(figure: Figure | None) -> tuple[int, float]:
+        return (1, 0.0) if figure is None else (0, figure.free)
 
-    def again(item: tuple[str, Figure | None]) -> tuple[int, int]:
-        figure = item[1]
+    def again(figure: Figure | None) -> tuple[int, float]:
         if figure is None:
             return (3, 0)
         if figure.usable:
@@ -904,8 +916,8 @@ def orders(rows: Sequence[Row], now: int) -> dict[str, list[str]]:
         return (2, 0) if figure.at is None else (1, figure.at)
 
     return {
-        "least_free": [key for key, _figure in sorted(figures, key=free)],
-        "usable_again": [key for key, _figure in sorted(figures, key=again)],
+        "least_free": _ranks([(key, free(figure)) for key, figure in figures]),
+        "usable_again": _ranks([(key, again(figure)) for key, figure in figures]),
     }
 
 
