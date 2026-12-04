@@ -34,8 +34,10 @@ conclusion, html_url, steps: [{name, conclusion}], log, excerpts: [{line, text}]
    opened or found (`results.task_pulls`; this device first, the hub's registration of the task's operations on
    other devices only when none of them matches). Each such pull request of `repo` is read at GitHub (`GET
    /pulls/{n}`): its head repository must be the run's (`head_repository.full_name`) and its head branch the run's
-   (`head_branch`) or its head commit the run's (`head_sha`). The run's own `pull_requests` list is never trusted
-   (GitHub leaves it empty for a fork, and anybody may push a branch of that name elsewhere). Otherwise
+   (`head_branch`) or its head commit the run's (`head_sha`), so also an earlier run of that branch counts. A side
+   without a value never matches (GitHub answers `null` for the repository of a deleted fork; two missing names are
+   no match). The run's own `pull_requests` list is never trusted (GitHub leaves it empty for a fork, and anybody may
+   push a branch of that name elsewhere). Otherwise
    `rights_denied` (`NOT_OWN`). The pre-check data names the run's attempt; the dedupe fields are `repo`, `run_id`,
    `run_attempt` and `failed_only` (24 h): a repeated request for the same attempt is a duplicate, the re-run of a
    later attempt a new operation.
@@ -79,8 +81,8 @@ LOG_BYTES = 64 * 1024 * 1024
 """How much of one job log is read; GitHub keeps the logs of a job far below this in practice."""
 EVENT_RE = re.compile(r"^[a-z_]{1,64}$")
 NOT_OWN = (
-    "The run does not belong to a pull request of this task: github.rerun re-runs only the runs of the head of a pull"
-    " request this task opened (github.create_pull_request names it)."
+    "The run does not belong to a pull request of this task: github.rerun re-runs only a run of the head repository"
+    " and head branch (or head commit) of a pull request this task opened or found with github.create_pull_request."
 )
 RUNNING = "The run has not finished yet; wait for it (github.get_checks) and re-run it when it has finished."
 REFUSED = (
@@ -252,15 +254,33 @@ async def get_job_logs(ctx: OperationContext, github: GitHubClient) -> dict[str,
     return {"head_sha": sha, "runs": runs, "jobs": jobs, "truncated": truncated}
 
 
+def _named(value: object) -> str | None:
+    """A non-empty text of GitHub's answer, else None (a deleted fork's repository is `null`)."""
+    return value if isinstance(value, str) and value else None
+
+
+def _same(left: object, right: object, *, fold: bool = False) -> bool:
+    """Both sides name the same non-empty text (`fold`: without case, for repository names); a missing side never
+    matches, so two missing values are no match."""
+    first, second = _named(left), _named(right)
+    if first is None or second is None:
+        return False
+    return first.lower() == second.lower() if fold else first == second
+
+
 async def _own_pull(github: GitHubClient, repo: str, run: dict[str, Any], pulls: set[tuple[str, int]]) -> bool:
-    """Whether the run belongs to one of `pulls` (module docstring, `github.rerun` step 2)."""
-    head_repo = str(ops.obj(run.get("head_repository") or {}).get("full_name")).lower()
+    """Whether the run belongs to one of `pulls` (module docstring, `github.rerun` step 2): the same head repository,
+    and the same head branch or head commit - each only when both sides name one."""
+    found = run.get("head_repository")
+    run_repo = found.get("full_name") if isinstance(found, dict) else None
     for number in sorted(number for name, number in pulls if name == repo.lower()):
         answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
         head = ops.obj(ops.obj(answer.data).get("head"))
-        if str(ops.obj(head.get("repo") or {}).get("full_name")).lower() != head_repo:
+        named = head.get("repo")
+        pull_repo = named.get("full_name") if isinstance(named, dict) else None
+        if not _same(pull_repo, run_repo, fold=True):
             continue
-        if head.get("ref") == run.get("head_branch") or head.get("sha") == run.get("head_sha"):
+        if _same(head.get("ref"), run.get("head_branch")) or _same(head.get("sha"), run.get("head_sha")):
             return True
     return False
 

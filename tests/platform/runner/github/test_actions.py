@@ -28,6 +28,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner import bulkio
 from agent_runner.github import actions, joblogs
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions, RateGate, log_allowed
+from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 from ..operations.kit import pull
@@ -480,3 +481,72 @@ def test_a_run_and_a_job_of_github_s_answers() -> None:
     assert found["steps"] == [{"name": "step", "conclusion": "cancelled"}]
     assert actions._failed({**job, "conclusion": "skipped"}, 9, None) is None
     assert actions._failed(job, 9, "other") is None
+
+
+def own(run: dict[str, Any], head: dict[str, Any], pulls: set[tuple[str, int]] | None = None) -> bool:
+    """`_own_pull` of `run` against pull request 1 of `REPO` whose head GitHub answers as `head`."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/octo-org/hello/pulls/1"
+        return httpx.Response(200, json={"number": 1, "head": head})
+
+    async def main() -> bool:
+        async with client(handle) as github:
+            return await actions._own_pull(github, REPO, run, {(REPO, 1)} if pulls is None else pulls)
+
+    return asyncio.run(main())
+
+
+def test_a_run_matches_a_pull_request_only_by_names_both_sides_have() -> None:
+    """A deleted fork's repository is `null` at GitHub, on the run and on the pull request alike: two missing names
+    never match, so a branch name alone (`patch-1`) never makes another account's run the task's; neither do two
+    missing branches or commits."""
+    mine = {"full_name": "Octo-Org/Hello"}
+    branch = {"head_branch": "patch-1", "head_sha": "a" * 40}
+    assert own({**branch, "head_repository": None}, {"repo": None, "ref": "patch-1", "sha": "b" * 40}) is False
+    assert own({**branch, "head_repository": {"full_name": None}}, {"repo": {}, "ref": "patch-1"}) is False
+    assert own({**branch, "head_repository": mine}, {"repo": None, "ref": "patch-1"}) is False
+    assert own({**branch, "head_repository": None}, {"repo": {"full_name": REPO}, "ref": "patch-1"}) is False
+    nothing = {"head_repository": mine, "head_branch": None, "head_sha": None}
+    assert own(nothing, {"repo": {"full_name": REPO}, "ref": None, "sha": None}) is False
+    assert own({**nothing, "head_branch": ""}, {"repo": {"full_name": REPO}, "ref": ""}) is False
+    # the same repository (in any case) and the same branch, or the same commit under another branch name
+    assert own({**branch, "head_repository": mine}, {"repo": {"full_name": REPO}, "ref": "patch-1"}) is True
+    same_commit = {"repo": {"full_name": REPO}, "ref": None, "sha": "a" * 40}
+    assert own({**branch, "head_repository": mine, "head_branch": None}, same_commit) is True
+    assert own({**branch, "head_repository": mine}, {"repo": {"full_name": REPO}, "ref": "x"}, set()) is False
+
+
+def test_a_run_of_a_deleted_fork_is_not_the_task_s(store_dsn: str, tmp_path: Path) -> None:
+    """The task's pull request #1 comes from a fork that was deleted, and so does run 9001: GitHub names neither head
+    repository (`null`) and both branches are `patch-1` - refused `rights_denied`, nothing is posted."""
+    posted: list[str] = []
+    deleted_head = {"repo": None, "ref": "patch-1", "sha": "b" * 40}
+
+    def handle(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if request.method == "POST":
+            posted.append(path)
+            return httpx.Response(201, json={})
+        if path == "/repos/octo-org/hello":
+            return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
+        if path == "/repos/octo-org/hello/actions/runs/9001":
+            return httpx.Response(200, json=run_answer(head_branch="patch-1", head_repository=None))
+        if path == "/repos/octo-org/hello/pulls/1":
+            return httpx.Response(200, json={"number": 1, "head": deleted_head})
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))
+        sid = await r.session()
+        opened = await r.ok.request(sid, "github.create_pull_request", {**PULL, "head": "patch-1"})
+        result = {"number": 1, "url": "https://github.example/octo-org/hello/pull/1", "id": 5, "draft": True}
+        async with r.ok.env.pool.connection() as conn:
+            await records.update(conn, opened, state="succeeded", result=result)
+        denied = await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001})
+        assert refused(denied) == "rights_denied"
+        assert denied.answer is not None
+        assert denied.answer["error"]["message"] == actions.NOT_OWN
+        assert posted == []
+
+    run10(store_dsn, MockDouble(), tmp_path, body)

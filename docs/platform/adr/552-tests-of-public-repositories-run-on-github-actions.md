@@ -108,9 +108,11 @@ enforcing `platform-static`. The guard already reconciles when any of these work
   the failed jobs of one run, or of the newest runs of a pull request's head or of a ref, with the token of the task's
   GitHub identity and gives each with the excerpts of its log around the places of failure (`github.joblogs`: error
   annotations, tracebacks, failed tests, the lines before an exit code or a time limit), bounded per job and in all;
-  `github.rerun` (class `write`) re-runs the failed jobs (or every job) of a finished run, only of the head of a pull
-  request the task opened or found with `github.create_pull_request` - checked against the pull request at GitHub,
-  never against the run's own list of pull requests - and is `rights_denied` otherwise or while the run still runs.
+  `github.rerun` (class `write`) re-runs the failed jobs (or every job) of a finished run, only of a pull request the
+  task opened or found with `github.create_pull_request`: the run's head repository is the pull request's and its head
+  branch or head commit is the pull request's (so also an earlier run of that branch), each compared only when both
+  sides name one - checked against the pull request at GitHub, never against the run's own list of pull requests -
+  and is `rights_denied` otherwise or while the run still runs.
   Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
   logs, read and write for a re-run), an OAuth connection (scope `repo`) has both. The session rules and the refusal
   message of section 1 name both operations.
