@@ -722,6 +722,22 @@ describe('usage strip', () => {
     expect(t.client.of(`GET /v1/tasks/${id}/consumption`)).toHaveLength(0);
   });
 
+  it("drops the former main session's context share when a new main session is created", async () => {
+    const t = await world();
+    mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-n" /> }], '/');
+    act(() => putTaskTotals(t.store, 't-n', TASK_USAGE.usage));
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('25%');
+    // the frame that creates the new main session: the same counters (same `updated_at`), no context share yet
+    const created = {
+      session: { session_id: 's-next', task_id: 't-n' },
+      transition: null,
+      task_usage: { ...TASK_USAGE.usage, context_share: null },
+    };
+    act(() => frames.session!(t.store, created));
+    expect(screen.getByTestId('usage.context')).toHaveTextContent('unknown');
+    expect(screen.getByTestId('usage.tokens')).toHaveTextContent('13,000 in');
+  });
+
   it('says there is no usage yet before the first counter, and when the context is unknown', async () => {
     const t = await world();
     mount(t, [{ path: '/', element: <UsageStrip orgId={t.org} taskId="t-x" /> }], '/', 'de');

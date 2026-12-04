@@ -982,7 +982,8 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   without numbers that the reserved vCPUs and memory of the USD equivalent - the one place their vCPU-hours and
   GiB-hours stand, the hub's `vcpu` and `memory` quantities, never computed by the web - are a reservation, not use,
   with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
-  events are known, never 0. A test run's size shows the cores and memory of the hub's `sizes`. The tab
+  events are known, never 0. A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
+  name it; "dedicated Mac" only for a job of a Mac). The tab
   reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
   the figures of the test runs, the jobs and the work VM and Mac runtime miss them. While it is open the tab shows its task and these events as a paged list (section 2.3), so
   live test runs and jobs reach it and the event store keeps them before everything else; when the store drops some
@@ -1079,7 +1080,8 @@ The tab "Costs" stays the page of the charges (per session the token and runtime
   "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
   (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
   hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
-  after a reconnect) and `task_usage` of the `session` frame after each usage item. The strip reads nothing itself and
+  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  main session (the context share then becomes unknown until that session's first request). The strip reads nothing itself and
   never the consumption answer; the newer totals win when an answer and a frame cross. The web sums nothing. Until the
   totals are known the strip says the usage is being read, or that it could not be read when the chat's read failed
   or brought none; totals once shown stay after a failed re-read. With totals that name no basis (no counter yet) it

@@ -13,7 +13,8 @@ it ([ADR-477](../../docs/platform/adr/477-what-every-task-has-consumed.md) and
   `cache_tokens`, `value_micro_usd`, `value_bases`, `context_share` and `updated_at` (the task's newest counter, null
   before the first one) - computed once by the hub (`agent_hub.consumption.read.usage_totals`, which also fills the
   consumption summary above). `api/task-get.response.json` carries it as `usage` (required), and `ws/sse/objects.json`
-  `data_session` as `task_usage` after a `usage` outbox item (absent in frames of state changes), so the strip shows
+  `data_session` as `task_usage` after a `usage` outbox item and when a new main session is created (absent in frames
+  of other state changes), so the strip shows
   live figures without reading the consumption answer.
 - `api/org-billing.response.json`: `price_list.customer` (`objects.json#/$defs/customer_prices`: per model of the list
   USD per million input and output tokens after the factor `platform`, per VM size except `default` USD per hour),

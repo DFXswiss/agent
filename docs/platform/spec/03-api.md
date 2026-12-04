@@ -739,7 +739,7 @@ active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<ses
 | `browser_action` | `{scope_id,scope_seq,event}` – `browser.action` of sessions watched with `browser=` (KOR-44) |
 | `browser_live` | `{session_id,frame}` – the latest live frame of a session watched with `browser=` (`04-crypto.md` §4.13; never stored beyond the latest) |
 | `task` | task row after a change |
-| `session` | session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again |
+| `session` | session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's) |
 | `operation` | operation row after a change |
 | `log` | `{org_id,head}` |
 | `wraps` | `{}` (new wraps for me; pull `GET /v1/wraps`) |

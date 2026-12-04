@@ -135,6 +135,36 @@ describe('the tab Consumption', () => {
     await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('dedicated Macs 2 min'));
   });
 
+  it("names a test run's size alone when the hub's sizes do not name it, never as a dedicated Mac", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const sizes = { standard: { cpus: 4, memory_mib: 8192, disk_gib: 50 } };
+    const t = await consumptionTab(() => consumptionBody(TASK, { sizes }));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    const run = {
+      run_id: 'tr-000000000003',
+      operation_id: '0190f000-0000-7000-8000-000000000003',
+      kind: 'unit',
+      command: 'npm test',
+      cwd: '/workspace',
+      size: 'xlarge',
+      state: 'passed',
+      exit_code: 0,
+      started_at: '2026-11-21T11:30:00.000Z',
+      ended_at: '2026-11-21T11:31:00.000Z',
+      duration_ms: 60_000,
+      ready_ms: 1000,
+      summary: null,
+      log: null,
+      tail: '',
+      reason: null,
+    };
+    act(() => putEvents(t.store, t.wg, [verified(t, 'test.run', run, { seq: 1 })]));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('passed · xlarge'));
+    expect(screen.getByTestId('consumption.test-run')).not.toHaveTextContent('dedicated Mac');
+    expect(screen.getByTestId('consumption.test-run')).not.toHaveTextContent('cores');
+  });
+
   it('shows the waiting and run time of test runs and jobs and the capacity reserved, never as use', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));

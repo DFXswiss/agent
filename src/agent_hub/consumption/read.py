@@ -286,7 +286,8 @@ def context_share(used: int | None, window: int | None) -> float | None:
 
 def usage_totals(connection: Connection, task: UUID | str) -> dict[str, Any]:
     """The figures of the chat's usage strip (module docstring), the one computation of them: the summary of
-    `task_consumption`, `usage` of `GET /v1/tasks/{task}` and `task_usage` of the `session` frame after a `usage` item.
+    `task_consumption`, `usage` of `GET /v1/tasks/{task}` and `task_usage` of the `session` frame after a `usage` item
+    and of the frame of a newly created main session (`agent_hub.sessions.lifecycle`).
     `updated_at` is the newest counter of the task (null before its first one), so a client keeps the newer figures
     when an answer and a frame cross."""
     tokens = dict.fromkeys(STRIP_TOKENS, 0)

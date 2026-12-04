@@ -233,7 +233,8 @@ clients (the web and the agent tool) into the hub:
   function (`agent_hub.consumption.read.usage_totals`) computes the input and output tokens, `cache_tokens`, the
   comparison value with its bases and `context_share` (the current main session's share of its context window) for
   the summary of `GET /v1/tasks/{task}/consumption`, for `usage` of `GET /v1/tasks/{task}` and for `task_usage` of
-  the `session` frame after each `usage` item. The strip takes them from the task answer and the frames and reads
+  the `session` frame after each `usage` item and when a new main session is created (its context share is unknown
+  until its first request, so the strip never keeps the former main session's share). The strip takes them from the task answer and the frames and reads
   nothing itself - the runner reports usage every 10 seconds per session, and a full consumption read per frame and
   open chat would repeat the whole computation for every reader. Nothing of these figures is stored: they are
   computed at every read and once per usage item, so no stored value keeps an older formula.
