@@ -956,7 +956,7 @@ def listing(base: Path) -> list[str]:
     )
 
 
-@pytest.mark.parametrize("linked",["home/.claude", "home/.claude/todos", "home/.claude/projects/KEY"])
+@pytest.mark.parametrize("linked", ["home/.claude", "home/.claude/todos", "home/.claude/projects/KEY"])
 def test_the_restore_refuses_a_link_where_it_needs_a_directory(tmp_path: Path, linked: str) -> None:
     """The session user owns ``home``: a link in place of a directory the restore writes into fails the restore, and
     nothing is created, moved or handed over through it."""
