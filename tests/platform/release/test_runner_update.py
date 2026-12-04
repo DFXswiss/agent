@@ -137,7 +137,9 @@ class FakeDevice:
         self.hang: str | None = None
         """The `status` of this release does not end: a call without a timeout would hang, a probe ends with 124."""
         self.pin = "2.1.0"
-        """`claude_code` of `images/versions.json` in every release tree the fake makes."""
+        """`claude_code` of `images/versions.json` of every commit (`git show`) and release tree the fake makes."""
+        self.pin_text: str | None = None
+        """What `git show <sha>:images/versions.json` prints instead (None: the pin; "": the file is missing)."""
         self.claude: str | None = "2.1.0"
         """The version of Claude Code on the host (None: not installed)."""
         self.npm_rc = 0
@@ -270,6 +272,10 @@ class FakeDevice:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
                 return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
+            elif sub == "show":  # `images/versions.json` of a commit of the clone
+                if self.pin_text == "":
+                    return ru.Done(128, "", "path does not exist")
+                return ru.Done(0, self.pin_text if self.pin_text is not None else json.dumps({"claude_code": self.pin}))
             elif sub == "rev-parse":  # the checkout of the installation the legacy daemon runs from
                 return ru.Done(0, self.source_sha + "\n")
             elif sub == "status":
@@ -400,13 +406,18 @@ def device(tmp_path: Path) -> FakeDevice:
         (base / "releases" / sha / ru.DRAIN_MODULE).parent.mkdir(parents=True)
         (base / "releases" / sha / ru.DRAIN_MODULE).touch()
     (base / ru.BUILT).write_text(json.dumps({"golden": OLD, "workvm": OLD}), encoding="utf-8")  # its images
+    (base / ru.WORKVM_INSTALLED).write_text(OLD, encoding="utf-8")  # its work VM installation
     (base / "repo.git").mkdir()
     os.symlink(base / "releases" / OLD, base / "current")
     (base / "plist").write_bytes(
         plistlib.dumps(
             {
                 "UserName": "runner",
-                "EnvironmentVariables": {"AGENT_RUNNER_HOME": str(home), "PATH": "/usr/bin"},
+                "EnvironmentVariables": {  # a device with work VMs (their quota)
+                    "AGENT_RUNNER_HOME": str(home),
+                    "PATH": "/usr/bin",
+                    "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB": "400",
+                },
                 "ProgramArguments": [str(base / "current/.venv/bin/python"), "-m", "agent_runner", "run"],
             }
         )
@@ -471,19 +482,20 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     # drain, stop the daemon, stop its cluster, clone the store, start the new release, end the drain once healthy
     assert at("drain") < stopped < at("pg_ctl") < at("-cpR") < words.index("launchctl bootstrap") < at("resume")
     assert (device.pg_stops, device.resumed) == (1, [NEW])
+    # (`host=do`: the device has work VMs, and their installation follows the switched runner)
     assert [found.split(" seconds=")[0] for found in device.lines] == [
         "release.adopt state=adopted",
         f"release.component runner change base={OLD[:12]} paths=1 first=src/runner.py",
         f"release.component golden change base={OLD[:12]} paths=1 first=src/golden.py",
         f"release.component workvm change base={OLD[:12]} paths=1 first=src/workvm.py",
-        f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build",
+        f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build host=do",
         f"release.preflight active={OLD[:12]} doctor_warn=0",
         f"release.prepare commit={NEW[:12]} state=prepared",
         f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running",
         "release.images.golden state=ready",
         "release.images.workvm state=ready",
         f"release.images commit={NEW[:12]} state=built",
-        "release.host workvm=not_installed claude=current",
+        "release.host workvm=installed claude=current",
         "release.cleanup removed=1",
         "release.green phase=all",
     ]
@@ -495,7 +507,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     # the same release again: nothing is prepared, switched or built twice
     device.lines.clear()
     assert main(device, "all", "--commit", NEW) == 0
-    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep" in stripped(device)
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=keep" in stripped(device)
     assert f"release.prepare commit={NEW[:12]} state=not_needed" in stripped(device)
     assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
     assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
@@ -594,9 +606,33 @@ def test_the_host_follows_a_runner_switched_in_separate_phases(device: FakeDevic
     assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
 
 
-def test_a_device_without_work_vms_installs_none(device: FakeDevice) -> None:
+def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(device: FakeDevice) -> None:
+    """A host part failed (exit 4) after the runner and the images were done: the plan of the same release again says
+    `host=do` for that device alone, and `all` finishes it without building or switching anything."""
+    with_workvms(device)
+    device.npm_rc = 1
+    device.claude = "2.0.9"
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=claude_install exit=4"
+    device.npm_rc = 0
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
+    assert "release.host workvm=current claude=installed_2.1.0" in stripped(device)
+    assert f"release.prepare commit={NEW[:12]} state=not_needed" in stripped(device)
+    # an unreadable pin also counts as something to do: `host` reports it
+    device.pin_text = "not json"
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
+
+
+def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) -> None:
+    with_workvms(device, "")  # no work VMs on this device: no work image either (its build needs their installation)
     assert main(device, "all", "--commit", NEW) == 0
     assert device.installs == []
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
+    assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
     assert "release.host workvm=not_installed claude=current" in stripped(device)
     with_workvms(device, "0")  # a quota of 0: no work VM volume either
     device.lines.clear()
@@ -624,7 +660,6 @@ def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, tr
     device.claude = None  # not installed yet: installed like any other version
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
-    versions = device.base / "releases" / NEW / "images/versions.json"
     if trouble == "workvm":
         device.workvm_rc = 1
     elif trouble == "record":
@@ -638,9 +673,9 @@ def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, tr
     elif trouble == "admin_root":
         device.admin = "root"
     elif trouble == "pin_missing":
-        versions.unlink()
+        device.pin_text = ""
     else:
-        versions.write_text(json.dumps({"claude_code": "latest; rm"}), encoding="utf-8")
+        device.pin_text = json.dumps({"claude_code": "latest; rm"})
     assert main(device, "images", "--commit", NEW) == 4
     assert device.lines[-1] == f"release.red phase=images reason={reason} exit=4"
     assert current(device) == NEW  # the new runner runs
@@ -1164,7 +1199,7 @@ def test_an_unknown_record_of_the_images_builds_them(device: FakeDevice) -> None
     (device.base / ru.BUILT).write_text("{not json", encoding="utf-8")
     device.changes = {"runner": False, "golden": False, "workvm": False}
     assert main(device, "plan", "--commit", NEW) == 0
-    assert f"release.plan commit={NEW[:12]} runner=keep golden=build workvm=build" in stripped(device)
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=build workvm=build host=keep" in stripped(device)
     assert device.plans[0][-5:] == ["--base", "golden=unknown", "--base", "workvm=unknown", "--json"]
     target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
     (device.base / ru.BUILT).write_text('["golden"]', encoding="utf-8")

@@ -152,5 +152,6 @@ is the same hub as the release's, because nothing it is built from differs.
   layout itself (phase `adopt`, without a restart), and no setting is written on a device - the base directory and the
   Python follow from the installed LaunchDaemon and its venv, the rest has defaults, which only the release command
   overrides, the same for every device (`--set`); no device keeps a setting of its own. The host parts of a release
-  (`workvm install`, Claude Code on the host) run in the release as well. A new device is one line in the device list
-  of the operator's release command.
+  (`workvm install`, Claude Code on the host) run in the release as well. The release command's access (an SSH key
+  and `sudo` without a password for an administrator) is part of installing a device (runner-installation.md §3); an
+  installed device is then one line in the device list of the operator's release command.

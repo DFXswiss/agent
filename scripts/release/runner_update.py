@@ -21,7 +21,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `plan`: which parts of this device the release changes - the runner (everything the daemon loads, against `current`)
   and each configured image (its bundle, against the commit it was last built from, `BUILT`) - decided by
   `scripts/release/components.py` of the release commit; one `release.component` line each with the first changed path,
-  then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep>`. The later phases act on it. A
+  then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep> host=<do|keep>` (`host`: a host part
+  differs, `host_wanted`; a device with only that runs `images` and nothing else). The later phases act on it. A
   runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it.
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`).
@@ -328,6 +329,17 @@ class Device:
     plans: dict[str, Plan] = field(default_factory=dict)
 
     @property
+    def workvms(self) -> bool:
+        """The device has work VMs (`WORKVM_QUOTA` in the daemon's settings, work-vms.md §3 step 4)."""
+        return self.env.get(WORKVM_QUOTA, "") not in ("", "0")
+
+    @property
+    def images(self) -> list[str]:
+        """The configured images this device has: the work image only on a device with work VMs (its build needs
+        their installation, `workvm_not_installed` otherwise)."""
+        return [name for name in self.conf.images if name != "workvm" or self.workvms]
+
+    @property
     def current(self) -> Path:
         return self.base / "current"
 
@@ -565,9 +577,13 @@ class Plan:
     store: bool
     """The release adds runner store migrations (`runner_migrations`): a daemon of the release that started
     migrated the store, and the previous release cannot run on it."""
+    host: bool = False
+    """A host part differs (`host_wanted`): the release runs `images` (which runs `host`) on the device, also when
+    nothing else changes there - a release again after an exit 4 of a host part finishes it."""
 
     @property
     def needed(self) -> bool:
+        """The runner or an image changes: preflight and prepare (the host parts need neither)."""
         return self.runner or any(self.images.values())
 
 
@@ -585,7 +601,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         base = active(device)
         built = built_from(device)
         args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.conf.extras]
-        for name in device.conf.images:
+        for name in device.images:
             args += ["--base", f"{name}={built.get(name, 'unknown')}"]
         argv = [device.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
         done = device.system.run(device.as_user(argv))
@@ -596,16 +612,17 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
             found: dict[str, Any] = json.loads(done.stdout)
             cached = Plan(
                 runner=bool(found["runner"]["change"]),
-                images={name: bool(found[name]["change"]) for name in device.conf.images},
+                images={name: bool(found[name]["change"]) for name in device.images},
                 store=bool(found["runner_migrations"]["change"]),
             )
-            for name in ("runner", *device.conf.images):
+            for name in ("runner", *device.images):
                 paths, base_of = list(found[name]["paths"]), str(found[name]["base"] or "unknown")
                 state = "change" if found[name]["change"] else "keep"
                 first = f" first={paths[0]}" if paths else ""
                 reasons.append(f"release.component {name} {state} base={base_of[:12]} paths={len(paths)}{first}")
         except (ValueError, TypeError, KeyError):
             raise Red("plan_failed") from None
+        cached.host = host_wanted(device, sha, cached.runner)
         device.plans[sha] = cached
         if say:
             for reason in reasons:
@@ -617,6 +634,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
     if say:
         fields = {"runner": "switch" if cached.runner else "keep"}
         fields.update({name: "build" if value else "keep" for name, value in cached.images.items()})
+        fields["host"] = "do" if cached.host else "keep"
         device.say("plan", started, commit=sha[:12], **fields)
     return cached
 
@@ -985,7 +1003,7 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release. A failure
     is exit 4: the runner runs."""
     started = device.system.clock()
-    if planned and not plan(device, sha).needed:
+    if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
         # command calls `images` only on devices that change)
         device.say("host", started, state="not_needed")
@@ -1011,16 +1029,38 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     device.say("host", started, workvm=workvm, claude=claude)
 
 
-def claude_code(device: Device, sha: str) -> str:
-    """Claude Code on the host at the pin of the release's `images/versions.json` (the golden's): `current` when the
-    daemon's `claude` already is that version, else `npm install -g` as the administrator (`System.admin`) into the
-    daemon's `PATH`, checked afterwards."""
+def host_wanted(device: Device, sha: str, runner: bool) -> bool:
+    """Whether `host` has something to do for this release (part of `plan`): the work VM installation of a device with
+    work VMs does not name the release `current` will name (`sha` when the runner switches), or the host's Claude Code
+    is not the release's pin (an unreadable pin counts: `host` reports it)."""
+    quota = device.env.get(WORKVM_QUOTA, "")
+    if quota not in ("", "0") and recorded(device, WORKVM_INSTALLED) != (sha if runner else active(device)):
+        return True
     try:
-        pin = json.loads((device.release(sha) / "images/versions.json").read_text(encoding="utf-8"))["claude_code"]
-    except (OSError, ValueError, KeyError, TypeError):
-        raise Red("claude_pin_unreadable", EXIT_IMAGES) from None
+        return host_claude(device) != claude_pin(device, sha)
+    except Red:
+        return True
+
+
+def claude_pin(device: Device, sha: str) -> str:
+    """`claude_code` of `images/versions.json` of the release commit (the golden's pin), read from the device's clone:
+    a device whose runner and images the release keeps has no release directory of it."""
+    git = ["git", "-C", str(device.repo), "show", f"{sha}:images/versions.json"]
+    done = device.system.run(device.as_user(git))
+    try:
+        pin = json.loads(done.stdout)["claude_code"] if done.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        pin = None
     if not isinstance(pin, str) or not VERSION.fullmatch(pin):
         raise Red("claude_pin_unreadable", EXIT_IMAGES)
+    return pin
+
+
+def claude_code(device: Device, sha: str) -> str:
+    """Claude Code on the host at the pin of the release (`claude_pin`): `current` when the daemon's `claude` already
+    is that version, else `npm install -g` as the administrator (`System.admin`) into the daemon's `PATH`, checked
+    afterwards."""
+    pin = claude_pin(device, sha)
     if host_claude(device) == pin:
         return "current"
     admin = device.system.admin()

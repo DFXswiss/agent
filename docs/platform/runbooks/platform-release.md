@@ -56,7 +56,9 @@ nothing: a release of such a commit touches no component (after a device's first
 images have no build record yet and are built once, §2.1).
 An unknown base (an image without a record) changes the component. The release output shows every decision with the
 first changed path: `component <name> <change|keep> base=<sha12> paths=<n> first=<path>` for the hub,
-`release.component …` and `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep>` per device.
+`release.component …` and `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep> host=<do|keep>`
+per device (`host=do`: a host part of §2 differs - also after an exit 4 of a host part, so the same release again
+finishes it on that device alone).
 
 ## 2. A runner device's side
 
@@ -95,7 +97,8 @@ the same for every device, with `--set KEY=VALUE` (from its own settings, kept w
 a POSIX shell reads the same way (no space around `=`, a value with spaces in double quotes such as
 `IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote, control character or trailing comment; anything
 else is `conf_invalid`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
-(default `platform,login`), `IMAGES` (default `golden workvm`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+(default `platform,login`), `IMAGES` (default `golden workvm`; the work image only on a device with work VMs, whose daemon settings carry
+`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
 updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
 + 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
 and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
@@ -114,8 +117,9 @@ release that plans them builds both once. A switched-over device answers `releas
 phase refuses a device that is not switched over (`not_switched_over`). `adopt` refuses a daemon that does not run
 from a checkout (`adopt_source`) or from one with local changes (`adopt_dirty`) and changes nothing then.
 
-The release command reaches a device over SSH as an administrator with `sudo` without a password; a new device is one
-line in its device list.
+The release command reaches a device over SSH as an administrator with `sudo` without a password; that access is set
+up once when the device is installed ([runner-installation.md §3](runner-installation.md#3-install) step 5). An
+installed device is then one line in the command's device list, and no release needs a step on it.
 
 ### 2.2 Drain by hand
 

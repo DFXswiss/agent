@@ -108,6 +108,12 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    looked up there; the `login_cli` check reads the `PATH` from the installed plist itself):
    `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <venv>/bin/agent-runner status` (identity,
    hub connection, outbox backlog, VMs, sessions, pool, capacity) and the same with `doctor`.
+5. Platform device only - the release command's access, once, as part of the installation
+   ([platform-release.md §2.1](platform-release.md#21-switch-over-by-itself-on-the-first-release)): the
+   administrator account it signs in as has the operator's release key in `~/.ssh/authorized_keys` and may run
+   `sudo` without a password (a rule in `/etc/sudoers.d/`, checked with `visudo -c`); every release step runs as
+   root through `sudo -n`, and Claude Code on the host is installed as that account. Then add the device as one line
+   to the release command's device list; from there on no release needs a step on the device.
 
 Changing a setting means installing the service again with the new environment (the plist is rewritten). The plist
 starts the interpreter the install command ran with. On a platform device the release command switched over to its
