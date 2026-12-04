@@ -324,7 +324,7 @@ accepted this reading with the addendum; one setting turns it (point 3).
      `k_body` (section 4.11a) of `facts_epoch`, the current epoch of the workgroup when the runner writes, with its
      own label so that a facts body can never stand for the link body or the other way round: plaintext = body JSON
      (section 1: UTF-8, sorted keys, non-ASCII allowed) of
-     `{"draft":b,"head":"<branch>"|null,"head_sha":"<40 hex>","title":"<title>"}`, padded with zero bytes to 1024
+     `{"draft":b,"head":"<branch>"|null,"head_sha":"<40 or 64 hex>","title":"<title>"}`, padded with zero bytes to 1024
      bytes so that the lengths of title and branch do not show. The body must fit: a branch name longer than 255 UTF-8
      bytes is recorded as `null`, and the runner shortens the title at a character boundary until the encoded body
      fits in 1024 bytes (with a branch of at most 255 bytes a title of several hundred bytes still fits).
