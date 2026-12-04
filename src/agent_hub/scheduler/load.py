@@ -227,6 +227,42 @@ def inputs(
     return Inputs(found, is_pinned)
 
 
+@dataclass(frozen=True)
+class Source:
+    """The device a task leaves: its ID, its kind and the organization that owns it (an org device)."""
+
+    device_id: str
+    kind: str
+    owner_org: str | None
+
+
+def elsewhere(
+    connection: Connection,
+    wg_id: UUID | str,
+    source: Source,
+    now: datetime,
+    *,
+    task_id: UUID | str,
+    owner: UUID | str,
+    online_seconds: int,
+) -> Inputs:
+    """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device),
+    only devices of the same organization when the source is an organization's own: the devices a task may move to
+    off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1)."""
+    found = inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner)
+    rest = [item for item in found.candidates if item.device_id != source.device_id]
+    if source.kind == "org" and rest:
+        own = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'org' AND owner_org = %s",
+                ([item.device_id for item in rest], source.owner_org),
+            )
+        }
+        rest = [item for item in rest if item.device_id in own]
+    return Inputs(rest, found.pinned)
+
+
 def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:
     """The reason of a workgroup without an active assigned device: `platform_access_required` when its org has no
     access to the operator's devices and no device of its own, else `no_device`."""

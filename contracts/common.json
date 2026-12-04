@@ -4338,6 +4338,267 @@
         "driver"
       ],
       "additionalProperties": false
+    },
+    "ci_cancel_reason": {
+      "type": "string",
+      "enum": [
+        "superseded",
+        "closed",
+        "stopped"
+      ],
+      "description": "why the CI controller cancels a check (spec 16 section 18.1): superseded by a newer head, the pull request closed, the controller stopped"
+    },
+    "ci_handover": {
+      "type": "object",
+      "description": "a CI check another device handed to this device (ci.handover, ADR-631 section 8): the owner's session, task, workgroup and organization, the workspace object with the controller's head archive and the check, the state (booked: not started, running) and the controller's cancel once the source asked for it",
+      "properties": {
+        "handover_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "object_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "booked",
+            "running"
+          ]
+        },
+        "cancel": {
+          "$ref": "#/$defs/ci_cancel_reason"
+        }
+      },
+      "required": [
+        "handover_id",
+        "session_id",
+        "task_id",
+        "wg_id",
+        "org_id",
+        "object_id",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ci_check_result": {
+      "type": "object",
+      "description": "the final answer of a handed CI check, as the controller's result of a local check (agent_runner.ci.area): state, exit code, times, the test counts, the log of the owner's task, the reason and the work VM",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "error"
+          ]
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ready_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "failed": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "skipped": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "errors": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "failed",
+                "skipped",
+                "errors"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "object_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stored_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "object_id",
+                "bytes",
+                "stored_bytes",
+                "truncated"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workvm_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^wvm-[0-9a-f]{8}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "exit_code",
+        "duration_ms",
+        "ready_ms",
+        "summary",
+        "log",
+        "reason",
+        "workvm_id"
+      ],
+      "additionalProperties": false
+    },
+    "ci_handover_out": {
+      "type": "object",
+      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, so the source answers the controller not_found) and the result once ended",
+      "properties": {
+        "handover_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "target_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "booked",
+            "running",
+            "ended",
+            "gone"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ci_check_result"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "handover_id",
+        "target_id",
+        "state",
+        "result"
+      ],
+      "additionalProperties": false
     }
   }
 }

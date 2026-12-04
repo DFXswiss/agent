@@ -1037,6 +1037,24 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "ci_handovers": {
+          "type": "array",
+          "description": "ADR-631 section 8: CI checks other devices handed to this device (ci.handover) that are booked or running; the device fetches the object (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the check like a local one, stores the log for the owner's task and reports through POST /v1/device/ci-handovers/{handover}/report; a cancel ends it cancelled. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/ci_handover"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        "ci_handovers_out": {
+          "type": "array",
+          "description": "ADR-631 section 8: the CI checks this device handed to another device (ci.handover) until the hub forgets them (an hour after their end): the device answers the controller's result from them. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/ci_handover_out"
+          },
+          "minItems": 0,
+          "maxItems": 1000
         }
       },
       "required": [

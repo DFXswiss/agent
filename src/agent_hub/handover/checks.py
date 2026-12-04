@@ -1,0 +1,272 @@
+"""A CI check of a device short of room runs on a device with room (`ci.handover`, ADR-631 section 8).
+
+A CI check is not a hub operation: the CI controller asks its own runner over a local socket (`agent_runner.ci.area`).
+When that device is short and its admission would not start the check's VM now, its runner resolves the owner of the
+pull request (`pull`) as today, seals the controller's head archive together with the check into an object of kind
+`workspace` of the owner's session (only the controller holds a GitHub credential, so the target never fetches the
+head itself) and hands the check over here:
+
+- **`hand`** (`POST /v1/device/ci-handovers`, `device:session`): the owner's session runs on the calling device in a
+  workgroup it is assigned to (`404 not_found` / `403 forbidden`), the object is a complete `workspace` object of that
+  session by that device (`400 request_invalid` at `/object_id`). While the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`
+  and the device is short, the check is booked on the first device with room (`agent_hub.handover.target`: the room is
+  computed before the global audit lock, the bookings read again under it) and the answer names it (`target`);
+  otherwise the object is deleted and the answer is `target: null` - the check waits for the device's own VM as
+  today. The same `handover_id` again answers the same (`409 id_conflict` for other content).
+- **The target** finds the check in `ci_handovers` of its device state (`listing`) while it is `booked` or `running`,
+  reads the object (`agent_hub.handover.runs.readable`), runs the check like a local one, stores the log for the
+  owner's task and reports (`report`, `POST /v1/device/ci-handovers/{handover}/report`): `running` once its VM is
+  there (the booking ends), `ended` with the result, or `gone` for a check it lost in a restart. Allowed steps:
+  `booked` -> `running`/`ended`/`gone`, `running` -> `ended`/`gone`; the current state again changes nothing; every
+  other step is `409 id_conflict`. A final step deletes the object.
+- **The source** reads the state and the result from `ci_handovers_out` of its device state (`listing_out`) for the
+  controller's `result` - not from a read endpoint, since the controller polls every few seconds and an audited read
+  per poll would flood the audit - and forwards the controller's `cancel` (`superseded`, `closed`, `stopped`; `cancel`,
+  `POST /v1/device/ci-handovers/{handover}/cancel`): the reason is kept (the first one wins) and listed to the target,
+  which ends the check `cancelled`.
+
+Only the source and the target know a handover (`404 not_found` for every other device). After a restart of either
+runner the check is gone: the source forgot it, so the controller's `result` answers `not_found`; the target reports
+`gone`, so the source answers `not_found` (decision D-14 stays open). The job `handover.expire` ends a check still
+`booked` after `KEEP` as `gone` and removes the rows that ended longer ago than `KEEP`.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+from pydantic import Field, StringConstraints
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.device.access import DeviceView
+from agent_hub.errors import HubError
+from agent_hub.handover import runs, target
+from agent_hub.sessions.taskstate import TaskRow
+
+Connection = psycopg.Connection[Any]
+KEEP = timedelta(hours=1)
+OPEN = ("booked", "running")
+FINAL = frozenset({"ended", "gone"})
+ALLOWED_FROM = {
+    "running": frozenset({"booked"}),
+    "ended": frozenset({"booked", "running"}),
+    "gone": frozenset({"booked", "running"}),
+}
+CancelReason = Literal["superseded", "closed", "stopped"]
+Code = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]{0,63}$")]
+
+
+class HandRequest(Strict):
+    """Body of `POST /v1/device/ci-handovers` (`contracts/api/device-ci-handovers-post.request.json`)."""
+
+    handover_id: Uuid7
+    session_id: Uuid7
+    object_id: Uuid7
+    memory_mib: Annotated[int, Field(ge=1, le=runs.MEMORY_MAX_MIB)]
+
+
+class Summary(Strict):
+    passed: int | None
+    failed: int | None
+    skipped: int | None
+    errors: int | None
+
+
+class LogRef(Strict):
+    object_id: Uuid7
+    bytes: Annotated[int, Field(ge=0)]
+    stored_bytes: Annotated[int, Field(ge=0)]
+    truncated: bool
+
+
+class CheckResult(Strict):
+    """The final answer of a check (`agent_runner.ci.area.Check.answer`)."""
+
+    state: Literal["passed", "failed", "timed_out", "cancelled", "error"]
+    exit_code: int | None
+    duration_ms: Annotated[int, Field(ge=0)]
+    ready_ms: Annotated[int, Field(ge=0)] | None
+    summary: Summary | None
+    log: LogRef | None
+    reason: Code | None
+    workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+
+
+class ReportRequest(Strict):
+    """Body of `POST /v1/device/ci-handovers/{handover}/report`: `result` exactly with `ended`."""
+
+    state: Literal["running", "ended", "gone"]
+    result: CheckResult | None = None
+
+    def check_form(self) -> None:
+        if (self.state == "ended") != (self.result is not None):
+            raise HubError("request_invalid", detail={"pointers": ["/result"]})
+
+
+class CancelRequest(Strict):
+    """Body of `POST /v1/device/ci-handovers/{handover}/cancel`."""
+
+    reason: CancelReason
+
+
+def _session(connection: Connection, view: DeviceView, device: UUID, session_id: str) -> TaskRow:
+    row = connection.execute(
+        "SELECT device_id, wg_id, task_id FROM hub.session WHERE id = %s", (session_id,)
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    if row[0] != device or not view.reads_wg(row[1]):
+        raise HubError("forbidden")
+    return runs.task_row(connection, row[2])
+
+
+def _check_object(connection: Connection, device: UUID, request: HandRequest) -> None:
+    try:
+        runs.check_copy(connection, device, UUID(request.session_id), request.object_id)
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": ["/object_id"]}) from None
+
+
+def _replay(row: tuple[Any, ...], device: UUID, request: HandRequest) -> dict[str, Any]:
+    if (str(row[0]), row[1], str(row[2]), row[3]) != (
+        request.session_id,
+        device,
+        request.object_id,
+        request.memory_mib,
+    ):
+        raise HubError("id_conflict")
+    return {"target": str(row[4]), "replayed": True}
+
+
+def hand(
+    connection: Connection, view: DeviceView, device: UUID, request: HandRequest, *, gate: runs.Gate, now: datetime
+) -> dict[str, Any]:
+    """`hand` of the module docstring: `{target, replayed}`."""
+    task = _session(connection, view, device, request.session_id)
+    found = runs.plan(connection, gate, task, device, memory_mib=request.memory_mib, now=now)
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    stored = connection.execute(
+        "SELECT session_id, source_id, object_id, memory_mib, target_id FROM hub.ci_handover WHERE id = %s",
+        (request.handover_id,),
+    ).fetchone()
+    if stored is not None:
+        return _replay(tuple(stored), device, request)
+    _check_object(connection, device, request)
+    chosen = target.pick(connection, found)
+    if chosen is None:
+        runs.drop(connection, request.object_id)
+        return {"target": None, "replayed": False}
+    connection.execute(
+        "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id, object_id,"
+        " memory_mib, state, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'booked', %s, %s)",
+        (
+            request.handover_id,
+            task.org_id,
+            task.wg_id,
+            task.id,
+            request.session_id,
+            device,
+            chosen,
+            request.object_id,
+            request.memory_mib,
+            now,
+            now,
+        ),
+    )
+    return {"target": str(chosen), "replayed": False}
+
+
+def _row(connection: Connection, handover: UUID, device: UUID, *, lock: bool = False) -> tuple[Any, ...]:
+    row = connection.execute(
+        "SELECT source_id, target_id, state, cancel, result, object_id FROM hub.ci_handover WHERE id = %s"
+        + (" FOR UPDATE" if lock else ""),
+        (handover,),
+    ).fetchone()
+    if row is None or device not in (row[0], row[1]):
+        raise HubError("not_found")
+    return tuple(row)
+
+
+def listing_out(connection: Connection, device: UUID) -> list[dict[str, Any]]:
+    """`ci_handovers_out` of the source's device state: the checks it handed away, until `expire` removes them
+    (`common.json#/$defs/ci_handover_out`)."""
+    rows = connection.execute(
+        "SELECT id, target_id, state, result FROM hub.ci_handover WHERE source_id = %s ORDER BY created_at, id",
+        (device,),
+    ).fetchall()
+    return [{"handover_id": str(row[0]), "target_id": str(row[1]), "state": row[2], "result": row[3]} for row in rows]
+
+
+def report(connection: Connection, handover: UUID, device: UUID, request: ReportRequest, now: datetime) -> None:
+    """A step of the target (module docstring)."""
+    request.check_form()
+    row = _row(connection, handover, device, lock=True)
+    if row[1] != device:
+        raise HubError("forbidden")
+    if row[2] == request.state:
+        return
+    if row[2] not in ALLOWED_FROM[request.state]:
+        raise HubError("id_conflict")
+    result = None if request.result is None else Jsonb(request.result.model_dump(mode="json"))
+    connection.execute(
+        "UPDATE hub.ci_handover SET state = %s, result = %s, updated_at = %s WHERE id = %s",
+        (request.state, result, now, handover),
+    )
+    if request.state in FINAL:
+        runs.drop(connection, row[5])
+
+
+def cancel(connection: Connection, handover: UUID, device: UUID, reason: str, now: datetime) -> None:
+    """The source asks to cancel the check (module docstring); a check that ended keeps its result."""
+    row = _row(connection, handover, device, lock=True)
+    if row[0] != device:
+        raise HubError("forbidden")
+    if row[2] in OPEN and row[3] is None:
+        connection.execute(
+            "UPDATE hub.ci_handover SET cancel = %s, updated_at = %s WHERE id = %s", (reason, now, handover)
+        )
+
+
+def listing(connection: Connection, device: UUID) -> list[dict[str, Any]]:
+    """`ci_handovers` of the target's device state: its open checks (`common.json#/$defs/ci_handover`)."""
+    rows = connection.execute(
+        "SELECT id, session_id, task_id, wg_id, org_id, object_id, state, cancel FROM hub.ci_handover"
+        " WHERE target_id = %s AND state IN ('booked', 'running') ORDER BY created_at, id",
+        (device,),
+    ).fetchall()
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = {
+            "handover_id": str(row[0]),
+            "session_id": str(row[1]),
+            "task_id": str(row[2]),
+            "wg_id": str(row[3]),
+            "org_id": str(row[4]),
+            "object_id": str(row[5]),
+            "state": row[6],
+        }
+        if row[7] is not None:
+            item["cancel"] = row[7]
+        found.append(item)
+    return found
+
+
+def expire(connection: Connection, now: datetime) -> int:
+    """`handover.expire` (module docstring): the number of rows ended as `gone` or removed."""
+    limit = now - KEEP
+    stale = connection.execute(
+        "UPDATE hub.ci_handover SET state = 'gone', updated_at = %s WHERE state = 'booked' AND updated_at < %s"
+        " RETURNING object_id",
+        (now, limit),
+    ).fetchall()
+    for row in stale:
+        runs.drop(connection, row[0])
+    removed = connection.execute(
+        "DELETE FROM hub.ci_handover WHERE state IN ('ended', 'gone') AND updated_at < %s RETURNING id", (limit,)
+    ).fetchall()
+    return len(stale) + len(removed)
