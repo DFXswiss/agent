@@ -1,7 +1,7 @@
-# seed 48
+# seed 49
 # The runner migrations that releases shipped: "<stem> <release>", one per line (ADR-504 sections 4 and 7).
 # Seeded from the release commits 43 (39d38f408), 44 (d2ec3ddf4), 45 (83cd59362), 46 (55b652366),
-# 47 (f7bb5fd45) and 48 (b7ecdeb6f); 43 means release 43 or an earlier one. Each later release appends its
+# 47 (f7bb5fd45), 48 (b7ecdeb6f) and 49 (1515eac97); 43 means release 43 or an earlier one. Each later release appends its
 # migrations here in a pull request to develop before it is cut; a listed migration is never renamed.
 0001_runner 43
 0002_profile_event 43
@@ -65,7 +65,6 @@
 0060_vm_cordon 48
 0061_keeper_findings 48
 0062_moved_target_turn_start 48
-# release 49 (1515eac97)
 0063_platform_key 49
 0064_mode_wake 49
 0065_scope_key_wrapper 49
