@@ -35,8 +35,8 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
 8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
    for a response that is dropped unread: ``Relay``; for a platform response the session stopped reading, the gateway
-   reads the rest of the upstream answer through ``UsageMeter``, so its final usage and cost still count: ``_drain``),
-   with
+   reads the rest of the upstream answer through ``UsageMeter`` under a model-request slot of step 2, so its final
+   usage and cost still count: ``_drain``), with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
@@ -559,7 +559,14 @@ class Gateway:
     def _finish(self, stream: _Stream) -> None:
         """Once per forwarded request, however its response ends: read the rest, close, charge, journal ``usage``."""
         if not stream.ended and stream.credential.policy.access == "platform":
-            _drain(stream)
+            # The rest is read under a model-request slot (HOT-42), so answers read on for their cost count against
+            # the same limit as requests waiting for their upstream; without a free slot it is closed unread.
+            slot = _Slot(self._slots)
+            if slot.take():
+                try:
+                    _drain(stream)
+                finally:
+                    slot.give_back()
         stream.connection.close()
         stream.meter.finish()
         charge = None
@@ -632,7 +639,9 @@ def _drain(stream: _Stream) -> None:
     the organization is charged what a session that kept reading would pay - instead of an unknown amount that the
     budget never saw. It reads as such a session would: to the end of the answer, each read bounded by the read
     timeout, in the thread that holds the connection's slot (``routing.Handler._send``) or the timed-out handler's slot
-    (``routing.Handler._run``). A broken upstream ends it; the cost then stays unknown, as for a relayed answer."""
+    (``routing.Handler._run``), and under one of the gateway's model-request slots (``Gateway._finish``), so these
+    reads are bounded by the same limit as the requests waiting for their upstream. A broken upstream ends it; the
+    cost then stays unknown, as for a relayed answer."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
             stream.meter.feed(chunk)
@@ -645,9 +654,10 @@ class Relay:
     last chunk, on a read error, or on ``close()`` - which ``routing.Handler._send`` calls in the connection's thread
     once the sending ended, also when the client went away before or while the body was written, and
     ``routing.Handler._run`` in the handler's thread when the handler timed out after the headers (AUD-01 A-26). A
-    platform answer left before its end is read to its end there (``_drain``). A generator's ``finally`` would not run
-    when the body was never started, because a generator that never started has nothing to finish. A body dropped
-    without any of these is finished by a backstop in a thread of its own, which closes the upstream unread.
+    platform answer left before its end is read to its end there while a model-request slot is free (``_drain``). A
+    generator's ``finally`` would not run when the body was never started, because a generator that never started has
+    nothing to finish. A body dropped without any of these is finished by a backstop in a thread of its own, which
+    closes the upstream unread (the router sends or closes every body, so it does not reach the backstop).
     """
 
     def __init__(self, gateway: Gateway, stream: _Stream) -> None:

@@ -543,6 +543,32 @@ def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
     assert upstream.completed.wait(10)
 
 
+def test_an_answer_the_client_stops_reading_is_closed_unread_without_a_free_model_request_slot(
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    api_server: Any,
+) -> None:
+    """The rest of a platform answer is read under a model-request slot: while every slot is taken, an answer the
+    client stopped reading is closed unread and its usage written with what was read."""
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    gateway = gateway_for(api_server.context.control)
+    monkeypatch.setattr(gateway, "_slots", threading.BoundedSemaphore(1))
+    stop_reading_after_message_start(api)
+    assert gateway._slots.acquire(blocking=False)  # the request gave its slot back once the headers arrived
+    try:
+        upstream.release()
+        [usage] = wait_for_usage(context, 1)
+        assert (usage["status"], usage["output_tokens"], "cost_usd" in usage) == (200, 1, False)
+        assert upstream.closed.wait(10)
+        assert not upstream.completed.is_set()
+    finally:
+        gateway._slots.release()
+
+
 def test_an_api_key_answer_the_client_stops_reading_is_closed_unread(
     raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
 ) -> None:

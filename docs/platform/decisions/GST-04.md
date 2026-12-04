@@ -62,8 +62,10 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
     failure); when a client hangs up on a `platform` answer, the gateway reads the rest of it for its usage and cost
     in the connection's own thread (or the timed-out handler's), as if the client still read it, then closes it, so
     the request is charged against the budget: the provider finishes that answer instead of stopping it, and the
-    organization pays what a reading client would. On other access kinds a hang-up closes the upstream. Both still
-    write the usage record.
+    organization pays what a reading client would. The rest is read under one of the model-request slots of decision
+    25, so these reads count against the same limit as the requests waiting for their upstream and leave hooks and
+    MCP their handler slots; while every slot is taken, the answer is closed unread. On other access kinds a hang-up
+    closes the upstream. Both still write the usage record.
 14. Usage: SSE `message_start` (usage, `provider`) and `message_delta` (cumulative usage, `cost`,
     `output_tokens_details.thinking_tokens`), JSON `usage`/`provider`; events over 1 MiB and JSON bodies over 16 MiB
     are not parsed (forwarded anyway). `request_id` from `request-id`, `x-request-id` or `x-generation-id`, else
@@ -122,8 +124,10 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
     - Budget overrun by parallel requests is not charged in the guest: the budget is a daily organization limit
       maintained by the runner from the usage records (RUN-12); the guest check only stops further requests once the
       limit is known to be reached. A `platform` stream the session stops reading is read to its end for its
-      `message_delta` (decision 13), so its cost is charged; only an upstream that breaks before `message_delta` leaves
-      it unknown.
+      `message_delta` (decision 13), so its cost is charged. The cost stays unknown only when the upstream breaks
+      before `message_delta`, when every model-request slot is taken at that moment (decision 13), or when a body is
+      dropped without being sent or closed (the backstop of KOR-02 decision 14, which the router does not reach: it
+      sends or closes every body).
     - Other HTTP methods (`PATCH`, `OPTIONS`) under `/model` get `404 {"error":"not_found"}` from `http.server` without
       `guest.error`: adding methods to the shared handler would change GST-01's behaviour for every route.
     - Usage of a response that is never iterated (handler timeout after the headers, client gone before the first
