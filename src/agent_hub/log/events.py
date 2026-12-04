@@ -13,10 +13,12 @@ implementation; the first failing check gives the code):
 4. E3 `(kind, scope, author kind)` allowed (`kind_not_allowed`), then the kind's header rules (`header_invalid`);
 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
-7. hub only: E5 again at receipt (`author_not_writer`), E6 epoch (`epoch_stale`), E7 the session runs on the
-   author device - for the text log of a local session: the author (an agent: its user) started that local session
-   (ADR-308, second revision) - (`author_not_writer`). Readers accept any epoch they hold a key for. E9
-   (`event_conflict`) is `check_replay`, run by the hub against the stored event with the same `id`.
+7. E5 again in the verified head (`check_right_at_head`, `author_not_writer`): the hub at receipt for every event,
+   the runner for a `prompt` it acts on as its author (the author chooses `lh`);
+8. hub only: E6 epoch (`epoch_stale`), E7 the session runs on the author device - for the text log of a local session:
+   the author (an agent: its user) started that local session (ADR-308, second revision) - (`author_not_writer`).
+   Readers accept any epoch they hold a key for. E9 (`event_conflict`) is `check_replay`, run by the hub against the
+   stored event with the same `id`.
 
 An agent (ADR-082) writes with its user's rights: E3 treats it as a user, E5 resolves its rights through
 `OrgState.acting`, and the `ref` of its `member.profile` is its user.
@@ -301,6 +303,16 @@ def check_event(
     return header, rule
 
 
+def check_right_at_head(
+    rule: KindRule, log: VerifiedLog, header: Mapping[str, object], support: Roster | None = None
+) -> None:
+    """E5 in the verified head (step 7): the author is still a principal of the org or a person of `support`, and the
+    rule's right holds in `log.state` (`author_not_writer`)."""
+    state, author, people = log.state, cast(str, header["author"]), support or {}
+    if (state.member(author) is None and author not in people) or not has_right(rule, state, header, people):
+        fail("author_not_writer")
+
+
 def check_epoch(
     state: OrgState,
     header: Mapping[str, object],
@@ -345,10 +357,9 @@ def check_event_hub(
     (ADR-096: a person that left support writes nothing new)."""
     skip, people = set(excluded), support or {}
     header, rule = check_event(event, log, excluded=skip, support=people)
+    check_right_at_head(rule, log, header, people)
     state = log.state
     author = cast(str, header["author"])
-    if (state.member(author) is None and author not in people) or not has_right(rule, state, header, people):
-        fail("author_not_writer")
     check_epoch(state, header, now=now, rotated_at=rotated_at, excluded=skip, support=people)
     if rule.right == DEVICE_ASSIGNED_WG_SESSION and session_device != header["author"]:
         fail("author_not_writer")

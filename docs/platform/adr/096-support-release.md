@@ -167,7 +167,8 @@ certification of a user's identity keys) and ADR-082 (one entitlement function i
   so a browser accepts an event of a former support person at any `lh` while a write release is active; a hub
   colluding with that person could inject such events for browsers (unlike a removed member, who fails E5 at every
   later `lh`). The runner – the only reader that acts on events – accepts only the **current** roster for support
-  authors, so an injected prompt is never executed. Anchoring the platform head in the org log (KOR-55) closes this
+  authors and checks a prompt's author against the release in its verified head as well (E5 at receipt, like the
+  hub), so such a prompt is never executed. Anchoring the platform head in the org log (KOR-55) closes this
   for browsers as well. A person whose certification was renewed keeps the same identity keys, so its earlier events
   verify under the latest bound certification.
 - **Concurrency at the hub.** A batch reads the roster after locking the org row; a platform-log append that ends a

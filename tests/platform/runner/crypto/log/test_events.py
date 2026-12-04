@@ -14,6 +14,7 @@ from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log import events, verify
 from agent_runner.crypto.log.state import ORG as ORG_SCOPE
+from agent_runner.crypto.log.state import SupportPerson
 from agent_runner.crypto.log.vectors import ORG, START, W0, W1, W2, LogBuilder, make_event, pid, sig_pk
 
 NOW = START + timedelta(hours=5)
@@ -128,6 +129,31 @@ def test_hub_accepts_current_epoch_and_refuses_lost_rights(main_log: verify.Veri
     events.check_event(removed, main_log)  # carol was admin at lh 8
     with pytest.raises(CryptoError, match="author_not_writer"):
         events.check_event_hub(removed, main_log, now=NOW, rotated_at=None, session_device=None)
+
+
+def test_right_at_head_follows_the_verified_head() -> None:
+    log = LogBuilder()
+    log.genesis()  # 0
+    log.add("wg_create", "alice", wg=W1, epoch=1)  # 1
+    log.invite_user("alice", "bob", wgs={W1: "write"})  # 2
+    log.accept("bob")  # 3
+    log.invite_user("alice", "carol", wgs={W1: "write"})  # 4
+    log.accept("carol")  # 5
+    log.add("grant", "alice", subject=pid("bob"), wg=W1, access="read")  # 6
+    log.add("support_grant", "alice", wg=W1, access="write")  # 7
+    log.add("remove", "alice", subject=pid("carol"))  # 8
+    verified = verify.verify_log(log.entries, sig_pk("alice"))
+    rule = events.kind_rule("prompt", "wg", "user")
+    header = {"kind": "prompt", "scope_id": W1, "author": pid("alice")}
+    roster = {pid("sam"): SupportPerson(pid("sam"), "", "")}
+    events.check_right_at_head(rule, verified, header)
+    events.check_right_at_head(rule, verified, {**header, "author": pid("sam")}, roster)
+    for author in ("bob", "carol"):
+        assert events.has_right(rule, verified.state_at(5), {**header, "author": pid(author)})
+        with pytest.raises(CryptoError, match="author_not_writer"):
+            events.check_right_at_head(rule, verified, {**header, "author": pid(author)}, roster)
+    with pytest.raises(CryptoError, match="author_not_writer"):
+        events.check_right_at_head(rule, verified, {**header, "author": pid("sam")})
 
 
 def test_replay() -> None:

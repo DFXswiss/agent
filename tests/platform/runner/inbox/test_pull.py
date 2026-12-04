@@ -15,7 +15,7 @@ from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Engine
 from agent_runner.reconcile.reconcile import STEPS
 
-from ..reconcile.rig import DEVICE, Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world, wrap_for
+from ..reconcile.rig import CERT_SEQ, DEVICE, Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world, wrap_for
 
 
 class Recorder:
@@ -322,6 +322,40 @@ def test_decertified_authors_are_refused(rig: Rig) -> None:
             inbox = await ready(env, Recorder(frozenset({"operation.params"})))
             assert await inbox.pull_all() == 1
             assert await rejections(env) == [(f"{spec.default_wg}:1", "author_not_writer")]
+
+    asyncio.run(body())
+
+
+def test_a_prompt_needs_its_authors_right_in_the_verified_head(rig: Rig) -> None:
+    """A prompt is kept only while its author may still write the workgroup in the device's verified log, whatever
+    `lh` it names; other kinds keep the check at `lh`."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        wg, two = spec.default_wg, pid("a/wg/two")
+        spec.log.add("wg_create", "alice", wg=two, epoch=1)  # 5
+        spec.log.invite_user("alice", "carol", wgs={two: "write"})  # 6
+        spec.log.accept("carol")  # 7
+        spec.log.add("device_assign", "alice", device=pid(DEVICE), wg=two, platform_seq=CERT_SEQ)  # 8
+        spec.log.add("grant", "alice", subject=pid("carol"), wg=two, access="read")  # 9
+        spec.log.add("remove", "alice", subject=pid("bob"))  # 10
+        spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)  # 11
+        world.wraps.append(wrap_for("alice", "wg", two, 1))
+        world.add_event(wg, 1, prompt(spec, "bob", label="removed", lh=4))
+        world.add_event(wg, 2, prompt(spec, "alice", label="writer", lh=4))
+        world.add_event(two, 1, prompt(spec, "carol", label="demoted", scope_id=two, lh=8))
+        world.add_event(two, 2, seal(spec, "carol", "settings.workgroup", label="s", scope_id=two, lh=8, body={}))
+        async with rig.env(world) as env:
+            recorder = Recorder(frozenset({"prompt", "settings.workgroup"}))
+            inbox = await ready(env, recorder)
+            assert await inbox.pull_all() == 4
+            assert sorted((e.kind, e.author) for e in recorder.seen) == [
+                ("prompt", pid("alice")),
+                ("settings.workgroup", pid("carol")),
+            ]
+            assert sorted(await rejections(env)) == sorted(
+                [(f"{wg}:1", "author_not_writer"), (f"{two}:1", "author_not_writer")]
+            )
 
     asyncio.run(body())
 

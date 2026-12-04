@@ -1,13 +1,13 @@
 """Inbox consumer of this area (ADR-039): keeps every verified `prompt` event for its delivery (`queue.keep`).
 
-The inbox already checked E1-E5 with the author's right `wg:write` at `lh` and decrypted the event with a held scope
-key; the consumer additionally requires that the prompt addresses a task (header `session` and `ref` empty, 03-api.md
-section 10) - otherwise it is refused and audited like every other failed inbound check - and keeps the event as
-received with the author's signing key from the verified log at `lh`, so it is opened again only into memory when it
-is delivered. Its acting author (`author_id`, HOT-14) is the author's user when a user's agent wrote it (ADR-082:
-`OrgState.acting`), so the agent's prompt uses its user's personal connections; a support person's prompt (ADR-096)
-is kept with the key of its root certification and acts as that person (no personal connection of it in this
-organization). A new prompt wakes the delivery.
+The inbox already checked E1-E5 with the author's right `wg:write` at `lh` and again in its verified head, and
+decrypted the event with a held scope key; the consumer additionally requires that the prompt addresses a task
+(header `session` and `ref` empty, 03-api.md section 10) - otherwise it is refused and audited like every other failed
+inbound check - and keeps the event as received with the author's signing key from the verified log at `lh`, so it is
+opened again only into memory when it is delivered. Its acting author (`author_id`, HOT-14) is the author's user when
+a user's agent wrote it (ADR-082: `OrgState.acting`), so the agent's prompt uses its user's personal connections; a
+support person's prompt (ADR-096) is kept with the key of its root certification and acts as that person (no personal
+connection of it in this organization). A new prompt wakes the delivery.
 """
 
 from __future__ import annotations

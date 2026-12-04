@@ -17,8 +17,10 @@ Every event is checked before anything acts on it, in this order:
    `log_fork` (the org is stopped, alerted and audited like in reconcile step 2);
 3. E3-E5 against the verified log at `lh` (`crypto.log.events.check_event`: kind for scope and author kind, author
    signature, the kind's right at `lh` - `wg:write` for prompts and settings), decertified platform devices excluded;
-   an author outside the org log is checked against the support persons of the verified platform log (ADR-096; a
-   refusal `author_not_writer` of such an author refreshes the platform log once and checks again);
+   for a `prompt` the author's right again in the verified head (`check_right_at_head`, `author_not_writer`: a prompt is
+   kept only while its author may still write the workgroup); an author outside the org log is checked against the
+   support persons of the verified platform log (ADR-096; a refusal `author_not_writer` of such an author refreshes the
+   platform log once and checks again);
 4. only for kinds a consumer is registered for: the scope key of the header's epoch (one wrap refresh per pull when
    it is missing). Still missing: if the log says the device held that epoch, the scope waits for the wrap (held,
    retried at the next pull); otherwise (an epoch before the device's assignment) the event is skipped with a log
@@ -42,7 +44,7 @@ from psycopg import AsyncConnection
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import check_header, open_event
-from agent_runner.crypto.log.events import check_event
+from agent_runner.crypto.log.events import check_event, check_right_at_head
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent, consumers
 from agent_runner.orgs import audit
@@ -59,6 +61,9 @@ PAGE_LIMIT = 200
 MAX_ROUNDS = 1000
 MAX_SEEN = 100_000
 ATTRIBUTE = "inbox"
+AT_HEAD = frozenset({"prompt"})
+"""Kinds the runner acts on as their author (a prompt is typed into a session with its author as the sender): their
+author's right is checked again in the verified head, since the author chooses `lh`."""
 
 
 @dataclass(frozen=True)
@@ -110,6 +115,15 @@ async def load_cursors(conn: AsyncConnection[Any], scope_ids: Sequence[str]) -> 
     )
     found = {str(scope_id): int(seq) for scope_id, seq in await cur.fetchall()}
     return {scope_id: found.get(scope_id, 0) for scope_id in scope_ids}
+
+
+def _checked_event(event: object, log: VerifiedLog, book: OrgBook, org: str) -> dict[str, object]:
+    """Step 3: E1-E5 at `lh`, and for a kind of `AT_HEAD` the author's right again in the verified head."""
+    support = book.support_roster()
+    checked, rule = check_event(event, log, excluded=book.excluded(org), support=support)
+    if checked["kind"] in AT_HEAD:
+        check_right_at_head(rule, log, checked, support)
+    return checked
 
 
 async def save_cursor(conn: AsyncConnection[Any], scope_id: str, scope_seq: int) -> None:
@@ -301,7 +315,7 @@ class Inbox:
         yet (ADR-096): a refusal `author_not_writer` refreshes the platform log once and checks again."""
         book: OrgBook = run.book
         try:
-            checked, _rule = check_event(event, log, excluded=book.excluded(org), support=book.support_roster())
+            checked = _checked_event(event, log, book, org)
         except CryptoError as refused:
             if refused.code != "author_not_writer" or author in log.state.principals:
                 return _Rejected(refused.code)
@@ -310,7 +324,7 @@ class Inbox:
         async with book.lock:
             await logs.refresh_platform(run, conn)
         try:
-            checked, _rule = check_event(event, log, excluded=book.excluded(org), support=book.support_roster())
+            checked = _checked_event(event, log, book, org)
         except CryptoError as again:
             return _Rejected(again.code)
         return checked, log
