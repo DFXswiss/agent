@@ -7,8 +7,10 @@ account). `ref` = `<action>:<acting agent ID>:<target>` (`ACTIONS`; the target n
 revoked agent, the removed passkey, the organization, the credential kind, the bundle slot's passkey, the device of a
 request; empty where there is none). Nothing is written for the actions of a browser session, except
 `recovery_finished` (`recovery_notice`): an anonymous recovery that added a passkey (target), with an empty agent
-field - a stolen recovery code is as dangerous as a stolen agent key - and `agent_paired_remote` (`remote_notice`):
-the browser session confirmed a pairing from another computer (target: the new agent; ADR-067 section 4.4).
+field - a stolen recovery code is as dangerous as a stolen agent key -, `agent_paired_remote` (`remote_notice`):
+the browser session confirmed a pairing from another computer (target: the new agent; ADR-067 section 4.4), and
+`passkey_added` (`passkey_notice`): a signed-in session added a further passkey (target), with an empty agent field -
+a further passkey signs in on its own, so the user learns of it outside the passkey list.
 
 The rows are published after the commit by `agent_hub.notifications.rules.publish_rows` as the stream frame
 `notification`; only streams opened with `account=1` receive them, and `GET /v1/notifications` lists them only with
@@ -40,6 +42,7 @@ ACTIONS = frozenset(
         "invite_created",
         "device_request",
         "agent_paired_remote",
+        "passkey_added",
     }
 )
 # The target part of `ref` (`contracts/api/objects.json` `account_ref`): UUIDs, credential kinds, b64u IDs.
@@ -80,6 +83,11 @@ def recovery_notice(connection: psycopg.Connection[Any], user: UUID, now: dateti
     """`recovery_finished` for the user: an anonymous recovery added the passkey `passkey`, or - for an account
     without a passkey (KOR-62) - made the agent `passkey` (its ID) the main orchestrator (no acting agent)."""
     return _insert(connection, user, "recovery_finished", now, agent=None, target=passkey)
+
+
+def passkey_notice(connection: psycopg.Connection[Any], user: UUID, now: datetime, passkey: str) -> list[Notification]:
+    """`passkey_added` for the user: a signed-in session added the passkey `passkey` (no agent)."""
+    return _insert(connection, user, "passkey_added", now, agent=None, target=passkey)
 
 
 def remote_notice(connection: psycopg.Connection[Any], user: UUID, now: datetime, agent_id: UUID) -> list[Notification]:

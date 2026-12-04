@@ -42,6 +42,15 @@ from tests.platform.hub.auth.authenticator import (
 from tests.platform.hub.conftest import HubHarness
 
 NO_CONTRACT = {"contract": False}
+# A well-formed assertion (its checks belong to `begin_add`, tested in test_passkeys_manage.py).
+ASSERTION = {
+    "ceremony_id": "0193002d-0000-7000-8000-000000000042",
+    "credential_id": b64url_encode(bytes(16)),
+    "authenticator_data": b64url_encode(bytes(37)),
+    "client_data_json": b64url_encode(b"{}"),
+    "signature": b64url_encode(bytes(64)),
+}
+ADD = {"add": True, "assertion": ASSERTION}
 
 
 def rows(hub: HubHarness, query: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -144,7 +153,11 @@ def test_begin_accepts_an_org_invitation(browser: FakeBrowser) -> None:
     assert browser.register_begin(seed_invite(browser.hub, scope="org")).status_code == 200
 
 
-@pytest.mark.parametrize("body", [{}, {"invite_id": "A" * 21 + "A", "add": True}], ids=["empty", "both"])
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"invite_id": "A" * 21 + "A", "add": True}, {"invite_id": "A" * 22, "assertion": ASSERTION}],
+    ids=["empty", "both", "invitation-with-assertion"],
+)
 def test_begin_needs_exactly_one_of_invitation_and_add(browser: FakeBrowser, body: dict[str, Any]) -> None:
     response = browser.hub.anon.post("/v1/passkeys/register/begin", json=body, extensions=NO_CONTRACT)
     assert (response.status_code, response.json()) == (400, {"error": "request_invalid"})
@@ -163,7 +176,7 @@ def test_begin_refuses_malformed_bodies(browser: FakeBrowser, body: dict[str, An
 
 def test_without_invitation_and_without_session_nobody_registers(browser: FakeBrowser) -> None:
     # R-1.1: `{add: true}` is the only form without an invitation and needs a signed-in user.
-    response = browser.hub.anon.post("/v1/passkeys/register/begin", json={"add": True})
+    response = browser.hub.anon.post("/v1/passkeys/register/begin", json=ADD)
     assert (response.status_code, response.json()) == (401, {"error": "unauthorized"})
 
 
@@ -172,7 +185,7 @@ def test_add_with_a_session_is_refused_without_passkey_management(
 ) -> None:
     # HUB-11 created `auth/passkeys_manage.py`; a hub without the module refuses `{add: true}`.
     monkeypatch.setattr(register, "ADD_MODULE", "agent_hub.auth.no_such_module")
-    response = browser.hub.browser().post("/v1/passkeys/register/begin", json={"add": True})
+    response = browser.hub.browser().post("/v1/passkeys/register/begin", json=ADD)
     assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
 
 
@@ -180,9 +193,11 @@ def test_add_is_handed_to_passkey_management_when_it_exists(
     browser: FakeBrowser, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[Principal] = []
+    proofs: list[Any] = []
 
-    def begin_add(context: HubContext, principal: Principal) -> dict[str, Any]:
+    def begin_add(context: HubContext, principal: Principal, assertion: Any) -> dict[str, Any]:
         seen.append(principal)
+        proofs.append(assertion.model_dump())
         user = uuid.UUID(str(principal.principal_id))
         return {
             "ceremony_id": str(user),
@@ -195,10 +210,11 @@ def test_add_is_handed_to_passkey_management_when_it_exists(
     module.begin_add = begin_add  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, register.ADD_MODULE, module)
     client = browser.hub.browser()
-    response = client.post("/v1/passkeys/register/begin", json={"add": True})
+    response = client.post("/v1/passkeys/register/begin", json=ADD)
     assert response.status_code == 200, response.text
     assert client.key is not None
     assert [principal.key_id for principal in seen] == [client.key.key_id]
+    assert proofs == [ASSERTION]
 
 
 def test_a_device_cannot_register(browser: FakeBrowser) -> None:

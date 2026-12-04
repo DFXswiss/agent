@@ -82,13 +82,21 @@ test('@E2E-30 @R-1.6 @R-1.7 @R-5.6 @R-14.1 @R-P.5 a second passkey, a passkey si
   await sameIdentity(ada.onboarded.recoveryCode);
 
   // 2. A passkey without PRF is not accepted (KOR-22): it is removed again and the account keeps its two passkeys.
-  // (Chromium's virtual authenticators ignore the attachment hint: the new one is the only one present.)
+  // (Chromium's virtual authenticators ignore the attachment hint: the new one is the only one present.) The usb
+  // passkey confirms the addition (04-crypto.md section 5.6); once confirmed, its authenticator is unplugged and the one
+  // without PRF is plugged in.
   const { credentials } = await usb.cdp.send('WebAuthn.getCredentials', { authenticatorId: usb.id });
-  await lose(usb);
-  const noPrf = await addAuthenticator(page, 'no-prf');
+  const plugged: { authenticator?: VirtualAuthenticator } = {};
+  await page.route('**/v1/passkeys/register/begin', async (route) => {
+    await lose(usb);
+    plugged.authenticator = await addAuthenticator(page, 'no-prf');
+    await route.continue();
+  });
   await page.getByTestId('shell.settings').click();
   await page.getByTestId('passkeys.add.this-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
+  await page.unroute('**/v1/passkeys/register/begin');
+  const noPrf = plugged.authenticator!;
   await expect(page.getByTestId('prf-required')).toContainText('The passkey was not added.');
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   // The usb passkey signs in from an authenticator without PRF: the unlock needs the recovery code (`prf_missing`).

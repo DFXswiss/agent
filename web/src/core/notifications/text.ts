@@ -21,7 +21,8 @@
 // | `device.needed` | "Workgroup X in Y needs a computer – assign one" (to admins, ADR-079) | the org's devices |
 // | `agent.account_change` | "Agent A removed a passkey" (replaced the recovery code, disconnected an agent, …;
 //   `ref` = `<action>:<acting agent id>:<target>`, no org; `agent_paired_remote` (ADR-067): a pairing from another
-//   computer was confirmed, named by the new agent, the target) | the settings |
+//   computer was confirmed, named by the new agent, the target; `passkey_added`: "A passkey was added to your
+//   account", written for a browser session too, no agent) | the settings |
 // | `model.switched` | "Task Y: model switched from A to B because A is used up until 14:05" (`ref` =
 //   `<from access>:<to access>:<until or empty>`, ADR-081 section 5; a malformed ref: "Task Y: model switched") |
 //   the task |
@@ -72,6 +73,7 @@ export const AGENT_ACTIONS = [
   'invite_created',
   'device_request',
   'agent_paired_remote',
+  'passkey_added',
 ];
 
 /** Action, acting agent and target of an `agent.account_change` row (`ref` = `<action>:<agent id>:<target>`). */
