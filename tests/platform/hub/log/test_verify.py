@@ -107,6 +107,11 @@ def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
     assert (history.member(pid("erin")) is not None, history.invites[erin].accepted_seq) == (True, 24)
     late.add("invite_revoke", "alice", invite_id=carol)  # 25: changes nothing
     assert verify.verify_log(late.entries, ALICE).state.invites[carol].revoked_seq == 23
+    # the hub refuses a new invite_revoke of an ended invitation: nothing is appended
+    again = LogBuilder(ORG_ID, log.entries[:24])
+    again.add("invite_revoke", "alice", invite_id=carol)  # 24
+    with pytest.raises(CryptoError, match="invite_revoked"):
+        verify.append_entries(removed, again.entries[24:], founder=ALICE, now=now)
     # an explicit revocation is no end of the creator's right
     explicit = LogBuilder(ORG_ID, log.entries[:24])
     explicit.add("invite_revoke", "alice", invite_id=tom)  # 24

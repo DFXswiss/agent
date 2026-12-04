@@ -23,9 +23,9 @@
 //    recipients of its credential key.
 //    An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's
 //    user); a `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created
-//    that is still open (`revokedSeq` = the `seq` of that entry, `creatorEnded`). The hub refuses a later `accept` of
-//    it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts it
-//    (history stays valid); an `invite_revoke` of it changes nothing.
+//    that is still open (`revokedSeq` = the `seq` of that entry, `creatorEnded`). The hub refuses a later `accept` or
+//    `invite_revoke` of it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule
+//    accepts both (history stays valid; such an `invite_revoke` changes nothing).
 //    `agent_add` (ADR-082 sections 1 and 9): L4 with `by == subject` checks `sig` under `body.pub.sig` (the agent is
 //    not yet a principal; L8 does not apply), with `by == user` under the user's key. L5 (`log_agent`): `user` an
 //    active user member, `by` the user or the agent, the subject never a principal (except the same agent coming
@@ -51,8 +51,9 @@
 // also platform access and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin
 // entry.
 // `now` (hub receipt time, unix ms) switches on the checks only the hub can make at append time (invitation expiry,
-// the `accept` of an invitation that ended with its creator's admin right, platform access and a still valid certification for `device_assign` of a platform device). A reader replaying
-// the log checks neither. L9 is `checkExtends` (stored heads, `refreshLog`), L10 `needsRefresh`/`requireLh`.
+// the `accept` and the `invite_revoke` of an invitation that ended with its creator's admin right, platform access
+// and a still valid certification for `device_assign` of a platform device). A reader replaying the log checks
+// neither. L9 is `checkExtends` (stored heads, `refreshLog`), L10 `needsRefresh`/`requireLh`.
 import { parseTime } from '../encoding/time';
 import { fail } from '../crypto/errors';
 import {
@@ -348,13 +349,15 @@ function endInvites(state: OrgState, user: string, seq: number): OrgState {
   return invites === state.invites ? state : state.with({ invites });
 }
 
-function inviteRevoke(state: OrgState, body: Body, seq: number): OrgState {
+function inviteRevoke(state: OrgState, body: Body, seq: number, now: number | null): OrgState {
   const invite = state.invites.get(body.invite_id as string);
   if (invite === undefined) fail('invite_not_in_log');
   if (invite.acceptedSeq !== null) fail('invite_consumed');
-  // revoking an invitation that ended with its creator changes nothing (module comment)
-  if (invite.creatorEnded) return state;
-  if (invite.revokedSeq !== null) fail('invite_revoked');
+  if (invite.revokedSeq !== null) {
+    // an invitation that ended with its creator's admin right: refused at the hub, a no-op in a replayed history
+    if (now === null && invite.creatorEnded) return state;
+    fail('invite_revoked');
+  }
   return state.with({ invites: withEntry(state.invites, invite.inviteId, { ...invite, revokedSeq: seq }) });
 }
 
@@ -650,7 +653,7 @@ function rotate(state: OrgState, body: Body): OrgState {
 type Transition = (state: OrgState, body: Body, seq: number, ctx: Context) => OrgState | Promise<OrgState>;
 const ADMIN_ONLY: Record<string, Transition> = {
   invite: (state, body, seq) => inviteEntry(state, body, seq),
-  invite_revoke: (state, body, seq) => inviteRevoke(state, body, seq),
+  invite_revoke: (state, body, seq, ctx) => inviteRevoke(state, body, seq, ctx.now),
   role: (state, body, seq) => role(state, body, seq),
   wg_create: (state, body, seq) => wgCreate(state, body, seq),
   wg_archive: (state, body, seq) => wgArchive(state, body, seq),

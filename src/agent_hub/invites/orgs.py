@@ -11,8 +11,11 @@ invitation (`409 id_conflict`). Repeating a create with the identical entry (and
 signed entry says.
 
 `invite_revoke` goes through `POST /v1/orgs/{org}/invites/{id}/revoke {entry}`: the entry must name the invitation of
-the path; the log rules refuse a used (`invite_consumed`) or revoked (`invite_revoked`) invitation; the row gets
-`revoked_at` and its package is deleted. An identical repeat of a stored revocation answers its `seq` again.
+the path; the log rules refuse a used (`invite_consumed`) or revoked (`invite_revoked`) invitation, also one that ended
+with its creator's admin right (the `remove` or demotion of the admin that created it, 04-crypto.md section 4.7). The
+log projection is the only writer of the row's revocation (`agent_hub.orgs.projection`): every entry that revokes an
+unused invitation - this `invite_revoke`, or that `remove` or demotion - sets `revoked_at` to its receipt time and
+deletes the package. An identical repeat of a stored revocation answers its `seq` again.
 
 The package is also deleted when the invitation is used (the `accept` of the orgs area) and when it expires (job
 `invites.expire_packages`, `agent_hub.invites.jobs`). Admins list the org's invitations newest first with the state
@@ -222,11 +225,7 @@ def revoke(
                 return Stored(invite_id, seq, None)
 
     def store(connection: Connection, _result: AppendResult) -> None:
-        # an invitation that ended with its creator's admin right keeps the time of that end (log projection)
-        connection.execute(
-            "UPDATE hub.invite SET revoked_at = COALESCE(revoked_at, %s), package_ct = NULL WHERE id = %s",
-            (now, invite_id),
-        )
+        # the log projection of the entry has marked the row revoked and deleted its package (module docstring)
         _audit(connection, "invite.revoke", user=user, org_id=org_id, invite_id=invite_id, kind=kind, now=now)
 
     result = _append(

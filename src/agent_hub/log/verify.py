@@ -25,9 +25,9 @@ against the state **before** it, in this order (the same in every implementation
 
 An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's user); a
 `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created that is still
-open (`revoked_seq` = the `seq` of that entry, `creator_ended`). The hub refuses a later `accept` of it
-(`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts it (history stays
-valid); an `invite_revoke` of it changes nothing.
+open (`revoked_seq` = the `seq` of that entry, `creator_ended`). The hub refuses a later `accept` or `invite_revoke` of
+it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts both (history
+stays valid; such an `invite_revoke` changes nothing).
 
 Agents (ADR-082, `log_agent` for the agent rules): `genesis`/`accept` with the member `agent` are signed by the agent's
 key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agent; `agent_add` is signed by its user
@@ -60,7 +60,7 @@ client sends when the org lost platform access; an admin's `remove` keeps it out
 and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
 
 `now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry, the
-`accept` of an invitation that ended with its creator's admin right and,
+`accept` and the `invite_revoke` of an invitation that ended with its creator's admin right and,
 for `device_assign` of a platform device, that the org has platform access (ADR-026, the hub answers
 `platform_access_denied` before; here `log_rights` as backstop) and that the certification named by `platform_seq`
 is still valid. A reader replaying the log checks neither (history stays valid). L9/L10 are `entries.check_extends`
@@ -293,15 +293,16 @@ def _end_invites(state: OrgState, user: str, seq: int) -> OrgState:
     return replace(state, invites={**state.invites, **ended}) if ended else state
 
 
-def _invite_revoke(state: OrgState, body: Body, seq: int) -> OrgState:
+def _invite_revoke(state: OrgState, body: Body, seq: int, now: datetime | None) -> OrgState:
     invite = state.invites.get(cast(str, body["invite_id"]))
     if invite is None:
         fail("invite_not_in_log")
     if invite.accepted_seq is not None:
         fail("invite_consumed")
-    if invite.creator_ended:  # revoking an invitation that ended with its creator changes nothing (module docstring)
-        return state
     if invite.revoked_seq is not None:
+        # an invitation that ended with its creator's admin right: refused at the hub, a no-op in a replayed history
+        if now is None and invite.creator_ended:
+            return state
         fail("invite_revoked")
     return replace(state, invites={**state.invites, invite.invite_id: replace(invite, revoked_seq=seq)})
 
@@ -564,7 +565,7 @@ def _trust(state: OrgState, body: Body) -> OrgState:
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]
 _ADMIN_ONLY: dict[str, Transition] = {
     "invite": lambda state, body, seq, _c: _invite(state, body, seq),
-    "invite_revoke": lambda state, body, seq, _c: _invite_revoke(state, body, seq),
+    "invite_revoke": lambda state, body, seq, ctx: _invite_revoke(state, body, seq, ctx.now),
     "role": lambda state, body, seq, _c: _role(state, body, seq),
     "wg_create": lambda state, body, seq, _c: _wg_create(state, body, seq),
     "wg_archive": lambda state, body, seq, _c: _wg_archive(state, body, seq),

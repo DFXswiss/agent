@@ -19,6 +19,7 @@ from agent_core.signing import b64url_decode
 from agent_hub.config import LIMITS
 from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.migrate import compose, load_migrations
 from agent_hub.invites import orgs as invite_orgs
 from agent_hub.orgs.append import append_batch
 from agent_hub.orgs.projections import rebuild_org
@@ -498,11 +499,15 @@ def test_removal_of_an_admin_ends_its_open_invitations(world: World) -> None:
     ) == [(True,)]
     lookup = world.hub.anon.post("/v1/invites/lookup", json={"invite_id": kept.invite_id})
     assert (lookup.status_code, lookup.json()) == (404, {"error": "invite_unknown"})
-    # an explicit revocation of it changes nothing and keeps the time of its end; the founder's invitation still admits
+    # an explicit revocation of it is refused, appends nothing and keeps the time of its end; the founder's invitation
+    # still admits
     world.hub.clock.advance(5)
+    head = world.rows("SELECT max(seq) FROM hub.membership_entry WHERE org_id = %s", draft.id)
     second = revoke_invitation(draft, kept)
-    assert second.status_code == 200, second.text
+    assert (second.status_code, second.json()["error"]) == (400, "invite_revoked")
+    assert world.rows("SELECT max(seq) FROM hub.membership_entry WHERE org_id = %s", draft.id) == head
     assert invite_row(world, kept.invite_id)[8] == row[8]
+    assert audit(world, "invite.revoke") == []
     assert accept(draft, world.user(), other).status_code == 200
 
 
@@ -519,18 +524,31 @@ def test_demotion_of_an_admin_ends_its_open_invitations(world: World) -> None:
 
 
 def test_the_rebuild_ends_an_invitation_stored_open_before_the_rule(world: World) -> None:
-    """A row stored before invitations ended with their creator's admin right: the rebuild of the org's projections
-    marks it revoked at the receipt time of the entry that ended it and leaves an open invitation of an admin open."""
+    """A row stored before invitations ended with their creator's admin right: the rebuild of the org's projections and
+    hub migration 0078_invite_creator_ended both mark it revoked at the receipt time of the entry that ended it, delete
+    its package and leave an open invitation of an admin open."""
     draft, admin, kept, other = _admin_with_invitations(world)
     draft.add("role", draft.founder, subject=admin.id, role="member")
     assert draft.post(draft.founder).status_code == 200
     ended = invite_row(world, kept.invite_id)[8]
-    with world.hub.pool.connection() as connection:
-        connection.execute("UPDATE hub.invite SET revoked_at = NULL WHERE id = %s", (kept.invite_id,))
+
+    def store_open() -> None:
+        with world.hub.pool.connection() as connection:
+            connection.execute(
+                "UPDATE hub.invite SET revoked_at = NULL, package_ct = %s WHERE id = %s", (b"package", kept.invite_id)
+            )
+
+    store_open()
     world.hub.clock.advance(5)
     with world.hub.pool.connection() as connection:
         rebuild_org(connection, UUID(draft.id), world.hub.config.platform_root_key)
-    assert (invite_row(world, kept.invite_id)[8], invite_row(world, other.invite_id)[8]) == (ended, None)
+    rebuilt = (invite_row(world, kept.invite_id)[8:], invite_row(world, other.invite_id)[8])
+    assert rebuilt == ((ended, None), None)
+    store_open()
+    migration = next(found for found in load_migrations() if found.name == "invite_creator_ended")
+    with world.hub.pool.connection() as connection:
+        connection.execute(compose(migration, "hub", "writer"))
+    assert (invite_row(world, kept.invite_id)[8:], invite_row(world, other.invite_id)[8]) == rebuilt
 
 
 def test_invitation_id_of_a_platform_invitation_is_a_conflict(world: World) -> None:

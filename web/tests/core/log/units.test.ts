@@ -86,9 +86,12 @@ describe('invitations and the admin right of their creator', () => {
     await world.batch(alice, [{ type: 'remove', subject: carol.id }]);
     expect(world.state.invites.get(open.inviteId)!.revokedSeq).toBe(demoted);
     expect(world.state.invites.get(late.inviteId)!.revokedSeq).toBe(removed);
-    // an `invite_revoke` of an ended invitation changes nothing
-    await world.batch(alice, [{ type: 'invite_revoke', invite_id: late.inviteId }]);
+    // the hub refuses an `invite_revoke` of an ended invitation (append with `now`); replayed, it changes nothing
+    const founder = alice.identity.public().sig;
+    const ended = world.log!;
+    const revoke = await world.batch(alice, [{ type: 'invite_revoke', invite_id: late.inviteId }]);
     expect(world.state.invites.get(late.inviteId)!.revokedSeq).toBe(removed);
+    expect(await code(appendEntries(ended, revoke.body.entries, founder, { now: T0 }))).toBe('invite_revoked');
     // the hub refuses the accept (append with `now`); a replayed history that holds it still verifies
     const before = world.log!;
     world.add(erin);
@@ -97,7 +100,6 @@ describe('invitations and the admin right of their creator', () => {
       [{ type: 'accept', invite_id: open.inviteId, subject: erin.id, kind: 'user', pub: erin.identity.public() }],
       { invite: open.signing.privateKey, keys: world.ring(alice.id) },
     );
-    const founder = alice.identity.public().sig;
     expect(await code(appendEntries(before, accepted.body.entries, founder, { now: T0 }))).toBe('invite_revoked');
     expect((await verifyLog(accepted.log.entries, founder)).state.member(erin.id)).not.toBeNull();
   });
