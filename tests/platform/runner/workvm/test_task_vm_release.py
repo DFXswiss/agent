@@ -7,6 +7,7 @@ nothing while the volume of the slot homes is not in place."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -108,10 +109,87 @@ def test_the_task_vm_stays_while_another_session_has_a_job_running_in_it(world: 
     assert refused == {"released": False, "workvm_id": task_vm["workvm_id"], "in_use": True}
     assert released == {"released": True, "workvm_id": task_vm["workvm_id"]}
     assert (
-        f"runner.workvm release_refused workvm_id={task_vm['workvm_id']} session_id={SESSION} cause=in_use sessions=1"
+        f"runner.workvm release_refused workvm_id={task_vm['workvm_id']} session_id={SESSION} cause=in_use holders=1"
         in world.logs
     )
     assert f"runner.workvm release workvm_id={task_vm['workvm_id']} scope=task session_id={SESSION}" in world.logs
+
+
+def test_a_call_in_progress_holds_the_task_vm(world: World) -> None:
+    """The holders are looked at under the VM's lock (`_delete`, `keep`): a tool call that began in the VM before the
+    release took the lock keeps it."""
+
+    async def body(vms: WorkVms) -> tuple[Any, Any]:
+        task_vm = await vms.request(session(), {})
+        vms.calls[task_vm["workvm_id"]] += 1  # a call of another session is in progress
+        refused = await vms.release(session(), {})
+        vms.calls[task_vm["workvm_id"]] -= 1
+        return task_vm, refused
+
+    task_vm, refused = world.run(body)
+    assert refused == {"released": False, "workvm_id": task_vm["workvm_id"], "in_use": True}
+    assert states(world) == {"task": "running"}
+
+
+def test_a_job_from_before_a_restart_holds_the_task_vm_while_another_session_lives(world: World) -> None:
+    """After a restart of the runner its runs are gone from memory, the jobs in the VM run on: a job the daemon does
+    not know holds the VM while another live session of the task may own it; without one it ends with the VM."""
+    live_session(world, OTHER)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        task_vm = await vms.request(session(), {})
+        await job(vms, session(OTHER))
+        vms.runs.clear()  # the restart
+        refused = await vms.release(session(), {})
+        live_session(world, OTHER, state="stopped")
+        released = await vms.release(session(), {})
+        return task_vm, refused, released
+
+    task_vm, refused, released = world.run(body)
+    assert refused == {"released": False, "workvm_id": task_vm["workvm_id"], "in_use": True}
+    assert released == {"released": True, "workvm_id": task_vm["workvm_id"]}
+
+
+def test_a_stopped_task_vm_is_released_without_a_look_at_jobs(world: World) -> None:
+    live_session(world, OTHER)
+
+    async def body(vms: WorkVms) -> Any:
+        task_vm = await vms.request(session(), {})
+        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
+        assert vm is not None
+        assert await vms.stop(vm, reason="idle")
+        world.helper_fail["list"] = ShellResult(255, b"", False)  # never asked: a stopped VM runs no job
+        return await vms.release(session(), {})
+
+    assert world.run(body)["released"] is True
+    assert states(world) == {"task": "deleted"}
+
+
+def test_the_default_volume_check_counts_the_volume_in_place() -> None:
+    """`Deps.volume_ok` without the service's `VolumeCheck` (a device in self mode, the tests of other areas)."""
+    assert asyncio.run(manager_module._in_place()) is True
+
+
+def test_the_start_reconciliation_waits_for_the_volume(world: World) -> None:
+    """With the volume away Lima lists no instance: the leftovers of the old daemon would all be deleted as gone."""
+
+    async def body(vms: WorkVms) -> tuple[bool, bool, list[str]]:
+        await vms.request(session(), {})
+        left = await records.live(vms.deps.db)
+        world.volume = False
+        await vms.reconcile(left)
+        await vms.reconcile(await vms.left_over())
+        held = vms.reconciled
+        kept = [vm.id for vm in await vms.left_over()]
+        world.volume = True
+        await vms.reconcile(await vms.left_over())
+        return held, vms.reconciled, kept
+
+    held, done, kept = world.run(body)
+    assert (held, done) == (False, True)
+    assert len(kept) == 1
+    assert world.logs.count("runner.workvm reconcile_held cause=volume_not_in_place") == 1
+    assert states(world) == {"task": "running"}  # taken up again, not deleted
 
 
 def test_a_job_list_that_cannot_be_read_keeps_the_task_vm(world: World) -> None:

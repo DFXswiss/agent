@@ -54,9 +54,22 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
    - Existing installations: running `workvm install` again is the update step (`work-vms.md` §3); `doctor` warns
      `workvm_volume fstab_missing` until it ran. Package installations (ADR-074) configure no work VMs, so their
      maintenance daemon is not changed.
-   - The daemon runs unprivileged and cannot mount or write `/etc/fstab` (no new sudo right, E-25). It checks that the
-     volume of that name hangs at the mount point (`diskutil list`, cached for a minute), logs `runner.workvm volume_missing` at the start, offers no work VM while it is wrong
-     (`WorkVms.available`), and `doctor` fails `workvm_volume missing|not_mounted|unreadable`. `workvm status` prints where it hangs.
+   - The daemon runs unprivileged and cannot write `/etc/fstab`. It checks that the volume of that name hangs at the
+     mount point (`diskutil list`, cached for a minute, every 10 s while it is away), logs `runner.workvm
+     volume_missing` at the start, offers no work VM while it is wrong (`WorkVms.available`), and `doctor` fails
+     `workvm_volume missing|not_mounted|unreadable`. `workvm status` prints where it hangs.
+   - **Addendum 2026-12-04: the daemon mounts the volume back itself.** The volume was unmounted twice while a
+     device ran (the probable trigger: macOS preparing an update unmounts and mounts volumes) and stayed away for
+     hours until a person mounted it; every start failed `workvm_unavailable` meanwhile. The owner ordered that the
+     runner mounts a missing volume back itself, raises an alarm and lets no session fail on it. So the sudoers rule
+     of `workvm install` now also lets the runner account run as root exactly `diskutil unmount <UUID>` and `diskutil
+     mount -mountPoint /var/agent-workvm <UUID>` of this one volume (`volume.daemon_commands`, through `sudo -n`; every
+     word is checked to be a plain path or name, so the rule cannot widen). This is the one new sudo right; it
+     replaces "no new sudo right" above for these two commands and goes beyond E-25 by the owner's order. The daemon
+     looks every round (`volume_pass`), mounts back, alerts (`runner.alert workvm_volume`, the gauge
+     `agent_runner_workvm_volume_ok` and the rule `agent-runner-workvm-volume`), and while the volume is away neither
+     the slot pass nor the start reconciliation deletes anything (Lima lists no instance then) and a start waits up to
+     90 s for it (13-work-vm.md §6).
    - `uninstall` removes the entry with the volume and reports one that stays (`fstab`).
 
 4. **Deleting a work VM is idempotent.** A slot without its home has no Lima home and so no instance:

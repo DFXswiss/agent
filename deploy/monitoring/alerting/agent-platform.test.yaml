@@ -376,6 +376,26 @@ tests:
         alertname: agent-runner-workvm-boundary
         exp_alerts: []
 
+  # Work VM volume (HOT-25): the volume goes away at minute 3 and the runner cannot mount it back (the gauge goes to
+  # 0); the rule fires after its two minutes and clears when the volume is back. A device whose volume stays never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_workvm_volume_ok{server="test-device"}'
+        values: '1x8 0x40 1x40'
+      - series: 'agent_runner_workvm_volume_ok{server="ok-device"}'
+        values: '1x88'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-workvm-volume
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-runner-workvm-volume
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 14m
+        alertname: agent-runner-workvm-volume
+        exp_alerts: []
+
   # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the
   # increase has left the 15-minute window. A device whose counter stays never fires.
   - interval: 15s

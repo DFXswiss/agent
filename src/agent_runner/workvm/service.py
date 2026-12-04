@@ -55,7 +55,7 @@ from agent_runner.workvm import accounts, firewall, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
@@ -74,9 +74,6 @@ WATCHER_GRACE = 180.0
 not holding (HOT-57): the reload of every `workvm install` leaves a gap of seconds without a fresh state, and the pf
 anchor stays loaded without the watcher. New work VMs wait for it; running ones go only after this time."""
 VOLUME_TTL = 60.0
-VOLUME_RETRY = 10.0
-"""While the volume of the slot homes is away the check (and with it the remount) is repeated this soon: a start that
-waits for the volume (`manager.VOLUME_WAIT`) sees it back within seconds of its return."""
 IMAGES_DIR = Path("/var/agent-workvm/images")
 BANDWIDTH_MBIT = 500
 
@@ -273,21 +270,28 @@ class BoundaryAlarm:
         self.context = context
 
     async def __call__(self, problems: Sequence[str]) -> None:
-        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+        await device_alert(self.context, BOUNDARY_ALERT, problems[0] if problems else "unknown", len(problems))
 
-        service = service_for(self.context)
-        if service is None:
-            return
-        env = service.env
-        alert = {
-            "action": "runner.alert",
-            "result": "failed",
-            "target_kind": BOUNDARY_ALERT,
-            "target_id": problems[0] if problems else "unknown",
-            "detail": {"alert": BOUNDARY_ALERT, "value": len(problems)},
-        }
-        async with env.transaction() as conn:
-            await env.outbox.enqueue(conn, "audit", alert)
+
+async def device_alert(context: Any, alert: str, target: str, value: int) -> None:
+    """An alarm of the device's work VMs as a whole (`BoundaryAlarm`, `VolumeAlarm`): the audit row `runner.alert`
+    `{alert, value}` with target kind `alert` and target `target`, through the outbox to the hub; nothing before the
+    session service exists."""
+    from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+    service = service_for(context)
+    if service is None:
+        return
+    env = service.env
+    row = {
+        "action": "runner.alert",
+        "result": "failed",
+        "target_kind": alert,
+        "target_id": target,
+        "detail": {"alert": alert, "value": value},
+    }
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", row)
 
 
 async def _no_boundary_alarm(_problems: Sequence[str]) -> None:
@@ -525,21 +529,7 @@ class VolumeAlarm:
         self.context = context
 
     async def __call__(self, problem: str) -> None:
-        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
-
-        service = service_for(self.context)
-        if service is None:
-            return
-        env = service.env
-        alert = {
-            "action": "runner.alert",
-            "result": "failed",
-            "target_kind": VOLUME_ALERT,
-            "target_id": problem,
-            "detail": {"alert": VOLUME_ALERT, "value": 1},
-        }
-        async with env.transaction() as conn:
-            await env.outbox.enqueue(conn, "audit", alert)
+        await device_alert(self.context, VOLUME_ALERT, problem, 1)
 
 
 async def _no_volume_alarm(_problem: str) -> None:
@@ -553,8 +543,9 @@ class VolumeCheck:
     volume_remount_failed mountpoint=<where it hangs|->` (a device installed before the rule: run `workvm install`).
     While it stays away the alarm goes up once: log line `runner.alert workvm_volume problem=<missing|not_mounted|
     unreadable> mountpoint=<where it hangs|->` and `alert` (`VolumeAlarm`: audit row); `runner.workvm volume_restored`
-    once it is back. Meanwhile the check and the remount are repeated every `retry` seconds instead of `ttl`, and a
-    failed remount is logged once per absence."""
+    once it is back. Meanwhile the check and the remount are repeated every `retry` seconds (`manager.VOLUME_POLL`, the
+    interval a start waits in) instead of `ttl`, and a failed remount is logged once per absence. One look at a time
+    (`lock`): starts waiting for the volume and the daemon round never mount it twice at once."""
 
     def __init__(
         self,
@@ -562,7 +553,7 @@ class VolumeCheck:
         run: Any = volume.run_command,
         ttl: float = VOLUME_TTL,
         *,
-        retry: float = VOLUME_RETRY,
+        retry: float = VOLUME_POLL,
         log: Callable[[str], None] = lambda _text: None,
         alert: Callable[[str], Any] = _no_volume_alarm,
     ) -> None:
@@ -575,16 +566,22 @@ class VolumeCheck:
         self.checked_at = -ttl
         self.ok = False
         self.alerted = False
+        self.lock = asyncio.Lock()
+
+    def _due(self) -> bool:
+        ttl = self.ttl if self.ok else min(self.ttl, self.retry)
+        return time.monotonic() - self.checked_at >= ttl
 
     async def __call__(self) -> bool:
         if self.self_mode:
             return True
-        ttl = self.ttl if self.ok else min(self.ttl, self.retry)
-        if time.monotonic() - self.checked_at >= ttl:
-            placed = await asyncio.to_thread(volume.keep_in_place, self.run)
-            self.checked_at = time.monotonic()
-            self.ok = placed.ok
-            await self._report(placed)
+        if self._due():
+            async with self.lock:
+                if self._due():  # a concurrent caller may have looked (and mounted) while this one waited
+                    placed = await asyncio.to_thread(volume.keep_in_place, self.run)
+                    self.checked_at = time.monotonic()
+                    self.ok = placed.ok
+                    await self._report(placed)
         return self.ok
 
     async def _report(self, placed: volume.Placed) -> None:

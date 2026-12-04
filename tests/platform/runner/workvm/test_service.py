@@ -34,7 +34,7 @@ from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Lima, LimactlRun
 from agent_runner.workvm import accounts, firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import Identity, Settings, WorkVms
+from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -774,7 +774,23 @@ def test_a_volume_that_is_away_is_looked_at_again_sooner() -> None:
     calls = len(disk.calls)
     assert asyncio.run(check()) is True
     assert len(disk.calls) == calls  # in place: cached for `ttl`
-    assert service.VolumeCheck(False, disk).retry == service.VOLUME_RETRY
+    assert service.VolumeCheck(False, disk).retry == VOLUME_POLL
+
+
+def test_concurrent_looks_mount_the_volume_once() -> None:
+    """Starts waiting for the volume and the daemon round ask at the same time: one look mounts it, the others take
+    that answer (a second mount would fail and raise the alarm although the volume is back)."""
+    lines: list[str] = []
+    disk = Disk("")
+    check = service.VolumeCheck(False, disk, log=lines.append)
+
+    async def together() -> list[bool]:
+        return list(await asyncio.gather(check(), check(), check()))
+
+    assert asyncio.run(together()) == [True, True, True]
+    mounts = [call for call in disk.calls if "mount" in call and "-mountPoint" in call]
+    assert len(mounts) == 1
+    assert lines == [f"runner.workvm volume_remounted mountpoint={accounts.HOME_ROOT}"]
 
 
 def test_the_volume_alarm_failure_is_logged_not_raised() -> None:
