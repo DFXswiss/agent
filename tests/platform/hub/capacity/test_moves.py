@@ -1,0 +1,1114 @@
+"""U-HUB-capacity (ADR-631 implementation step 3): a task moves off a device short of room while another has room.
+
+The scene: the scene's device `S` (short: CPU over its bound and a work start waiting longer than 60 s in its VM
+queue), the scene's other device `B` and, where a test needs them, two more devices of the organization. A task is
+created on `S` while the others are away. The job `capacity.rebalance`, the prompt path and the end of a released
+session run through the hub's real code (the device state, the outbox and the registration through the signed device
+clients); the device's answers are outbox items as the runner of step 2 sends them.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import jobs as capacity_jobs
+from agent_hub.capacity import marks, rebalance, room
+from agent_hub.config import ConfigError, load_config
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.failover import sweep, watchdog
+from agent_hub.sessions import prompts
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.stream import presence
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import hub_environ
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.tasks.support import Desk, audit_rows
+
+MIB = 1024 * 1024
+SHORT = {
+    "vm_memory_budget_mib": 65536,
+    "vm_memory_used_mib": 60000,
+    "vm_slots_total": 8,
+    "vm_slots_free": 1,
+    "pool_ready": 0,
+    "memory_free_mib": 1000,
+    "cpu_load_pct": 180,
+    "cpu_load_max_pct": 100,
+}
+ROOM = {
+    "vm_memory_budget_mib": 32768,
+    "vm_memory_used_mib": 8192,
+    "vm_slots_total": 8,
+    "vm_slots_free": 7,
+    "pool_ready": 2,
+    "memory_free_mib": 40000,
+    "cpu_load_pct": 20,
+    "cpu_load_max_pct": 100,
+}
+CLASS_TYPES = {
+    "write": "github.comment",
+    "run": "test.run",
+    "delegate": "subagent.stop",
+    "ask": "human.question",
+    "scan": "security.report",
+    "review": "review.verdict",
+    "merge": "github.merge",
+}
+"""One operation type of every class but `read` (`contracts/ops/classes.json`)."""
+
+
+class Moves:
+    """The scene with the gate on (module docstring)."""
+
+    def __init__(self, desk: Desk, fleet: Fleet) -> None:
+        self.desk = desk
+        self.fleet = fleet
+        self.outbox = Outbox(desk, fleet)
+        self.ops = Ops(self.outbox, fleet)
+        self.short = desk.scene.device
+        self.room = desk.scene.other_device
+
+    @property
+    def context(self) -> Any:
+        return self.desk.hub.app.state.hub
+
+    def now(self) -> Any:
+        return self.desk.hub.clock()
+
+    def device(self, capacity: dict[str, int] | None = None) -> Actor:
+        """A further org device assigned to the workgroup, online with `capacity`."""
+        world = self.desk.scene.world
+        found = world.device()
+        world.join(self.desk.scene.draft, found, wgs={self.desk.wg: "device"})
+        self.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", self.desk.org, found.id)
+        self.desk.online(found, capacity or ROOM)
+        return found
+
+    def queue(self, device: Actor, task: str | None = None, *, waited: int = 120, ts: Any = None) -> None:
+        """The device's VM start queue with one work start of `task` (another task's by default) waiting `waited` s."""
+        now = self.now()
+        entry = {
+            "kind": "work",
+            "task_id": task or new_id(),
+            "memory_mib": 4096,
+            "cpus": 2,
+            "since": format_time(now - timedelta(seconds=waited)),
+            "reason": "memory",
+            "hold": False,
+        }
+        self.desk.execute(
+            "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts,"
+            " entries = EXCLUDED.entries",
+            device.id,
+            ts or now,
+            Jsonb({"session": 0, "work": 1, "ci": 0}),
+            Jsonb([entry]),
+        )
+
+    def make_short(self, device: Actor | None = None, task: str | None = None) -> None:
+        found = device or self.short
+        self.desk.online(found, SHORT)
+        self.queue(found, task)
+
+    def workvm(self, session: str, device: Actor | None = None, mib: int = 4096) -> None:
+        """A work VM of the session sampled now with `mib` of RAM."""
+        self.desk.execute(
+            "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, mem_limit_bytes,"
+            " reachable, state) VALUES ('workvm', %s, %s, %s, %s, %s, true, 'running')",
+            "wvm-" + new_id().replace("-", "")[-8:],
+            self.now(),
+            (device or self.short).id,
+            session,
+            mib * MIB,
+        )
+
+    def task(self, *, state: str = "idle", away: tuple[Actor, ...] = ()) -> tuple[str, str]:
+        """A task whose main session runs on `S` and is `state` (`idle`, `working`), with a work VM."""
+        others = [self.room, *away]
+        for other in others:
+            self.desk.offline(other)
+        task, session = self.desk.started()
+        self.desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+        if state != "working":
+            self.desk.transition(session, state)
+        for other in others:
+            self.desk.online(other, ROOM)
+        self.desk.scene.sessions[session] = (task, self.desk.wg)
+        self.workvm(session)
+        return task, session
+
+    def run(self) -> int:
+        return rebalance.run(self.context)
+
+    def mark(self, session: str) -> marks.Mark:
+        with self.desk.hub.pool.connection() as connection:
+            return marks.mark_of(connection, session)
+
+    def mains(self, task: str) -> list[tuple[str, str, str | None, str | None]]:
+        """`(session, state, device, moved_from)` of the task's main sessions, oldest first."""
+        return [
+            (str(row[0]), row[1], None if row[2] is None else str(row[2]), None if row[3] is None else str(row[3]))
+            for row in self.desk.rows(
+                "SELECT id, state, device_id, moved_from FROM hub.session WHERE task_id = %s AND depth = 0"
+                " ORDER BY created_at, id",
+                task,
+            )
+        ]
+
+    def state(self, device: Actor) -> dict[str, Any]:
+        response = self.fleet.client(device).get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    def answer(self, session: str, outcome: str, device: Actor | None = None) -> list[tuple[int, str, str | None]]:
+        """The device's `session_release` through the outbox."""
+        found = device or self.short
+        seq = self.outbox.position(found) + 1
+        body = {"session_id": session, "outcome": outcome, "at": self.outbox.now(-0.04)}
+        return self.outbox.statuses(item(seq, "session_release", body), device=found)
+
+    def end(self, session: str, device: Actor | None = None) -> None:
+        """The device ends a released session: `stopping` and `stopped` with `device_short` through the outbox."""
+        found = device or self.short
+        seq = self.outbox.position(found) + 1
+        statuses = self.outbox.statuses(
+            self.outbox.transition(seq, session, "stopping", marks.REASON),
+            self.outbox.transition(seq + 1, session, "stopped", marks.REASON),
+            device=found,
+        )
+        assert [status for _seq, status, _error in statuses] == ["ok", "ok"], statuses
+
+    def routed(self, task: str) -> dict[str, prompts.Routed]:
+        with self.desk.hub.pool.connection() as connection:
+            return prompts.routing(connection, [task])
+
+    def pending(self, device: Actor) -> list[str]:
+        return [entry["event_id"] for entry in self.state(device)["pending_prompts"]]
+
+    def prompt(self, task: str) -> str:
+        event = self.desk.prompt_event(self.desk.scene.writer, task)
+        response = self.desk.prompt(self.desk.scene.writer, task, event)
+        assert response.status_code == 200, response.text
+        return str(event["header"]["id"])
+
+
+@pytest.fixture
+def moves(world: World, fleet: Fleet) -> Iterator[Moves]:
+    """The scene with both devices online and bound to the org, `S` short, and the hub's gate on."""
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device, SHORT)
+    desk.online(desk.scene.other_device, ROOM)
+    found = Moves(desk, fleet)
+    state = desk.hub.app.state
+    original = state.hub
+    state.hub = replace(original, config=replace(original.config, capacity_move=True))
+    yield found
+    state.hub = original
+
+
+def reconciles(published: MemoryPublisher, device: Actor) -> int:
+    return sum(
+        1
+        for frame in published.items()
+        if frame.audience.kind == "device" and str(frame.audience.id) == device.id and frame.frame == "reconcile"
+    )
+
+
+# --- the gate, the job, the device state ---
+
+
+def test_the_gate_is_a_switch_of_the_hub() -> None:
+    assert load_config(hub_environ()).capacity_move is False
+    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="1")).capacity_move is True
+    with pytest.raises(ConfigError, match="AGENT_HUB_CAPACITY_MOVE must be 0 or 1"):
+        load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="on"))
+
+
+def test_the_job_is_registered() -> None:
+    assert [(job.name, job.interval_seconds) for job in capacity_jobs.JOBS] == [("capacity.rebalance", 15.0)]
+
+
+def test_without_the_gate_nothing_moves_and_nothing_is_listed(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    state = moves.desk.hub.app.state
+    gated = state.hub
+    state.hub = replace(gated, config=replace(gated.config, capacity_move=False))
+    try:
+        assert moves.run() == 0
+        assert "capacity_move" not in moves.state(moves.short)
+        moves.prompt(task)
+        assert moves.mark(session).requested_at is None
+    finally:
+        state.hub = gated
+    assert moves.state(moves.short)["capacity_move"] == {"api": 1}
+
+
+def test_an_idle_task_on_a_short_device_is_asked_to_release(moves: Moves, published: MemoryPublisher) -> None:
+    """The job sets the mark with the target, lists `release` to the device and tells it; the task keeps its state
+    and its next round asks nothing more."""
+    task, session = moves.task()
+    moves.make_short()
+    published.clear()
+    assert moves.run() == 1
+    found = moves.mark(session)
+    assert (found.open, found.target, found.cut, found.prompt_event_id) == (True, moves.room.id, False, None)
+    assert reconciles(published, moves.short) == 1
+    listed = moves.state(moves.short)
+    assert [entry.get("release") for entry in listed["sessions"]] == [
+        {"reason": "device_short", "within_s": marks.RELEASE_TIMEOUT, "cut": False}
+    ]
+    assert moves.desk.task(task)["state"] == "idle"
+    assert moves.run() == 0
+
+
+def test_a_device_that_is_not_short_keeps_its_tasks(moves: Moves) -> None:
+    """Over the bound without a slow work start, a slow start without being over the bound, a stale queue, or a work
+    start that waits less than 60 s: nothing moves."""
+    _task, session = moves.task()
+    moves.queue(moves.short)
+    moves.desk.online(moves.short, ROOM)
+    assert moves.run() == 0
+    moves.desk.online(moves.short, SHORT)
+    moves.queue(moves.short, waited=30)
+    assert moves.run() == 0
+    moves.queue(moves.short, ts=moves.now() - timedelta(seconds=120))
+    assert moves.run() == 0
+    moves.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", moves.short.id)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
+    """The other device is over its bound too, or its free RAM does not cover the task's work VM."""
+    _task, session = moves.task()
+    moves.make_short()
+    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 150})
+    assert moves.run() == 0
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 2000})
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+# --- what keeps a task between its turns (section 2 and 5) ---
+
+
+def test_a_pinned_task_stays(moves: Moves) -> None:
+    """Its only candidate is the device it is pinned to, and it is bound to that device."""
+    task, session = moves.task()
+    moves.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", moves.short.id, task)
+    moves.make_short()
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.bound_to_device(connection, task, session) == "pinned"
+
+
+def test_a_dedicated_mac_keeps_the_task_until_it_is_released(moves: Moves) -> None:
+    _task, session = moves.task(state="working")
+    operation, _answer = moves.ops.decide(session, "mac.request")
+    moves.ops.finish(operation)
+    moves.desk.transition(session, "idle")
+    moves.make_short()
+    assert moves.run() == 0
+    moves.desk.transition(session, "working")
+    moves.desk.hub.clock.advance(1)
+    released, _answer = moves.ops.decide(session, "mac.release")
+    moves.ops.finish(released)
+    moves.desk.transition(session, "idle")
+    assert moves.run() == 1
+    assert moves.mark(session).open
+
+
+def test_the_main_orchestrator_keeps_its_task(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    with moves.desk.hub.pool.connection() as connection:
+        found = marks.bound_to_device(connection, task, session)
+    assert found is None
+    moves.desk.execute(
+        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+        moves.desk.scene.writer.id,
+        task,
+        moves.now(),
+    )
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+def test_an_operation_in_progress_keeps_the_task(moves: Moves) -> None:
+    _task, session = moves.task(state="working")
+    operation, _answer = moves.ops.decide(session, "test.run")
+    moves.desk.transition(session, "idle")
+    moves.make_short()
+    assert moves.run() == 0
+    moves.ops.finish(operation)
+    assert moves.run() == 1
+
+
+def test_a_waiting_subagent_keeps_the_task(moves: Moves) -> None:
+    """A subagent whose turn runs (`working`, `resuming`) keeps the task; one that waits idle does not."""
+    task, session = moves.task()
+    child = new_id()
+    moves.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        child,
+        task,
+        moves.desk.org,
+        moves.desk.wg,
+        moves.desk.scene.writer.id,
+        moves.short.id,
+        session,
+        moves.now(),
+    )
+    moves.make_short()
+    assert moves.run() == 0
+    moves.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+    assert moves.run() == 1
+
+
+def test_a_working_session_without_a_waiting_start_keeps_the_task(moves: Moves) -> None:
+    _task, session = moves.task(state="working")
+    moves.make_short()
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+@pytest.mark.parametrize("reason", ["job", "attached_terminal", "held_continuation"])
+def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: MemoryPublisher, reason: str) -> None:
+    """A job in a work VM, a terminal attached or a continuation the runner holds: only the device knows them, and it
+    answers `busy` (section 3 step 2). The mark is cleared, the held-back prompt goes to the old session with a
+    reconcile hint, operations are accepted again, and the task stays for the cooldown."""
+    del reason  # the device's reason is not part of its answer
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    follow = moves.prompt(task)
+    assert follow not in moves.pending(moves.short)
+    published.clear()
+    assert moves.answer(session, "busy") == [(moves.outbox.position(moves.short), "ok", None)]
+    assert not moves.mark(session).open
+    assert moves.mark(session).outcome == "busy"
+    assert follow in moves.pending(moves.short)
+    assert reconciles(published, moves.short) == 1
+    assert "release" not in moves.state(moves.short)["sessions"][0]
+    assert len(moves.mains(task)) == 1
+    moves.desk.hub.clock.advance(60)
+    moves.queue(moves.short)
+    assert moves.run() == 0  # the cooldown
+    # a second answer of the same request changes nothing
+    moves.answer(session, "releasing")
+    assert moves.mark(session).outcome == "busy"
+
+
+def test_a_task_moves_at_most_once_in_thirty_minutes_between_turns(moves: Moves) -> None:
+    _task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "busy")
+    moves.desk.hub.clock.advance(marks.MOVE_COOLDOWN.total_seconds() - 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.queue(moves.short)
+    moves.workvm(session)
+    assert moves.run() == 0
+    moves.desk.hub.clock.advance(2)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.queue(moves.short)
+    assert moves.run() == 1
+
+
+def test_an_answer_without_a_request_changes_nothing(moves: Moves) -> None:
+    task, session = moves.task()
+    assert moves.answer(session, "busy")[0][1] == "ok"
+    assert moves.mark(session).requested_at is None
+    assert len(moves.mains(task)) == 1
+
+
+# --- the timeout, held-back prompts and refused operations (section 3 steps 1 and 5) ---
+
+
+def test_a_timeout_delivers_the_held_back_prompt_to_the_old_session(moves: Moves, published: MemoryPublisher) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    follow = moves.prompt(task)
+    assert follow not in moves.pending(moves.short)
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW - 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.run()
+    assert moves.mark(session).open
+    moves.desk.hub.clock.advance(2)
+    moves.desk.online(moves.short, SHORT)
+    published.clear()
+    moves.run()
+    assert not moves.mark(session).open
+    assert follow in moves.pending(moves.short)
+    assert reconciles(published, moves.short) >= 1
+    assert [row[0] for row in moves.mains(task)] == [session]
+
+
+def test_a_held_back_prompt_is_withdrawn_once_the_device_holds_it_again(moves: Moves) -> None:
+    """While the hub holds a prompt back the device does not hold it: it is not pending there
+    (`prompts.device_pending`), and a withdrawal report for it confirms nothing (`prompts.device_holder`). After
+    `busy` the device lists it with its withdrawal and confirms it."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    follow = moves.prompt(task)
+    # the device announced `prompt.withdraw` on its live channel (`agent_hub.device.features`)
+    moves.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], moves.short.id)
+    response = moves.desk.scene.writer.browser.post(f"/v1/tasks/{task}/prompts/{follow}/withdraw", json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "withdrawing"
+    with moves.desk.hub.pool.connection() as connection:
+        assert prompts.device_pending(connection, moves.short.id) == []
+        assert prompts.device_holder(connection, moves.short.id, task, follow) is None
+    report = moves.outbox.audit(
+        moves.outbox.position(moves.short) + 1,
+        "session.prompt_withdrawn",
+        {},
+        target_kind="event",
+        target_id=follow,
+    )
+    assert moves.outbox.statuses(report)[0][1] == "ok"
+    assert moves.desk.rows("SELECT withdrawn_at FROM hub.prompt_withdrawal WHERE event_id = %s", follow) == [(None,)]
+    moves.answer(session, "busy")
+    assert moves.state(moves.short)["prompt_queue"]["withdrawn"] == [follow]
+    with moves.desk.hub.pool.connection() as connection:
+        assert prompts.device_pending(connection, moves.short.id) == [follow]
+        assert prompts.device_holder(connection, moves.short.id, task, follow) == session
+    report = moves.outbox.audit(
+        moves.outbox.position(moves.short) + 1,
+        "session.prompt_withdrawn",
+        {},
+        target_kind="event",
+        target_id=follow,
+    )
+    assert moves.outbox.statuses(report)[0][1] == "ok"
+    assert moves.desk.rows(
+        "SELECT withdrawn_at IS NOT NULL FROM hub.prompt_withdrawal WHERE event_id = %s", follow
+    ) == [(True,)]
+
+
+def test_the_job_never_waits_on_a_row_another_writer_holds(moves: Moves) -> None:
+    """A task row held by another transaction is skipped (`SKIP LOCKED`) by the request and by the timeout, and taken
+    at the next round."""
+    task, session = moves.task()
+    moves.make_short()
+    with moves.desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT id FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        assert moves.run() == 0
+    assert moves.run() == 1
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    moves.desk.online(moves.short, SHORT)
+    with moves.desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT id FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        moves.run()
+        assert moves.mark(session).open
+    moves.run()
+    assert not moves.mark(session).open
+    with transaction(moves.desk.hub.pool) as connection:
+        assert marks.expire(connection, UUID(new_id()), moves.now(), Effects()) is False
+
+
+def test_a_prompt_while_the_task_is_busy_is_delivered_as_today(moves: Moves) -> None:
+    task, session = moves.task(state="working")
+    moves.ops.decide(session, "test.run")
+    moves.desk.transition(session, "idle")
+    moves.make_short()
+    follow = moves.prompt(task)
+    assert moves.mark(session).requested_at is None
+    assert follow in moves.pending(moves.short)
+
+
+def test_a_turn_that_ends_while_the_task_is_busy_waits_for_the_round(moves: Moves) -> None:
+    task, session, _prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "test.run")
+    assert moves.run() == 0
+    moves.desk.transition(session, "idle")
+    assert moves.mark(session).requested_at is None
+    assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
+
+
+def test_an_operation_that_arrives_while_the_mark_is_set_is_refused(moves: Moves) -> None:
+    """`503 unavailable` with `detail.reason` `device_short` and `Retry-After`; nothing is stored, and the same
+    registration is accepted once the device answered `busy`."""
+    _task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    body = moves.ops.request(session, "github.comment")
+    response = moves.ops.register(body)
+    assert response.status_code == 503, response.text
+    assert response.json() == {"error": "unavailable", "detail": {"reason": "device_short"}}
+    assert response.headers["Retry-After"] == str(marks.RETRY_AFTER_SECONDS)
+    assert moves.desk.rows("SELECT 1 FROM hub.operation WHERE id = %s", body["operation_id"]) == []
+    moves.answer(session, "busy")
+    again = moves.ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json()["state"] == "accepted"
+
+
+def test_operations_are_refused_while_the_session_is_stopping_for_the_move(moves: Moves) -> None:
+    _task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    # the mark aside: `stopping` with `device_short` alone holds the task's operations
+    moves.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", moves.now(), session)
+    response = moves.ops.register(moves.ops.request(session, "github.comment"))
+    assert response.status_code == 503, response.text
+
+
+# --- the end of a released session (section 3 step 4, section 4) ---
+
+
+def test_a_prompt_during_the_request_starts_the_new_main_session_at_the_end(
+    moves: Moves, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """The prompt asks for the release at once (no round), is held back, and the end creates exactly one next session
+    on the target that restores from the released one (`resume_from`) and takes the prompt; `task.moved` is
+    written."""
+    task, session = moves.task()
+    moves.make_short()
+    follow = moves.prompt(task)
+    assert moves.mark(session).open
+    assert moves.mark(session).target == moves.room.id
+    assert follow not in moves.pending(moves.short)
+    assert len(moves.mains(task)) == 1
+    assert moves.answer(session, "releasing")[0][1] == "ok"
+    moves.end(session)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    successor = found[1][0]
+    listed = moves.state(moves.room)
+    assert [(entry["session_id"], entry.get("resume_from")) for entry in listed["sessions"]] == [(successor, session)]
+    assert [entry["event_id"] for entry in listed["pending_prompts"]] == [follow]
+    moved = audit_rows(moves.desk, "task.moved")
+    assert [row[3] for row in moved] == [
+        {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": False}
+    ]
+    assert not moves.mark(session).open
+
+
+def test_also_a_session_that_never_delivered_a_prompt_gets_its_next_session(moves: Moves) -> None:
+    """A main session that started and waits without having taken its first prompt: carry-over would start nothing
+    (it needs a delivered prompt), the end of a move does."""
+    moves.desk.offline(moves.room)
+    task, session = moves.desk.started()
+    moves.desk.walk(session, "vm_assigning", "prompt_delivering", "idle")
+    moves.desk.online(moves.room, ROOM)
+    moves.workvm(session)
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    moves.end(session)
+    found = moves.mains(task)
+    assert len(found) == 2
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [
+        p.event_id for p in moves.routed(task)[session].pending
+    ]
+
+
+def test_without_undelivered_prompts_no_session_is_created(moves: Moves) -> None:
+    """The task shows `idle`; its next follow-up creates the new main session through today's path."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    moves.end(session)
+    assert [row[1] for row in moves.mains(task)] == ["stopped"]
+    assert moves.desk.task(task)["state"] == "idle"
+    moves.prompt(task)
+    assert [row[1] for row in moves.mains(task)] == ["stopped", "requested"]
+
+
+def test_a_follow_up_between_releasing_and_stopped_yields_exactly_one_next_session(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    follow = moves.prompt(task)
+    assert len(moves.mains(task)) == 1
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped", marks.REASON))
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found[1:]] == [("requested", moves.room.id, session)]
+    assert moves.state(moves.room)["sessions"][0]["resume_from"] == session
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+
+
+def test_a_task_closed_during_a_release_creates_no_next_session(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    moves.answer(session, "releasing")
+    response = moves.desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    moves.end(session)
+    assert [row[1] for row in moves.mains(task)] == ["stopped"]
+    assert not moves.mark(session).open
+
+
+def test_a_session_stopped_by_a_person_during_a_release_creates_no_next_session(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    response = moves.desk.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped"))
+    assert [row[1] for row in moves.mains(task)] == ["stopped"]
+    assert not moves.mark(session).open
+
+
+def test_the_watchdogs_stalled_end_clears_the_mark_and_creates_the_next_session(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    follow = moves.prompt(task)
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    moves.desk.hub.clock.advance(watchdog.MAX_SECONDS["stopping"] + 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    assert watchdog.run(moves.context) == 1
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+    assert not moves.mark(session).open
+
+
+def test_a_device_failure_while_stopping_clears_the_mark_and_creates_the_next_session(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    follow = moves.prompt(task)
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    window = moves.context.config.device_online_seconds
+    moves.desk.hub.clock.advance(window + 1)
+    moves.desk.online(moves.room, ROOM)
+    with transaction(moves.desk.hub.pool) as connection:
+        assert presence.expire(connection, moves.desk.hub.clock(), window) == [UUID(moves.short.id)]
+    moves.desk.hub.clock.advance(moves.context.config.device_failover_seconds)
+    moves.desk.online(moves.room, ROOM)
+    assert sweep.sweep(moves.context) == 1
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+
+
+def test_a_late_releasing_and_a_late_end_after_the_timeout_still_create_it(moves: Moves) -> None:
+    """The mark was cleared and the held-back prompt handed back to the old session; the late answer and end are
+    handled like ones in time: the next session takes every undelivered prompt, on the next device with room."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    follow = moves.prompt(task)
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.run()
+    assert follow in moves.pending(moves.short)
+    moves.answer(session, "releasing")
+    moves.end(session)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found[1:]] == [("requested", moves.room.id, session)]
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+
+
+def test_at_most_one_next_session_per_release(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    moves.answer(session, "releasing")
+    moves.end(session)
+    assert len(moves.mains(task)) == 2
+    with transaction(moves.desk.hub.pool) as connection:
+        locked = connection.execute(
+            "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task,)
+        ).fetchone()
+        assert locked is not None
+        again = marks.ended(connection, TaskRow(*locked), UUID(session), moves.now(), Effects())
+    assert again is None
+    assert len(moves.mains(task)) == 2
+
+
+def test_the_next_session_goes_elsewhere_when_the_target_has_no_room_any_more(moves: Moves) -> None:
+    """The stored target is tested first; without room the next candidate with room takes the session, else the
+    scheduler places it."""
+    third = moves.device()
+    task, session = moves.task(away=(third,))
+    moves.make_short()
+    moves.prompt(task)
+    assert moves.mark(session).target == moves.room.id
+    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 150})
+    moves.answer(session, "releasing")
+    moves.end(session)
+    assert moves.mains(task)[1][2] == third.id
+
+
+def test_without_any_room_at_the_end_the_scheduler_places_the_next_session(moves: Moves) -> None:
+    """The target went away: the scheduler places the next session as today (here on the short device itself, the
+    only one online), and no move is written."""
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    moves.desk.offline(moves.room)
+    moves.answer(session, "releasing")
+    moves.end(session)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found[1:]] == [("requested", moves.short.id, session)]
+    assert audit_rows(moves.desk, "task.moved") == []
+
+
+def test_an_end_without_a_move_is_left_to_carry_over(moves: Moves) -> None:
+    """A session the device stops for another reason, without a mark: carry-over starts the next session as today
+    (no `moved_from`), and a subagent's end is never a move."""
+    task, session = moves.task(state="working")
+    child = new_id()
+    moves.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        child,
+        task,
+        moves.desk.org,
+        moves.desk.wg,
+        moves.desk.scene.writer.id,
+        moves.short.id,
+        session,
+        moves.now(),
+    )
+    moves.desk.transition(child, "stopped")
+    moves.desk.hub.clock.advance(1)
+    moves.prompt(task)
+    moves.desk.transition(session, "stopped")
+    found = moves.mains(task)
+    assert [(row[1], row[3]) for row in found] == [("stopped", None), ("requested", None)]
+
+
+def test_a_cut_prompt_that_is_no_longer_delivered_is_not_repeated(moves: Moves) -> None:
+    """The prompt the mark names is not among the session's delivered prompts (withdrawn meanwhile): the next session
+    takes the undelivered prompts only."""
+    task, session, _prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.desk.execute("UPDATE hub.session SET release_event_id = %s WHERE id = %s", new_id(), session)
+    follow = moves.prompt(task)
+    moves.answer(session, "cutting")
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [follow]
+    assert moves.desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", session) == [(None,)]
+
+
+# --- the cut of a waiting turn (section 6) ---
+
+
+def _cut_scene(moves: Moves) -> tuple[str, str, str]:
+    """A task whose turn waits for its work VM on `S`: its `workvm.request` is accepted and its start is queued; the
+    prompt that started the turn."""
+    task, session = moves.task(state="working")
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "workvm.request")
+    moves.make_short(task=task)
+    prompt = moves.routed(task)[session].delivered[-1].event_id
+    return task, session, prompt
+
+
+def test_a_waiting_turn_without_an_effect_is_cut_and_repeated_on_the_target(moves: Moves) -> None:
+    """The mark names the prompt; the device lists it; after `cutting` and the end the next session on the target gets
+    that prompt again, once, before the prompts that came meanwhile, and `task.moved` names the cut."""
+    task, session, prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "github.get_issue")  # a read is no effect outside the platform
+    assert moves.run() == 1
+    found = moves.mark(session)
+    assert (found.cut, found.prompt_event_id, found.target) == (True, prompt, moves.room.id)
+    assert moves.state(moves.short)["sessions"][0]["release"] == {
+        "reason": "device_short",
+        "within_s": marks.RELEASE_TIMEOUT,
+        "cut": True,
+        "prompt_event_id": prompt,
+    }
+    follow = moves.prompt(task)
+    moves.answer(session, "cutting")
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    assert moves.mains(task)[1][2] == moves.room.id
+    taken = [p.event_id for p in moves.routed(task)[successor].pending]
+    assert taken == [prompt, follow]
+    assert [row[3]["cut"] for row in audit_rows(moves.desk, "task.moved")] == [True]
+
+
+@pytest.mark.parametrize("op_class", sorted(CLASS_TYPES))
+def test_a_cut_is_never_requested_after_an_operation_of_a_class_but_read(moves: Moves, op_class: str) -> None:
+    """One test per class: the turn goes on and the task gets `move_after_turn`."""
+    task, session, _prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, CLASS_TYPES[op_class])
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
+
+
+@pytest.mark.parametrize(
+    ("state", "cut"),
+    [
+        ("received", False),
+        ("accepted", False),
+        ("duplicate", False),
+        ("executing", False),
+        ("succeeded", False),
+        ("failed", False),
+        ("expired", False),
+        ("rejected", True),
+        ("denied", True),
+    ],
+)
+def test_the_bound_counts_an_operation_in_any_state_but_rejected_and_denied(
+    moves: Moves, state: str, cut: bool
+) -> None:
+    _task, session, _prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    operation, _answer = moves.ops.decide(session, "github.comment")
+    moves.desk.execute(
+        "UPDATE hub.operation SET state = %s, duplicate_of = CASE WHEN %s = 'duplicate' THEN id END WHERE id = %s",
+        state,
+        state,
+        operation,
+    )
+    assert moves.run() == int(cut)
+
+
+def test_an_operation_before_the_turn_began_does_not_count(moves: Moves) -> None:
+    """A comment of the previous turn is no effect of the waiting turn; the cut repeats the prompt of this turn."""
+    task, session = moves.task(state="working")
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "github.comment")
+    moves.desk.transition(session, "idle")
+    moves.desk.hub.clock.advance(1)
+    second = moves.prompt(task)
+    moves.desk.transition(session, "working")  # the next turn, started by the second prompt
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "workvm.request")
+    moves.make_short(task=task)
+    assert moves.run() == 1
+    assert moves.mark(session).prompt_event_id == second
+
+
+@pytest.mark.parametrize("reason", [prompts.PLATFORM_TURN, prompts.TYPED_TURN])
+def test_a_turn_no_queue_prompt_started_is_not_cut(moves: Moves, reason: str) -> None:
+    task, session = moves.task()
+    moves.desk.hub.clock.advance(1)
+    moves.desk.transition(session, "working", reason)
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "workvm.request")
+    moves.make_short(task=task)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+def test_a_turn_is_not_cut_while_another_session_of_the_task_works(moves: Moves) -> None:
+    task, session, _prompt = _cut_scene(moves)
+    moves.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        new_id(),
+        task,
+        moves.desk.org,
+        moves.desk.wg,
+        moves.desk.scene.writer.id,
+        moves.short.id,
+        session,
+        moves.now(),
+    )
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+def test_a_turn_that_cannot_be_cut_moves_right_after_its_end_without_cooldown(moves: Moves) -> None:
+    task, session, _prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "github.comment")
+    assert moves.run() == 0
+    # a release request a few minutes ago: the job would wait, the end of the turn does not
+    moves.desk.execute("UPDATE hub.task SET move_requested_at = %s WHERE id = %s", moves.now(), task)
+    moves.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE session_id = %s", session)
+    moves.desk.transition(session, "idle")
+    found = moves.mark(session)
+    assert (found.open, found.cut, found.target) == (True, False, moves.room.id)
+    assert moves.desk.rows("SELECT move_after_turn FROM hub.task WHERE id = %s", task) == [(None,)]
+
+
+def test_the_mark_after_the_turn_is_dropped_when_the_device_has_room_again(moves: Moves) -> None:
+    task, session, _prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    moves.ops.decide(session, "github.comment")
+    assert moves.run() == 0
+    moves.desk.online(moves.short, ROOM)
+    moves.desk.transition(session, "idle")
+    assert moves.mark(session).requested_at is None
+    assert moves.desk.rows("SELECT move_after_turn FROM hub.task WHERE id = %s", task) == [(None,)]
+
+
+def test_busy_to_a_cut_moves_the_task_after_its_turn(moves: Moves) -> None:
+    task, session, _prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.answer(session, "busy")
+    assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
+    moves.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE session_id = %s", session)
+    moves.desk.transition(session, "idle")
+    assert moves.mark(session).open
+
+
+# --- the four-device simulation and the bookings (sections 1 and 4) ---
+
+
+def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_booked(moves: Moves) -> None:
+    """`S` short with four idle tasks, one of them pinned; `B` ranks first and has room for one task (4 GiB each),
+    `C` has room for two, `D` is over its bound. Round one: the longest unused task books `B`, the second goes to `C`
+    (`B` is booked), the pinned one stays, the fourth waits for the next round (two per device and round); round two
+    asks for it on `C`, where one task is booked already."""
+    second = moves.device()
+    full = moves.device()
+    tasks = []
+    for _index in range(4):
+        tasks.append(moves.task(away=(second, full)))
+        moves.desk.hub.clock.advance(1)
+    pinned_task, pinned = tasks[2]
+    moves.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", moves.short.id, pinned_task)
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7})
+    moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3})
+    moves.desk.online(full, {**ROOM, "memory_free_mib": 9000, "cpu_load_pct": 190})
+    moves.make_short()
+    assert moves.run() == 2
+    targets = [moves.mark(session).target for _task, session in tasks]
+    assert targets == [moves.room.id, second.id, None, None]
+    moves.desk.hub.clock.advance(1)
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7})
+    moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3})
+    moves.desk.online(full, {**ROOM, "memory_free_mib": 9000, "cpu_load_pct": 190})
+    moves.make_short()
+    assert moves.run() == 1
+    assert moves.mark(tasks[3][1]).target == second.id
+    assert moves.mark(pinned).requested_at is None
+
+
+def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
+    """Both compute the room before the lock and see `B` free; the second one re-reads the bookings under the audit
+    lock and finds no room any more."""
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    first, first_session = moves.task()
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    second, second_session = moves.task()
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.make_short()
+    plans = []
+    for task in (first, second):
+        with moves.desk.hub.pool.connection() as connection:
+            device = room.device(connection, moves.short.id, moves.now())
+            row = connection.execute(
+                "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task,)
+            ).fetchone()
+            plans.append(room.plan(connection, TaskRow(*row), device, moves.now(), 30))
+    assert all(plan.candidates for plan in plans)
+    for plan, session, task in ((plans[0], first_session, first), (plans[1], second_session, second)):
+        with transaction(moves.desk.hub.pool) as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            target = room.pick(connection, plan, moves.now())
+            if target is not None:
+                marks.request(
+                    connection,
+                    target.device_id,
+                    moves.now(),
+                    Effects(),
+                    session_id=session,
+                    device_id=moves.short.id,
+                    task_id=task,
+                )
+    assert (moves.mark(first_session).target, moves.mark(second_session).requested_at) == (moves.room.id, None)
+
+
+def test_the_room_is_computed_before_the_audit_lock_on_both_paths(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+    original = room.plan
+
+    def spy(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        held = connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+            " AND objid = %s)",
+            (AUDIT_LOCK,),
+        ).fetchone()
+        seen.append(bool(held[0]))
+        return original(connection, *args, **kwargs)
+
+    monkeypatch.setattr(room, "plan", spy)
+    _task, _session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    other, other_session = moves.task()
+    moves.make_short()
+    moves.prompt(other)
+    assert moves.mark(other_session).open
+    assert seen
+    assert not any(seen)
+
+
+def test_a_prompt_path_and_a_concurrent_transition_of_the_same_task_do_not_deadlock(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    errors: list[BaseException] = []
+
+    def prompt() -> None:
+        try:
+            moves.prompt(task)
+        except BaseException as error:
+            errors.append(error)
+
+    def transition() -> None:
+        try:
+            moves.desk.transition(session, "suspended")
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=prompt), threading.Thread(target=transition)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
