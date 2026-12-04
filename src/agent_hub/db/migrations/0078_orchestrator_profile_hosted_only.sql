@@ -50,7 +50,7 @@ UPDATE hub.session s
    AND NOT EXISTS (SELECT 1 FROM hub.hosted_orchestrator h WHERE h.task_id = s.task_id);
 
 UPDATE hub.task t
-   SET agent_profile = jsonb_build_object('name', 'orchestrator','operations', '[]'::jsonb, 'reads', 'all')
+   SET agent_profile = jsonb_build_object('name', 'orchestrator', 'operations', '[]'::jsonb, 'reads', 'all')
  WHERE t.agent_profile->>'name' IS DISTINCT FROM 'orchestrator'
    AND (EXISTS (SELECT 1 FROM hub.audit a
                  WHERE a.task_id = t.id AND a.action = 'task.create' AND a.result = 'ok'
