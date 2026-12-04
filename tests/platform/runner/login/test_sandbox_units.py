@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_cli.account_login import MAX_MESSAGE_BYTES, Mailbox
+from agent_cli.account_login import DATE_SLACK_SECONDS, MAX_MESSAGE_BYTES, Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import automation, mailcode, pages, requests, sandbox
 from agent_runner.login.automation import AutomationFailed, Driver, Plan
@@ -832,7 +832,7 @@ def test_the_servers_receive_time_decides_never_the_date_header() -> None:
     old, new = mail("Your login code is 111111."), mail("Your login code is 222222.")
     # Received before `since` (minus the slack): the mail is skipped.
     assert newest(Imap({"INBOX": [old]}), since=RECEIVED + 3600) is None
-    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + mailcode.DATE_SLACK_SECONDS) == "111111"
+    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + DATE_SLACK_SECONDS) == "111111"
     # A mail put into INBOX later with an earlier receive time does not hide a newer one below it.
     moved = Imap({"INBOX": [new, old]}, received=[RECEIVED, RECEIVED - 3600])
     assert newest(moved, since=RECEIVED - 60) == "222222"

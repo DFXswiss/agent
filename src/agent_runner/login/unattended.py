@@ -10,8 +10,8 @@ the address the record or the mailbox names) and drives the provider's pages wit
 
 - the code goes to the program at once; the login it stored is written as the record's next version
   (`credentials.subscriptions.store_login` without a request: the measuring device may write the record, ADR-092
-  section 2) - name, note, use and mailbox stay, `relogin` goes; a login the program reports for another address
-  than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`);
+  section 2) - name, note, use and mailbox stay, `relogin` goes; a login for which the program reports no address
+  or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`);
 - a check for humans is never answered here: the login gives up at once (`human_check`) and the owner is asked
   (`quota.need`); the owner's own next login (`claude.login`, `extended`) starts a new check and shows it;
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program

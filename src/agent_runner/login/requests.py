@@ -14,8 +14,8 @@ With `subscription_id` the login is the full login (`SUBSCRIPTION_LOGIN_ARGV`, s
 command gets `--email <address>` when an address is known (the automatic login's, else the one the record holds), the
 record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?, email,
 kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic login
-whose program reports another address than the one the automation signed in with ends `token_invalid` and stores
-nothing.
+whose program reports no address or another address than the one the automation signed in with ends `token_invalid`
+and stores nothing.
 
 - `manual` (setup-token relay, section 11.2): start the login command (`relay.LoginSession`), response 1
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
