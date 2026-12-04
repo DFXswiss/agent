@@ -1,14 +1,23 @@
 """U-RUN-dfxkeys: what a compromised or confused hub cannot make the issuer do (ADR-081 section 7) - create keys
-without room, a second live key for a device, more than `DFX_KEY_MAX_PER_ORG` live keys of an organization, or touch
-a key that is not named `dfx-...` (the platform key, say); and the sweep of `dfx-...` keys nobody lists."""
+without room, a second live key for a device, more than `DFX_KEY_MAX_PER_ORG` live keys of an organization or
+`DFX_KEY_MAX_KEYS` in total, grant more room per UTC day than `DFX_KEY_MAX_USD_PER_DAY`, or touch a key that is not
+named `dfx-...` (the platform key, say); and the sweep of `dfx-...` keys nobody lists."""
 
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from agent_runner.dfxkeys import openrouter
 from agent_runner.dfxkeys.issuer import SWEEP_AFTER_S, Issuer, issuer_for
+from agent_runner.orgs.db import session
+from agent_runner.sessions.records import time_text
+from agent_runner.sync.outbox import set_state
 
+from ..reconcile.rig import pid
 from .kit import (
     FALLBACK,
     NOW,
@@ -102,6 +111,215 @@ def test_live_keys_per_organization_are_bounded(store_dsn: str, tmp_path: Path) 
                 assert len(await issued_refs(issuing)) == 3  # two of the org, one of the other org
                 log = issuing.env.log()
                 assert log.count(f"request_refused request_id={REQUEST_THREE} reason=org_limit") == 1
+
+    asyncio.run(main())
+
+
+def test_live_keys_of_the_issuer_are_bounded_in_total(store_dsn: str, tmp_path: Path) -> None:
+    """The organization IDs are the hub's: a request of yet another organization still counts against the total."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                issuing.context.config.dfx_key_max_keys = 2
+                found = issuer(issuing)
+                requests = [
+                    request_entry(REQUEST, device="odev"),
+                    request_entry(REQUEST_TWO, device="odev2", org=OTHER_ORG),
+                    request_entry(REQUEST_THREE, device="odev3", org=pid("y/org")),
+                ]
+                await found.observe(issuer_state(requests))
+                await found.tick(NOW)
+                await found.tick(NOW + 5)
+                first, _ = await issued_refs(issuing)
+                assert len(started.keys.documents()) == 2
+                assert issuing.env.log().count(f"request_refused request_id={REQUEST_THREE} reason=issuer_limit") == 1
+                # a key the hub lists with `revoke` counts until it is deleted at the provider
+                faults = faulty(issuing, {("DELETE", "/v1/keys/"): 500})
+                delattr(issuing.context, "dfx_key_issuer")
+                found = issuer(issuing)
+                await found.observe(issuer_state(requests, [key_entry(first, revoke=True)]))
+                await found.tick(NOW + 10)
+                await found.tick(NOW + 80)
+                assert len(await issued_refs(issuing)) == 2
+                assert started.keys.get(first) is not None
+                # deleted: the waiting request is answered
+                faults.faults = {}
+                await found.tick(NOW + 140)
+                assert started.keys.get(first) is None
+                await found.tick(NOW + 145)
+                assert len(await issued_refs(issuing)) == 3
+                assert len(started.keys.documents()) == 2
+
+    asyncio.run(main())
+
+
+def test_a_key_gone_at_the_provider_no_longer_counts(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key deleted at the provider by someone else (another issuer after a failover, a person) frees its place once
+    the provider confirms it no longer has the key; a key the listing only did not reach keeps it."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                issuing.context.config.dfx_key_max_keys = 1
+                faults = faulty(issuing, {})
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry()]))
+                await found.tick(NOW)
+                [first] = await issued_refs(issuing)
+                waiting = issuer_state([request_entry(REQUEST_TWO, device="odev2")], [key_entry(first)])
+                await found.observe(waiting)
+                await found.tick(NOW + 61)
+                refused = f"request_refused request_id={REQUEST_TWO} reason=issuer_limit"
+                assert issuing.env.log().count(refused) == 1
+                # the listing ends before it reaches the key: the provider still has it, the row stays
+                monkeypatch.setattr(openrouter, "MAX_PAGES", 0)
+                await found.tick(NOW + 122)
+                monkeypatch.undo()
+                assert len(await issued_rows(issuing)) == 1
+                # deleted at the provider, but the read of the key fails: the row stays
+                assert started.keys.delete(first)
+                faults.faults = {("GET", f"/v1/keys/{first}"): 503}
+                await found.tick(NOW + 183)
+                await found.tick(NOW + 244)
+                assert len(await issued_rows(issuing)) == 1
+                log = issuing.env.log()
+                assert log.count(f"prune_failed key_ref={first} reason=status_503") == 1
+                # the provider answers that it does not know the key: the row goes, the waiting request is answered
+                faults.faults = {}
+                await found.tick(NOW + 305)
+                assert await issued_rows(issuing) == []
+                assert issuing.env.log().count(f"issued_dropped key_ref={first}") == 1
+                await found.tick(NOW + 366)
+                assert len(await issued_rows(issuing)) == 1
+                assert len(started.keys.documents()) == 1
+
+    asyncio.run(main())
+
+
+def issued_rows(issuing: Issuing) -> Any:
+    return issuing.env.rows("SELECT key_ref FROM runner.dfx_key_issued")
+
+
+def granted_rows(issuing: Issuing) -> Any:
+    return issuing.env.rows("SELECT value FROM runner.sync_state WHERE key = 'dfx_key_granted'")
+
+
+def limit_of(issuing: Issuing, key_ref: str) -> float | None:
+    key = issuing.double.keys.get(key_ref)
+    assert key is not None
+    return key.limit
+
+
+def test_the_room_of_a_day_bounds_every_limit(store_dsn: str, tmp_path: Path) -> None:
+    """The cap bounds one poll; the room of the day bounds the sum of the new limits and raises of all keys, across a
+    restart of the daemon, and starts again on the next UTC day."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                issuing.context.config.dfx_key_max_usd_per_day = 12
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry(headroom_usd=1000.0)]))
+                await found.tick(NOW)
+                [ref] = await issued_refs(issuing)
+                entry = key_entry(ref, headroom=1000.0)
+                rounds = []
+                for i in range(1, 5):
+                    key = started.keys.get(ref)
+                    limit = limit_of(issuing, ref)
+                    assert key is not None
+                    assert limit is not None
+                    started.keys.charge(key, limit - key.usage)  # the whole room is spent
+                    await found.observe(issuer_state([], [entry]))
+                    await found.tick(NOW + 61 * i)
+                    key = started.keys.get(ref)
+                    assert key is not None
+                    rounds.append((round(key.usage, 6), key.limit))
+                assert rounds == [(5.0, 10.0), (10.0, 12.0), (12.0, 12.0), (12.0, 12.0)]
+                day = time_text(NOW)[:10]
+                assert await granted_rows(issuing) == [(f"{day} 12000000",)]
+                assert issuing.env.log().count(f"day_limit day={day}") == 1
+                # no new key either, also after a restart of the daemon
+                waiting = issuer_state([request_entry(REQUEST_TWO, device="odev2", headroom_usd=1.0)], [entry])
+                await found.observe(waiting)
+                await found.tick(NOW + 300)
+                delattr(issuing.context, "dfx_key_issuer")
+                again = issuer(issuing)
+                assert again is not found
+                await again.observe(waiting)
+                await again.tick(NOW + 400)
+                assert len(started.keys.documents()) == 1
+                refused = f"request_refused request_id={REQUEST_TWO} reason=day_limit"
+                assert issuing.env.log().count(refused) == 2  # once per daemon
+                # the next UTC day: the waiting request gets its key, the listed key its room again
+                tomorrow = NOW + 86_400
+                await again.tick(tomorrow)
+                assert len(await issued_refs(issuing)) == 2
+                assert limit_of(issuing, ref) == 17.0
+                assert await granted_rows(issuing) == [(f"{time_text(tomorrow)[:10]} 6000000",)]
+                # a lower limit takes no room
+                await again.observe(issuer_state([], [key_entry(ref, headroom=1.0)]))
+                await again.tick(tomorrow + 61)
+                assert limit_of(issuing, ref) == 13.0
+                assert await granted_rows(issuing) == [(f"{time_text(tomorrow)[:10]} 6000000",)]
+
+    asyncio.run(main())
+
+
+def test_a_raise_counts_before_the_change_and_once(store_dsn: str, tmp_path: Path) -> None:
+    """A raise whose answer is lost counts all the same; repeating it counts nothing more."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                faults = faulty(issuing, {})
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry(headroom_usd=1000.0)]))
+                await found.tick(NOW)
+                [ref] = await issued_refs(issuing)
+                key = started.keys.get(ref)
+                assert key is not None
+                started.keys.charge(key, 5.0)
+                faults.faults = {("PATCH", "/v1/keys/"): None}
+                await found.observe(issuer_state([], [key_entry(ref, headroom=1000.0)]))
+                await found.tick(NOW + 61)
+                assert limit_of(issuing, ref) == 5.0
+                day = time_text(NOW)[:10]
+                assert await granted_rows(issuing) == [(f"{day} 10000000",)]
+                assert issuing.env.log().count(f"update_failed key_ref={ref} reason=") == 1
+                faults.faults = {}
+                await found.tick(NOW + 122)
+                assert limit_of(issuing, ref) == 10.0
+                assert await granted_rows(issuing) == [(f"{day} 10000000",)]
+
+    asyncio.run(main())
+
+
+def test_an_unreadable_record_of_the_day_grants_no_room(store_dsn: str, tmp_path: Path) -> None:
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                unlimited, _ = started.keys.create({"name": "dfx-without-limit", "limit": None})
+                async with session(issuing.context.pool) as conn, conn.transaction():
+                    await set_state(conn, "dfx_key_granted", "not a record")
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry()], [key_entry(unlimited.hash)]))
+                await found.tick(NOW)
+                assert await issued_refs(issuing) == []
+                assert limit_of(issuing, unlimited.hash) == 0.0  # a key without a limit gets no room above its spend
+                log = issuing.env.log()
+                assert log.count(f"request_refused request_id={REQUEST} reason=day_limit") == 1
+                assert log.count(f"day_limit day={time_text(NOW)[:10]}") == 1
+                # a record of an earlier day leaves the whole room of this one
+                async with session(issuing.context.pool) as conn, conn.transaction():
+                    await set_state(conn, "dfx_key_granted", "2000-01-01 999000000")
+                await found.tick(NOW + 61)
+                assert len(await issued_refs(issuing)) == 1
+                assert limit_of(issuing, unlimited.hash) == 1.0
+                assert await granted_rows(issuing) == [(f"{time_text(NOW)[:10]} 1250000",)]
 
     asyncio.run(main())
 

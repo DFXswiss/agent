@@ -13,11 +13,15 @@ knows none of the items and lists no requests).
   `runner.dfx_key_issued` keeps every key this device issued until it deleted it. A request answered already is
   skipped while the hub lists it. A request is refused (logged once, nothing created) while `min(headroom_usd, cap)`
   is 0 (`no_headroom`; never a key without room), while its device already has a live key the hub does not list with
-  `revoke` (`device_has_key`) and when its organization has `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) live keys
-  that are not being revoked (`org_limit`): a compromised hub cannot make the issuer create keys without bound.
+  `revoke` (`device_has_key`), when its organization has `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) live keys
+  that are not being revoked (`org_limit`), when this issuer holds `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) keys
+  in total, those being revoked included until they are deleted, by it or at the provider (see **Sweep**)
+  (`issuer_limit`; the organization and device IDs are
+  the hub's, so only this count does not depend on them) and while the room of the day is used up (`day_limit`, see
+  **Room of the day**): a compromised hub cannot make the issuer create keys without bound.
   Otherwise the issuer deletes every key named for the request (a crash between creating a key and committing its
-  item left it behind), creates one key named `dfx-<request_id>` with the limit `min(headroom_usd, cap)`, seals it to
-  `device_kem`
+  item left it behind), creates one key named `dfx-<request_id>` with the limit `min(headroom_usd, cap)` (at most the
+  room left of the day), seals it to `device_kem`
   (`model.dfxkey.seal_envelope`, signed with this device's signing key), forgets the plaintext and writes the row and
   the item `dfx_key_issued {request_id, org_id, device_id, key_ref, envelope}` in one transaction. The whole request
   ID names the key: its first 8 characters are the time part of a UUIDv7 and are shared by requests made within about
@@ -33,7 +37,8 @@ knows none of the items and lists no requests).
     restart, `404`) is reported the same way with the last known spend of this daemon, else 0;
   - `disabled`: the key is switched off at the provider (`PATCH disabled: true`);
   - otherwise the key is switched on and its limit set to `spent + min(headroom_usd, cap)`, with `cap` =
-    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5 USD): a compromised hub cannot raise a limit beyond it.
+    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5 USD): a compromised hub cannot raise a limit beyond it in one
+    poll. A raise takes at most the room left of the day; a lower limit is set as it is.
   A malformed entry is skipped (logged); a malformed headroom counts as 0. A key the provider does not know is logged
   once per daemon (`key_missing`), not at every poll. **Only keys named `dfx-...` are touched**: the name is read
   first (`GET`), and a listed key with another name (the platform key, say - the management key can manage every key
@@ -41,7 +46,21 @@ knows none of the items and lists no requests).
 - **Sweep** (every `POLL_S`, only while the hub lists `dfx_keys` for this device, i.e. it is the elected issuer): a key
   named `dfx-...` that is neither listed in `keys` nor named for a listed request for `SWEEP_AFTER_S` (10 min) was
   never delivered or was left by another issuer after a failover; nothing of it was booked, so it is deleted
-  (logged once per key) and its row dropped.
+  (logged once per key) and its row dropped. The row of an issued key the provider no longer has (deleted by another
+  issuer after a failover or by hand; confirmed by a `GET` that answers `404`) is dropped as well
+  (`issued_dropped`), so it counts no more against `AGENT_RUNNER_DFX_KEY_MAX_KEYS`.
+- **Room of the day**: the limit of a new key and every raise of a limit count against
+  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500 USD) per UTC day of this issuer, kept in `sync_state`
+  `dfx_key_granted` (`<day> <micro-USD>`), so a restart does not reset it. The cap above bounds the room of one poll,
+  which the next poll grants again on top of the spend; this sum bounds the room granted to all keys of this issuer
+  together per day, whatever the hub lists, so their spend up to a day is at most the room granted up to that day
+  (room of an earlier day left unspent may be spent later; each platform device with the management key is an issuer
+  with its own sum).
+  A new key counts its limit with its row; a raise counts before the change, only above the highest limit this
+  daemon counted for the key (a key never spends more than its highest limit, so a lower limit and a repeated raise
+  count nothing). When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where
+  they are until the next day (logged once per day, `day_limit day=<day>`); a raise takes only what is left. A record
+  this code did not write grants nothing until it is removed.
 
 Log lines `runner.dfxkeys ...` carry IDs, key references (the provider's key hash, not a secret), closed reasons and
 amounts, never a key, the management key or an envelope.
@@ -50,6 +69,7 @@ amounts, never a key, the management key or an envelope.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -61,7 +81,7 @@ from agent_runner.config import DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import RAW_KEY_BYTES
-from agent_runner.dfxkeys.openrouter import KeyMeta, Management, ManagementError, to_micro, to_usd
+from agent_runner.dfxkeys.openrouter import MICRO, KeyMeta, Management, ManagementError, to_micro, to_usd
 from agent_runner.model.dfxkey import KEY_REF_RE, UUID_RE, EnvelopeRefused, seal_envelope
 from agent_runner.model.provision import read_platform_key
 from agent_runner.orgs.db import session
@@ -73,8 +93,12 @@ from agent_runner.sync.runtime import runtime
 POLL_S = 60.0
 SWEEP_AFTER_S = 600.0
 DEFAULT_MAX_PER_ORG = 50
+DEFAULT_MAX_KEYS = 1000
+DEFAULT_MAX_USD_PER_DAY = 500
 MAX_LOGGED = 10_000
 STATE_KEY = "dfx_key_issuer"
+GRANTED_KEY = "dfx_key_granted"
+GRANTED_RE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2}) (?P<micro>[0-9]{1,18})")
 DEFAULT_UPSTREAM = "https://openrouter.ai/api"
 NAME_PREFIX = "dfx-"
 ATTRIBUTE = "dfx_key_issuer"
@@ -153,6 +177,8 @@ class KeyState:
     revoked: bool = False
     missing: bool = False
     foreign: bool = False
+    counted: int = 0
+    """The highest limit this daemon counted for the key against the room of the day (micro-USD)."""
 
 
 @dataclass
@@ -164,6 +190,8 @@ class Issuer:
     cap_micro: int
     wall: Callable[[], float] = time.time
     max_per_org: int = DEFAULT_MAX_PER_ORG
+    max_keys: int = DEFAULT_MAX_KEYS
+    day_micro: int = DEFAULT_MAX_USD_PER_DAY * MICRO
     api: bool = False
     elected: bool = False
     logged: set[tuple[str, ...]] = field(default_factory=set)
@@ -258,42 +286,73 @@ class Issuer:
         answered = {row[0] for row in rows}
         revoking = {directive.key_ref for directive in directives if directive.revoke}
         live = [(org, device) for _, org, device, key_ref in rows if key_ref not in revoking]
+        # every key not yet deleted at the provider, also one the hub lists with `revoke`
+        held = len(rows)
         for request in listed:
             if request.request_id in answered:
                 continue
-            reason = self.refusal(request, live)
+            reason = self.refusal(request, live, held)
+            room = 0
+            if reason is None:
+                room = min(request.headroom_micro, self.cap_micro, await self.day_left(now))
+                reason = None if room else "day_limit"
             if reason is not None:
                 self.once(
                     ("refused", request.request_id, reason),
                     f"request_refused request_id={request.request_id} reason={reason}",
                 )
                 continue
-            if await self.issue(request, now):
+            if await self.issue(request, now, room):
                 live.append((request.org_id, request.device_id))
+                held += 1
 
-    def refusal(self, request: Request, live: list[tuple[str, str]]) -> str | None:
-        """Why a request gets no key now (module docstring), None when it may."""
+    def refusal(self, request: Request, live: list[tuple[str, str]], held: int) -> str | None:
+        """Why a request gets no key now (module docstring; the room of the day is checked by the caller), None when
+        it may. `held` counts every key of this issuer not yet deleted, also those being revoked."""
         if min(request.headroom_micro, self.cap_micro) == 0:
             return "no_headroom"
         if (request.org_id, request.device_id) in live:
             return "device_has_key"
         if sum(1 for org, _ in live if org == request.org_id) >= self.max_per_org:
             return "org_limit"
+        if held >= self.max_keys:
+            return "issuer_limit"
         return None
+
+    async def granted(self, conn: Any, now: float) -> int:
+        """The room granted on the UTC day of `now` (module docstring, **Room of the day**); a record this code did
+        not write counts as the whole room of the day (fail closed)."""
+        found = await get_state(conn, GRANTED_KEY)
+        if found is None:
+            return 0
+        match = GRANTED_RE.fullmatch(found)
+        if match is None:
+            return self.day_micro
+        return int(match["micro"]) if match["day"] == time_text(now)[:10] else 0
+
+    async def day_left(self, now: float) -> int:
+        """The room still to be granted on the UTC day of `now`."""
+        async with session(self.context.pool) as conn:
+            return max(self.day_micro - await self.granted(conn, now), 0)
+
+    async def count(self, conn: Any, now: float, room: int) -> None:
+        """Add a granted room to the day's sum (in the caller's transaction)."""
+        await set_state(conn, GRANTED_KEY, f"{time_text(now)[:10]} {await self.granted(conn, now) + room}")
 
     async def forget(self, key_ref: str) -> None:
         """The key is deleted at the provider: it is no longer live."""
         async with session(self.context.pool) as conn:
             await conn.execute("DELETE FROM runner.dfx_key_issued WHERE key_ref = %s", (key_ref,))
 
-    async def issue(self, request: Request, now: float) -> bool:
-        """Create, seal and send one key; True when it was issued."""
+    async def issue(self, request: Request, now: float, room: int) -> bool:
+        """Create, seal and send one key with the limit `room` (counted for the day with its row); True when it was
+        issued."""
         name = NAME_PREFIX + request.request_id
         try:
             for orphan in await self.management.named(name):
                 await self.management.delete(orphan.hash)
                 self.line(f"orphan_deleted request_id={request.request_id} key_ref={orphan.hash}")
-            meta, secret = await self.management.create(name, min(request.headroom_micro, self.cap_micro))
+            meta, secret = await self.management.create(name, room)
         except ManagementError as exc:
             self.line(f"issue_failed request_id={request.request_id} reason={exc.reason}")
             return False
@@ -328,6 +387,7 @@ class Issuer:
                 "INSERT INTO runner.dfx_key_issued (request_id, org_id, device_id, key_ref) VALUES (%s, %s, %s, %s)",
                 (request.request_id, request.org_id, request.device_id, meta.hash),
             )
+            await self.count(conn, now, room)
             await self.enqueue(conn, "dfx_key_issued", body)
         self.notify()
         self.line(f"issued request_id={request.request_id} key_ref={meta.hash} device_id={request.device_id}")
@@ -386,17 +446,31 @@ class Issuer:
                 await self.forget(key_ref)
                 self.line(f"revoked key_ref={key_ref} spent_micro_usd={meta.usage_micro}")
                 return
-            await self.adjust(directive, meta)
+            await self.adjust(directive, meta, state, now)
         except ManagementError as exc:
             self.line(f"update_failed key_ref={key_ref} reason={exc.reason}")
 
-    async def adjust(self, directive: Directive, meta: KeyMeta) -> None:
+    async def adjust(self, directive: Directive, meta: KeyMeta, state: KeyState, now: float) -> None:
         changes: dict[str, Any] = {}
         if meta.disabled != directive.disabled:
             changes["disabled"] = directive.disabled
         limit = meta.usage_micro + min(directive.headroom_micro, self.cap_micro)
         if not directive.disabled and meta.limit_micro != limit:
-            changes["limit"] = to_usd(limit)
+            # the highest limit of this key that counts already: its limit at the provider (a key without one has no
+            # room above its spend yet) or a raise this daemon counted (the provider may not have applied it)
+            counted = max(meta.usage_micro if meta.limit_micro is None else meta.limit_micro, state.counted)
+            if limit > counted:
+                extra = min(limit - counted, await self.day_left(now))
+                if extra < limit - counted:
+                    day = time_text(now)[:10]
+                    self.once(("day_limit", day), f"day_limit day={day}")
+                limit = counted + extra
+                if extra:
+                    async with session(self.context.pool) as conn, conn.transaction():
+                        await self.count(conn, now, extra)
+                    state.counted = limit
+            if meta.limit_micro != limit:
+                changes["limit"] = to_usd(limit)
         if not changes:
             return
         await self.management.patch(directive.key_ref, changes)
@@ -409,10 +483,11 @@ class Issuer:
             return
         self.sweep_at = now + POLL_S
         try:
-            keys = [meta for meta in await self.management.listing() if meta.name.startswith(NAME_PREFIX)]
+            known = await self.management.listing()
         except ManagementError as exc:
             self.once(("sweep_failed", exc.reason), f"sweep_failed reason={exc.reason}")
             return
+        keys = [meta for meta in known if meta.name.startswith(NAME_PREFIX)]
         listed = {directive.key_ref for directive in directives}
         requested = {NAME_PREFIX + request.request_id for request in self.listed_requests()}
         candidates = {meta.hash for meta in keys if meta.hash not in listed and meta.name not in requested}
@@ -428,6 +503,26 @@ class Issuer:
             del self.unlisted[key_ref]
             await self.forget(key_ref)
             self.once(("swept", key_ref), f"orphan_swept key_ref={key_ref}")
+        await self.prune({meta.hash for meta in known})
+
+    async def prune(self, known: set[str]) -> None:
+        """Drop the row of an issued key the provider no longer has (deleted by another issuer after a failover or by
+        hand): it no longer counts as held or live. A key missing from the listing (`known`, which ends after
+        `MAX_PAGES` pages) is read once more; its row goes only when the provider does not know the key."""
+        async with session(self.context.pool) as conn:
+            cursor = await conn.execute("SELECT key_ref FROM runner.dfx_key_issued")
+            refs = [str(row[0]) for row in await cursor.fetchall()]
+        for key_ref in refs:
+            if key_ref in known:
+                continue
+            try:
+                meta = await self.management.get(key_ref)
+            except ManagementError as exc:
+                self.once(("prune_failed", key_ref), f"prune_failed key_ref={key_ref} reason={exc.reason}")
+                continue
+            if meta is None:
+                await self.forget(key_ref)
+                self.line(f"issued_dropped key_ref={key_ref}")
 
     async def report(self, directive: Directive, spent: int, now: float) -> None:
         body = {
@@ -474,6 +569,8 @@ def issuer_for(context: Any) -> Issuer | None:
         ),
         cap_micro=getattr(config, "dfx_key_max_headroom_micro_usd", DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD),
         max_per_org=getattr(config, "dfx_key_max_per_org", DEFAULT_MAX_PER_ORG),
+        max_keys=getattr(config, "dfx_key_max_keys", DEFAULT_MAX_KEYS),
+        day_micro=getattr(config, "dfx_key_max_usd_per_day", DEFAULT_MAX_USD_PER_DAY) * MICRO,
         wall=sync.wall,
     )
     setattr(context, ATTRIBUTE, created)
