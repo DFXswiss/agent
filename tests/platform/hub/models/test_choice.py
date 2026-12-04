@@ -167,8 +167,8 @@ def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
 
 
 def test_a_stale_row_of_another_device_does_not_count(keys: Keys) -> None:
-    """The own subscription is judged over the reading "My subscriptions" shows - the newest measuring device's windows -
-    never over a stale row another device reported earlier."""
+    """The own subscription is judged over the reading "My subscriptions" shows - the newest measuring device's
+    windows -, never over a stale row another device reported earlier."""
     writer = keys.bill.scene.writer
     now = keys.hub.clock()
     _record(keys, writer.id, "claude_subscription")
