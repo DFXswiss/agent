@@ -10,8 +10,15 @@ import { formatSeconds, formatTime } from '../../../src/core/encoding/time';
 import { ed25519KeyPair, ed25519Sign, p256VerifyRaw } from '../../../src/core/crypto/keys';
 import { prfInput } from '../../../src/core/crypto/kdf';
 import { verifyProof } from '../../../src/core/crypto/recovery';
-import { formatCode, generateCode, inviteSecrets, parseCode, verifyRegister } from '../../../src/core/crypto/invite';
-import { codeToInviteId } from '../../../src/core/account/register';
+import {
+  formatCode,
+  generateCode,
+  inviteId,
+  inviteSecrets,
+  parseCode,
+  verifyLookup,
+  verifyRegister,
+} from '../../../src/core/crypto/invite';
 import { random, sha256 } from '../../../src/core/crypto/subtle';
 import { entryHash } from '../../../src/core/log/entries';
 import { requestText, responseText, sha256Hex } from '../../../src/core/net/responseCheck';
@@ -98,7 +105,7 @@ export class SimHub {
 
   /** The `invite_id` of a code text. */
   async idOf(code: string): Promise<string> {
-    return codeToInviteId(code);
+    return inviteId(parseCode(code));
   }
 
   /** A new invitation; answers its `invite_id`. */
@@ -190,7 +197,8 @@ export class SimHub {
   ): Promise<unknown> {
     const path = target.split('?')[0]!;
     const data = (body ?? {}) as Record<string, unknown>;
-    if (method === 'POST' && path === '/v1/invites/lookup') return this.#lookup(String(data.invite_id));
+    if (method === 'POST' && path === '/v1/invites/lookup')
+      return this.#lookup(String(data.invite_id), data.lookup_sig);
     if (method === 'POST' && path === '/v1/passkeys/register/begin') return this.#registerBegin(data, user);
     if (method === 'POST' && path === '/v1/passkeys/register/finish') return this.#registerFinish(data);
     if (method === 'POST' && path === '/v1/passkeys/login/begin') return this.#loginBegin();
@@ -364,9 +372,17 @@ export class SimHub {
     return { ceremony_id: ceremony, options: await this.#creationOptions(user.id, user.credentials) };
   }
 
-  #lookup(id: string): unknown {
+  /** Like `agent_hub.invites.lookup`: an org invitation needs `lookup_sig`; a sent proof is always checked. */
+  async #lookup(id: string, proof: unknown): Promise<unknown> {
     const invite = this.invites.get(id);
     if (invite === undefined || invite.used) throw new HubFailure(404, 'invite_unknown');
+    if (invite.scope === 'org' || proof !== undefined) {
+      try {
+        await verifyLookup(b64uDecode(invite.pkInv!), id, proof);
+      } catch {
+        throw new HubFailure(404, 'invite_unknown');
+      }
+    }
     return {
       kind: invite.kind,
       scope: invite.scope,

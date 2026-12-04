@@ -534,6 +534,24 @@ def test_invite_secrets_and_package() -> None:
         invite.package_aad("short")
 
 
+def test_lookup_proof_binds_the_invite_id_to_the_code() -> None:
+    secrets = invite.invite_secrets(invite.generate_code())
+    other = invite.invite_secrets(invite.generate_code())
+    assert invite.lookup_text(secrets.invite_id) == P + b"invite-lookup\x00" + secrets.invite_id.encode()
+    proof = invite.sign_lookup(secrets)
+    invite.verify_lookup(b64u_decode(secrets.pk_inv), secrets.invite_id, proof)
+    for pk_inv, invite_id, signature in (
+        (other.pk_inv, secrets.invite_id, proof),
+        (secrets.pk_inv, other.invite_id, proof),
+        (secrets.pk_inv, secrets.invite_id, invite.sign_lookup(other)),
+        (secrets.pk_inv, secrets.invite_id, None),
+    ):
+        with refused("signature_invalid"):
+            invite.verify_lookup(b64u_decode(pk_inv), invite_id, signature)
+    with refused("header_invalid"):
+        invite.lookup_text("short")
+
+
 def test_package_rules() -> None:
     wg_key = {"scope": "wg", "scope_id": WG, "epoch": 2, "key": b64u_encode(bytes(32))}
     invite.check_package(_package(keys=[wg_key], wg_names={}))

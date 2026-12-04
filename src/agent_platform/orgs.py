@@ -19,7 +19,7 @@ from typing import Any, cast
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
 from agent_platform.errors import PlatformError
-from agent_platform.hub import anon_request, segment
+from agent_platform.hub import anon_request, lookup_body, segment
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import identity as identity_format
 from agent_runner.crypto import invite as invite_format
@@ -395,7 +395,7 @@ def org_join(account: Account, link: str, given_display_name: str | None) -> dic
     member_name = own_display_name(account, given_display_name)
 
     def attempt() -> dict[str, Any]:
-        lookup = anon_request(account.origin, "POST", "/v1/invites/lookup", {"invite_id": secrets.invite_id})
+        lookup = anon_request(account.origin, "POST", "/v1/invites/lookup", lookup_body(secrets))
         try:
             package = invite_format.open_package(secrets, str(lookup.get("package_ct")))
             org = str(package["org"])
