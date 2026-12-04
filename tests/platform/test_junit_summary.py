@@ -32,7 +32,7 @@ REPORT = """<?xml version="1.0" encoding="utf-8"?>
 <testcase classname="tests.platform.guest_linux.test_b" name="test_breaks" time="0.3">
 <error message="">fixture failed&#10;more</error></testcase>
 <testcase classname="" name="test_bare" time="0.1"><failure/></testcase>
-<testcase classname="tests.platform.guest_linux.test_b" name="test_skipped" time="0.0"><skipped message="no"/></testcase>
+<testcase classname="tests.platform.guest_linux.test_b" name="test_skipped" time="0"><skipped message="no"/></testcase>
 </testsuite></testsuites>
 """
 
