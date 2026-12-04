@@ -1,15 +1,19 @@
-"""U-RUN-operations: the drain before a planned restart (`operations/drain.py`, `agent-runner operations drain|resume`,
-runbooks/platform-release.md).
+"""U-RUN-operations: the drain around a planned restart (`operations/drain.py`, `agent-runner operations drain|resume`,
+runbooks/platform-release.md, ADR-618).
 
-While the marker is set the pipeline starts no executor: an accepted operation stays `accepted` for the next daemon,
-which runs it (the daemon start removes the marker, `test_cli.py`). The command sets the marker and waits until no
-operation is `executing`, or says which still are. The store is a real PostgreSQL database; the pipeline runs over the
-RUN-07 kit, the command end to end through `run_cli`.
+While the marker holds, the pipeline starts no executor: an accepted operation stays `accepted` until the release ends
+the drain; a marker older than `MAX_DRAIN_S` or without a time holds nothing. The check and the step to `executing`
+share one transaction and an advisory lock with the drain, so a drain that counts no executing operation has seen every
+executor that started before it. The command sets the marker and waits until no operation is `executing`, or says which
+still are. The store is a real PostgreSQL database; the pipeline runs over the RUN-07 kit, the command end to end
+through `run_cli`.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +22,7 @@ import pytest
 
 from agent_runner.cli import run_cli
 from agent_runner.operations import cli as operations_cli
-from agent_runner.operations import records
+from agent_runner.operations import drain, records
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.store.cluster import ClusterTools
 
@@ -26,13 +30,14 @@ from ..reconcile.rig import Rig
 from .kit import run, setup
 
 MARKER = "SELECT value FROM runner.sync_state WHERE key = 'operations_drain'"
+SET_MARKER = "INSERT INTO runner.sync_state (key, value) VALUES ('operations_drain', %s)"
 
 
 def drained(lines: list[str]) -> list[str]:
     return [line for line in lines if "drain_held" in line]
 
 
-def test_a_drain_keeps_an_accepted_operation_for_the_next_daemon(rig: Rig) -> None:
+def test_a_drain_holds_an_accepted_operation_until_it_ends(rig: Rig) -> None:
     async def body(env: Any) -> None:
         calls: list[OperationContext] = []
 
@@ -42,8 +47,9 @@ def test_a_drain_keeps_an_accepted_operation_for_the_next_daemon(rig: Rig) -> No
 
         kit_ = await setup(env, executors={"task.set_title": title})
         sid = await kit_.session()
+        now = kit_.pipeline.now()  # the daemon's wall clock (the rig's)
         async with env.pool.connection() as conn:
-            await conn.execute("INSERT INTO runner.sync_state (key, value) VALUES ('operations_drain', 'x')")
+            await conn.execute(SET_MARKER, ((now - timedelta(seconds=60)).strftime(drain.TIME_FORMAT),))
         op_id = await kit_.request(sid, "task.set_title", {"title": "Fix the login"})
         await kit_.pipeline.process(op_id)
         await kit_.pipeline.process(op_id)  # the next scan: still held, logged once
@@ -52,12 +58,55 @@ def test_a_drain_keeps_an_accepted_operation_for_the_next_daemon(rig: Rig) -> No
         [line] = drained(kit_.lines)
         assert line.endswith(f"drain_held operation_id={op_id} type=task.set_title")
         assert [kind for kind, _ in await kit_.outbox()] == []  # no `executing` transition went out
-        # the next daemon (the start removed the marker) executes it once
+        # the release ends the drain once the new daemon is healthy: the operation is executed once
         async with env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.sync_state WHERE key = 'operations_drain'")
         await kit_.pipeline.process(op_id)
         op = await kit_.op(op_id)
         assert (op.state, len(calls)) == ("succeeded", 1)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("value", ["expired", "not a time"])
+def test_an_expired_or_unreadable_marker_holds_nothing(rig: Rig, value: str) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors={"task.set_title": lambda _ctx: asyncio.sleep(0, {})})
+        sid = await kit_.session()
+        if value == "expired":
+            old = kit_.pipeline.now() - timedelta(seconds=drain.MAX_DRAIN_S)
+            text = old.strftime(drain.TIME_FORMAT)
+        else:
+            text = value
+        async with env.pool.connection() as conn:
+            await conn.execute(SET_MARKER, (text,))
+        op = await kit_.run(sid, "task.set_title", {"title": "Fix the login"})
+        assert op.state == "succeeded"
+        assert drained(kit_.lines) == []
+
+    run(rig, body)
+
+
+def test_the_step_to_executing_waits_for_a_drain_that_is_setting_its_marker(rig: Rig, store_dsn: str) -> None:
+    """The race of review 1 (#618): the drain takes the exclusive lock and sets the marker while the pipeline is about
+    to start an executor. The pipeline waits for the lock, then sees the marker and holds the operation."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors={"task.set_title": lambda _ctx: asyncio.sleep(0, {})})
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "Fix the login"})
+        await kit_.pipeline.process(op_id)  # registered, no drain yet: executed
+        assert (await kit_.op(op_id)).state == "succeeded"
+        second = await kit_.request(sid, "task.set_title", {"title": "Fix the logout"})
+        with psycopg.connect(store_dsn) as conn:
+            conn.execute(drain.LOCK)
+            conn.execute(SET_MARKER, (kit_.pipeline.now().strftime(drain.TIME_FORMAT),))
+            task = asyncio.ensure_future(kit_.pipeline.process(second))
+            await asyncio.sleep(0.5)
+            assert not task.done()  # blocked on the drain's lock
+            conn.commit()
+        await task
+        assert (await kit_.op(second)).state == "accepted"
 
     run(rig, body)
 
@@ -124,14 +173,12 @@ def executing_operation(rig: Rig, op_type: str = "test.run") -> str:
 
 
 def test_drain_with_nothing_executing_is_drained_at_once_and_resume_ends_it(command: Any, store_dsn: str) -> None:
+    sql(store_dsn, SET_MARKER, "2026-01-01T00:00:00Z")  # an old marker: a new drain starts its time again
     code, out, err = command("drain", dsn=store_dsn)
     assert (code, err) == (0, "")
     assert out == "runner.operations.drain state=drained executing=0 waited_s=0\n"
     [(began,)] = sql(store_dsn, MARKER)
-    assert began.endswith("Z")
-    # a second drain keeps the time the first began
-    assert command("drain", "--wait", "0", dsn=store_dsn)[0] == 0
-    assert sql(store_dsn, MARKER) == [(began,)]
+    assert drain.holding(began, datetime.now(UTC))
     assert command("resume", dsn=store_dsn) == (0, "runner.operations.resume removed=yes\n", "")
     assert sql(store_dsn, MARKER) == []
     assert command("resume", dsn=store_dsn) == (0, "runner.operations.resume removed=no\n", "")
@@ -159,7 +206,7 @@ def test_drain_that_runs_out_of_time_names_what_still_executes(command: Any, sto
     assert out.startswith("runner.operations.drain state=busy executing=1 waited_s=6 types=test.run oldest_s=")
     assert int(out.split("oldest_s=")[1]) >= 90
     assert clock.slept == [2.0, 2.0, 2.0]
-    assert len(sql(store_dsn, MARKER)) == 1  # the marker stays: the restart or `resume` ends it
+    assert len(sql(store_dsn, MARKER)) == 1  # the marker stays: the release ends it with `resume`
     # no wait at all: the state as it is now
     assert command("drain", "--wait", "0", dsn=store_dsn)[0] == 1
 
@@ -171,8 +218,8 @@ def test_without_a_usable_store_both_commands_are_refused(command: Any, runner_d
         assert command(action, dsn="postgresql://127.0.0.1:1/none?connect_timeout=1") == (1, "", error)
 
 
-@pytest.mark.parametrize("wait", ["-1", "abc", "3601"])
+@pytest.mark.parametrize("wait", ["-1", "abc", "901"])
 def test_drain_refuses_a_wait_outside_its_bounds(command: Any, store_dsn: str, wait: str) -> None:
     code, out, err = command("drain", "--wait", wait, dsn=store_dsn)
     assert (code, out) == (2, "")
-    assert "a whole number of seconds from 0 to 3600" in err
+    assert "a whole number of seconds from 0 to 900" in err

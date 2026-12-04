@@ -1,45 +1,72 @@
-"""Drain of the operation pipeline before a planned restart of the daemon (runbooks/platform-release.md).
+"""Drain of the operation pipeline around a planned restart of the daemon (runbooks/platform-release.md, ADR-618).
 
 A restart ends every operation the daemon executes at that moment: the next daemon finds it `executing` and fails it
 `timeout` (`pipeline.Pipeline.process`), because an executor is never run twice. A release therefore drains first:
-`agent-runner operations drain` sets the marker `DRAIN_KEY` in `runner.sync_state` and waits until no operation is
-`executing` any more. While the marker is set the pipeline starts no executor (`Pipeline.process`): an accepted
-operation stays `accepted` and the next daemon executes it - the hub expires an accepted operation only after 30
-minutes (`pipeline.ACCEPTED_EXPIRY_S`). Registration, duplicates and answers go on as before. Every daemon start
-removes the marker (`lifecycle._serve`), so a drain never outlives the restart it prepared; `agent-runner operations
-resume` removes it when a release stops before the restart.
+`agent-runner operations drain` sets the marker `DRAIN_KEY` in `runner.sync_state` (its value is the UTC time the drain
+began) and waits until no operation is `executing` any more. While the marker holds, the pipeline starts no executor
+(`Pipeline._execute`): an accepted operation stays `accepted` - the hub expires an accepted operation only after 30
+minutes (`pipeline.ACCEPTED_EXPIRY_S`). Registration, duplicates and answers go on as before.
+
+The marker outlives the restart on purpose: the new daemon executes nothing until the release has seen it healthy and
+ends the drain (`agent-runner operations resume`); should the release take its way back instead, the old daemon gets
+the store with the operations still `accepted` and executes each of them once. A marker older than `MAX_DRAIN_S` no
+longer holds anything, so a release that stopped halfway never blocks a device for long.
+
+The check and the step to `executing` happen in one transaction under the shared advisory lock `LOCK`; the drain sets
+the marker under the exclusive one. So a drain that counts no executing operation has seen every executor that started
+before it, and none starts after it.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from psycopg import AsyncConnection, Connection
 
 DRAIN_KEY = "operations_drain"
-"""Key of the marker in `runner.sync_state`; its value is the UTC time the drain began."""
+"""Key of the marker in `runner.sync_state`; its value is the UTC time the drain began (`TIME_FORMAT`)."""
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+MAX_DRAIN_S = 1200
+"""A marker holds operations for at most 20 minutes, within the hub's 30 minutes of an accepted operation."""
+LOCK = "SELECT pg_advisory_xact_lock(hashtext('runner.operations.drain'))"
+LOCK_SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('runner.operations.drain'))"
 EXECUTING = (
     "SELECT type, EXTRACT(EPOCH FROM (now() - updated_at))::bigint FROM runner.operation"
     " WHERE state = 'executing' ORDER BY updated_at, id"
 )
 
 
-async def draining(conn: AsyncConnection[Any]) -> bool:
-    """Whether the marker is set (the pipeline starts no executor)."""
-    found = await conn.execute("SELECT 1 FROM runner.sync_state WHERE key = %s", (DRAIN_KEY,))
-    return await found.fetchone() is not None
+def holding(value: str | None, now: datetime) -> bool:
+    """Whether a marker with this value holds operations at `now`: it began less than `MAX_DRAIN_S` ago. A value that
+    is no time holds nothing."""
+    if value is None:
+        return False
+    try:
+        began = datetime.strptime(value, TIME_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return now - began < timedelta(seconds=MAX_DRAIN_S)
 
 
-async def clear(conn: AsyncConnection[Any]) -> None:
-    """Remove the marker (every daemon start)."""
-    await conn.execute("DELETE FROM runner.sync_state WHERE key = %s", (DRAIN_KEY,))
+async def hold(conn: AsyncConnection[Any], now: datetime) -> bool:
+    """In the transaction that would set an operation `executing`: whether a drain holds it (shared lock, then the
+    marker)."""
+    await conn.execute(LOCK_SHARED)
+    found = await conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (DRAIN_KEY,))
+    row = await found.fetchone()
+    return holding(None if row is None else str(row[0]), now)
 
 
-def begin(conn: Connection[Any], at: str) -> None:
-    """Set the marker; a drain that runs already keeps the time it began."""
-    conn.execute(
-        "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", (DRAIN_KEY, at)
-    )
+def begin(conn: Connection[Any], now: datetime) -> None:
+    """Set the marker to `now` (a drain that runs already starts its time again), under the exclusive lock."""
+    with conn.transaction():
+        conn.execute(LOCK)
+        conn.execute(
+            "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (DRAIN_KEY, now.strftime(TIME_FORMAT)),
+        )
 
 
 def end(conn: Connection[Any]) -> bool:

@@ -47,14 +47,27 @@ release commit):
 
 1. **prepare** while the old runner serves: fetch, worktree, `pip install -e`, Chromium of the login extra.
 2. **switch**: `agent-runner operations drain` - the pipeline starts no executor any more and the command waits until
-   none is `executing` (at most 300 s; accepted operations stay `accepted` and the next daemon executes them; the hub
-   keeps them 30 minutes) -, stop the daemon, clone its store (APFS), switch `current`, start it, wait for a new hub
-   connection. Red: the store clone, the old `current` and a start take the way back on their own.
+   none is `executing` (at most 300 s; a `busy` drain still switches, and what still executes ends with `timeout` as
+   before) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
+   hub connection, end the drain. Red before the clone is done: the old release runs on (started again), its drain
+   ended. Red after it (link, start, connection): the way back - stopped cluster, the clone as the store, the old
+   `current`, a start, the drain ended. Exit 3 only when the daemon does not stop or a way back fails.
 3. **images**: golden and work image of the new release, only when `images/`, `src/agent_guest/` or `contracts/`
    changed; the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it.
 
-The drain is a marker in the runner store (`operations/drain.py`); every daemon start removes it, so it never outlives
-the restart it prepared, and `agent-runner operations resume` ends a drain whose restart does not come.
+The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
+executes nothing until the release saw it healthy and ended the drain, so an operation the new daemon held is executed
+once - by the new daemon, or after the way back by the old one from the cloned store. The marker is checked in the
+transaction that sets an operation `executing`, under an advisory lock the drain takes to set it, so no executor slips
+past a drain that reported none. A marker older than 20 minutes holds nothing (the hub keeps an accepted operation 30
+minutes), so a release that stopped halfway never blocks a device for long.
+
+The own-device updater (`install/update.py`, ADR-074 §6) does the same job for a different installation: a signed
+package from the hub's feed, installed by root into a versioned payload in a root-owned layout, in a nightly window
+when no session works. Platform devices run from a checkout with a virtual environment of the runner account, so their
+updater is `scripts/release/runner_update.py`; it takes over that updater's rules - the store is stopped and cloned
+before the switch and restored on the way back, healthy means a running daemon with a hub connection newer than before,
+within the same window of 600 s (`HEALTH_TIMEOUT_S`).
 
 ### 3. One command, every device from a list
 
@@ -71,9 +84,11 @@ hub's or the device's way back runs and no further device is switched. The hub s
 - A release without migration spends no time on a backup; a release with one spends the time of a physical copy
   (measured in the pull request of this ADR) instead of a dump with recompression and exports.
 - Operations no longer end with `timeout` at a release; only an operation that executes longer than the drain's wait
-  (a long test run) still does, and the drain names it.
+  (a long test run) still does, and the drain names it. Operations that arrive during the switch wait until the new
+  runner is healthy.
 - A device switch costs the daemon's stop and start plus its first hub connection; image builds no longer hold the
-  release. A device that cannot drain, stop or connect goes back on its own and the command says which.
+  release. A device whose new release does not link, start or connect goes back on its own; one whose drain, stop or
+  store clone fails keeps the old release running; the command says which.
 - Runner devices of one release may run different releases for a while (a red device stays on the old one); the hub
   admits the runners of the release before it.
 - Release automation after every merge to `develop` is not part of this decision: `develop` moves many times a day and

@@ -15,7 +15,7 @@ the command fetches from the release commit itself.
 | preflight | database and hub healthy | `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
 | prepare | source and image of the commit, built beside the running hub | `releases/<commit>/` with its `.venv`, beside the running runner |
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
-| runners | - | the first device of the list alone, then the others in parallel: drain, stop, store clone, switch, start, new hub connection; red: way back |
+| runners | - | the first device of the list alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back |
 | images | - | golden and work image, only when `images/`, `src/agent_guest/` or `contracts/` changed; the runner serves meanwhile |
 
 Every phase logs its duration; the last line names all of them. Red stops the release: before the hub switch nothing
@@ -26,14 +26,17 @@ the cause is fixed.
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `preflight`, `prepare`, `switch`, `images`, `cleanup` or
-`all`; exit 0 green, 1 red before the switch (nothing changed), 2 red after the switch (the previous release runs
-again), 3 the way back failed, 4 an image build failed (the new runner runs with the previous golden), 64 usage. Every
-line is `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`.
+`all`; exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
+after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again or the way
+back failed, 4 an image build failed (the new runner runs with the previous golden), 64 usage. Every line is
+`release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
+to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
 
 Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines: `RELEASE_BASE` (a directory of
 the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `platform,login`), `IMAGES` (default
-`golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (180), `DRAIN_WAIT_S` (300) and
-`REPO_URL` are optional. The runner account, its home and the daemon's settings come from the installed LaunchDaemon.
+`golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+updater), `DRAIN_WAIT_S` (300) and `REPO_URL` are optional. The runner account, its home and the daemon's settings
+(its `PATH` finds `pg_ctl`) come from the installed LaunchDaemon.
 
 ### 2.1 Switch-over (once per device)
 
@@ -55,11 +58,12 @@ the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `
 
 ### 2.2 Drain by hand
 
-`agent-runner operations drain [--wait <seconds>]` (runner account, daemon settings) stops the pipeline from starting
-executors and waits until none executes: `runner.operations.drain state=drained`, or `state=busy executing=<n>
-types=<…> oldest_s=<n>` (exit 1) when the wait ended first - a restart now ends those with `timeout`. The next daemon
-start ends the drain; `agent-runner operations resume` ends it without a restart. While it lasts, accepted operations
-wait (log `runner.operations drain_held`); the hub keeps them 30 minutes.
+`agent-runner operations drain [--wait <seconds>]` (runner account, daemon settings; at most 900 s) stops the pipeline
+from starting executors and waits until none executes: `runner.operations.drain state=drained`, or `state=busy
+executing=<n> types=<…> oldest_s=<n>` (exit 1) when the wait ended first - a restart now ends those with `timeout`.
+The drain lasts across a restart: `agent-runner operations resume` ends it once the restarted runner is healthy (a
+release does that itself); a drain older than 20 minutes holds nothing. While it lasts, accepted operations wait (log
+`runner.operations drain_held`); the hub keeps them 30 minutes.
 
 ### 2.3 Way back by hand
 
@@ -83,6 +87,7 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
 | `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
 | `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` waits for them |
-| `release.switch … state=unhealthy way_back=…` | the new runner did not connect within `HEALTH_TIMEOUT_S` | the previous release runs again (exit 2); read `runner.err.log` of the new start |
-| exit 3 | the way back itself failed | look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch) |
+| `reason=store_running` (exit 1) | the runner's PostgreSQL did not stop | the old release runs again; look at `pg/pg.log` under the runner home |
+| `release.switch … state=<unhealthy\|link\|bootstrap> way_back=…` | the new release did not link, start or connect within `HEALTH_TIMEOUT_S` | the previous release runs again (exit 2); read `runner.err.log` of the new start |
+| exit 3 | the daemon did not stop, could not be started again, or the way back failed | look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes |
 | `reason=image_golden_failed` / `image_workvm_failed` | a build failed | the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md) |

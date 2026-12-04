@@ -9,7 +9,10 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | `all` on a device that runs the previous release | prepare, drain, store clone, switch, hub connection, images; 0 |
 | a release before the drain command | `drain=unsupported`, the switch goes on |
 | busy operations at the end of the wait | named, the switch goes on |
-| new release never connects | way back: store clone, previous `current`, exit 2 |
+| the drain ends only once the new release is healthy, or after the way back | `operations resume` then |
+| drain, daemon stop, cluster stop or store clone fails | old release runs on (started again), drain ended, exit 1 |
+| the daemon does not stop, or cannot be started again | exit 3 |
+| new link, new start or hub connection fails | way back: cluster stopped, store clone, previous `current`, exit 2 |
 | way back fails or stays unhealthy | exit 3 |
 | image build fails | exit 4, the new runner keeps running |
 | inputs of the images unchanged / built already | no build |
@@ -25,6 +28,7 @@ import os
 import plistlib
 import runpy
 import shutil
+import signal
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -84,6 +88,15 @@ class FakeDevice:
         self.doctor: list[dict[str, Any]] = [{"fact": "runner.doctor.check", "name": "os", "result": "ok"}]
         self.free = 50.0
         self.status_text: str | None = None
+        self.drain_text: str | None = None
+        self.pg_stops = 0
+        self.pg_fail_from = 0
+        """From this `pg_ctl stop` call on (1-based; 0: never) the cluster does not stop."""
+
+    @property
+    def pid(self) -> Path:
+        """`postmaster.pid` of the runner's cluster: it outlives the daemon until `pg_ctl stop`."""
+        return self.home / "pg" / "data" / "postmaster.pid"
 
     # -- System ---------------------------------------------------------------------------------------------------
 
@@ -131,6 +144,7 @@ class FakeDevice:
         self.loaded = True
         target = Path(os.readlink(self.base / "current")).name
         self.started = target
+        self.pid.write_text("1\n", encoding="utf-8")
         if self.healthy[target]:
             self.connects += 1
         return ru.Done(0)
@@ -165,6 +179,16 @@ class FakeDevice:
         if word == "touch":
             Path(argv[-1]).touch()
             return ru.Done(0)
+        if word == "env" and "pg_ctl" in argv:
+            assert argv[argv.index("pg_ctl") :] == ["pg_ctl", "-D", str(self.pid.parent), "-m", "fast", "-w", "stop"]
+            assert "PATH=/usr/bin" in argv  # the daemon's PATH finds PostgreSQL
+            self.pg_stops += 1
+            if self.pg_fail_from and self.pg_stops >= self.pg_fail_from:
+                return ru.Done(1)
+            if not self.pid.exists():
+                return ru.Done(3, "", "pg_ctl: PID file does not exist")  # a stopped cluster: ignored
+            self.pid.unlink()
+            return ru.Done(0)
         if word == "env" and argv[1] == "-i":
             return self.runner(argv)
         if word == "env":  # Chromium of the login extra
@@ -196,6 +220,8 @@ class FakeDevice:
             self.resumed.append(release)
             return ru.Done(0)
         if args[:2] == ["operations", "drain"]:
+            if self.drain_text is not None:
+                return ru.Done(1, self.drain_text)
             fact: dict[str, Any] = {"fact": "runner.operations.drain", "state": self.drain_state}
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
@@ -229,6 +255,7 @@ def device(tmp_path: Path) -> FakeDevice:
     fake = FakeDevice(base, home)
     fake.started = OLD
     fake.connects = 1
+    fake.pid.write_text("1\n", encoding="utf-8")  # the running daemon's cluster
     return fake
 
 
@@ -260,9 +287,14 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
     assert not (device.home / ru.STORE_CLONE).exists()  # dropped after the new connection
     words = [" ".join(call[5:8]) if call[0] == "sudo" else " ".join(call[:2]) for call in device.calls]
-    drained = next(i for i, call in enumerate(device.calls) if "drain" in call)
+
+    def at(word: str) -> int:
+        return next(i for i, call in enumerate(device.calls) if word in call)
+
     stopped = words.index("launchctl bootout")
-    assert drained < stopped < words.index("launchctl bootstrap")
+    # drain, stop the daemon, stop its cluster, clone the store, start the new release, end the drain once healthy
+    assert at("drain") < stopped < at("pg_ctl") < at("-cpR") < words.index("launchctl bootstrap") < at("resume")
+    assert (device.pg_stops, device.resumed) == (1, [NEW])
     assert [found.split(" seconds=")[0] for found in device.lines] == [
         f"release.preflight active={OLD[:12]} doctor_warn=0",
         f"release.prepare commit={NEW[:12]} state=prepared",
@@ -286,12 +318,14 @@ def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
     assert "drain=unsupported" in line(device, "release.switch")
+    assert device.resumed == []  # no drain, nothing to end
     device.drain_help = 0
     device.drain_state = "busy"
     assert main(device, "prepare", "--commit", OTHER) == 0
     assert main(device, "switch", "--commit", OTHER) == 0
     assert "release.drain busy executing=1 types=test.run" in device.lines
     assert "drain=busy" in line(device, f"release.switch commit={OTHER[:12]}")
+    assert device.resumed == [OTHER]
 
 
 def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(device: FakeDevice) -> None:
@@ -303,16 +337,36 @@ def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(devi
     assert device.started == OLD
     assert store.read_text(encoding="utf-8") == "17\n"
     assert not (device.home / ru.STORE_CLONE).exists()  # it became the store again
+    assert device.pg_stops == 2  # the cluster stopped before the clone and before the restore
+    assert device.resumed == [OLD]  # the old daemon executes what the new one held, once
     assert f"release.switch commit={NEW[:12]} state=unhealthy way_back={OLD[:12]}" in device.lines
     assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
 
 
+@pytest.mark.parametrize(("word", "reason"), [("-c", "link"), ("bootstrap", "bootstrap")])
+def test_a_failed_link_or_start_of_the_new_release_takes_the_way_back(
+    device: FakeDevice, word: str, reason: str
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.fail[word] = 1
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+    assert f"release.switch commit={NEW[:12]} state={reason} way_back={OLD[:12]}" in device.lines
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=2"
+
+
 @pytest.mark.parametrize(
     ("trouble", "reason"),
-    [("mv", "store_restore"), ("rm_store", "store_restore"), ("unhealthy", "way_back_unhealthy")],
+    [
+        ("mv", "store_restore"),
+        ("rm_store", "store_restore"),
+        ("unhealthy", "way_back_unhealthy"),
+        ("pg", "store_running"),
+    ],
 )
 def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str) -> None:
     device.healthy[NEW] = False
+    device.pg_fail_from = 2 if trouble == "pg" else 0  # the cluster of the new daemon does not stop
     assert main(device, "prepare", "--commit", NEW) == 0
     original = device.as_user
 
@@ -331,28 +385,45 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
     assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=3"
 
 
-def test_a_store_clone_that_fails_starts_the_old_release_again(device: FakeDevice) -> None:
+@pytest.mark.parametrize(("trouble", "reason"), [("cp", "store_clone"), ("pg", "store_running")])
+def test_red_before_the_clone_is_done_starts_the_old_release_again(
+    device: FakeDevice, trouble: str, reason: str
+) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
-    device.fail["cp"] = 1
+    if trouble == "cp":
+        device.fail["cp"] = 1
+    else:
+        device.pg_fail_from = 1  # the cluster does not stop: its files are not copied
     assert main(device, "switch", "--commit", NEW) == 1
-    assert (current(device), device.started, device.loaded) == (OLD, OLD, True)
-    assert device.lines[-1] == "release.red phase=switch reason=store_clone exit=1"
+    assert (current(device), device.started, device.loaded, device.resumed) == (OLD, OLD, True, [OLD])
+    assert not (device.home / ru.STORE_CLONE / "data" / "PG_VERSION").exists()  # no clone of a running cluster
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=1"
 
 
-def test_a_daemon_that_does_not_stop_and_a_failing_start_are_red(device: FakeDevice) -> None:
+def test_a_drain_that_fails_leaves_the_old_daemon_running_and_executing(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.drain_text = "Traceback\n"
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert (device.started, device.resumed) == (OLD, [OLD])
+    assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
+
+
+def test_a_daemon_that_does_not_stop_or_cannot_start_again_is_exit_3(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
     device.stuck = True
-    assert main(device, "switch", "--commit", NEW) == 1
-    assert device.lines[-1] == "release.red phase=switch reason=daemon_did_not_stop exit=1"
-    assert device.resumed == [OLD]  # the old daemon goes on and executes again
+    assert main(device, "switch", "--commit", NEW) == 3  # launchd may still unload it: look at the device
+    assert device.lines[-1] == "release.red phase=switch reason=daemon_did_not_stop exit=3"
+    assert device.resumed == [OLD]  # meanwhile the old daemon executes again
     device.drain_help = 2
-    assert main(device, "switch", "--commit", NEW) == 1
+    assert main(device, "switch", "--commit", NEW) == 3
     assert device.resumed == [OLD]  # a release without the drain has nothing to resume
     device.drain_help = 0
     device.stuck = False
+    device.fail["cp"] = 1
     device.fail["bootstrap"] = 5
     assert main(device, "switch", "--commit", NEW) == 3
-    assert device.lines[-1] == "release.red phase=switch reason=bootstrap exit=3"
+    assert device.lines[-1] == "release.red phase=switch reason=store_clone+bootstrap exit=3"
 
 
 def test_switch_needs_a_prepared_release(device: FakeDevice) -> None:
@@ -554,10 +625,41 @@ def test_usage_errors_exit_64(device: FakeDevice, argv: list[str]) -> None:
 
 def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--conf", "/nonexistent"])
-    with pytest.raises(SystemExit) as ended:
-        runpy.run_path(str(SCRIPT), run_name="__main__")
+    previous = signal.getsignal(signal.SIGHUP)
+    try:
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN  # a dropped SSH session does not end a switch
+    finally:
+        signal.signal(signal.SIGHUP, previous)
     assert ended.value.code == 1
     assert capsys.readouterr().out == "release.red phase=preflight reason=conf_missing exit=1\n"
+
+
+class GoneCaller:
+    """stdout of a release command whose SSH connection dropped."""
+
+    def write(self, _text: str) -> int:
+        raise BrokenPipeError
+
+    def flush(self) -> None:
+        raise BrokenPipeError
+
+
+def test_lines_go_to_the_device_log_and_a_caller_that_went_away_costs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "release.log"
+    monkeypatch.setattr(ru, "LOG_PATH", log)
+    ru._out("release.switch state=running")
+    assert capsys.readouterr().out == "release.switch state=running\n"
+    monkeypatch.setattr(sys, "stdout", GoneCaller())
+    ru._out("release.green phase=switch")  # no error: the step goes on
+    assert log.read_text(encoding="utf-8") == "release.switch state=running\nrelease.green phase=switch\n"
+    monkeypatch.undo()  # the caller is back
+    monkeypatch.setattr(ru, "LOG_PATH", tmp_path)  # a directory: the log cannot be written, the caller still gets it
+    ru._out("release.red phase=switch")
+    assert capsys.readouterr().out == "release.red phase=switch\n"
 
 
 def test_the_real_system_runs_commands_and_reads_the_disk(tmp_path: Path) -> None:

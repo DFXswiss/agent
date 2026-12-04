@@ -16,10 +16,14 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   (no `fail`).
 - `prepare`: fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`, Chromium of the login extra, `--version`.
   The running daemon is not touched; a release directory without its marker is removed and prepared again.
-- `switch`: drain the operations (`agent-runner operations drain`, when the running release has it), stop the daemon,
-  clone its store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection, then point
-  `previous` at the old release. Red before the stop: the drain is resumed; after it: the way back (store clone,
-  previous `current`, start) and exit 2; a failed way back exits 3.
+- `switch`: drain the operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
+  still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
+  the store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection (`HEALTH_TIMEOUT_S`, the
+  window of `install/update.py`), then end the drain and point `previous` at the old release. The drain lasts across
+  the restart: the new daemon executes nothing before it is healthy.
+  Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
+  exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
+  - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3.
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
   `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
   `previous`; neither: built). The daemon serves with the ready golden meanwhile; a failed build keeps it (exit 4).
@@ -27,6 +31,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 
 Exit codes: 0 green, 1 red before the switch (nothing changed), 2 red after the switch (previous release runs again),
 3 the way back failed (look at the device), 4 an image build failed (new runner runs on the previous golden), 64 usage.
+Run as a program it ignores SIGHUP and writes every line to `/var/log/agent-runner-release.log` as well: when the SSH
+connection of the release command drops, the step runs to its end and the log says how it ended.
 """
 
 from __future__ import annotations
@@ -37,14 +43,17 @@ import os
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
 CONF = "/usr/local/etc/agent-runner-release.conf"
+LOG_PATH = Path("/var/log/agent-runner-release.log")
 PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
@@ -60,7 +69,7 @@ DEFAULTS = {
     "REPO_URL": REPO_URL,
     "EXTRAS": "platform,login",
     "IMAGES": "golden workvm",
-    "HEALTH_TIMEOUT_S": "180",
+    "HEALTH_TIMEOUT_S": "600",
     "DRAIN_WAIT_S": "300",
 }
 
@@ -86,6 +95,26 @@ def _run(argv: Sequence[str]) -> Done:
     return Done(found.returncode, found.stdout, found.stderr)
 
 
+def _out(line: str) -> None:
+    """A line to the device's release log (`LOG_PATH`) and to the caller. A caller that went away (the SSH connection
+    of the release command dropped) costs nothing: the step goes on and its lines stay in the log."""
+    try:
+        with LOG_PATH.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+    try:
+        print(line, flush=True)
+    except OSError:
+        pass
+
+
+def detach() -> None:
+    """Run on when the caller's session ends: a switch stopped between `bootout` and `bootstrap` would leave the device
+    without a runner."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+
 @dataclass
 class System:
     """What the script does to the device; tests replace every member."""
@@ -94,7 +123,7 @@ class System:
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
-    out: Callable[[str], None] = lambda line: print(line, flush=True)
+    out: Callable[[str], None] = _out
 
 
 @dataclass
@@ -181,11 +210,14 @@ class Device:
             raise Red(reason, code)
         return done
 
-    def runner(self, release: Path, args: Sequence[str]) -> Done:
-        """`agent-runner <args> --json` of `release` as the runner account with the daemon's environment."""
+    def with_env(self, argv: Sequence[str]) -> list[str]:
+        """`argv` as the runner account with the daemon's environment only (its `PATH` finds PostgreSQL and Lima)."""
         assignments = [f"{key}={value}" for key, value in sorted(self.env.items())]
-        python = str(release / ".venv/bin/python")
-        return self.system.run(self.as_user(["/usr/bin/env", "-i", *assignments, python, "-m", "agent_runner", *args]))
+        return self.as_user(["/usr/bin/env", "-i", *assignments, *argv])
+
+    def runner(self, release: Path, args: Sequence[str]) -> Done:
+        """`agent-runner <args>` of `release` as the runner account with the daemon's environment."""
+        return self.system.run(self.with_env([str(release / ".venv/bin/python"), "-m", "agent_runner", *args]))
 
     def document(self, release: Path, args: Sequence[str]) -> dict[str, object]:
         """The JSON document of a runner command; `None` facts when it printed none."""
@@ -317,7 +349,7 @@ def link(device: Device, sha: str, name: str = "current") -> Done:
 
 def switch_link(device: Device, sha: str) -> None:
     if link(device, sha).returncode != 0:
-        raise Red("link", EXIT_BROKEN)
+        raise Red("link")
 
 
 def recorded_previous(device: Device) -> str | None:
@@ -335,15 +367,37 @@ def stop(device: Device) -> None:
         if device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode != 0:
             return
         device.system.sleep(1)
-    raise Red("daemon_did_not_stop")
+    # the bootout was sent: launchd may still unload the daemon later, so the state is not known (exit 3)
+    raise Red("daemon_did_not_stop", EXIT_BROKEN)
+
+
+def loaded(device: Device) -> bool:
+    return device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode == 0
 
 
 def start(device: Device) -> None:
-    device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap", EXIT_BROKEN)
+    device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")
+
+
+def stop_store(device: Device) -> None:
+    """Stop the runner's PostgreSQL before its files are copied or replaced: it can outlive the daemon
+    (`store/cluster.py` `restart_inherited`). Pattern of `install/update.py` `stop_store_argv`; its failure is ignored
+    (a stopped cluster makes `pg_ctl` fail) and `postmaster.pid` decides."""
+    data = device.store / "data"
+    device.system.run(device.with_env(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop"]))
+    if (data / "postmaster.pid").exists():
+        raise Red("store_running")
+
+
+def resume(device: Device, release: Path, drained: str) -> None:
+    """End the drain with `release` (best effort: an unended drain expires, `operations/drain.py`)."""
+    if drained != "unsupported":
+        device.runner(release, ["operations", "resume"])
 
 
 def healthy(device: Device, sha: str, before: str) -> bool:
-    """The daemon runs and reports a hub connection newer than `before` (pattern of `install/update.py`)."""
+    """The daemon runs and reports a hub connection newer than `before` within `HEALTH_TIMEOUT_S` (the rule and the
+    window of `install/update.py` `wait_healthy`, ADR-074 section 6)."""
     deadline = device.system.clock() + device.conf.health_timeout_s
     while True:
         state = device.system.run(["launchctl", "print", f"system/{LABEL}"])
@@ -368,38 +422,55 @@ def switch(device: Device, sha: str) -> None:
         return
     old = device.release(previous)
     before = last_connect(device, old)
-    drained = drain(device, old)
     clone = device.store.with_name(STORE_CLONE)
+    drained = "unsupported"
     try:
+        drained = drain(device, old)
         stop(device)
-    except Red:
-        if drained != "unsupported":  # the old daemon goes on: it must execute again
-            device.runner(old, ["operations", "resume"])
-        raise
-    try:
+        stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
         device.must(device.as_user(["/bin/cp", "-cpR", str(device.store), str(clone)]), "store_clone")
-    except Red:
-        start(device)  # nothing switched: the old release goes on
-        raise
-    switch_link(device, sha)
-    start(device)
-    if healthy(device, sha, before):
+    except Red as red:
+        keep_old(device, old, drained, red)
+    reason = "unhealthy"
+    try:
+        switch_link(device, sha)
+        start(device)
+        ok = healthy(device, sha, before)
+    except Red as red:
+        ok, reason = False, red.reason
+    if ok:
+        resume(device, device.release(sha), drained)  # only now: nothing ran twice if the way back had come
         device.system.run(device.as_user(["/bin/rm", "-rf", str(clone)]))
         link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
         device.facts["previous"] = previous
         device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
         return
-    device.system.out(f"release.switch commit={sha[:12]} state=unhealthy way_back={previous[:12]}")
+    device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
     rollback(device, previous, clone, before)
-    raise Red("unhealthy", EXIT_ROLLED_BACK)
+    resume(device, old, drained)
+    raise Red(reason, EXIT_ROLLED_BACK)
+
+
+def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
+    """Red before anything was switched: the old release runs on (started again if the stop got that far) and executes
+    again. Exit 1; exit 3 when the old daemon cannot be started again."""
+    try:
+        if not loaded(device):
+            start(device)
+    except Red as failed:
+        raise Red(f"{red.reason}+{failed.reason}", EXIT_BROKEN) from None
+    resume(device, old, drained)
+    raise red
 
 
 def rollback(device: Device, previous: str, clone: Path, before: str) -> None:
+    """The way back after the switch: old store (the clone of the moment before), old `current`, start, health."""
     try:
         stop(device)
-        device.must(device.as_user(["/bin/rm", "-rf", str(device.store)]), "store_restore", EXIT_BROKEN)
-        device.must(device.as_user(["/bin/mv", str(clone), str(device.store)]), "store_restore", EXIT_BROKEN)
+        stop_store(device)
+        device.must(device.as_user(["/bin/rm", "-rf", str(device.store)]), "store_restore")
+        device.must(device.as_user(["/bin/mv", str(clone), str(device.store)]), "store_restore")
         switch_link(device, previous)
         start(device)
     except Red as red:
@@ -500,4 +571,5 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
 
 
 if __name__ == "__main__":
+    detach()
     sys.exit(main(sys.argv[1:]))

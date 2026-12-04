@@ -8,7 +8,8 @@ the restart that follows ends none. Facts:
     runner.operations.drain state=busy executing=<n> waited_s=<n> types=<type>,<type> oldest_s=<n>
 
 `busy` (exit 1) means the wait ended while operations still executed: a restart now ends them with `timeout`. The
-marker stays set either way; the next daemon start removes it, `resume` removes it at once:
+marker stays set either way - also across the restart, so the new daemon executes nothing before the release saw it
+healthy - until `resume` removes it or it is older than `drain.MAX_DRAIN_S`:
 
     runner.operations.resume removed=yes|no
 
@@ -33,9 +34,10 @@ EXIT_OK = 0
 EXIT_BUSY = 1
 WAIT_S = 300
 """Default bound of the wait: the longest ordinary operation (a work VM start, a test run of a few minutes) ends
-within it; the hub keeps a held accepted operation for 30 minutes."""
+within it."""
 POLL_S = 2.0
-MAX_WAIT_S = 3600
+MAX_WAIT_S = 900
+"""Longer waits make no sense: the marker holds operations for `drain.MAX_DRAIN_S` (1200 s) in all."""
 
 
 def register(subparsers: Any) -> None:
@@ -46,7 +48,7 @@ def register(subparsers: Any) -> None:
         "--wait", type=_seconds, default=WAIT_S, help=f"seconds to wait (0-{MAX_WAIT_S}, default {WAIT_S})"
     )
     start.set_defaults(handler=cmd_drain)
-    resume = actions.add_parser("resume", help="end a drain without a restart")
+    resume = actions.add_parser("resume", help="end a drain (after the restart, or when the restart does not come)")
     resume.set_defaults(handler=cmd_resume)
 
 
@@ -68,7 +70,7 @@ def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     started = time.monotonic()
     with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
-        drain.begin(conn, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        drain.begin(conn, datetime.now(UTC))
         running = drain.executing(conn)
         while running and time.monotonic() - started < args.wait:
             time.sleep(POLL_S)
