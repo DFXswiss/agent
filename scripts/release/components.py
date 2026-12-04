@@ -16,9 +16,10 @@ against a bare clone. Every rule names what the component is built or loaded fro
   transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - the data files of those
   packages, the files of its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template, the pins), and
   what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
-- `runner_migrations` (base as `runner`): `src/agent_runner/store/migrations/` - the new daemon migrates the runner
-  store when it starts, and an older daemon refuses a store that knows a version it does not (`store/migrate.py`), so
-  the device's way back cannot start the previous release on that store.
+- `runner_migrations` (base as `runner`): the migration files (`.sql`) below `src/agent_runner/store/migrations/` the
+  release commit has and its base does not have the same - the new daemon applies them when it starts, and an older
+  daemon refuses a store that knows a version it does not (`store/migrate.py`), so the device's way back cannot start
+  the previous release on that store. One the release lacks (a release back to an older commit) migrates nothing.
 - `golden` (base: the commit the device's ready golden was built from): the golden bundle
   (`agent_runner/vm/golden.py` `_bundle_members`) - `images/`, `src/agent_guest/`, the JSON contracts the guest
   validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
@@ -343,6 +344,9 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
     if "workvm" in wanted and wanted["workvm"] in known:
         python = [path for path in repo.files(to, "src") if path.endswith(".py")]
         builder = runner_closure(repo.read(to, python), WORKVM_BUILDER)
+    migrations: set[str] = set()  # the runner migrations of the release commit (one it lacks migrates nothing)
+    if "runner_migrations" in wanted and wanted["runner_migrations"] in known:
+        migrations = {path for path in repo.files(to, RUNNER_MIGRATIONS) if path.endswith(".sql")}
     decisions: dict[str, Decision] = {}
     for name, base in wanted.items():
         if base not in known:
@@ -354,7 +358,11 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
             path
             for path in paths
             if path != PYPROJECT
-            and (_belongs(name, path, closures.get(name)) or (name == "workvm" and path in builder))
+            and (
+                _belongs(name, path, closures.get(name))
+                or (name == "workvm" and path in builder)
+                or (name == "runner_migrations" and path in migrations)
+            )
         ]
         if PYPROJECT in paths and _pyproject_changed(repo, name, base, to, extras):
             hits.append(PYPROJECT)
@@ -391,7 +399,7 @@ def _belongs(name: str, path: str, closure: Closure | None) -> bool:
         "web": in_web,
         "model_catalog": lambda path: path == MODEL_CATALOG,
         "hub_migrations": lambda path: under(path, HUB_MIGRATIONS),
-        "runner_migrations": lambda path: under(path, RUNNER_MIGRATIONS),
+        "runner_migrations": lambda _path: False,  # decided by `classify` (the migrations of the release commit)
         "golden": in_golden,
         "workvm": in_workvm,
         "own_device": in_own_device,

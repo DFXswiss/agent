@@ -189,6 +189,9 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             {"src/agent_runner/store/migrations/0002_runner.sql": "x;\n"},
             expect("runner", "runner_migrations", "golden", "own_device"),
         ),
+        # a release back to an older commit lacks a migration: the new daemon migrates nothing
+        ({"src/agent_runner/store/migrations/0001_runner.sql": None}, expect("runner", "golden", "own_device")),
+        ({"src/agent_runner/store/migrations/released.txt": "0001\n"}, expect("runner", "golden", "own_device")),
         ({"src/agent_runner/vm/golden.py": None}, expect("runner", "golden", "own_device")),
         ({"src/agent_guest/control.py": "import os\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/control_routes/notes.txt": "other\n"}, expect("golden", "own_device")),
