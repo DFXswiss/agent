@@ -748,7 +748,7 @@ def switch(device: Device, sha: str) -> None:
         switched(device, sha, previous, drained, started)
         return
     if started_new and migrates:
-        no_way_back(device, sha, reason)
+        no_way_back(device, sha, previous, reason)
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
     rollback(device, sha, previous, clone, before, rewind=not started_new)
     resume(device, old, drained)
@@ -769,12 +769,15 @@ def switched(device: Device, sha: str, previous: str, drained: str, started: flo
     device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
 
 
-def no_way_back(device: Device, sha: str, reason: str) -> NoReturn:
+def no_way_back(device: Device, sha: str, previous: str, reason: str) -> NoReturn:
     """The started new daemon migrated the store: the previous release refuses it (`migration_unknown`), so there is
     no automatic way back. The new release stays `current`, stopped while its drain still holds (the health check ends
     in time for that), so it executes nothing once the marker expires and a restore of the clone by hand runs no held
-    operation twice; then a fix forward or that restore (runbook). Exit 3."""
-    device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back=none store=migrated")
+    operation twice; then a fix forward or that restore (runbook). The line names the release the switch came from
+    (`from=`): the link `previous` is written only by a green switch. Exit 3."""
+    device.system.out(
+        f"release.switch commit={sha[:12]} state={reason} way_back=none store=migrated from={previous[:12]}"
+    )
     try:
         stop(device)
     except Red as red:

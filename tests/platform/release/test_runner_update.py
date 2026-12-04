@@ -653,7 +653,8 @@ def test_a_started_release_that_migrated_the_store_has_no_automatic_way_back(dev
     device.healthy[NEW] = False
     bootouts = len(device.bootouts)
     assert main(device, "switch", "--commit", NEW) == 3
-    assert f"release.switch commit={NEW[:12]} state=unhealthy way_back=none store=migrated" in device.lines
+    expected = f"release.switch commit={NEW[:12]} state=unhealthy way_back=none store=migrated from={OLD[:12]}"
+    assert expected in device.lines
     assert device.lines[-1] == "release.red phase=switch reason=way_back_migrated exit=3"
     # the new release stays `current`, stopped while its drain holds: it executes nothing when the marker expires
     assert (current(device), device.started, device.loaded) == (NEW, NEW, False)
