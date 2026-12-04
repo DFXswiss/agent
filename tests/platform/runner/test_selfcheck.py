@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner import threads
+from agent_runner import resident, threads
 from agent_runner.selfcheck import check, tasks
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -181,6 +181,46 @@ def test_a_minute_of_refusals_decides_one_restart() -> None:
         "runner.alert self_restart reason=threads failed_s=60",
         "runner.alert pass_recovered area=selfcheck pass=probe",  # after three passing rounds in a row
     ]
+
+
+def test_a_minute_above_the_memory_bound_decides_one_restart() -> None:
+    """2026-12-04: a daemon of 5.8 GiB stalled its event loop on every fork and full collection until a person
+    restarted it (the new process held 382 MiB). A round whose probes passed reads the resident memory now; above
+    `RESTART_RESIDENT_BYTES` it counts as `memory`, a limit of the process itself: a minute of it restarts the daemon,
+    within the same bound of three restarts an hour as the other reasons."""
+    gib = 1024**3
+    held: list[int | None] = [int(0.4 * gib), 5 * gib, 5 * gib, None, 5 * gib, 5 * gib, 5 * gib, 3 * gib]
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 7000.0, look_once=lambda: None, resident_bytes=lambda: held.pop(0))
+    assert (found.resident_limit, check.RESTART_RESIDENT_BYTES) == (4 * gib, 4 * gib)
+    assert "memory" in check.RESTART_REASONS
+    seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105])
+    # an unread memory (at 45 s) is no verdict: it passes like a round below the bound
+    assert seen == [None, "memory", "memory", None, "memory", "memory", "memory", None]
+    assert due == [None, None, None, None, None, "memory", "memory", "memory"]
+    assert found.failures == {**dict.fromkeys(check.REASONS, 0), "memory": 5}
+    found.recorded()
+    assert (found.restarts["memory"], found.recent) == (1, [7000.0])
+    assert log.getvalue().splitlines() == [
+        "runner.alert pass_failing area=selfcheck pass=probe reason=memory",
+        "runner.alert self_restart reason=memory failed_s=60",
+    ]
+
+
+def test_a_refused_probe_is_named_before_the_memory_and_the_default_reader_is_the_process() -> None:
+    reads: list[int] = []
+
+    def large() -> int:
+        reads.append(1)
+        return 8 * 1024**3
+
+    found = check.SelfCheck(io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: "processes", resident_bytes=large)
+    assert found.look() == "processes"
+    assert reads == []  # the memory is read only when every probe passed
+    plain = check.SelfCheck(io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: None)
+    assert plain.resident_bytes is resident.resident_bytes
+    assert plain.look() is None  # this test process holds far less than 4 GiB
 
 
 def test_three_passing_rounds_end_the_series_before_the_minute() -> None:

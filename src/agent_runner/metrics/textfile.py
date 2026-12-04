@@ -16,7 +16,11 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 it (decisions/RUN-15.md).
 
 The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
-measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes.
+measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. Its resident memory now
+(`resident.resident_bytes`, 2026-12-04): `agent_runner_process_resident_bytes`, left out when not measured; the alert
+`agent-runner-memory-high` fires above 2 GiB for 15 minutes. The stalls of its event loop above one second:
+`agent_runner_device_loop_stalls_total` (`metrics.counters`); the alert `agent-runner-loop-stalls` fires at more than
+25 within 5 minutes.
 
 The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
 `agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
@@ -217,6 +221,12 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
             "agent_runner_process_threads",
             "Threads of the runner daemon process (alert above 2048; macOS refuses more than 16384).",
             device.threads,
+        )
+    if device.resident_bytes is not None:
+        single(
+            "agent_runner_process_resident_bytes",
+            "Resident memory of the runner daemon process now (alert above 2 GiB; it restarts itself above 4 GiB).",
+            device.resident_bytes,
         )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)

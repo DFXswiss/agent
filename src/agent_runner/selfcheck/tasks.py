@@ -1,5 +1,6 @@
 """Daemon task of the self-check area: `self-check` - the daemon ends itself for a restart when the system has refused
-it threads or open files of its own for a minute (`selfcheck.check`).
+it threads or open files of its own, or its resident memory stayed above `check.RESTART_RESIDENT_BYTES`, for a minute
+(`selfcheck.check`).
 
 The task looks with the daemon's clock and sleep (`Host.clock`, `Host.sleep`). The restarts are kept in
 `runner.sync_state` (`check.STATE_KEY`: the restarts per reason and the wall times of the recent ones): read once when
