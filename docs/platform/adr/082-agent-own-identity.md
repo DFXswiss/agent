@@ -428,7 +428,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
 15. **A former agent never introduces a `CK` epoch (2026-12-04).** A wrap of the user's `CK` that only a former agent
     of the user made (removed or superseded since) carries no signed time, so nothing tells an epoch that agent created
     while it was active from one made later with its key; the rotation of §9.5 would then open a record under such an
-    epoch and re-sign it as the user or the active agent. Decided, the same rule as the runner's (`orgs.keys.newest_held`):
+    epoch and re-sign it as the user or the active agent. Decided, the rule the runner applies to a former agent's wrap
+    as well (an epoch not above the newest one it holds from any other source):
     - **The bound.** The agent tool (`Account.cred_epochs`) and the web client (`listOwnKeys`, `credentialKey`) take a
       former agent's wrap only for an epoch not above the newest epoch the user or the actor (the tool) or the user or
       its active agent (the web) wrapped; an epoch above it opens nothing (`cred_epochs_beyond`, `beyond`). Such an
