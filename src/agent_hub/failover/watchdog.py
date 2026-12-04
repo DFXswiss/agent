@@ -24,7 +24,7 @@ every hub process) ends a session that stays longer:
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device. A session
   the device ends for a move (`stopping` with `device_short`, or one with an open release mark, ADR-631 section 3 step
-  4) is the exception: its end creates the next main session on the device with room (`agent_hub.capacity.marks`).
+  4) is the exception: its end creates the next main session on the device with room (`prompts.carry_over`).
 - **A prompt that is never delivered** (owner's addendum of 2026-12-01: three prompts to a waiting or suspended
   session were not delivered for 30 minutes to hours, and each time only `session stop` and the same prompt again
   helped): a main session `idle` or `suspended` that holds a prompt undelivered for `PROMPT_SECONDS` (both the prompt
@@ -50,7 +50,6 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.capacity import marks
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load
 from agent_hub.sessions import prompts, recovery
@@ -184,8 +183,8 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.state == STOPPING:
         record(connection, task, row, STOPPED, STALLED, at=now, received_at=now, actor=HUB, effects=effects)
-        # a session the device ended for a move (ADR-631): the end creates the next session on the device with room
-        marks.ended(connection, task, found.id, now, effects)
+        # a session a move released (ADR-631): its end creates the next session on the device with room
+        prompts.carry_over(connection, task, found.id, now, effects, by_device=False)
     else:
         plan = None
         if found.depth == 0:
@@ -197,7 +196,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
             # a person waits for the answer to an undelivered prompt: the attempt starts at once
             waiting = found.state in WAITING
             recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=not waiting)
-        marks.ended(connection, task, found.id, now, effects, create=plan is None)
+        prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=plan is None)
     effects.hint(found.device_id, RECONCILE_HINT, {})
     LOG.warning("session_stalled session_id=%s state=%s since=%s", found.id, found.state, found.since.isoformat())
     return True

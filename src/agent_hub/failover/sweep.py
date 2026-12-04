@@ -38,7 +38,6 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.capacity import marks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.operations import dedupe
@@ -46,7 +45,7 @@ from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transi
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Placement, choose
-from agent_hub.sessions import failover, rows
+from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL, RESUMING, STARTUP, STOPPED, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
@@ -242,9 +241,9 @@ def move(
         now=now,
         effects=effects,
     )
-    # a session released for a move (ADR-631 section 3 step 4): its end clears the mark and, when the successor was not
+    # a session a move released (ADR-631 section 3 step 4): carry-over clears its mark and, when the successor was not
     # due (it is `stopping`), creates the next session on the device with room
-    moved = marks.ended(connection, task, main.id, now, effects, create=found is None)
+    moved = prompts.carry_over(connection, task, main.id, now, effects, by_device=False, create=found is None)
     return found or moved
 
 
@@ -273,7 +272,7 @@ def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple
         ended = lost
         for session in lost:
             end(connection, task, session, now, effects)
-            marks.ended(connection, task, session.id, now, effects, create=False)
+            prompts.carry_over(connection, task, session.id, now, effects, by_device=False, create=False)
         end_operations(connection, [session.id for session in lost], now, effects)
     else:
         placement = target(connection, task, failed[str(main.device_id)], now, online)

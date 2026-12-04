@@ -4,11 +4,12 @@
   `AGENT_HUB_CAPACITY_MOVE`): it clears the marks nobody answered (`marks.expire`), then takes the newest main sessions
   of the open tasks on every short device (`room.is_short`), longest unused first (the hub time of their newest
   transition), and asks at most `REBALANCE_PER_ROUND` of them per device and round (`consider`):
-  - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN`, is bound to
-    its device or is busy (`marks.bound_to_device`, `marks.busy`);
+  - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
+    `task.moved_at`; never after `busy` or a timeout), is bound to its device or is busy (`marks.bound_to_device`,
+    `marks.busy`);
   - a `working` one whose task has a work start waiting longer than `room.SLOW_QUEUE_SECONDS` in the device's queue,
-    with a cut (section 6) when the bound holds (`marks.cut_prompt`); otherwise its task gets the mark
-    `move_after_turn`.
+    with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
+    otherwise its task gets the mark `move_after_turn`.
   Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock and the
   task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and only re-read
   the bookings (`room.pick`).
@@ -57,7 +58,7 @@ def _task(connection: Connection, task_id: UUID | str) -> TaskRow:
 
 
 def cooling(moved_at: datetime | None, now: datetime) -> bool:
-    """The task's newest release request lies within `marks.MOVE_COOLDOWN` (the job's cooldown, section 2)."""
+    """The task moved within `marks.MOVE_COOLDOWN` (the job's cooldown between turns, section 2)."""
     return moved_at is not None and moved_at > now - marks.MOVE_COOLDOWN
 
 
@@ -78,19 +79,21 @@ def candidates(connection: Connection, device_id: str) -> list[tuple[UUID, UUID]
 
 def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
     """Under the audit lock: the state of the main session when the task and the session are free (`SKIP LOCKED`),
-    the task is open, the session still runs on the device without a mark, and the task is neither cooling down nor
-    bound to its device; None otherwise."""
+    the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
+    between turns - it did not move within the cooldown; None otherwise."""
     task_id, session_id = pair
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     task = connection.execute(_TASK + " FOR UPDATE SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
-        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.move_requested_at FROM hub.session s"
+        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at FROM hub.session s"
         " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",
         (session_id,),
     ).fetchone()
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
         return None
-    if cooling(session[3], now) or marks.bound_to_device(connection, task_id, session_id) is not None:
+    if (session[0] in WAITING and cooling(session[3], now)) or marks.bound_to_device(
+        connection, task_id, session_id
+    ) is not None:
         return None
     return str(session[0])
 

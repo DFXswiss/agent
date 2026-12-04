@@ -777,6 +777,11 @@
               },
               "cancelled_runs": {
                 "$ref": "../common.json#/$defs/count"
+              },
+              "cut": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 6 step 4: from_session was a turn cut on a device short of room; this session repeats it after a move. The runner reopens the row from_session accepted, as for a failover, but its restore still waits for the final checkpoint of from_session. Absent: a failover after a failed device or the platform's attempt"
               }
             },
             "required": [

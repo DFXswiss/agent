@@ -27,13 +27,7 @@
       "depth": 0,
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
-      "model_id_pref": null,
-      "release": {
-        "reason": "device_short",
-        "within_s": 60,
-        "cut": true,
-        "prompt_event_id": "01930031-0000-7000-8000-000000000031"
-      }
+      "model_id_pref": null
     },
     {
       "session_id": "01930029-0000-7000-8000-000000000029",
@@ -100,7 +94,13 @@
     }
   },
   "hub_time": "2026-11-21T12:00:00.000Z",
-  "capacity_move": {
-    "api": 1
-  }
+  "failover_seconds": 300,
+  "failovers": [
+    {
+      "session_id": "01a21104-97ec-7659-a4ae-13c50e598e14",
+      "from_session": "01a21104-9a01-7c4a-ab91-b17b0dfafeb0",
+      "cancelled_runs": 1,
+      "cut": true
+    }
+  ]
 }

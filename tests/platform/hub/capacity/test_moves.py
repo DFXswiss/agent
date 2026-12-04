@@ -394,7 +394,8 @@ def test_a_working_session_without_a_waiting_start_keeps_the_task(moves: Moves) 
 def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: MemoryPublisher, reason: str) -> None:
     """A job in a work VM, a terminal attached or a continuation the runner holds: only the device knows them, and it
     answers `busy` (section 3 step 2). The mark is cleared, the held-back prompt goes to the old session with a
-    reconcile hint, operations are accepted again, and the task stays for the cooldown."""
+    reconcile hint, operations are accepted again, and the task stays; no cooldown starts (nothing moved), so the next
+    round may ask again."""
     del reason  # the device's reason is not part of its answer
     task, session = moves.task()
     moves.make_short()
@@ -409,30 +410,42 @@ def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: Mem
     assert reconciles(published, moves.short) == 1
     assert "release" not in moves.state(moves.short)["sessions"][0]
     assert len(moves.mains(task)) == 1
-    moves.desk.hub.clock.advance(60)
-    moves.queue(moves.short)
-    assert moves.run() == 0  # the cooldown
     # a second answer of the same request changes nothing
     moves.answer(session, "releasing")
     assert moves.mark(session).outcome == "busy"
+    assert moves.desk.rows("SELECT moved_at FROM hub.task WHERE id = %s", task) == [(None,)]
+    moves.desk.hub.clock.advance(15)
+    moves.desk.online(moves.short, SHORT)
+    moves.queue(moves.short)
+    assert moves.run() == 1  # no cooldown after `busy`
 
 
-def test_a_task_moves_at_most_once_in_thirty_minutes_between_turns(moves: Moves) -> None:
-    _task, session = moves.task()
+def test_the_job_moves_a_task_at_most_once_in_thirty_minutes(moves: Moves) -> None:
+    """Only a move starts the cooldown: the task moved to `B`, `B` becomes short and `S` has room; the job leaves the
+    task on `B` for 30 minutes, then asks again. A prompt does not wait for the cooldown."""
+    task, session = moves.task()
     moves.make_short()
-    assert moves.run() == 1
-    moves.answer(session, "busy")
-    moves.desk.hub.clock.advance(marks.MOVE_COOLDOWN.total_seconds() - 1)
-    moves.desk.online(moves.short, SHORT)
-    moves.desk.online(moves.room, ROOM)
-    moves.queue(moves.short)
-    moves.workvm(session)
-    assert moves.run() == 0
-    moves.desk.hub.clock.advance(2)
-    moves.desk.online(moves.short, SHORT)
-    moves.desk.online(moves.room, ROOM)
-    moves.queue(moves.short)
-    assert moves.run() == 1
+    moves.prompt(task)
+    moves.answer(session, "releasing")
+    moves.end(session)
+    moved = moves.mains(task)[1][0]
+    assert moves.desk.rows("SELECT moved_at IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
+    moves.desk.walk(moved, "vm_assigning", "prompt_delivering", "working", "idle", device=moves.room)
+    moves.workvm(moved, moves.room)
+
+    def round_on_b() -> int:
+        moves.desk.online(moves.room, SHORT)
+        moves.desk.online(moves.short, ROOM)
+        moves.queue(moves.room)
+        return moves.run()
+
+    assert round_on_b() == 0
+    moves.desk.hub.clock.advance(marks.MOVE_COOLDOWN.total_seconds() - 60)
+    moves.workvm(moved, moves.room)
+    assert round_on_b() == 0
+    moves.desk.hub.clock.advance(61)
+    moves.workvm(moved, moves.room)
+    assert round_on_b() == 1
 
 
 def test_an_answer_without_a_request_changes_nothing(moves: Moves) -> None:
@@ -463,6 +476,11 @@ def test_a_timeout_delivers_the_held_back_prompt_to_the_old_session(moves: Moves
     assert follow in moves.pending(moves.short)
     assert reconciles(published, moves.short) >= 1
     assert [row[0] for row in moves.mains(task)] == [session]
+    # no cooldown after a timeout: the next round asks again
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.queue(moves.short)
+    assert moves.run() == 1
 
 
 def test_a_held_back_prompt_is_withdrawn_once_the_device_holds_it_again(moves: Moves) -> None:
@@ -550,7 +568,8 @@ def test_a_turn_that_ends_while_the_task_is_busy_waits_for_the_round(moves: Move
 
 
 def test_an_operation_that_arrives_while_the_mark_is_set_is_refused(moves: Moves) -> None:
-    """`503 unavailable` with `detail.reason` `device_short` and `Retry-After`; nothing is stored, and the same
+    """The registration call fails with `503 unavailable` (`detail.reason` `device_short`, `Retry-After`): no
+    operation (no `rejected` one either) and no params event is stored, so the bound of a cut never counts it; the same
     registration is accepted once the device answered `busy`."""
     _task, session = moves.task()
     moves.make_short()
@@ -561,6 +580,7 @@ def test_an_operation_that_arrives_while_the_mark_is_set_is_refused(moves: Moves
     assert response.json() == {"error": "unavailable", "detail": {"reason": "device_short"}}
     assert response.headers["Retry-After"] == str(marks.RETRY_AFTER_SECONDS)
     assert moves.desk.rows("SELECT 1 FROM hub.operation WHERE id = %s", body["operation_id"]) == []
+    assert moves.desk.rows("SELECT 1 FROM hub.event WHERE id = %s", body["params_event"]["header"]["id"]) == []
     moves.answer(session, "busy")
     again = moves.ops.register(body)
     assert again.status_code == 200, again.text
@@ -761,7 +781,7 @@ def test_at_most_one_next_session_per_release(moves: Moves) -> None:
             "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task,)
         ).fetchone()
         assert locked is not None
-        again = marks.ended(connection, TaskRow(*locked), UUID(session), moves.now(), Effects())
+        again = prompts.carry_over(connection, TaskRow(*locked), UUID(session), moves.now(), Effects(), by_device=False)
     assert again is None
     assert len(moves.mains(task)) == 2
 
@@ -870,6 +890,34 @@ def test_a_waiting_turn_without_an_effect_is_cut_and_repeated_on_the_target(move
     taken = [p.event_id for p in moves.routed(task)[successor].pending]
     assert taken == [prompt, follow]
     assert [row[3]["cut"] for row in audit_rows(moves.desk, "task.moved")] == [True]
+    # the next session continues the cut one: `failover_of` and the `failovers` entry with `cut`
+    assert moves.desk.rows("SELECT failover_of::text FROM hub.session WHERE id = %s", successor) == [(session,)]
+    listed = moves.state(moves.room)
+    assert listed["failovers"] == [{"session_id": successor, "from_session": session, "cancelled_runs": 0, "cut": True}]
+    assert listed["sessions"][0]["resume_from"] == session
+
+
+def test_a_cut_does_not_wait_for_the_cooldown(moves: Moves) -> None:
+    task, session, _prompt = _cut_scene(moves)
+    moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now(), task)
+    assert moves.run() == 1
+    assert moves.mark(session).cut
+
+
+def test_a_next_session_between_turns_is_no_failover(moves: Moves) -> None:
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    moves.answer(session, "releasing")
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    assert moves.desk.rows("SELECT failover_of FROM hub.session WHERE id = %s", successor) == [(None,)]
+    assert moves.state(moves.room)["failovers"] == []
+    # a session continued as after a failed device (`failover_of` without a cut) is listed without `cut`
+    moves.desk.execute("UPDATE hub.session SET failover_of = %s WHERE id = %s", session, successor)
+    assert moves.state(moves.room)["failovers"] == [
+        {"session_id": successor, "from_session": session, "cancelled_runs": 0}
+    ]
 
 
 @pytest.mark.parametrize("op_class", sorted(CLASS_TYPES))
@@ -963,8 +1011,8 @@ def test_a_turn_that_cannot_be_cut_moves_right_after_its_end_without_cooldown(mo
     moves.desk.hub.clock.advance(1)
     moves.ops.decide(session, "github.comment")
     assert moves.run() == 0
-    # a release request a few minutes ago: the job would wait, the end of the turn does not
-    moves.desk.execute("UPDATE hub.task SET move_requested_at = %s WHERE id = %s", moves.now(), task)
+    # a move a few minutes ago: the job would wait, the end of the turn does not
+    moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now(), task)
     moves.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE session_id = %s", session)
     moves.desk.transition(session, "idle")
     found = moves.mark(session)
@@ -1086,6 +1134,78 @@ def test_the_room_is_computed_before_the_audit_lock_on_both_paths(
     assert moves.mark(other_session).open
     assert seen
     assert not any(seen)
+
+
+def _remote_child(moves: Moves, task: str, parent: str, state: str) -> str:
+    """A child of the task placed on `B` (another device than its main session's), in `state`."""
+    child = new_id()
+    moves.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s)",
+        child,
+        task,
+        moves.desk.org,
+        moves.desk.wg,
+        moves.desk.scene.writer.id,
+        moves.room.id,
+        parent,
+        state,
+        moves.now(),
+    )
+    return child
+
+
+@pytest.mark.parametrize("state", ["requested", "prompt_delivering"])
+def test_a_child_on_another_device_that_works_keeps_the_task_from_a_release_and_a_cut(moves: Moves, state: str) -> None:
+    """The main device cannot see that child's turn (ADR-631 section 2): a child elsewhere in a state other than
+    `idle`, `suspended` or final keeps the task between turns and its waiting turn from a cut; an idle one does not."""
+    task, session = moves.task()
+    child = _remote_child(moves, task, session, state)
+    moves.make_short()
+    assert moves.run() == 0
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.busy(connection, task) == "remote_child"
+        assert marks.routed_unaccepted(connection, task) is False
+    moves.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+    assert moves.run() == 1
+    cut_task, cut_session, _prompt = _cut_scene(moves)
+    other = _remote_child(moves, cut_task, cut_session, state)
+    assert moves.run() == 0
+    assert moves.mark(cut_session).requested_at is None
+    assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", cut_task) == [(True,)]
+    moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", other)
+    assert moves.run() == 1
+    assert moves.mark(cut_session).cut
+
+
+def test_a_start_handed_to_a_device_and_not_yet_started_books_its_room(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The booking hook of section 1 (children placed for a parent elsewhere, handed test runs and CI checks, filled
+    by steps 4 and 5): what it books on `B` leaves no room there."""
+    _task, session = moves.task()
+    moves.make_short()
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.unstarted_mib(connection, moves.room.id, moves.now()) == 0
+    monkeypatch.setattr(
+        room, "unstarted_mib", lambda _connection, device, _now: 39000 if device == moves.room.id else 0
+    )
+    assert moves.run() == 0
+    monkeypatch.undo()
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_the_bound_compares_hub_times_only(moves: Moves) -> None:
+    """An operation the device dated before the turn began (its clock may run behind) but that the hub registered
+    after it recorded the turn's delivery counts (ADR-631 section 6 step 2: no clocks of two machines are compared)."""
+    _task, session, _prompt = _cut_scene(moves)
+    moves.desk.hub.clock.advance(1)
+    body = moves.ops.request(session, "github.comment")
+    body["requested_at"] = format_time(moves.now() - timedelta(seconds=30))
+    assert moves.ops.register(body).status_code == 200
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
 
 
 def test_a_prompt_path_and_a_concurrent_transition_of_the_same_task_do_not_deadlock(moves: Moves) -> None:

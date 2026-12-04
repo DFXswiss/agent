@@ -25,11 +25,11 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
    6.6);
-6. after a `stopped` or `failed` of a session released for a move (ADR-631): `agent_hub.capacity.marks.ended` clears
-   its mark and creates the next main session on the device with room, unless one of the attempts below was created;
-   after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
-   ended one did not deliver (KOR-11), unless `ended` created it; after an `idle` of a task whose turn could not be
-   cut: `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a `failed` with
+6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
+   ended one did not deliver (KOR-11); after a `stopped` or `failed` of a session a move released (ADR-631) the same
+   `carry_over` clears its mark and creates the next main session on the device with room, unless one of the attempts
+   below was created; after an `idle` of a task whose turn could not be cut:
+   `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a `failed` with
    `capacity_exhausted` (the device had no free VM slot):
    `agent_hub.sessions.retry` decides before step 4 whether the hub re-schedules, and then step 4 stores the refusal
    without deriving the task and the next attempt is created and placed, which derives it (KOR-14); a `failed`
@@ -56,7 +56,7 @@ import psycopg
 
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
-from agent_hub.capacity import marks, rebalance
+from agent_hub.capacity import rebalance
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
@@ -374,15 +374,20 @@ def _follow(
     effects: Effects,
     created: object,
 ) -> None:
-    """What follows a stored transition besides the attempts of `_next` (module docstring, step 6): the end of a
-    session released for a move (`created`: an attempt of `_next` was created, so the move creates none), the
-    carry-over after a `stopped`, and the release a task with `move_after_turn` asks for when its turn ended."""
+    """What follows a stored transition besides the attempts of `_next` (module docstring, step 6): the carry-over
+    after an end - a `stopped`, and also a `failed` of a session a move released (ADR-631); `created`: an attempt of
+    `_next` was created, so it creates none -, and the release a task with `move_after_turn` asks for when its turn
+    ended."""
     if state in FINAL:
-        # a session released for a move (ADR-631): its end clears the mark and creates the next session, at most one
-        current = cast(TaskRow, lock_task(connection, task.id))
-        moves = marks.ended(connection, current, session.id, now, effects, create=not created)
-        if state == STOPPED and moves is None:
-            prompts.carry_over(connection, cast(TaskRow, lock_task(connection, task.id)), session.id, now, effects)
+        prompts.carry_over(
+            connection,
+            cast(TaskRow, lock_task(connection, task.id)),
+            session.id,
+            now,
+            effects,
+            by_device=state == STOPPED,
+            create=not created,
+        )
     if state == IDLE:
         rebalance.after_turn(connection, task, session, now, effects)
 

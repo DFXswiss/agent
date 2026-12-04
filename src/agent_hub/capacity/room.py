@@ -8,7 +8,8 @@
   tested, in scheduler order), it is not over its bound, and its free RAM covers the task's work VMs at their sizes
   (`need_mib`: the newest `mem_limit_bytes` sample of each work VM of the task) plus everything already **booked** on
   it (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
-  there that has no VM yet (`agent_hub.capacity.marks`).
+  there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it and not yet started - a child
+  placed for a parent elsewhere, a handed test run or CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
 
 "Over its bound" and "free RAM" are today's capacity warning `Capacity.low` (the CPU load over the admission's bound,
 or less than 10 % of the RAM above the reserve free) and `Capacity.host_free_mib` (`memory_free_mib`, which already
@@ -142,7 +143,17 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
         " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
         (device_id, device_id),
     ).fetchall()
-    return sum(need_mib(connection, row[0], now) for row in tasks if without is None or str(row[0]) != str(without))
+    moves = sum(need_mib(connection, row[0], now) for row in tasks if without is None or str(row[0]) != str(without))
+    return moves + unstarted_mib(connection, device_id, now)
+
+
+def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
+    """The booking hook of the starts the hub hands to a device that it has not reported started yet (ADR-631
+    section 1): every child placed on the device for a parent elsewhere (section 7, implementation step 4) and every
+    test run and CI check handed to it (section 8, step 5). Neither exists before those steps, which answer here with
+    the RAM their rows book; `booked_mib` adds it under the audit lock like every booking."""
+    del connection, device_id, now
+    return 0
 
 
 @dataclass(frozen=True)

@@ -1,18 +1,21 @@
-"""The release mark of a main session and the end of a released session (ADR-631 sections 2, 3, 5 and 6).
+"""The release mark of a main session (ADR-631 sections 2, 3, 5 and 6).
 
 **The mark `release_requested`** (`request`): the hub time of the request, the target with room the hub chose, `cut`
 and - with a cut - the queue prompt to deliver again (`prompt_event_id`), on the session row; not a state, the session
-keeps its state. The task records the time of its newest request (`move_requested_at`, the cooldown of the job). The
-mark is **open** until `close`: the device's `busy`, no answer within `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW`
-(`expire`), or the end of the session (`ended`). While it is open and the device has not answered, the device state
-lists `release: {reason, within_s, cut, prompt_event_id?}` with the session (`listing`).
+keeps its state. The mark is **open** until it is cleared: by the device's `busy`, by no answer within
+`RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` (`expire`), or by the end of the session, which
+`agent_hub.sessions.prompts.carry_over` handles like every end (it creates the next session on the stored target). While
+it is open and the device has not answered, the device state lists `release: {reason, within_s, cut,
+prompt_event_id?}` with the session (`listing`). A request starts no cooldown: only a move does (`task.moved_at`,
+written by `carry_over`), never `busy` or a timeout.
 
-**Held back** (`holding`, `moving`): while the mark is open on a session that has not begun to end, and while the
-session is `stopping` with reason `device_short`, the hub routes new prompts to it as today but lists none of them to
-the device and creates no session for them (`agent_hub.tasks.service.add_prompt`); the end creates the next session
-with all of them. New operations of the task's sessions are refused with `503 unavailable`, `detail.reason`
-`device_short` and `Retry-After` (`refuse_operation`, called by `agent_hub.operations.register` under `AUDIT_LOCK` and
-the task lock): the runner registers them again later.
+**Held back** (`held`, `moving`): while the mark is open on a session that has not begun to end, and while the session
+is `stopping` with reason `device_short`, the hub routes new prompts to it as today but lists none of them to the
+device and creates no session for them (`agent_hub.tasks.service.add_prompt`); the end creates the next session with
+all of them. A new operation of the task's sessions fails its registration call with `503 unavailable`,
+`detail.reason` `device_short` and `Retry-After` (`refuse_operation`, called by `agent_hub.operations.register` under
+`AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
+the bound never counts it, and the runner registers it again later.
 
 **The answer** (`settle`, outbox item `session_release`): the first answer of a request is recorded (`release_outcome`),
 also when the mark was already cleared (a late `cutting` keeps its prompt for the end). `busy` clears an open mark: the
@@ -20,25 +23,17 @@ held-back prompts are listed to the device again (hint `reconcile`), the task's 
 task stays; a `busy` to a cut sets `move_after_turn`, so the task moves right after its turn. `releasing` and `cutting`
 keep the mark until the end.
 
-**The end** (`ended`): every end of a main session that carries an open mark, that was `stopping` with
-`device_short`, that ended with `device_short` or whose device answered `releasing`/`cutting` clears the mark and
-creates at most one next main session (`moved_from`, unique) - none for a closed task, after a person's stop
-(`session.control` `stop`), when the session is not the task's newest main session any more, when the caller made one
-already, or when no undelivered prompt waits. After `cutting` the cut turn is repeated: the session's
-`redeliver_event_id` is the request's `prompt_event_id`, which the routing hands to the next session first
-(`agent_hub.sessions.prompts`). The next session goes to the stored target while it still has room, else to the next
-candidate with room (`agent_hub.capacity.room`), else to the scheduler; it is created after the session's end and after
-every prompt it takes, so `resume_from` names the released session and its restore waits for the final checkpoint. A
-move to another device writes the audit row `task.moved {from_device, to_device, reason, cut}`.
-
-**What keeps a task on its device** (section 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
-dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, an operation is `accepted` or
+**What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
+dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, a child of the task on another
+device works or has a routed instruction not yet accepted - `remote_child_busy` -, an operation is `accepted` or
 `executing`, a mark is open). The device checks the rest when it decides (05-runner.md, ADR-631 section 3 step 2).
 
-**The bound of a cut** (`cut_prompt`, section 6 step 2): the turn began with the newest `working` transition of the
-main session (device time); it must have been started by a queue prompt (not `platform_prompt` or `typed_prompt`) that
-the routing counts as delivered; no other session of the task has a turn running; and no operation of any session of
-the task was requested since then (its device time) whose class (`contracts/ops/classes.json`,
+**The bound of a cut** (`cut_prompt`, section 6 step 2, at the hub; no clocks of two machines are compared): the turn
+began when the hub recorded the delivery of the prompt that started it - the hub time (`received_at`) of the main
+session's newest `working` transition, which must have been started by a queue prompt (not `platform_prompt` or
+`typed_prompt`) that the routing counts as delivered; no other session of the task has a turn running and no child on
+another device is busy (`remote_child_busy`); and no operation of any session of the task was registered since then
+(the hub time of its decision, `decided_at`) whose class (`contracts/ops/classes.json`,
 `agent_hub.profiles.model.CLASSES`) is not `read`, in any state but `rejected` and `denied` - except the newest
 `workvm.request` or `browser.open` of the main session that has not ended (the start that waits).
 """
@@ -54,19 +49,14 @@ import psycopg
 
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.capacity import room
-from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import SessionReleaseBody
 from agent_hub.profiles.model import CLASSES
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Decision, Placement
-from agent_hub.sessions import prompts, rows
+from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task, refresh_task
-from agent_hub.usage import binding
+from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 
 Connection = psycopg.Connection[Any]
 REASON = prompts.MOVE_REASON
@@ -81,7 +71,6 @@ MOVE_COOLDOWN = timedelta(minutes=30)
 RETRY_AFTER_SECONDS = 15
 """The `Retry-After` of a refused operation while its task moves (one round of the job)."""
 RECONCILE_HINT = "reconcile"
-MOVED = "task.moved"
 TURN_STATES = ("working", "resuming")
 """States of a session whose turn runs."""
 STARTS = ("workvm.request", "browser.open")
@@ -144,9 +133,7 @@ def request(
         " release_cut = %s, release_event_id = %s, release_outcome = NULL WHERE id = %s",
         (now, target, prompt_event_id is not None, prompt_event_id, session_id),
     )
-    connection.execute(
-        "UPDATE hub.task SET move_requested_at = %s, move_after_turn = NULL WHERE id = %s", (now, task_id)
-    )
+    connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task_id,))
     effects.hint(device_id, RECONCILE_HINT, {})
 
 
@@ -282,10 +269,32 @@ def bound_to_device(connection: Connection, task_id: UUID | str, session_id: UUI
     return None
 
 
+def routed_unaccepted(connection: Connection, task_id: UUID | str) -> bool:
+    """A child of the task on another device has a routed instruction its device has not accepted yet (ADR-631
+    section 2). The hub routes no instruction to a child on another device before implementation step 4 (section 7),
+    which adds those rows and answers here from them; until then there is none."""
+    del connection, task_id
+    return False
+
+
+def remote_child_busy(connection: Connection, task_id: UUID | str) -> bool:
+    """A child of the task on another device than the task's main session is listed in a state other than `idle`,
+    `suspended` or final, or has a routed instruction not yet accepted (`routed_unaccepted`): the main device cannot
+    see its turn, so it keeps the task from a release and from a cut (ADR-631 sections 2 and 5)."""
+    row = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = %s AND c.depth > 0"
+        " AND c.state NOT IN ('idle', 'suspended', 'stopped', 'failed') AND c.device_id IS DISTINCT FROM"
+        " (SELECT m.device_id FROM hub.session m WHERE m.task_id = c.task_id AND m.depth = 0"
+        " ORDER BY m.created_at DESC, m.id DESC LIMIT 1))",
+        (task_id,),
+    ).fetchone()
+    return bool(cast(tuple[bool], row)[0]) or routed_unaccepted(connection, task_id)
+
+
 def busy(connection: Connection, task_id: UUID | str) -> str | None:
     """Why the task cannot move between turns now (section 2, as far as the hub knows it), None when it may:
-    `subagent` (a subagent's turn runs), `operation` (an operation is `accepted` or `executing`) or `marked` (a mark is
-    open)."""
+    `subagent` (a subagent's turn runs), `remote_child` (`remote_child_busy`), `operation` (an operation is `accepted`
+    or `executing`) or `marked` (a mark is open)."""
     row = cast(
         tuple[bool, bool, bool],
         connection.execute(
@@ -295,8 +304,9 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
             (task_id, list(TURN_STATES), task_id, task_id),
         ).fetchone(),
     )
-    for reason, found in zip(("subagent", "operation", "marked"), row, strict=True):
-        if found:
+    found = (row[0], remote_child_busy(connection, task_id), row[1], row[2])
+    for reason, hit in zip(("subagent", "remote_child", "operation", "marked"), found, strict=True):
+        if hit:
             return reason
     return None
 
@@ -305,7 +315,7 @@ def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | s
     """The queue prompt to deliver again when the main session's running turn may be cut, None when the bound does not
     hold (module docstring, section 6 step 2)."""
     turn = connection.execute(
-        "SELECT at, reason FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
+        "SELECT received_at, reason FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
         " ORDER BY seq DESC LIMIT 1",
         (session_id,),
     ).fetchone()
@@ -319,11 +329,11 @@ def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | s
             (task_id, session_id, list(TURN_STATES)),
         ).fetchone(),
     )[0]
-    if not delivered or others:
+    if not delivered or others or remote_child_busy(connection, task_id):
         return None
     found = connection.execute(
-        "SELECT id, type, session_id, state FROM hub.operation WHERE task_id = %s AND created_at >= %s"
-        " AND state <> ALL(%s) ORDER BY created_at DESC, id DESC",
+        "SELECT id, type, session_id, state FROM hub.operation WHERE task_id = %s AND decided_at >= %s"
+        " AND state <> ALL(%s) ORDER BY decided_at DESC, id DESC",
         (task_id, turn[0], list(REFUSED)),
     ).fetchall()
     waiting = next(
@@ -337,119 +347,3 @@ def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | s
     if any(CLASSES.get(row[1]) != "read" for row in found if row[0] != waiting):
         return None
     return delivered[-1].event_id
-
-
-def _person_stopped(connection: Connection, session_id: UUID | str) -> bool:
-    row = connection.execute(
-        "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
-        " AND detail->>'action' = 'stop')",
-        (session_id,),
-    ).fetchone()
-    return bool(cast(tuple[bool], row)[0])
-
-
-def _newest_main(connection: Connection, task_id: UUID) -> str:
-    row = connection.execute(
-        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
-        (task_id,),
-    ).fetchone()
-    return str(cast(tuple[UUID], row)[0])
-
-
-def placement(
-    connection: Connection, task: TaskRow, source: str, now: datetime, *, prefer: str | None = None
-) -> Decision:
-    """Where the next main session of a moved task goes: the stored target `prefer` while it still has room, else the
-    next candidate with room, else the scheduler's decision (module docstring)."""
-    online = binding.online_window()
-    found = room.pick(
-        connection, room.plan(connection, task, room.device(connection, source, now), now, online), now, prefer=prefer
-    )
-    if found is not None:
-        return found
-    return load.decide(connection, task.wg_id, now, online, pin=load.task_pin(connection, task.id), owner=task.owner_id)
-
-
-def moved(
-    connection: Connection,
-    task: TaskRow,
-    decision: Decision,
-    now: datetime,
-    *,
-    session_id: UUID,
-    source: str,
-    cut: bool,
-) -> None:
-    """The audit row `task.moved` of the next main session `session_id` placed on another device than `source`
-    (section 9)."""
-    if not isinstance(decision, Placement) or decision.device_id == source:
-        return
-    audit(
-        connection,
-        HUB,
-        MOVED,
-        task,
-        now,
-        detail={"from_device": source, "to_device": decision.device_id, "reason": REASON, "cut": cut},
-        session_id=session_id,
-        device_id=UUID(decision.device_id),
-    )
-
-
-def ended(
-    connection: Connection, task: TaskRow, session_id: UUID, now: datetime, effects: Effects, *, create: bool = True
-) -> UUID | None:
-    """After a main session of the locked task ended (the caller holds the task and the session): clear its mark and
-    create the next main session (module docstring, "The end"); its ID, None when none is due. `create` False: the
-    caller created a successor already."""
-    row = cast(
-        tuple[Any, ...],
-        connection.execute(
-            "SELECT s.depth, s.device_id, s.state_reason, EXISTS (SELECT 1 FROM hub.session_transition t"
-            f" WHERE t.session_id = s.id AND t.state = 'stopping' AND t.reason = '{REASON}')"
-            " FROM hub.session s WHERE s.id = %s",
-            (session_id,),
-        ).fetchone(),
-    )
-    mark = mark_of(connection, session_id)
-    released = row[2] == REASON or bool(row[3]) or mark.outcome in ("releasing", "cutting")
-    if row[0] != 0 or not (mark.open or released):
-        return None
-    close(connection, session_id, now)
-    if (
-        not create
-        or task.state == "closed"
-        or _person_stopped(connection, session_id)
-        or _newest_main(connection, task.id) != str(session_id)
-    ):
-        return None
-    again: tuple[prompts.Prompt, ...] = ()
-    routed = prompts.routing(connection, [task.id])[str(session_id)]
-    if mark.outcome == "cutting" and mark.prompt_event_id is not None:
-        again = tuple(prompt for prompt in routed.delivered if prompt.event_id == mark.prompt_event_id)
-        if again:
-            connection.execute(
-                "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (mark.prompt_event_id, session_id)
-            )
-    takes = (*again, *routed.pending)
-    if not takes:
-        return None
-    source = str(row[1])
-    decision = placement(connection, task, source, now, prefer=mark.target if mark.open else None)
-    created = max(now, takes[-1].received_at + prompts.TICK)
-    next_id = UUID(uuid7(int(created.timestamp() * 1000)))
-    create_main_session(
-        connection,
-        task,
-        next_id,
-        decision,
-        created,
-        actor=HUB,
-        effects=effects,
-        reason=REASON,
-        triggered_by=prompts.first_author(connection, takes),
-    )
-    connection.execute("UPDATE hub.session SET moved_from = %s WHERE id = %s", (session_id, next_id))
-    effects.org_frame(task.org_id, "session", rows.session_frame(connection, next_id))
-    moved(connection, task, decision, created, session_id=next_id, source=source, cut=bool(again))
-    return next_id
