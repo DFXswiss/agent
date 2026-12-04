@@ -44,7 +44,10 @@ Billing must be active (a price list in force, [credit.md](credit.md)), so that 
 
    and set in the runner's environment `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE=<that path>`. Optional:
    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5) – the most any key may spend beyond its reported spend, a cap
-   the hub cannot raise. Restart the runner. An organization device refuses to start with this variable.
+   the hub cannot raise; `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) – the room the issuer grants all keys
+   together per UTC day (set it above the expected daily spend on own hardware; when it is used up, the log shows
+   `day_limit` and the keys get no more room until the next day); `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) and
+   `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) – the live keys in total and per organization. Restart the runner. An organization device refuses to start with this variable.
 3. On the hub, optional: `AGENT_HUB_DFX_KEY_HEADROOM_USD` (default 5) – the headroom per key; the hub divides each
    organization's balance over its keys and never gives a key more than this. Restart the hub after a change.
 
