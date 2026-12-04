@@ -107,7 +107,7 @@ class FakeDevice:
         """From this `pg_ctl stop` call on (1-based; 0: never) the cluster does not stop."""
         self.busy = False
         """Another run holds the device's release lock."""
-        self.changes = {"runner": True, "golden": True, "workvm": True}
+        self.changes = {"runner": True, "runner_migrations": False, "golden": True, "workvm": True}
         """What `components.py` of the release decides (`plan`)."""
         self.plan_text: str | None = None
         self.plan_rc = 1
@@ -287,7 +287,10 @@ class FakeDevice:
         if self.plan_text is not None:
             return ru.Done(self.plan_rc, self.plan_text)
         bases = dict(rest[i + 1].split("=") for i, arg in enumerate(rest) if arg == "--base")
-        change = {name: base == "unknown" or (self.changes[name] and base != sha) for name, base in bases.items()}
+        bases["runner_migrations"] = bases["runner"]  # it follows the runner's base (`FOLLOWS`)
+        change = {
+            name: base == "unknown" or (self.changes.get(name, False) and base != sha) for name, base in bases.items()
+        }
         answer = {
             name: {
                 "change": change[name],
@@ -636,6 +639,31 @@ def test_a_started_new_runner_keeps_its_store_on_the_way_back(device: FakeDevice
     assert store.read_text(encoding="utf-8") == "t3"  # its store stayed (t2); the old release connected past it
     assert (device.home / ru.STORE_CLONE).exists()  # kept for a restore by hand
     assert not (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_started_release_that_migrated_the_store_has_no_automatic_way_back(device: FakeDevice) -> None:
+    device.changes["runner_migrations"] = True  # the new daemon migrates the store; the old one would refuse it
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    bootouts = len(device.bootouts)
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert f"release.switch commit={NEW[:12]} state=unhealthy way_back=none store=migrated" in device.lines
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_migrated exit=3"
+    assert (current(device), device.started) == (NEW, NEW)  # left as it is: drained, for a fix forward
+    assert len(device.bootouts) == bootouts + 1  # only the old daemon's stop
+    assert device.resumed == []
+    assert (device.home / ru.STORE_CLONE).exists()  # the store before, for a restore by hand
+    assert (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_migrating_release_that_never_started_goes_back_with_the_clone(device: FakeDevice) -> None:
+    device.changes["runner_migrations"] = True
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.fail[str(device.base / "current")] = 1  # the link fails: the new daemon never ran
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=link exit=2"
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+    assert not (device.home / ru.STORE_CLONE).exists()
 
 
 def test_a_way_back_without_a_readable_connection_is_exit_3(device: FakeDevice) -> None:

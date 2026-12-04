@@ -454,6 +454,9 @@ class Plan:
 
     runner: bool
     images: dict[str, bool]
+    store: bool
+    """The release changes the runner store's migrations (`runner_migrations`): a daemon of the release that started
+    migrated the store, and the previous release cannot run on it."""
 
     @property
     def needed(self) -> bool:
@@ -486,6 +489,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
             cached = Plan(
                 runner=bool(found["runner"]["change"]),
                 images={name: bool(found[name]["change"]) for name in device.conf.images},
+                store=bool(found["runner_migrations"]["change"]),
             )
             for name in ("runner", *device.conf.images):
                 paths, base_of = list(found[name]["paths"]), str(found[name]["base"] or "unknown")
@@ -695,6 +699,7 @@ def switch(device: Device, sha: str) -> None:
         resume(device, device.release(sha), "unknown")
         device.say("switch", started, commit=sha[:12], state="current")
         return
+    migrates = plan(device, sha).store  # read before the switch record exists (`plan` refuses it)
     old = device.release(previous)
     before = "never"
     clone = device.store.with_name(STORE_CLONE)
@@ -726,6 +731,11 @@ def switch(device: Device, sha: str) -> None:
     if ok:
         switched(device, sha, previous, drained, started)
         return
+    if started_new and migrates:
+        # the new daemon migrated the store when it started: the previous release refuses it (`migration_unknown`),
+        # so no automatic way back - the new release stays, drained, for a fix forward or a restore by hand (runbook)
+        device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back=none store=migrated")
+        raise Red("way_back_migrated", EXIT_BROKEN)
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
     rollback(device, sha, previous, clone, before, rewind=not started_new)
     resume(device, old, drained)
