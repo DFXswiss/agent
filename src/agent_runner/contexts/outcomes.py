@@ -94,11 +94,13 @@ class Pull:
 
 @dataclass(frozen=True)
 class Reader:
-    """The stand-in operation of the identity resolution: a read of pull requests by the person who opened it."""
+    """The stand-in operation of the identity resolution: a read of pull requests by the person who opened it, with
+    an identity of the task owner (`owner_id`, ADR-628)."""
 
     actor_id: str | None
     type: str = READ_TYPE
     id: str = NIL
+    owner_id: str | None = None
 
 
 async def work(conn: AsyncConnection[Any]) -> list[Pull]:
@@ -139,7 +141,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread("session")
     if not settings.allows(pull.repo):
         raise Unread("repo_not_allowed")
-    operation = cast(Any, Reader(pull.actor_id))
+    operation = cast(Any, Reader(pull.actor_id, owner_id=session.owner_id))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         async with ops.identity_client(sessions.context, operation, found.data()) as client:

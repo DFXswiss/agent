@@ -377,7 +377,9 @@ async def _person(
             raise _unavailable() from None
         if found is None:
             raise _unavailable()
-        user = resolved.acting_user
+        user = resolved.acting_user  # the task owner (ADR-628)
+        if found.owner_kind == identities.USER and found.owner != user:
+            raise identity.foreign(request.context, request.operation, "commit")
         usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
         if usable is None:
             raise identity.forbidden()
@@ -502,14 +504,16 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     async with store_session(request.context.pool) as conn:
         humans = await acting.instructors(conn, request.session.task_id)
     named = list(params.get("co_authors", []))
+    # the person who gave the instruction (HOT-14), named as co-author only - attribution, never their token
+    instructing = request.operation.actor_id
     if company:  # the person who gave the instruction first, once (ADR-113 section 3)
-        named = [resolved.acting_user, *(human for human in named if human != resolved.acting_user)]
+        named = [instructing, *(human for human in named if human != instructing)]
     co_authors = []
     for human in named:
         if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if company and human == resolved.acting_user:
+        if company and human == instructing:
             # named when the person has an own account apart from the committing one; never a refusal (module
             # docstring): the commit is the company account's either way
             if found is None or found[0] == committer["account"]:

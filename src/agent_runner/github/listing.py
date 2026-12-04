@@ -2,12 +2,13 @@
 `result_github_list_identities`): which GitHub identities the human the session works for may use in this task, which
 one applies now and which humans may be named as co-authors.
 
-The human is the operation's acting user (`credentials.acting`, HOT-14); an operation without one is refused
-`github_not_connected` like every `github.*` type (the pipeline rejects it before).
+The human is the task owner (`identity.person`, `credentials.acting.identity_user`, ADR-628); an operation without
+acting user (HOT-14) is refused `github_not_connected` like every `github.*` type (the pipeline rejects it before),
+one whose owner is not known `identity_forbidden`.
 
-Pre-check (`check`, no connection needed, refuses only an operation without acting user): the acting user
-(`acting_user`) and the identity the resolution picks now (`identity.resolve`; its data, so the registration names
-it); none when nothing resolves or the hub cannot be asked.
+Pre-check (`check`, no connection needed, refuses only an operation without acting user or owner): the task owner
+(`acting_user`, the human of ADR-078) and the identity the resolution picks now (`identity.resolve`; its data, so the
+registration names it); none when nothing resolves or the hub cannot be asked.
 
 Executor (`execute`; its only GitHub requests are the account checks of keyed records, `GET /user` once per record
 version, FIX-03):
@@ -52,9 +53,7 @@ MAX_ENTRIES = 100
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
-    user = request.operation.actor_id
-    if user is None:
-        raise CheckFailed("github_not_connected", message=acting.NO_ACTOR)
+    user = identity.person(request.operation)
     try:
         found = await identity.resolve(request)
     except (CheckFailed, HubTransportError):
@@ -107,9 +106,11 @@ async def _named(ctx: OperationContext, user: str, identity_id: str, accounts: s
 
 
 async def execute(ctx: OperationContext) -> dict[str, Any]:
-    session, user = ctx.session, ctx.operation.actor_id
-    if user is None:
-        raise OperationFailed("github_not_connected", message=acting.NO_ACTOR)
+    session = ctx.session
+    try:
+        user = identity.person(ctx.operation)
+    except CheckFailed as refused:
+        raise OperationFailed(refused.code, message=refused.message) from None
     current = ctx.data.get("github_identity")
     book = await identity.loaded(ctx.context)
     # FIX-03: every owner's list is read at the hub on each call, so a record added since the cache was filled is

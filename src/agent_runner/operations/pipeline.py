@@ -150,11 +150,13 @@ from agent_runner.vm import records as vm_records
 
 
 def _connection_of(op: Operation) -> dict[str, str]:
-    """`connection_of` of the result event (HOT-14): the acting user of a type that needs a personal connection - the
-    only person whose connection its pre-checks and executor used or could use; nothing otherwise."""
-    if op.actor_id is None or acting.needs(op.type) is None:
+    """`connection_of` of the result event (HOT-14, ADR-628): the task owner of a type that needs a personal connection
+    while an acting user instructed the turn - the only person whose connection its pre-checks and executor used or
+    could use (`acting.identity_user`); nothing otherwise."""
+    user = acting.identity_user(op)
+    if user is None or acting.needs(op.type) is None:
         return {}
-    return {"connection_of": op.actor_id}
+    return {"connection_of": user}
 
 
 ATTRIBUTE = "operation_pipeline"
@@ -736,8 +738,10 @@ class Pipeline:
             }
             if op.held_repo is not None:
                 body["repo"] = op.held_repo
-            assert op.actor_id is not None
-            body["for_user"] = op.actor_id
+            # the person who can connect: the task owner, whose GitHub identities alone the operation may use (ADR-628)
+            owner = acting.identity_user(op)
+            assert owner is not None
+            body["for_user"] = owner
             if op.held_next is not None:
                 body["next"] = op.held_next
             body["until"] = session_records.time_text(op.held_until.timestamp())

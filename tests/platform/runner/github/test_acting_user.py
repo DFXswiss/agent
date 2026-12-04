@@ -1,17 +1,17 @@
-"""U-RUN-github: a personal connection is never used on behalf of another person (HOT-14, ADR-070, KONZEPT A15 and
-E-19; 05-runner.md section 12 step 3).
+"""U-RUN-github: a personal connection is never used for another person's task (HOT-14, ADR-070 as amended by
+ADR-628, KONZEPT A15 and E-19; 05-runner.md section 12 step 3).
 
 The class, not the single case:
 
 - **One place** (`credentials/acting.py`): no module of the runner opens a personal credential kind for an operation
-  anywhere else and no GitHub or operation module reads the session's owner (an AST scan of the source), and every
-  registered `github.*` pre-check and executor refuses an operation without an acting user - while the task owner is
-  connected - without a single GitHub request.
-- **Against the GitHub double** (the scenario of the package): the task owner (alice, connected) owns the task; bob
-  (no GitHub, write access) gives the instruction of the turn and asks for a GitHub operation -> held, the `waiting`
-  card names bob, GitHub sees no request with alice's token; bob connects his own account -> the operation runs with
-  bob's token; alice instructs the next turn -> alice's token. A turn whose acting user is unknown uses nobody's
-  connection and is not held.
+  anywhere else and no GitHub or operation module reads the session's owner except to hand it to the one place with a
+  stand-in operation (an AST scan of the source), and every registered `github.*` pre-check and executor refuses an
+  operation without an acting user - while the task owner is connected - without a single GitHub request.
+- **Against the GitHub double** (the scenario of the package): alice owns the task; bob (connected, write access)
+  gives the instruction of the turn and asks for a GitHub operation while alice is not connected -> held, the
+  `waiting` card names alice, GitHub sees no request at all (bob's token is never used); alice connects -> the
+  operation runs with alice's token; alice instructs the next turn -> alice's token again. A turn whose acting user is
+  unknown uses nobody's connection and is not held.
 """
 
 from __future__ import annotations
@@ -49,7 +49,9 @@ ONE_PLACE = SOURCE / "credentials" / "acting.py"
 OPENERS = frozenset({"opened", "cached", "fetch"})
 """Functions of `credentials.cache` that read a credential of an owner."""
 OWNER_READERS = ("github", "operations")
-"""Areas that act for an operation: they never read the session's owner (the acting user decides)."""
+"""Areas that act for an operation: they never read the session's owner themselves (`acting.identity_user` decides)."""
+OWNER_STAND_INS = frozenset({"github/keeper.py"})
+"""Modules that read the session's owner only to put it on a stand-in operation for the one place (ADR-628)."""
 HARNESS = SOURCE / "sessions" / "harness.py"
 """The session's harness line names the login of the task owner's connection at the start (a fact for the agent, no
 token is used and no operation reads it); the only reader of a personal kind outside the one place."""
@@ -90,6 +92,8 @@ def test_no_github_or_operation_module_reads_the_session_owner() -> None:
     found: list[str] = []
     for area in OWNER_READERS:
         for path in sorted((SOURCE / area).rglob("*.py")):
+            if str(path.relative_to(SOURCE)) in OWNER_STAND_INS:
+                continue
             source = path.read_text()
             for node in ast.walk(ast.parse(source, str(path))):
                 if isinstance(node, ast.Attribute) and node.attr == "owner_id":
@@ -99,8 +103,9 @@ def test_no_github_or_operation_module_reads_the_session_owner() -> None:
     assert found == []
 
 
-def _operation(op_type: str, actor: str | None) -> Any:
-    return SimpleNamespace(id=uuid7(), type=op_type, actor_id=actor, params={})
+def _operation(op_type: str, actor: str | None, owner: str | None = ALICE) -> Any:
+    """An operation of alice's task (ADR-628: alice's GitHub identities only) instructed by `actor`."""
+    return SimpleNamespace(id=uuid7(), type=op_type, actor_id=actor, owner_id=owner, params={})
 
 
 PARAMS: dict[str, Any] = {
@@ -157,9 +162,17 @@ def test_the_one_place_opens_only_the_acting_users_own_kind(store_dsn: str, gith
         assert missing.value.reason == "no_actor"
         async with acting.opened(env.context, _operation("github.comment", ALICE), "github") as found:
             assert found["token"] == TOKEN
+        # bob instructs alice's task: alice's connection, never bob's (ADR-628)
+        async with acting.opened(env.context, _operation("github.comment", BOB), "github") as found:
+            assert found["token"] == TOKEN
+        with pytest.raises(cache.CredentialUnavailable) as unknown:
+            async with acting.opened(env.context, _operation("github.comment", BOB, None), "github"):
+                pass
+        assert unknown.value.reason == "no_actor"
         async with session(env.pool) as conn:
             assert await acting.cached_version(conn, _operation("github.comment", ALICE), "github") == 1
-            assert await acting.cached_version(conn, _operation("github.comment", BOB), "github") is None
+            assert await acting.cached_version(conn, _operation("github.comment", BOB), "github") == 1
+            assert await acting.cached_version(conn, _operation("github.comment", BOB, BOB), "github") is None
             assert await acting.cached_version(conn, _operation("github.comment", None), "github") is None
         assert acting.needs("task.set_title") is None
 
@@ -234,38 +247,42 @@ async def turn(kit: OKit, sid: str, actor: str | None) -> None:
         await conn.execute("UPDATE runner.session SET turn_actor = %s, turn_open = true WHERE id = %s", (actor, sid))
 
 
-def test_a_shared_task_uses_the_github_of_whoever_gave_the_instruction(
+def test_a_shared_task_acts_with_the_github_of_its_owner_whoever_gave_the_instruction(
     store_dsn: str, start_github: Callable[..., GitHub]
 ) -> None:
+    """ADR-628: bob (connected, his account reaches the repository) instructs alice's task while alice is not
+    connected: the step waits for alice and GitHub never sees bob's token; once alice connects it runs with hers."""
     world = seed()
     world["installations"][0]["users"].append("other-user")  # bob's account reaches the repository too
     github = start_github(world=world)
 
     async def body(kit: OKit, served: dict[str, Any]) -> None:
-        await connect(kit, served, ALICE)
+        await connect(kit, served, BOB)
         sid = await kit.session(actor=BOB)  # alice's task, bob wrote the prompt of this turn
         op_id = await kit.request(sid, "github.comment", {"repo": REPO, "number": 1, "body": "From bob."})
         await kit.pipeline.process(op_id)
         held = await kit.op(op_id)
-        assert (held.state, held.held, held.actor_id) == ("received", True, BOB)
+        assert (held.state, held.held, held.actor_id, held.owner_id) == ("received", True, BOB, ALICE)
         (card,) = [item["body"] for kind, item in await kit.outbox() if kind == "event"]
-        assert (card["waiting_for"], card["for_user"]) == ("github_connection", BOB)
-        assert github.journal() == []  # never a request with alice's token
-        # bob connects his own account: the held operation runs with bob's token
-        await connect(kit, served, BOB)
+        assert (card["waiting_for"], card["for_user"]) == ("github_connection", ALICE)
+        assert github.journal() == []  # never a request with bob's token
+        # alice connects: the held operation runs with alice's token
+        await connect(kit, served, ALICE)
         await kit.pipeline.process(op_id)
         done = await kit.op(op_id)
         assert done.state == "succeeded"
-        assert callers(github) == ["bob", "bob", "bob"]  # the account check (KOR-47), the access check, the comment
+        # the account check (KOR-47), the access check, the comment
+        assert callers(github) == ["alice", "alice", "alice"]
         comments = [c for c in github.repo()["comments"] if c["body"] == "From bob."]
-        assert [c["user"] for c in comments] == ["other-user"]
-        assert await results(kit) == [(op_id, BOB)]  # the task's record names whose connection was used
-        # alice instructs the next turn: alice's token
+        assert [c["user"] for c in comments] == ["octo-user"]
+        assert await results(kit) == [(op_id, ALICE)]  # the task's record names whose connection was used
+        # alice instructs the next turn: alice's token again
         await turn(kit, sid, ALICE)
         mine = await kit.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": "From alice."})
         assert (mine.state, mine.actor_id) == ("succeeded", ALICE)
-        assert callers(github) == ["bob", "bob", "bob", "alice", "alice", "alice"]
-        assert await results(kit) == [(op_id, BOB), (mine.id, ALICE)]
+        # the same record: its account check is remembered for the version, so the access check and the comment only
+        assert callers(github) == ["alice"] * 5
+        assert await results(kit) == [(op_id, ALICE), (mine.id, ALICE)]
         comments = [c for c in github.repo()["comments"] if c["body"] == "From alice."]
         assert [c["user"] for c in comments] == ["octo-user"]
         assert any(f"held operation_id={op_id}" in line for line in kit.lines)
@@ -273,12 +290,12 @@ def test_a_shared_task_uses_the_github_of_whoever_gave_the_instruction(
     two_people(store_dsn, github, body)
 
 
-def test_a_continuation_of_the_platform_acts_with_the_github_of_the_interrupted_turn(
+def test_a_continuation_of_the_platform_acts_with_the_github_of_the_task_owner(
     store_dsn: str, start_github: Callable[..., GitHub]
 ) -> None:
-    """HOT-28: bob instructs a turn in alice's task; the platform interrupts it (credit or model pause) and continues it
-    with its own prompt. The `github.*` step after the continuation runs with bob's token - not alice's, and not
-    refused `github_not_connected` for lack of a person."""
+    """HOT-28 with ADR-628: bob instructs a turn in alice's task; the platform interrupts it (credit or model pause)
+    and continues it with its own prompt. The `github.*` step after the continuation still has bob as its acting user
+    (not refused `github_not_connected` for lack of a person) and runs with alice's token, never bob's."""
     world = seed()
     world["installations"][0]["users"].append("other-user")
     github = start_github(world=world)
@@ -295,10 +312,10 @@ def test_a_continuation_of_the_platform_acts_with_the_github_of_the_interrupted_
         await kit.pipeline.process(requested.id)
         done = await kit.op(requested.id)
         assert (done.state, done.actor_id) == ("succeeded", BOB)
-        assert callers(github) == ["bob", "bob", "bob"]  # the account check, the access check, the comment
+        assert callers(github) == ["alice", "alice", "alice"]  # the account check, the access check, the comment
         comments = [c for c in github.repo()["comments"] if c["body"] == "Continued."]
-        assert [c["user"] for c in comments] == ["other-user"]
-        assert await results(kit) == [(requested.id, BOB)]
+        assert [c["user"] for c in comments] == ["octo-user"]
+        assert await results(kit) == [(requested.id, ALICE)]
 
     two_people(store_dsn, github, body)
 

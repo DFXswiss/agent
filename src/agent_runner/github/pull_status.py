@@ -105,6 +105,12 @@ class Reader:
     type: str = READ_TYPE
     id: str = NIL
 
+    @property
+    def owner_id(self) -> str:
+        """The person whose identities the read uses (`credentials.acting.identity_user`): the requester, who reads
+        for themselves - there is no task owner of another person here."""
+        return self.actor_id
+
 
 @dataclass(frozen=True)
 class Scope:

@@ -2,15 +2,15 @@
 step 3; RUN-07's registry hook `<area>/op_prechecks.py:PRECHECKS`, ADR-041).
 
 They run after the formal checks and before the dedupe tag and the registration. Every pre-check of a `github.*` type
-except `github.request_connection` runs after the resolution of the identity the operation acts with for its acting
-user (`identity.resolved`, KOR-47, ADR-078 section 3; the acting user is `credentials.acting`'s, HOT-14) and uses that
-identity's token:
+except `github.request_connection` runs after the resolution of the identity the operation acts with for its task
+owner (`identity.resolved`, KOR-47, ADR-078 section 3, ADR-628; `credentials.acting.identity_user`, which also needs
+the acting user of HOT-14) and uses that identity's token:
 
 - `connection(request)`: the resolved identity opens on this device and holds a token (`github_not_connected`
   otherwise). `github.list_repositories` uses only this; its pre-check data carries the workgroup's allow-list for the
   executor (`allowed`) and whether it restricts at all (`restricted`; false without a list: then every repository is
   allowed, KOR-30).
-- `verified_connection(request)` (`github.request_connection`, KOR-25): the acting user's **own** connection (the
+- `verified_connection(request)` (`github.request_connection`, KOR-25): the task owner's **own** connection (the
   primary record, `ops.actor_client`): `GET /user` with its token, so a revoked token is not answered with its login: no
   record -> `github_not_connected` (held) while the connection may still reach this device, else `identity_unavailable`
   at once (`identity.waiting_helps`, `identity.NOT_READER`); `401` -> `github_not_connected` (the runner holds the
@@ -33,6 +33,7 @@ per type) and calls `repo_access` first, so every `github.*` type gets the same 
 
 from __future__ import annotations
 
+from agent_runner.credentials import acting
 from agent_runner.github import fork, identity, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
@@ -58,7 +59,7 @@ async def verified_connection(request: PrecheckRequest) -> PrecheckResult:
             answer = await client.request("GET", "/user")
     except ops.NotConnected:
         # held only while the connection may still reach this device (`identity.waiting_helps`)
-        user = request.operation.actor_id
+        user = acting.identity_user(request.operation)
         if user is None or await identity.waiting_helps(request.context, user):
             raise identity.not_connected() from None
         raise identity.not_reader() from None
