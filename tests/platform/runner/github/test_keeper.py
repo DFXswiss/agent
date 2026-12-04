@@ -459,31 +459,22 @@ def test_a_conflicting_path_with_a_line_break_stays_on_the_line_of_the_notice(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_a_findings_note_stored_with_a_raw_line_break_is_told_once_more(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """A findings note stored before file names were escaped differs from today's note only when a name held a
-    control character: that notice is told once more; every other stored note stays told."""
-    github = start_github(world=keyed_world())
-    files = guest(tmp_path)
-    pull = keeper.Pull("feature", "1" * 40, "main", "2" * 40, "3" * 40)
-
-    async def stored_note(r: R10, sid: str, note: str) -> None:
-        async with r.ok.env.pool.connection() as conn:
-            await keeper.record(conn, item(sid), pull, outcome=keeper.FINDINGS, merge_sha=None, paths=[])
-            await conn.execute("UPDATE runner.branch_keeper SET findings = %s", (note,))
-
-    async def body(r: R10) -> None:
-        sid, _deliverer = await ready(r)
-        env = r.ok.kit.session_env
-        raw = "Migration numbers: runner x\ny.sql: the name is not NNNN_<name>.sql."
-        await stored_note(r, sid, raw)
-        assert await keeper.findings_told(env, item(sid), speaker.inline(raw)) is False
-        plain = "Migration numbers: runner y.sql: the name is not NNNN_<name>.sql."
-        await stored_note(r, sid, plain)
-        assert await keeper.findings_told(env, item(sid), speaker.inline(plain)) is True
-
-    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+def test_every_paragraph_of_a_notice_is_one_line() -> None:
+    """The conflicting paths and a note read back from a merge commit (which holds the file names as they are) are
+    each one paragraph of one line, control characters and backslashes escaped once."""
+    found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
+    pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
+    merged = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
+    message = keeper.MESSAGE.format(base="develop", branch="feature") + f"\n\nMigration numbers: db/x\n{LOOK_ALIKE}.sql"
+    client: Any = Commits(message)
+    note = asyncio.run(keeper.recall(client, found, pull, merged))
+    assert note == f"Migration numbers: db/x\n{LOOK_ALIKE}.sql"  # the commit keeps the name as it is
+    conflict = keeper.Row(keeper.CONFLICT, None, ["a\\b", "c\nd\x1b"], merged.created_at, False)
+    text = keeper.notice_text(conflict, found, pull, "", note)
+    first, second = text.split("\n\n")
+    assert "Conflicting files (2): a\\\\b, c\\nd\\x1b. If this task" in first
+    assert second == f"Migration numbers: db/x\\n{LOOK_ALIKE}.sql"
+    assert speaker.imitates(text)
 
 
 def test_work_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:

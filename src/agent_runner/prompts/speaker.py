@@ -36,8 +36,8 @@ produce it.
   user. A platform line (`PLATFORM`) gets `IMITATION` as a person's line does when the text it is registered with
   contains a look-alike (`register`, `platform_line`): such a text may name repository data - a path, a branch name,
   a commit message. The branch keeper writes repository data into its notice only through `inline`: on one line, every
-  control character and line or paragraph separator escaped as Python writes it (`\\n`, `\\x1b`, `\\u2028`), so no
-  such value starts a line of its own.
+  control character, line or paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`,
+  `\\u2028`, `\\\\`), so no such value starts a line of its own and two values never read the same.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -139,9 +139,10 @@ def imitates(text: str) -> bool:
 
 def inline(value: str) -> str:
     """Repository data for the text of a platform prompt (module docstring): one line, every character of `_ESCAPED`
-    written as Python escapes it. Applying it again changes nothing."""
+    and the backslash written as Python escapes them, so two different values never read the same. Apply it once to a
+    value: a second application escapes the backslashes of the first."""
     return "".join(
-        char.encode("unicode_escape").decode("ascii") if unicodedata.category(char) in _ESCAPED else char
+        char.encode("unicode_escape").decode("ascii") if char == "\\" or unicodedata.category(char) in _ESCAPED else char
         for char in value
     )
 

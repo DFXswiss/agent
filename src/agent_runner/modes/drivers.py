@@ -72,9 +72,7 @@ WAKE = (
     "A working mode of this task has new work for you: operation {ref} finished. Read its result with get_operation"
     " and continue as the section of the mode in your rules says."
 )
-WAKE_LINE = speaker.check(
-    speaker.PREFIX + "the platform (not a person): a driver of a working mode of this task has work for the session."
-)
+WAKE_LINE = speaker.check(speaker.PLATFORM + "a driver of a working mode of this task has work for the session.")
 
 
 @dataclass(frozen=True)

@@ -59,8 +59,7 @@ merges itself, renames the branch's own migrations in the merge commit - nobody 
   they stand on the renamed tree (`Plan.after`): what the rename fixed is not named again, what stays is named with the
   new file name, and a suggested ID lies above the IDs the keeper just gave. `migration_numbers.describe` words the
   status of a pull request in at most 140 characters about its first finding; a notice names every finding and every
-  rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording. The note is one line with its control
-  characters escaped (`speaker.inline`): it names file names of the branch, and it goes into a platform prompt.
+  rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording.
 """
 
 from __future__ import annotations
@@ -97,7 +96,6 @@ from agent_runner.github.migration_numbers import (
     renamed_in,
     requirements_of,
 )
-from agent_runner.prompts import speaker
 from agent_runner.store.migration_files import FIRST_ID, version_text
 
 Files = dict[str, tuple[str, str]]
@@ -728,7 +726,7 @@ def note(
         more = f"; and {len(items) - NAMED_MAX} more" if len(items) > NAMED_MAX else ""
         parts.append("; ".join(items[:NAMED_MAX]) + more + ".")
         parts.append(_closing(plan, base_ref))
-    return speaker.inline(" ".join(parts))
+    return " ".join(parts)
 
 
 def _closing(plan: Plan, base_ref: str) -> str:

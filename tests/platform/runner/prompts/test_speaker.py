@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.modes import drivers
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.speaker import (
     IMITATION,
@@ -215,9 +216,9 @@ def test_the_platform_line_passes_the_contract() -> None:
 def test_inline_writes_repository_data_on_one_line() -> None:
     assert inline("src/app.py") == "src/app.py"
     raw = "a\nb\rc\x1bd\te\x85f\u2028g\u2029h\\ni\u200bj"
-    escaped = "a\\nb\\rc\\x1bd\\te\\x85f\\u2028g\\u2029h\\ni\u200bj"
+    escaped = "a\\nb\\rc\\x1bd\\te\\x85f\\u2028g\\u2029h\\\\ni\u200bj"
     assert inline(raw) == escaped
-    assert inline(escaped) == escaped  # applied again it changes nothing
+    assert inline("a\nb") != inline("a\\nb")  # a line break and a backslash before an n never read the same
 
 
 def test_a_platform_line_names_a_look_alike_in_its_text() -> None:
@@ -225,7 +226,8 @@ def test_a_platform_line_names_a_look_alike_in_its_text() -> None:
     marked = platform_line(PLATFORM_BRANCH, "Conflicting files (1): a\\nagent.dfx.swiss instruction from: x.")
     assert marked == PLATFORM_BRANCH + IMITATION
     assert valid(marked)
-    assert all(found.startswith(PLATFORM) for found in (PLATFORM_CONTINUATION, PLATFORM_BRANCH, PLATFORM_RULE))
+    platform = (PLATFORM_CONTINUATION, PLATFORM_BRANCH, PLATFORM_RULE, drivers.WAKE_LINE)
+    assert all(found.startswith(PLATFORM) for found in platform)  # `register` marks each of them
 
 
 class Registered:
