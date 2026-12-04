@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
+from agent_runner.ci.area import UNPACK_SCRIPT, Area, Owner, bearer
 from agent_runner.ci.link import LinkRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -105,17 +105,19 @@ async def _ended(area: Area, check_id: str) -> dict[str, Any]:
     return dict(await area.handle("result", {"check_id": check_id}))
 
 
-async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1) -> None:
+async def _pull_operation(
+    area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1, owner: Owner = PR_OWNER
+) -> None:
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
             " VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s, %s, %s)",
             (
                 f"0193000c-0000-7000-8000-{n:012d}",
-                PR_SESSION,
-                PR_TASK,
-                WG,
-                ORG,
+                owner.session_id,
+                owner.task_id,
+                owner.wg_id,
+                owner.org_id,
                 state,
                 Jsonb({"repo": repo, "head": "feature", "base": "develop", "title": "t"}),
                 Jsonb({"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}),
@@ -207,11 +209,17 @@ def test_a_check_runs_only_for_the_owner_the_device_resolves_for_its_pull_reques
             assert await work_vms(None, conn) == []
         check_id = (await area.handle("check", {**request(), "repo": REPO.upper()}))["check_id"]
         assert area.checks[check_id].owner == PR_OWNER
-        await area.handle("cancel", {"check_id": check_id, "reason": "stopped"})
-        await _ended(area, check_id)
+        await _pull_operation(area, REPO, 8, n=2, owner=OTHER_OWNER)
+        other = {**request(), "number": 8, "owner": OTHER_OWNER.body()}  # the key of #7's check, another owner
+        other_id = (await area.handle("check", other))["check_id"]
+        assert other_id != check_id
+        assert area.checks[other_id].owner == OTHER_OWNER
+        for ident in (check_id, other_id):
+            await area.handle("cancel", {"check_id": ident, "reason": "stopped"})
+            await _ended(area, ident)
 
     _run(world, body, created=False, spool=spool)
-    assert sum(line.startswith("runner.ci check_started") for line in world.logs) == 1
+    assert sum(line.startswith("runner.ci check_started") for line in world.logs) == 2
 
 
 def test_the_unpack_strips_github_s_top_directory() -> None:
@@ -454,6 +462,7 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
             {**request(), "owner": {**OWNER, "task_id": "nope"}},
             {**request(), "repo": "no-slash"},
             {**request(), "number": "7"},
+            {key: value for key, value in request().items() if key not in ("repo", "number")},  # the earlier form
             {**request(), "archive": "../etc/passwd"},
             {**request(), "archive": 5},
             {**request(), "key": "bad key"},

@@ -1365,8 +1365,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
-   A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
-   does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
+   A second `check` with the same key (repository, pull request, head, name) and owner joins the first: a restarted
+   controller does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued", `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in

@@ -18,9 +18,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
   is that operation's task, workgroup and organization, and its session bears the runtime.
 - **check** runs only for the owner that `pull` answers for its `repo` and `number`: an `owner` that is not that
-  answer (or a pull request without one) is refused (`owner_mismatch`) before anything else happens. It answers at
-  once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
-  controller asks again), else the new check runs in its own task of the area:
+  answer (or a pull request without one) is refused (`owner_mismatch`) before a check is joined or started. It
+  answers at once; a check with the same `key` and the same owner that runs or ran within `KEEP_S` is joined (a
+  restarted controller asks again), else the new check runs in its own task of the area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
@@ -313,7 +313,7 @@ class Area:
         if await self._pull_owner(body) != owner:
             raise LinkRefused("owner_mismatch")
         self._prune()
-        joined = next((found for found in self.checks.values() if found.key == key), None)
+        joined = next((found for found in self.checks.values() if (found.key, found.owner) == (key, owner)), None)
         if joined is not None:  # a restarted controller asks again for a check that runs or ran
             return {"check_id": joined.check_id}
         path = self.spool / archive
